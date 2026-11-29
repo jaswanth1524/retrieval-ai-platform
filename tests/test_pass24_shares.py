@@ -60,7 +60,10 @@ def test_a_share_is_made_opened_listed_and_deleted(tmp_path: Path) -> None:
 
         opened = client.get(f"/shares/{share['id']}", headers={"X-API-Key": ALICE}).json()
         assert opened["conversation"][0]["answer"] == "It is 60 euros a day [1]."
-        assert opened["conversation"][0]["sources"][0]["text"].startswith("The allowance")
+        # Nothing is indexed here, so the cited passage isn't the documents' to show
+        # (tests/test_pass25_shares.py covers one that is).
+        assert opened["conversation"][0]["sources"] == []
+        assert opened["conversation"][0]["sources_dropped"] == 1
         listed = client.get("/shares", headers=bob).json()["shares"]
         assert [s["id"] for s in listed] == [share["id"]]
         assert (

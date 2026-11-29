@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
 from api.answer_cache import AnswerCache, CachedAnswer, CacheKey, corpus_state
+from api.audit import actor_name
 from api.citations import (
     answer_status,
     citation_from_dict,
@@ -41,14 +42,16 @@ from api.llm import (
     GenerationError,
     GenerationSlot,
     add_usage,
+    answer_cost_usd,
     begin_usage,
     carry_prompt_cut,
     completion_model_and_kwargs,
     effective_max_tokens,
+    fallback_model_used,
     is_local_provider,
+    note_fallback,
     reset_finish_reason,
     stopped_at_token_limit,
-    usage_cost_usd,
     usage_totals,
     was_prompt_cut,
 )
@@ -776,11 +779,11 @@ class DocumentSummarizer:
             if stop_requested():
                 raise QuestionAbandoned  # its turn came after the reader left
             begin_usage()
-            return note(job), usage_totals(), was_prompt_cut()
+            return note(job), usage_totals(), was_prompt_cut(), fallback_model_used()
 
         results: dict[int, _PartNote] = {}
         pool = ThreadPoolExecutor(max_workers=min(width, len(jobs)))
-        futures: dict[Future[tuple[_PartNote, tuple[int, int] | None, bool]], int] = {}
+        futures: dict[Future[tuple[_PartNote, tuple[int, int] | None, bool, str | None]], int] = {}
         try:
             for position, job in enumerate(jobs):
                 futures[submit_in_context(pool, functools.partial(counted, job))] = position
@@ -793,9 +796,11 @@ class DocumentSummarizer:
                     pending, timeout=_STOP_POLL_SECONDS, return_when=FIRST_COMPLETED
                 )
                 for future in finished:
-                    text, usage, cut = future.result()
+                    text, usage, cut, fallback = future.result()
                     add_usage(usage)
                     carry_prompt_cut(cut)
+                    if fallback is not None:
+                        note_fallback(fallback)
                     results[futures[future]] = text
                     finished_count += 1
                     yield {
@@ -1038,9 +1043,11 @@ class DocumentSummarizer:
                 error=error,
                 request_id=current_request_id(),
                 workspace=workspace_of(self._settings),
+                key_name=actor_name(),
+                fallback_model=fallback_model_used(),
                 kind="summary",
                 usage=usage,
-                cost_usd=usage_cost_usd(settings, usage),
+                cost_usd=answer_cost_usd(settings, usage),
                 citation_retry_used=citation_retry_used,
                 citation_backfilled=citation_backfilled,
                 unsupported_claims=unsupported_claims,
@@ -1212,7 +1219,7 @@ class DocumentSummarizer:
             "unsupported_numbers": outcome.unsupported_numbers,
             "chunks_read": len(reading.selected),
             "chunks_total": reading.chunks_total,
-            "usage": usage_dict(usage, usage_cost_usd(run.settings, usage)),
+            "usage": usage_dict(usage, answer_cost_usd(run.settings, usage)),
             "parts_skipped": written.report.skipped,
             "notes_truncated": written.report.truncated,
         }

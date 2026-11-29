@@ -480,6 +480,31 @@ class VectorRepository:
         rows.sort(key=_chunk_ordinal_sort_key)
         return rows
 
+    def passages_by_chunk_id(
+        self, settings: AppSettings, chunk_ids: Sequence[str]
+    ) -> dict[tuple[str, str], dict[str, object]]:
+        """The indexed payloads (page, section, text) of the passages with these chunk
+        ids, by (filename, chunk_id); ids the index doesn't hold are left out."""
+
+        if not chunk_ids:
+            return {}
+        self.ensure_ready(settings, strict=False)
+        found: dict[tuple[str, str], dict[str, object]] = {}
+        for point in self._scroll_all(
+            settings,
+            scroll_filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="chunk_id", match=models.MatchAny(any=sorted(set(chunk_ids)))
+                    )
+                ]
+            ),
+            with_payload=["filename", "chunk_id", "page", "page_end", "section", "text"],
+        ):
+            payload = point.payload or {}
+            found[(str(payload.get("filename")), str(payload.get("chunk_id")))] = payload
+        return found
+
     def point_ids_for_filename(self, settings: AppSettings, filename: str) -> list[str]:
         """Return all point IDs currently indexed for a filename.
 

@@ -115,6 +115,7 @@ def trace_detail_response(trace: QueryTrace) -> TraceDetailResponse:
         answer_status=trace.answer_status,
         truncated=trace.truncated,
         dropped_history_messages=trace.dropped_history_messages,
+        fallback_model=trace.fallback_model,
         kind=trace.kind,
     )
 

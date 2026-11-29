@@ -709,6 +709,8 @@ export interface TraceDetailResponse {
   /** The model cited nothing; the citations were added by matching its sentences to the
    *  sources (CITATION_RETRY_MODE). Absent from older servers. */
   citation_backfilled?: boolean;
+  /** The LLM_FALLBACK_PROVIDER model, when it answered one of the LLM calls. */
+  fallback_model?: string | null;
   /** The X-Request-ID of the request that produced it, for finding its log lines. */
   request_id?: string | null;
   usage?: UsageResponse | null;
@@ -1111,6 +1113,10 @@ export interface SharedTurn {
   model?: string | null;
   asked_at?: number | null;
   truncated?: boolean;
+  /** Set by the server: the sources' page, section and text came from the index when
+   *  shared; sources it no longer held were left out. */
+  sources_checked?: boolean;
+  sources_dropped?: number;
 }
 
 export interface ShareCreateRequest {

@@ -266,3 +266,13 @@ def test_the_cli_keeps_history_to_the_ui_s_limits() -> None:
         match = re.search(rf"const {ts_name} = ([\d_]+);", source)
         assert match is not None, ts_name
         assert int(match.group(1).replace("_", "")) == value, ts_name
+
+
+def test_the_dev_proxy_covers_every_api_route() -> None:
+    # A route the proxy misses gets the app's index.html under `npm run dev`.
+    paths = json.loads(OPENAPI.read_text())["paths"]
+    config = (ROOT / "frontend" / "vite.config.ts").read_text()
+    proxy = config[config.index("proxy: {") :]
+    proxied = re.findall(r"'(/[a-z-]+)': 'http://localhost:8000'", proxy)
+    missed = sorted({path for path in paths if not path.startswith(tuple(proxied))})
+    assert not missed

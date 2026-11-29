@@ -31,6 +31,9 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+# No process lock in ./data (the developer's own server may hold it). Set here, not only
+# per test: a helper's ``monkeypatch.undo()`` reverts what the fixtures below set.
+os.environ["PROCESS_LOCK_PATH"] = ""
 
 import logging  # noqa: E402 - after the environment above, before litellm loads
 from collections.abc import Generator  # noqa: E402
@@ -57,6 +60,9 @@ def _isolate_app_settings_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None
     # test; tests that count calls or stages expect the model asked each time. Tests of
     # the cache turn it on themselves.
     monkeypatch.setenv("PROMPT_CACHE_SIZE", "0")
+    # No process lock in ./data: tests open several apps at once, and the developer's
+    # own server may be running. tests/test_pass25_lock.py turns it on.
+    monkeypatch.setenv("PROCESS_LOCK_PATH", "")
     yield
 
 

@@ -120,7 +120,10 @@ def test_the_report_diff_and_recheck_routes(tmp_path: Path) -> None:
         assert report.json()["answered_count"] + report.json()["unanswered_count"] == 2
         assert report.json()["suggested_min_score"] is None
 
-        diff = client.get(f"/traces/{first['trace_id']}/diff/{second['trace_id']}", headers=READ)
+        diff_url = f"/traces/{first['trace_id']}/diff/{second['trace_id']}"
+        # The full key asked both: another key's traces aren't the read key's to see.
+        assert client.get(diff_url, headers=READ).status_code == 404
+        diff = client.get(diff_url, headers=FULL)
         assert diff.status_code == 200
         assert ("rerank_top_k", 3, 2) in [
             (s["name"], s["a"], s["b"]) for s in diff.json()["settings"]

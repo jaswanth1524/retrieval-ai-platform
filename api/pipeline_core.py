@@ -78,10 +78,10 @@ from api.generation import (
 )
 from api.llm import (
     GenerationSlot,
+    answer_cost_usd,
     begin_usage,
     reset_finish_reason,
     stopped_at_token_limit,
-    usage_cost_usd,
     usage_totals,
     was_degraded,
     was_prompt_cut,
@@ -137,6 +137,12 @@ logger = logging.getLogger("api.pipeline")
 
 # Bracketed numbers up to this are taken for an earlier answer's citations.
 HISTORY_MARKER_MAX = 20
+
+
+def _is_split(parts: tuple[list[str], float] | None) -> bool:
+    """Whether a decomposition split the question (it is then searched part by part)."""
+
+    return parts is not None and len(parts[0]) >= 2
 
 
 class PipelineCore(TraceRecording):
@@ -632,7 +638,7 @@ class PipelineCore(TraceRecording):
         picked = narrow is not None and bool(narrow.chunk_ids)
         if (
             parts is not None
-            and len(parts[0]) >= 2
+            and _is_split(parts)
             and for_generation
             and not picked
             and seed is None
@@ -646,6 +652,7 @@ class PipelineCore(TraceRecording):
                 narrow=narrow,
                 traced=traced,
                 collect_leg_ranks=collect_leg_ranks,
+                also_search=also_search,
             )
         self._repository.ensure_ready(effective_settings)
         # Looked up alongside embedding (and, for a sync answer, query expansion), which
@@ -741,13 +748,15 @@ class PipelineCore(TraceRecording):
         narrow: PassageFilter | None,
         traced: bool | None,
         collect_leg_ranks: bool,
+        also_search: str | None,
     ) -> RetrievalPhase:
         """A compound question's parts each retrieved and reranked on its own (scored
         against the whole question, a part's passages fell under the bar: the cross-
         encoder spreads one passage's relevance over every topic asked), then their kept
         passages taken in turn — each part's best first — so the prompt's first
         ``max_context_chunks`` cover every part. Neighbour expansion runs once, over the
-        merged list."""
+        merged list. ``also_search`` (the raw follow-up) is searched beside every part,
+        as it is beside an unsplit rewrite."""
 
         questions, decompose_ms = parts
         phases = [
@@ -761,6 +770,7 @@ class PipelineCore(TraceRecording):
                 # Selected as for an answer (fallback, relative cut); no expansion call
                 # per part, and neighbours added once, over the merged list.
                 expansion=([], 0.0),
+                also_search=also_search,
                 traced=traced,
                 collect_leg_ranks=collect_leg_ranks,
                 expand_neighbours=False,
@@ -1198,13 +1208,6 @@ class PipelineCore(TraceRecording):
             finally:
                 if condense_slot is not None:
                     condense_slot.release()
-            expansion: tuple[list[str], float] | None = None
-            if effective_settings.query_expansion_enabled and retrieval_query.strip():
-                expansion_slot = drain(wait_for_model(effective_settings, should_stop))
-                try:
-                    expansion = self._expand_query(retrieval_query, effective_settings)
-                finally:
-                    expansion_slot.release()
             # A compound question's parts (QUERY_DECOMPOSITION_ENABLED): an LLM call too.
             decomposition: tuple[list[str], float] | None = None
             if (
@@ -1217,6 +1220,18 @@ class PipelineCore(TraceRecording):
                     decomposition = self._decomposition(retrieval_query, effective_settings)
                 finally:
                     decompose_slot.release()
+            expansion: tuple[list[str], float] | None = None
+            # A split question is searched part by part, without expansion: not asked for.
+            if (
+                effective_settings.query_expansion_enabled
+                and retrieval_query.strip()
+                and not _is_split(decomposition)
+            ):
+                expansion_slot = drain(wait_for_model(effective_settings, should_stop))
+                try:
+                    expansion = self._expand_query(retrieval_query, effective_settings)
+                finally:
+                    expansion_slot.release()
             phase = self._retrieve_and_rerank(
                 retrieval_query,
                 effective_settings,
@@ -1289,7 +1304,7 @@ class PipelineCore(TraceRecording):
         # its citation retry), as the stream's `done` reports it. Follow-up tokens are
         # still counted in the token and cost metrics.
         usage = usage_totals()
-        cost_usd = usage_cost_usd(effective_settings, usage)
+        cost_usd = answer_cost_usd(effective_settings, usage)
         try:
             status = self._scoped_status(
                 answer_status(grounded.answer, len(grounded.sources), len(selected)),

@@ -962,7 +962,7 @@ def rebuild_from_originals(
 @router.post(
     "/admin/notify-test",
     response_model=NotifyTestResponse,
-    dependencies=[Depends(require_full_key)],
+    dependencies=[Depends(require_full_key), Depends(require_all_workspaces)],
     responses={404: {"description": "Notifications are off (NOTIFY_URL)."}},
 )
 def send_test_notification() -> NotifyTestResponse:

@@ -63,7 +63,10 @@ export default function SharedView({ shareId, onClose, onImport }: SharedViewPro
               Shared by {share.created_by} on {when(share.created_at)}
               {share.workspace !== 'default' ? ` from ${share.workspace}` : ''}
               {share.expires_at ? ` · until ${when(share.expires_at)}` : ''}. As it was then:
-              the documents may have changed since.
+              the documents may have changed since.{' '}
+              {share.conversation.every((turn) => turn.sources_checked)
+                ? 'Quoted passages were read from the documents when shared; the questions and answers are as the sharer sent them.'
+                : 'Nothing here was checked against the documents.'}
             </p>
             <ol className="shared-view__turns">
               {share.conversation.map((turn, index) => (
@@ -81,6 +84,13 @@ export default function SharedView({ shareId, onClose, onImport }: SharedViewPro
                       {turn.answer_status === 'uncited'
                         ? 'No sources cited.'
                         : 'The documents didn’t cover this.'}
+                    </p>
+                  )}
+                  {Boolean(turn.sources_dropped) && (
+                    <p className="shared-view__flag">
+                      {turn.sources_dropped} cited{' '}
+                      {turn.sources_dropped === 1 ? 'passage was' : 'passages were'} no longer in
+                      the documents when shared.
                     </p>
                   )}
                   {turn.sources.length > 0 && (

@@ -914,6 +914,8 @@ class TraceDetailResponse(BaseModel):
     dropped_history_messages: int = 0
     # "question", or "summary" (whose question is its task line).
     kind: str = "question"
+    # The LLM_FALLBACK_PROVIDER model, when it answered one of this trace's LLM calls.
+    fallback_model: str | None = None
 
 
 class HistoryMessageRequest(BaseModel):
@@ -1892,6 +1894,11 @@ class SharedTurn(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     asked_at: float | None = None
     truncated: bool = False
+    # Set by the server, whatever the request says: each source's page, section and
+    # text were read from the index when it was shared, and how many it didn't hold
+    # (re-indexed or deleted since the answer) were left out. False on older shares.
+    sources_checked: bool = False
+    sources_dropped: int = 0
 
 
 class ShareCreateRequest(BaseModel):

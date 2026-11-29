@@ -120,6 +120,27 @@ class BackupStatus:
 DROP_ALARM_MIN_DOCUMENTS = 12
 
 
+# The server's own secrets, kept from BACKUP_COPY_COMMAND. Everything else is passed on:
+# a copy tool reads its own credentials (AWS_*, RCLONE_*) from the environment.
+_SERVER_SECRETS = frozenset(
+    {
+        "API_KEY",
+        "API_READ_KEY",
+        "QDRANT_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_COMPATIBLE_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "NOTIFY_URL",
+    }
+)
+
+
+def _copy_environment() -> dict[str, str]:
+    return {
+        name: value for name, value in os.environ.items() if name.upper() not in _SERVER_SECRETS
+    }
+
+
 def copy_backup(settings: AppSettings, backup: Path) -> str | None:
     """Run BACKUP_COPY_COMMAND on ``backup`` (its path as the last argument, no shell):
     why the copy failed, or None (done, or no command set)."""
@@ -141,6 +162,7 @@ def copy_backup(settings: AppSettings, backup: Path) -> str | None:
                 stdout=subprocess.DEVNULL,
                 stderr=said_file,
                 start_new_session=True,
+                env=_copy_environment(),
             )
         except OSError as exc:
             return f"the copy command could not run ({exc.strerror or exc})"

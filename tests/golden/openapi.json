@@ -4871,6 +4871,16 @@
       "title": "Sources",
       "type": "array"
      },
+     "sources_checked": {
+      "default": false,
+      "title": "Sources Checked",
+      "type": "boolean"
+     },
+     "sources_dropped": {
+      "default": 0,
+      "title": "Sources Dropped",
+      "type": "integer"
+     },
      "truncated": {
       "default": false,
       "title": "Truncated",
@@ -6090,6 +6100,17 @@
        }
       ],
       "title": "Error"
+     },
+     "fallback_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fallback Model"
      },
      "history_message_count": {
       "default": 0,

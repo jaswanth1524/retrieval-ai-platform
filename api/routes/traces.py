@@ -20,10 +20,12 @@ from api.corpus import bump_corpus_generation
 from api.dependencies import (
     get_answer_cache,
     get_workspace_settings_store,
+    request_grant,
     require_api_key,
     require_full_key,
 )
 from api.feedback import FeedbackStore
+from api.keys import KeyGrant
 from api.pipeline import RagPipeline, RetrievalPhase, filter_from_record
 from api.query_log import LoggedQuery
 from api.relevance import UNANSWERED_STATUSES, TraceDiff, score_report, trace_diff
@@ -77,10 +79,27 @@ RECHECK_MAX = 100
 _recheck_running = threading.Lock()
 
 
-def _own_trace(trace_store: TraceStore, settings: AppSettings, trace_id: str) -> QueryTrace:
+def trace_owner(grant: Annotated[KeyGrant, Depends(request_grant)]) -> str | None:
+    """Whose traces this request may see: None for all of the workspace's (a full key,
+    or an open server), else only those its own key asked for. A trace holds what was
+    asked, the prompt and the answer."""
+
+    return None if grant.level == "full" else grant.name
+
+
+TraceOwnerDep = Annotated[str | None, Depends(trace_owner)]
+
+
+def _own_trace(
+    trace_store: TraceStore, settings: AppSettings, trace_id: str, owner: str | None = None
+) -> QueryTrace:
     trace = trace_store.get(trace_id)
-    # Another workspace's trace is "not found" here, the same as an unknown id.
-    if trace is None or trace.workspace != workspace_of(settings):
+    # Another workspace's or key's trace is "not found" here, the same as an unknown id.
+    if (
+        trace is None
+        or trace.workspace != workspace_of(settings)
+        or (owner is not None and trace.key_name != owner)
+    ):
         raise TraceNotFoundError(f"No trace found with id '{trace_id}'.")
     return trace
 
@@ -406,6 +425,7 @@ def export_traces(trace_store: TraceStoreDep, settings: SettingsDep) -> Streamin
 
 @router.get("/traces", response_model=TraceListResponse, dependencies=[Depends(require_api_key)])
 def list_traces(
+    owner: TraceOwnerDep,
     trace_store: TraceStoreDep,
     settings: SettingsDep,
     answer_status: Annotated[
@@ -424,6 +444,7 @@ def list_traces(
             for summary in trace_store.list_summaries(
                 workspace_of(settings),
                 frozenset(answer_status) if answer_status else None,
+                key_name=owner,
             )
         ]
     )
@@ -435,9 +456,9 @@ def list_traces(
     dependencies=[Depends(require_api_key)],
 )
 def get_trace(
-    trace_id: str, trace_store: TraceStoreDep, settings: SettingsDep
+    trace_id: str, trace_store: TraceStoreDep, settings: SettingsDep, owner: TraceOwnerDep
 ) -> TraceDetailResponse:
-    return trace_detail_response(_own_trace(trace_store, settings, trace_id))
+    return trace_detail_response(_own_trace(trace_store, settings, trace_id, owner))
 
 
 # This workspace's cached answers (ANSWER_CACHE_SIZE): what was asked and how old the
@@ -504,8 +525,9 @@ def rerun_trace(
     settings: SettingsDep,
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
+    owner: TraceOwnerDep,
 ) -> TraceRerunResponse:
-    original = _own_trace(trace_store, settings, trace_id)
+    original = _own_trace(trace_store, settings, trace_id, owner)
     if original.kind != "question" or original.config is None:
         raise HTTPException(status_code=400, detail="Only a question's trace can be run again.")
     update = request.model_dump(exclude_none=True)
@@ -548,13 +570,17 @@ def what_if(
     settings: SettingsDep,
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
+    owner: TraceOwnerDep,
 ) -> TraceWhatIfResponse:
     update = request.model_dump(exclude_none=True, exclude={"limit", "only_unanswered"})
     statuses = UNANSWERED_STATUSES if request.only_unanswered else None
     summaries = [
         summary
         for summary in trace_store.list_summaries(
-            workspace_of(settings), statuses, limit=int(settings.trace_store_max_rows)
+            workspace_of(settings),
+            statuses,
+            limit=int(settings.trace_store_max_rows),
+            key_name=owner,
         )
         if summary.kind == "question" and summary.gated and summary.answer_status
     ][: request.limit]
@@ -596,12 +622,16 @@ def what_if(
     dependencies=[Depends(require_api_key)],
 )
 def diff_traces(
-    trace_id: str, other_id: str, trace_store: TraceStoreDep, settings: SettingsDep
+    trace_id: str,
+    other_id: str,
+    trace_store: TraceStoreDep,
+    settings: SettingsDep,
+    owner: TraceOwnerDep,
 ) -> TraceDiffResponse:
     return _diff_response(
         trace_diff(
-            _own_trace(trace_store, settings, trace_id),
-            _own_trace(trace_store, settings, other_id),
+            _own_trace(trace_store, settings, trace_id, owner),
+            _own_trace(trace_store, settings, other_id, owner),
         )
     )
 

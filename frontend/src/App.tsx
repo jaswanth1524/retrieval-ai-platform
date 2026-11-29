@@ -27,16 +27,10 @@ import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
 import SourcePreview from './components/SourcePreview';
 import ToastRow from './components/ToastRow';
-import SearchPanel, { type SearchRequestFromElsewhere } from './components/SearchPanel';
-import TracesPanel from './components/TracesPanel';
-import SavedPanel from './components/SavedPanel';
-import CollectedPanel from './components/CollectedPanel';
+import type { SearchRequestFromElsewhere } from './components/SearchPanel';
 import { clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
 import { downloadFile } from './utils/exportChat';
 import { recallReading } from './utils/readingMemory';
-import ReviewPanel from './components/ReviewPanel';
-import FeedbackPanel from './components/FeedbackPanel';
-import UnansweredPanel from './components/UnansweredPanel';
 import { MAX_CONVERSATIONS, MAX_PINNED_CONVERSATIONS } from './hooks/chatPersistence';
 import { useChat, type SavedAnswer } from './hooks/useChat';
 import { useScopePresets } from './hooks/useScopePresets';
@@ -53,9 +47,6 @@ import { useStableHandler } from './hooks/useStableHandler';
 import { useCommands } from './hooks/useCommands';
 import { useServerHealth } from './hooks/useServerHealth';
 import ServerNotices from './components/ServerNotices';
-import SummaryDialog from './components/SummaryDialog';
-import ShortcutsDialog from './components/ShortcutsDialog';
-import SharedView from './components/SharedView';
 import ServerActivity from './components/corpus/ServerActivity';
 import {
   EMPTY_CORPUS_POLL_MS,
@@ -122,6 +113,16 @@ const CommandPalette = lazy(() => import('./components/CommandPalette'));
 const DocumentViewer = lazy(() => import('./components/DocumentViewer'));
 const Inspector = lazy(() => import('./components/Inspector'));
 const SettingsModal = lazy(() => import('./components/SettingsModal'));
+const SearchPanel = lazy(() => import('./components/SearchPanel'));
+const TracesPanel = lazy(() => import('./components/TracesPanel'));
+const SavedPanel = lazy(() => import('./components/SavedPanel'));
+const CollectedPanel = lazy(() => import('./components/CollectedPanel'));
+const ReviewPanel = lazy(() => import('./components/ReviewPanel'));
+const FeedbackPanel = lazy(() => import('./components/FeedbackPanel'));
+const UnansweredPanel = lazy(() => import('./components/UnansweredPanel'));
+const SummaryDialog = lazy(() => import('./components/SummaryDialog'));
+const ShortcutsDialog = lazy(() => import('./components/ShortcutsDialog'));
+const SharedView = lazy(() => import('./components/SharedView'));
 
 // The document viewer docked beside the conversation ("true"), kept per browser.
 const VIEWER_DOCK_STORAGE_KEY = 'docrag-viewer-docked';
@@ -1545,99 +1546,105 @@ function App() {
         )}
         {/* Kept once opened, hidden while another panel shows: its query and results
             used to be lost on every switch to the corpus or traces and back. */}
-        {searchOpened && (
-          <div className="app-kept-panel" hidden={rail !== 'search'}>
-            <SearchPanel
-              filenames={selectedFilenames}
-              tags={selectedTags}
-              narrowing={scopePages}
-              availableTags={availableTags}
-              onOpenSource={handleOpenSource}
-              resetKey={searchResetKey}
-              request={searchRequest}
-              onAuthFailure={noteAuthFailure}
-              onAskAboutPassages={askAboutPassages}
-              askDisabled={summarizeDisabled}
-              onCollect={(results) =>
-                collectPassages(
-                  results.map((result) => ({
-                    chunkId: result.chunk_id,
-                    filename: result.filename,
-                    page: result.page,
-                    pageEnd: result.page_end ?? null,
-                    section: result.section,
-                    snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
-                  })),
-                )
-              }
+        {/* The rail's panels load when first opened. The search panel, which stays
+            mounted, has a boundary of its own: another panel loading can't hide it. */}
+        <Suspense fallback={null}>
+          {searchOpened && (
+            <div className="app-kept-panel" hidden={rail !== 'search'}>
+              <SearchPanel
+                filenames={selectedFilenames}
+                tags={selectedTags}
+                narrowing={scopePages}
+                availableTags={availableTags}
+                onOpenSource={handleOpenSource}
+                resetKey={searchResetKey}
+                request={searchRequest}
+                onAuthFailure={noteAuthFailure}
+                onAskAboutPassages={askAboutPassages}
+                askDisabled={summarizeDisabled}
+                onCollect={(results) =>
+                  collectPassages(
+                    results.map((result) => ({
+                      chunkId: result.chunk_id,
+                      filename: result.filename,
+                      page: result.page,
+                      pageEnd: result.page_end ?? null,
+                      section: result.section,
+                      snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
+                    })),
+                  )
+                }
+              />
+            </div>
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {rail === 'traces' && (
+            <TracesPanel
+              traces={traces}
+              error={tracesError}
+              onSelect={handleSelectTrace}
+              answerFilter={traceAnswerFilter}
+              onAnswerFilter={setTraceAnswerFilter}
+              onExport={readOnly ? undefined : exportTraces}
+              exporting={exportingTraces}
+              canApplySuggestion={!readOnly}
+              feedbackEnabled={Boolean(config?.feedback_enabled)}
             />
-          </div>
-        )}
-        {rail === 'traces' && (
-          <TracesPanel
-            traces={traces}
-            error={tracesError}
-            onSelect={handleSelectTrace}
-            answerFilter={traceAnswerFilter}
-            onAnswerFilter={setTraceAnswerFilter}
-            onExport={readOnly ? undefined : exportTraces}
-            exporting={exportingTraces}
-            canApplySuggestion={!readOnly}
-            feedbackEnabled={Boolean(config?.feedback_enabled)}
-          />
-        )}
-        {rail === 'feedback' && (
-          <FeedbackPanel
-            feedback={feedbackItems}
-            error={feedbackError}
-            onSelectTrace={handleSelectTrace}
-          />
-        )}
-        {rail === 'review' && (
-          <ReviewPanel
-            answers={reviewAnswers}
-            onOpen={switchConversationFromList}
-            sourceChangeOf={sourceChangeOf}
-            // Kept in this browser: nothing a read-only key is refused.
-            onMarkReviewed={markReviewed}
-            onAskAgain={summarizeDisabled ? undefined : askSavedAgain}
-          />
-        )}
-        {rail === 'saved' && (
-          <SavedPanel
-            answers={savedAnswers}
-            onOpen={switchConversationFromList}
-            onUnsave={unsaveAnswer}
-            onSetNote={setTurnNote}
-            onAskAgain={summarizeDisabled ? undefined : askSavedAgain}
-            sourceChangeOf={sourceChangeOf}
-            workspace={workspace}
-            verdicts={savedVerdicts}
-          />
-        )}
-        {rail === 'collected' && (
-          <CollectedPanel
-            quotes={quotes}
-            basket={basket}
-            workspace={workspace}
-            onOpenPassage={openCollected}
-            onRemoveQuote={(id) => setQuotes(removeQuote(id))}
-            onRemovePassages={(ids) => setBasket(removeFromBasket(ids))}
-            onClearBasket={() => setBasket(clearBasket())}
-            onAskAbout={askAboutBasket}
-            onScopeTo={askAbout}
-            focusQuestionKey={basketFocusKey}
-          />
-        )}
-        {rail === 'unanswered' && (
-          <UnansweredPanel
-            questions={unanswered}
-            error={unansweredError}
-            onAsk={askUnansweredAgain}
-            onSearch={searchForPassages}
-            onSelectTrace={handleSelectTrace}
-          />
-        )}
+          )}
+          {rail === 'feedback' && (
+            <FeedbackPanel
+              feedback={feedbackItems}
+              error={feedbackError}
+              onSelectTrace={handleSelectTrace}
+            />
+          )}
+          {rail === 'review' && (
+            <ReviewPanel
+              answers={reviewAnswers}
+              onOpen={switchConversationFromList}
+              sourceChangeOf={sourceChangeOf}
+              // Kept in this browser: nothing a read-only key is refused.
+              onMarkReviewed={markReviewed}
+              onAskAgain={summarizeDisabled ? undefined : askSavedAgain}
+            />
+          )}
+          {rail === 'saved' && (
+            <SavedPanel
+              answers={savedAnswers}
+              onOpen={switchConversationFromList}
+              onUnsave={unsaveAnswer}
+              onSetNote={setTurnNote}
+              onAskAgain={summarizeDisabled ? undefined : askSavedAgain}
+              sourceChangeOf={sourceChangeOf}
+              workspace={workspace}
+              verdicts={savedVerdicts}
+            />
+          )}
+          {rail === 'collected' && (
+            <CollectedPanel
+              quotes={quotes}
+              basket={basket}
+              workspace={workspace}
+              onOpenPassage={openCollected}
+              onRemoveQuote={(id) => setQuotes(removeQuote(id))}
+              onRemovePassages={(ids) => setBasket(removeFromBasket(ids))}
+              onClearBasket={() => setBasket(clearBasket())}
+              onAskAbout={askAboutBasket}
+              onScopeTo={askAbout}
+              focusQuestionKey={basketFocusKey}
+            />
+          )}
+          {rail === 'unanswered' && (
+            <UnansweredPanel
+              questions={unanswered}
+              error={unansweredError}
+              onAsk={askUnansweredAgain}
+              onSearch={searchForPassages}
+              onSelectTrace={handleSelectTrace}
+            />
+          )}
+        </Suspense>
       </ContextPanel>
       <main className="app-main">
         {apiStatus === 'error' ? (

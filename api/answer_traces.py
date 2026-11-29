@@ -17,12 +17,14 @@ from api.answer_run import (
     timings_dict,
     trace_model_name,
 )
+from api.audit import actor_name
 from api.generation import (
     ChatMessage,
     StageTimings,
 )
 from api.llm import (
-    usage_cost_usd,
+    answer_cost_usd,
+    fallback_model_used,
     usage_totals,
 )
 from api.prompting import (
@@ -177,10 +179,12 @@ class TraceRecording:
             history_message_count=history_message_count,
             request_id=current_request_id(),
             workspace=workspace_of(self._settings),
+            key_name=actor_name(),
+            fallback_model=fallback_model_used(),
             weak_matches=phase.below_min_score if phase is not None else False,
             usage=usage,
             cost_usd=(
-                usage_cost_usd(effective_settings, usage)
+                answer_cost_usd(effective_settings, usage)
                 if usage is not None and effective_settings is not None
                 else None
             ),
@@ -257,8 +261,10 @@ class TraceRecording:
             prompt_cut=prompt_cut,
             request_id=current_request_id(),
             workspace=workspace_of(self._settings),
+            key_name=actor_name(),
+            fallback_model=fallback_model_used(),
             usage=usage,
-            cost_usd=usage_cost_usd(effective_settings, usage),
+            cost_usd=answer_cost_usd(effective_settings, usage),
             answer_status=answer_status,
             truncated=truncated,
             dropped_history_messages=dropped_history_messages,

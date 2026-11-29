@@ -239,9 +239,9 @@ export class MockApi {
   async install(page: Page): Promise<void> {
     await page.route(
       (url) =>
-        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares)(\/|$)/.test(
+        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|workspaces)(\/|$)/.test(
           url.pathname,
-        ) || /^\/workspaces\/[^/]+\/settings$/.test(url.pathname),
+        ),
       (route) => this.handle(route),
     );
   }

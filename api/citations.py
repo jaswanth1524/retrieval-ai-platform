@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -268,6 +268,32 @@ def _truncate_excerpt(text: str, limit: int = CITATION_EXCERPT_MAX_CHARS) -> str
     return collapsed[:limit].rstrip() + "..."
 
 
+def indexed_citation(claimed: Mapping[str, Any], payload: Mapping[str, object]) -> dict[str, Any]:
+    """``claimed`` (a citation as a client sent it back) with everything about the
+    passage taken from its indexed ``payload``: page, section, excerpt, and only the
+    spans whose quote is in the passage where they say."""
+
+    text = str(payload.get("text") or "")
+    page = payload.get("page")
+    page_end = payload.get("page_end")
+    return {
+        "source_number": claimed["source_number"],
+        "filename": claimed["filename"],
+        "chunk_id": claimed["chunk_id"],
+        "page": page if isinstance(page, int) else 1,
+        "page_end": page_end if isinstance(page_end, int) else None,
+        "section": str(payload.get("section") or ""),
+        "text": _truncate_excerpt(text),
+        "spans": [
+            span
+            for span in claimed.get("spans") or []
+            if 0 <= span["start"] < span["end"]
+            and text[span["start"] : span["end"]] == span["quote"]
+        ],
+        "rerank_score": claimed.get("rerank_score"),
+    }
+
+
 def cited_sources(
     answer: str,
     sources: Sequence[SourceCitation],
@@ -437,12 +463,59 @@ def _content_words(text: str) -> set[str]:
     }
 
 
+# Chinese and Japanese write no spaces between words, so ``\w+`` reads a whole run of
+# characters as one: nothing matched. Their words here are the pairs of adjacent
+# characters. All of this leaves text without such characters exactly as it was.
+CJK_RUN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+# Their sentences end with no space after: the end mark, then the citation markers and
+# closing quotes that belong to the sentence ("…28天假期。[1]」"); the split goes after
+# them, or "[1]" was a sentence of its own.
+_CJK_SENTENCE_END_RE = re.compile(r"[。！？]+(?:[」』）)”’]|\s*" + _CITATION_RE.pattern + r")*")
+
+
+def cjk_bigrams(text: str) -> set[str]:
+    """Each pair of adjacent Chinese/Japanese characters (empty for any other text)."""
+
+    return {run[i : i + 2] for run in CJK_RUN_RE.findall(text) for i in range(len(run) - 1)}
+
+
+def apart(text: str) -> str:
+    """``text`` with its runs of characters blanked, leaving what is written between
+    them as words of its own: ``\w+`` reads "使用Kubernetes部署" and "28天" as one."""
+
+    return CJK_RUN_RE.sub(" ", text)
+
+
+def claim_words(text: str) -> set[str]:
+    """What a sentence, a claim's or a source's, is matched by: its content words, and
+    in Chinese or Japanese its character pairs."""
+
+    bigrams = cjk_bigrams(text)
+    return _content_words(apart(text)) | bigrams if bigrams else _content_words(text)
+
+
+def cjk_split(text: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for end in _CJK_SENTENCE_END_RE.finditer(text):
+        # Before a space too: "。[1] …" has none the other splitter splits at.
+        if end.end() < len(text):
+            parts.append(text[start : end.end()])
+            start = end.end()
+    parts.append(text[start:])
+    return parts
+
+
+def _answer_pieces(answer: str) -> list[str]:
+    return [part for piece in _ANSWER_SENTENCE_RE.split(answer) for part in cjk_split(piece)]
+
+
 def _claims_by_source(answer: str, max_number: int) -> dict[int, list[set[str]]]:
     """For each cited source number, the content words of every sentence citing it."""
 
     claims: dict[int, list[set[str]]] = {}
     previous: set[str] | None = None
-    for piece in _ANSWER_SENTENCE_RE.split(answer):
+    for piece in _answer_pieces(answer):
         if not piece.strip():
             continue
         # "...twenty days. [2] Next..." splits after the period: a marker opening a
@@ -452,7 +525,7 @@ def _claims_by_source(answer: str, max_number: int) -> dict[int, list[set[str]]]
             for number in cited_numbers(leading.group(0), max_number):
                 claims.setdefault(number, []).append(previous)
             piece = piece[leading.end() :]
-        words = _content_words(_CITATION_RE.sub(" ", piece))
+        words = claim_words(_CITATION_RE.sub(" ", piece))
         for number in cited_numbers(piece, max_number):
             claims.setdefault(number, []).append(words)
         previous = words
@@ -468,14 +541,14 @@ def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
     unsupported = 0
     previous: tuple[set[str], set[int]] | None = None
     sentences: list[tuple[set[str], set[int]]] = []
-    for piece in _ANSWER_SENTENCE_RE.split(answer):
+    for piece in _answer_pieces(answer):
         if not piece.strip():
             continue
         leading = _LEADING_MARKERS_RE.match(piece)
         if leading is not None and previous is not None:
             previous[1].update(cited_numbers(leading.group(0), len(chunks)))
             piece = piece[leading.end() :]
-        current = (_content_words(_CITATION_RE.sub(" ", piece)), cited_numbers(piece, len(chunks)))
+        current = (claim_words(_CITATION_RE.sub(" ", piece)), cited_numbers(piece, len(chunks)))
         sentences.append(current)
         previous = current
     for words, numbers in sentences:
@@ -551,7 +624,7 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk]) -> int:
     found = 0
     previous: tuple[set[str], set[int]] | None = None
     sentences: list[tuple[set[str], set[int]]] = []
-    for piece in _ANSWER_SENTENCE_RE.split(answer):
+    for piece in _answer_pieces(answer):
         if not piece.strip():
             continue
         leading = _LEADING_MARKERS_RE.match(piece)
@@ -559,7 +632,7 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk]) -> int:
             previous[1].update(cited_numbers(leading.group(0), len(chunks)))
             piece = piece[leading.end() :]
         claim = _LIST_MARKER_RE.sub("", _CITATION_RE.sub(" ", piece))
-        stated = set() if opens_with_a_refusal(claim) else _claim_numbers(claim)
+        stated = set() if opens_with_a_refusal(claim) else _claim_numbers(apart(claim))
         current = (stated, cited_numbers(piece, len(chunks)))
         sentences.append(current)
         previous = current
@@ -569,7 +642,8 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk]) -> int:
         available: set[str] = set()
         for number in cited:
             chunk = chunks[number - 1]
-            available |= _source_numbers(chunk.expanded_text or chunk.text) | _header_numbers(chunk)
+            read = apart(chunk.expanded_text or chunk.text)
+            available |= _source_numbers(read) | _header_numbers(chunk)
         if numbers - available:
             found += 1
     return found
@@ -588,7 +662,7 @@ class _SpanIndex:
     def words(self, start: int, end: int) -> set[str]:
         found = self._words.get((start, end))
         if found is None:
-            found = self._words[(start, end)] = _content_words(self.text[start:end])
+            found = self._words[(start, end)] = claim_words(self.text[start:end])
         return found
 
 
@@ -1149,7 +1223,7 @@ def _backfill(answer: str, texts: tuple[str, ...]) -> str | None:
     matched = False
     for start, end in sentence_spans(answer):
         sentence = answer[start:end]
-        claim = _content_words(sentence)
+        claim = claim_words(sentence)
         if len(claim) < BACKFILL_MIN_SHARED_WORDS or _declines(sentence):
             continue
         best: tuple[tuple[float, int, int], int] | None = None
@@ -1166,7 +1240,9 @@ def _backfill(answer: str, texts: tuple[str, ...]) -> str | None:
             # At least one shared word that says something: a number or a word of four
             # or more letters, not only short words a stopword list missed.
             shared = claim & source_index.words(found[1], found[2])
-            if not any(word.isdigit() or len(word) >= 4 for word in shared):
+            if not any(
+                word.isdigit() or len(word) >= 4 or CJK_RUN_RE.fullmatch(word) for word in shared
+            ):
                 continue
             if best is None or found[0][0] > best[0][0]:
                 best = (found[0], number)

@@ -82,6 +82,13 @@ export default defineConfig({
       '/access': 'http://localhost:8000',
       '/import': 'http://localhost:8000',
       '/search': 'http://localhost:8000',
+      '/workspaces': 'http://localhost:8000',
+      '/shares': 'http://localhost:8000',
+      '/admin': 'http://localhost:8000',
+      '/backups': 'http://localhost:8000',
+      '/watch': 'http://localhost:8000',
+      '/query-log': 'http://localhost:8000',
+      '/answer-cache': 'http://localhost:8000',
     },
   },
   test: {

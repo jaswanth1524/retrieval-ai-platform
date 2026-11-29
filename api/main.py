@@ -64,6 +64,7 @@ from api.logging_config import configure_logging
 from api.metrics import backup_enabled, build_info, watch_index, watch_storage
 from api.model_health import ModelHealth, ModelState
 from api.notify import Notifier, notify, set_notifier
+from api.process_lock import acquire_process_lock
 from api.qdrant_schema import check_dense_dimension
 from api.repository import VectorRepository
 from api.request_guard import RequestGuardMiddleware
@@ -815,6 +816,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     settings = get_app_settings()
     check_writable_storage(settings)
+    # Before anything that two processes would both do (resumed jobs, background loops).
+    process_lock = acquire_process_lock(settings.process_lock_path)
     # Free disk per store, read whenever /metrics is scraped.
     watch_storage(
         [(name, str(directory)) for name, directory in enabled_store_directories(settings)]
@@ -899,6 +902,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_audit_store(None)
         set_notifier(None)
     shutdown_executors()
+    if process_lock is not None:
+        process_lock.release()
 
 
 def create_app() -> FastAPI:

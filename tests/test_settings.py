@@ -181,7 +181,8 @@ def test_app_settings_env_isolation_survives_a_leaked_env_var(
 
     monkeypatch.setenv("OPENAI_API_KEY", "leaked-from-somewhere")
     # The leak IS visible to a bare AppSettings() call...
-    assert AppSettings().openai_api_key == "leaked-from-somewhere"  # noqa: S106
+    leaked = AppSettings().openai_api_key
+    assert leaked is not None and leaked.get_secret_value() == "leaked-from-somewhere"
 
     monkeypatch.delenv("OPENAI_API_KEY")
     # ...but once cleared (what the autouse conftest fixture does before every test),

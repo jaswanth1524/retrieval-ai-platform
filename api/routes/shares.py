@@ -8,14 +8,16 @@ exist. Deleting one takes the key that made it, or a full key.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 
 from api.audit import audit
+from api.citations import indexed_citation
 from api.dependencies import get_share_store, request_grant, require_api_key
 from api.keys import KeyGrant
-from api.routes.deps import SettingsDep
+from api.repository import VectorRepository
+from api.routes.deps import SettingsDep, VectorRepositoryDep
 from api.schemas import (
     ShareCreateRequest,
     SharedConversationResponse,
@@ -23,6 +25,7 @@ from api.schemas import (
     ShareListResponse,
     ShareSummaryResponse,
 )
+from api.settings import AppSettings
 from api.shares import Share, ShareLimitError, ShareStore
 from api.workspaces import workspace_of
 
@@ -50,6 +53,33 @@ def _summary(share: Share) -> ShareSummaryResponse:
     )
 
 
+def _checked_turns(
+    turns: list[SharedTurn], repository: VectorRepository, settings: AppSettings
+) -> list[dict[str, Any]]:
+    """The turns to store: each cited passage as the index holds it now, and none it
+    doesn't hold, so a share can't show made-up passages as the documents'. The
+    question and answer are the sharer's own: the server keeps no record of them."""
+
+    indexed = repository.passages_by_chunk_id(
+        settings, [source.chunk_id for turn in turns for source in turn.sources]
+    )
+    checked: list[dict[str, Any]] = []
+    for turn in turns:
+        data = turn.model_dump()
+        sources = [
+            indexed_citation(source, indexed[key])
+            for source in data["sources"]
+            if (key := (source["filename"], source["chunk_id"])) in indexed
+        ]
+        data.update(
+            sources=sources,
+            sources_checked=True,
+            sources_dropped=len(turn.sources) - len(sources),
+        )
+        checked.append(data)
+    return checked
+
+
 def _readable(store: ShareStore, share_id: str, grant: KeyGrant) -> Share:
     share = store.get(share_id) if len(share_id) <= 64 else None
     # One answer for "no such share", "expired" and "not for this key": the id is the
@@ -67,15 +97,20 @@ def _readable(store: ShareStore, share_id: str, grant: KeyGrant) -> Share:
     responses={409: {"description": "The workspace holds SHARE_MAX_PER_WORKSPACE shares."}},
 )
 def create_share(
-    request: ShareCreateRequest, settings: SettingsDep, store: ShareStoreDep, grant: GrantDep
+    request: ShareCreateRequest,
+    settings: SettingsDep,
+    store: ShareStoreDep,
+    grant: GrantDep,
+    repository: VectorRepositoryDep,
 ) -> ShareSummaryResponse:
     shares = _store(store)
+    turns = _checked_turns(request.turns, repository, settings)
     try:
         share = shares.add(
             workspace=workspace_of(settings),
             created_by=grant.name,
             title=request.title,
-            turns=[turn.model_dump() for turn in request.turns],
+            turns=turns,
         )
     except ShareLimitError as exc:
         raise HTTPException(

@@ -4,7 +4,14 @@ import logging
 import re
 from typing import Literal
 
-from pydantic import Field, PositiveFloat, PositiveInt, field_validator, model_validator
+from pydantic import (
+    Field,
+    PositiveFloat,
+    PositiveInt,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The schema's cap on documents per summary request (api/schemas.py imports it).
@@ -72,7 +79,7 @@ class AppSettings(BaseSettings):
     # Qdrant's own API key (the server's QDRANT__SERVICE__API_KEY). Empty (default)
     # sends none. Without it anyone who can reach Qdrant's port reads or drops the
     # collection directly, around API_KEY entirely.
-    qdrant_api_key: str = ""
+    qdrant_api_key: SecretStr = SecretStr("")
 
     # Local FastEmbed dense model. Changing it is a new vector space: bump
     # EMBEDDING_MODEL_TAG and re-index (questions are refused until the tag matches).
@@ -206,6 +213,13 @@ class AppSettings(BaseSettings):
     ) = None
     # Generation model for LLM_PROVIDER=ollama (an Ollama model name).
     llm_model: str = "llama3.1:8b"
+    # A second provider asked when LLM_PROVIDER answers with a 429 or a 5xx, before
+    # any text of the reply: ollama, openai, openai_compatible or anthropic. Empty = off.
+    # The prompt, passages included, goes to it. Not used for a question that picked a
+    # provider of its own. Its replies aren't cached.
+    llm_fallback_provider: str = ""
+    # The fallback's model (empty: that provider's own model setting).
+    llm_fallback_model: str = ""
     # Sampling temperature for answers (0 = most deterministic).
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     # Output-token budget of an answer (reasoning models get REASONING_TOKEN_HEADROOM
@@ -288,7 +302,7 @@ class AppSettings(BaseSettings):
     prompt_cache_size: int = Field(default=256, ge=0, le=100_000)
     # OpenAI key, for LLM_PROVIDER=openai or a question that picks it. Hosted and
     # optional: uploads and indexing never call it.
-    openai_api_key: str | None = Field(default=None)
+    openai_api_key: SecretStr | None = Field(default=None)
     # Any server speaking the OpenAI chat-completions API — vLLM, llama.cpp's server,
     # LM Studio, LocalAI — selected with LLM_PROVIDER=openai_compatible (or per request).
     # Self-hostable like Ollama; the base URL is the one ending in /v1. The key is
@@ -297,13 +311,13 @@ class AppSettings(BaseSettings):
     # Model name sent to the OpenAI-compatible server.
     openai_compatible_model: str = ""
     # Key for the OpenAI-compatible server, if it wants one.
-    openai_compatible_api_key: str = ""
+    openai_compatible_api_key: SecretStr = SecretStr("")
     # Generation model for LLM_PROVIDER=openai.
     openai_model: str = "gpt-4o-mini"
     # Optional Anthropic (Claude) generation, selected with LLM_PROVIDER=anthropic or
     # per question. Like OpenAI it is a hosted add-on: upload, indexing and passage
     # search never call it, and embeddings stay local.
-    anthropic_api_key: str | None = Field(default=None)
+    anthropic_api_key: SecretStr | None = Field(default=None)
     # Generation model for LLM_PROVIDER=anthropic.
     anthropic_model: str = "claude-sonnet-5-5"
     # Reasoning models (gpt-5 family) spend hidden reasoning tokens out of the same
@@ -442,6 +456,7 @@ class AppSettings(BaseSettings):
     # "cp" plus a mounted share's folder) — a copy somewhere other than this disk. Empty =
     # none. A command that fails or runs past BACKUP_COPY_TIMEOUT_SECONDS fails the
     # backup (reported like any other failure).
+    # The command doesn't get the server's own keys (api/scheduled_backup.py).
     backup_copy_command: str = ""
     # How long BACKUP_COPY_COMMAND may run before the copy (and the backup) fails.
     backup_copy_timeout_seconds: PositiveInt = 1800
@@ -597,6 +612,11 @@ class AppSettings(BaseSettings):
     # for fp32) — enabling warmup or asking the first question after a config change
     # pays that download cost once.
     warmup_models: bool = False
+
+    # Startup takes an exclusive lock on this file and refuses when another process
+    # holds it: the server's locks, queues and background tasks live in one process's
+    # memory (api/process_lock.py). Same host only. Empty = no check.
+    process_lock_path: str = "./data/docrag.lock"
 
     # Per-query debug traces (retrieval candidates, rerank keep/drop decisions, the
     # full generation prompt, stage timings) held in an in-memory ring buffer — same
@@ -784,12 +804,12 @@ class AppSettings(BaseSettings):
     # X-API-Key header (api/dependencies.py's require_api_key, and
     # api/request_guard.py, which checks it before a request body is read). One key for
     # the whole API; API_KEYS_FILE adds named keys limited to some workspaces.
-    api_key: str = ""
+    api_key: SecretStr = SecretStr("")
     # Optional second, read-only key (needs API_KEY set too): it can ask questions and
     # read documents, traces and jobs, but not upload, delete, re-index, tag, export,
     # or read feedback/metrics — those need API_KEY (403 for the read key). For sharing
     # the UI with people who should use the corpus but not change it.
-    api_read_key: str = ""
+    api_read_key: SecretStr = SecretStr("")
     # Named keys (api/keys.py): a TOML file of [[key]] tables, each a name, the key's
     # SHA-256, a level ("full" or "read") and the workspaces it may use (["*"]: all).
     # Read again when it changes. Set alone or with API_KEY: either turns the key check
@@ -901,7 +921,9 @@ class AppSettings(BaseSettings):
         # could change the corpus that readers need a key to look at.
         if self.api_read_key and not self.api_key:
             raise ValueError("API_READ_KEY needs API_KEY set as well.")
-        if self.api_read_key and self.api_read_key == self.api_key:
+        if self.api_read_key and self.api_read_key.get_secret_value() == (
+            self.api_key.get_secret_value()
+        ):
             raise ValueError("API_READ_KEY must differ from API_KEY.")
         return self
 
@@ -909,6 +931,14 @@ class AppSettings(BaseSettings):
     @classmethod
     def _normalize_llm_provider(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("llm_fallback_provider", mode="after")
+    @classmethod
+    def _check_fallback_provider(cls, value: str) -> str:
+        known = ("", "ollama", "openai", "openai_compatible", "anthropic")
+        if value.lower().strip() not in known:
+            raise ValueError(f"LLM_FALLBACK_PROVIDER must be one of {', '.join(known[1:])}.")
+        return value
 
     @field_validator("answer_language", mode="after")
     @classmethod

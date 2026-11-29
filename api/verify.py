@@ -18,12 +18,13 @@ from api.citations import (
     SourceCitation,
     _best_span,
     _claim_numbers,
-    _content_words,
     _header_numbers,
     _source_numbers,
     _span_index,
-    _SpanIndex,
+    apart,
     cited_numbers,
+    cjk_split,
+    claim_words,
     only_declines,
 )
 from api.reranking import RerankedChunk
@@ -46,14 +47,6 @@ class SentenceCheck:
     missing_numbers: tuple[str, ...] = ()
 
 
-# Chinese and Japanese end a sentence with no space after it, and write no spaces
-# between words: an answer in them was one "sentence" of one "word" (no_claim).
-# The end mark, then the citation markers and closing quotes that belong to the sentence
-# ("…28天假期。[1]」"): the split goes after them, or "[1]" was a sentence of its own.
-_CJK_SENTENCE_END_RE = re.compile(r"[。！？]+(?:[」』）)”’]|\s*" + _CITATION_RE.pattern + r")*")
-_CJK_RUN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
-
-
 # A sentence ended inside a bracket or quote: "(… [2].) You can ask …" was one
 # sentence, checked against both sources and flagged. Only for checking: the citation
 # code's own splitter (_ANSWER_SENTENCE_RE) is left as it is.
@@ -67,51 +60,9 @@ def sentences_of(text: str) -> list[str]:
         part
         for piece in _ANSWER_SENTENCE_RE.split(text)
         for closed in _CLOSED_SENTENCE_RE.split(piece)
-        for part in _cjk_split(closed)
+        for part in cjk_split(closed)
     )
     return [piece.strip() for piece in pieces if piece.strip()]
-
-
-def _cjk_split(text: str) -> list[str]:
-    parts: list[str] = []
-    start = 0
-    for end in _CJK_SENTENCE_END_RE.finditer(text):
-        # Before a space too: "。[1] …" has none the other splitter splits at.
-        if end.end() < len(text):
-            parts.append(text[start : end.end()])
-            start = end.end()
-    parts.append(text[start:])
-    return parts
-
-
-def _cjk_bigrams(text: str) -> set[str]:
-    """Each pair of adjacent Chinese/Japanese characters: the words of a text that
-    writes none apart (empty for any other text, which is matched as before)."""
-
-    return {run[i : i + 2] for run in _CJK_RUN_RE.findall(text) for i in range(len(run) - 1)}
-
-
-def _apart(text: str) -> str:
-    """``text`` with its runs of characters blanked, leaving what is written between
-    them as words of its own: ``\w+`` reads "使用Kubernetes部署" and "28天" as one."""
-
-    return _CJK_RUN_RE.sub(" ", text)
-
-
-class _CjkSpanIndex(_SpanIndex):
-    """A passage's sentences with their character pairs as words, and the Latin words
-    and numbers written against them."""
-
-    def words(self, start: int, end: int) -> set[str]:
-        segment = self.text[start:end]
-        return _content_words(_apart(segment)) | _cjk_bigrams(segment)
-
-
-def _claim_words(plain: str) -> tuple[set[str], Callable[[str], _SpanIndex]]:
-    bigrams = _cjk_bigrams(plain)
-    if not bigrams:
-        return _content_words(plain), _span_index
-    return _content_words(_apart(plain)) | bigrams, _CjkSpanIndex
 
 
 def check_sentence(
@@ -130,26 +81,25 @@ def check_sentence(
     prompt has that text, so its answers state such numbers)."""
 
     plain = " ".join(_CITATION_RE.sub(" ", sentence).split())
-    words, index_of = _claim_words(plain)
+    words = claim_words(plain)
     # "There are two values in the provided documents:" introduces what follows (a
     # list on the next lines, checked line by line); it states nothing itself.
     if len(words) < SPAN_MIN_SHARED_WORDS or plain.endswith((":", "：")):
         return SentenceCheck(sentence, "no_claim")
-    cjk = index_of is _CjkSpanIndex
     # One reading of numbers for the sentence and the passage alike ("3.5" spaced and
     # unspaced read differently with two).
-    numbers = _claim_numbers(_apart(plain) if cjk else plain)
+    numbers = _claim_numbers(apart(plain))
 
     def stated(text: str, chunk: RerankedChunk) -> set[str]:
         # With what the prompt's source line showed (its file name and section): "the
         # archived 2019 policy" of travel_policy_2019_archived.md, as unsupported_numbers
         # already allows. gpt-5-mini names documents that way.
-        return _source_numbers(_apart(text) if cjk else text) | _header_numbers(chunk)
+        return _source_numbers(apart(text)) | _header_numbers(chunk)
 
     differing: list[SentenceCheck] = []
     chunks = list(search(plain))[:passages]
     for chunk in chunks:
-        found = _best_span(words, index_of(chunk.text))
+        found = _best_span(words, _span_index(chunk.text))
         if found is None:
             continue
         _, start, end = found
@@ -174,7 +124,7 @@ def check_sentence(
             # had it, so an answer says what a neighbour holds).
             for chunk in chunks:
                 wide = widen(chunk)
-                found = _best_span(words, index_of(wide))
+                found = _best_span(words, _span_index(wide))
                 if found is None:
                     continue
                 _, start, end = found

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from typing import Any, Literal, Protocol, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
 
@@ -243,6 +244,7 @@ def begin_usage() -> None:
     _last_call.usage = [0, 0]
     _last_call.degraded = False
     _last_call.prompt_cut = False
+    _last_call.fallback_model = None
 
 
 def note_degraded() -> None:
@@ -257,6 +259,22 @@ def was_degraded() -> bool:
     """Whether ``note_degraded`` was called on this thread since ``begin_usage``."""
 
     return bool(getattr(_last_call, "degraded", False))
+
+
+def fallback_model_used() -> str | None:
+    """The LLM_FALLBACK_PROVIDER model that answered a call of this thread's answer
+    (since ``begin_usage``), else None."""
+
+    model = getattr(_last_call, "fallback_model", None)
+    return model if isinstance(model, str) else None
+
+
+def note_fallback(model: str) -> None:
+    """The fallback answered a call: recorded, and the answer isn't cached — it would
+    come back later as the configured model's."""
+
+    _last_call.fallback_model = model
+    note_degraded()
 
 
 def add_usage(usage: tuple[int, int] | None) -> None:
@@ -396,6 +414,14 @@ def model_prices(model: str) -> tuple[float, float] | None:
     if not isinstance(prompt, int | float) or not isinstance(completion, int | float):
         return None
     return float(prompt), float(completion)
+
+
+def answer_cost_usd(settings: AppSettings, usage: tuple[int, int] | None) -> float | None:
+    """``usage_cost_usd`` for an answer's whole usage (on the answer's thread): None
+    when the fallback wrote any of it, as one model's price would be wrong. (The cost
+    metric counts each call at its own model's price.)"""
+
+    return None if fallback_model_used() is not None else usage_cost_usd(settings, usage)
 
 
 def usage_cost_usd(settings: AppSettings, usage: tuple[int, int] | None) -> float | None:
@@ -660,6 +686,28 @@ def _open_stream(client: CompletionClient, settings: AppSettings, **kwargs: obje
         return client(stream=True, **kwargs)
 
 
+# The setting holding each provider's model name.
+_PROVIDER_MODEL_FIELDS = {
+    "ollama": "llm_model",
+    "openai": "openai_model",
+    "openai_compatible": "openai_compatible_model",
+    "anthropic": "anthropic_model",
+}
+
+
+def _worth_a_fallback(error: GenerationError) -> bool:
+    """Whether the provider answered with a 429 or a 5xx. Not a connection failure or a
+    timeout (LiteLLM gives those a status too), nor a request it refused."""
+
+    cause = error.__cause__
+    if cause is None or isinstance(cause, (LiteLLMAPIConnectionError, LiteLLMTimeout)):
+        return False
+    if _never_connected(cause):
+        return False
+    status = getattr(cause, "status_code", None)
+    return isinstance(status, int) and (status == 429 or 500 <= status < 600)
+
+
 class LiteLLMGenerator:
     """Generate answers with LiteLLM while keeping provider selection configurable."""
 
@@ -671,7 +719,62 @@ class LiteLLMGenerator:
         self.settings = settings
         self.completion_client = completion_client
 
+    def _fallback(self, settings: AppSettings) -> tuple[AppSettings, str] | None:
+        """``settings`` pointed at LLM_FALLBACK_PROVIDER, and that model's name; None
+        when there is none to use. Only for the server's own provider: someone who
+        picked another for a question (a local one, say) chose where their text goes."""
+
+        provider = settings.llm_fallback_provider.lower().strip()
+        if not provider or _provider(settings) != _provider(self.settings):
+            return None
+        update: dict[str, object] = {"llm_provider": provider}
+        if settings.llm_fallback_model.strip():
+            update[_PROVIDER_MODEL_FIELDS[provider]] = settings.llm_fallback_model.strip()
+        fallback = settings.model_copy(update=update)
+        try:
+            model, _ = completion_model_and_kwargs(fallback)
+        except GenerationConfigError as exc:
+            logger.warning("LLM_FALLBACK_PROVIDER can't be used: %s", exc)
+            return None
+        if model == completion_model_and_kwargs(settings)[0]:
+            return None
+        return fallback, model
+
     def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
+        """``_complete`` with the provider, or with the fallback when it answers 429 or
+        5xx."""
+
+        try:
+            return self._complete(messages, settings)
+        except GenerationError as exc:
+            fallback = self._fallback(settings) if _worth_a_fallback(exc) else None
+            if fallback is None:
+                raise
+            logger.warning("Asking the fallback model %s instead.", fallback[1])
+            reply = self._complete(messages, fallback[0])
+            note_fallback(fallback[1])
+            return reply
+
+    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterator[str]:
+        """``_stream``, restarted on the fallback only if the provider answered 429 or
+        5xx before any text: a half-written answer isn't continued by another model."""
+
+        started = False
+        try:
+            with contextlib.closing(self._stream(messages, settings)) as deltas:
+                for delta in deltas:
+                    started = True
+                    yield delta
+            return
+        except GenerationError as exc:
+            fallback = self._fallback(settings) if not started and _worth_a_fallback(exc) else None
+            if fallback is None:
+                raise
+            logger.warning("Asking the fallback model %s instead.", fallback[1])
+        note_fallback(fallback[1])
+        yield from self._stream(messages, fallback[0])
+
+    def _complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
         """Call the LiteLLM provider selected by ``settings`` and return assistant text.
 
         Provider selection reads the *passed* settings (a per-request override may
@@ -771,7 +874,7 @@ class LiteLLMGenerator:
             # The last report only: some providers repeat running totals per chunk.
             _count_usage(last_with_usage, settings, messages)
 
-    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterator[str]:
+    def _stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Generator[str]:
         """Call the LiteLLM provider with ``stream=True`` and yield assistant text deltas.
 
         Same provider selection and error-translation boundary as ``complete`` — the
@@ -924,7 +1027,7 @@ def completion_model_and_kwargs(settings: AppSettings) -> tuple[str, dict[str, s
     if provider == "openai":
         if not settings.openai_api_key:
             raise GenerationConfigError("OPENAI_API_KEY is required when LLM_PROVIDER=openai.")
-        kwargs: dict[str, str | int] = {"api_key": settings.openai_api_key}
+        kwargs: dict[str, str | int] = {"api_key": settings.openai_api_key.get_secret_value()}
         effort = settings.openai_reasoning_effort.strip()
         if effort and supports_reasoning(settings.openai_model):
             kwargs["reasoning_effort"] = effort
@@ -939,14 +1042,16 @@ def completion_model_and_kwargs(settings: AppSettings) -> tuple[str, dict[str, s
         # against any server. The client insists on some key; local servers ignore it.
         return f"openai/{settings.openai_compatible_model}", {
             "api_base": settings.openai_compatible_base_url,
-            "api_key": settings.openai_compatible_api_key or "not-needed",
+            "api_key": settings.openai_compatible_api_key.get_secret_value() or "not-needed",
         }
     if provider == "anthropic":
         if not settings.anthropic_api_key:
             raise GenerationConfigError(
                 "ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic."
             )
-        return f"anthropic/{settings.anthropic_model}", {"api_key": settings.anthropic_api_key}
+        return f"anthropic/{settings.anthropic_model}", {
+            "api_key": settings.anthropic_api_key.get_secret_value()
+        }
     raise GenerationConfigError(f"Unsupported LLM_PROVIDER '{settings.llm_provider}'.")
 
 

@@ -22,7 +22,12 @@ from typing import Any
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api.audit import set_actor
-from api.dependencies import READ_ONLY_KEY_ERROR, get_app_settings, key_grant
+from api.dependencies import (
+    READ_ONLY_KEY_ERROR,
+    get_app_settings,
+    key_grant,
+    remember_grant,
+)
 from api.metrics import rate_limited_total
 from api.rate_limit import RateLimiter, retry_after_seconds
 from api.settings import AppSettings
@@ -205,6 +210,7 @@ class RequestGuardMiddleware:
         headers = {key.lower(): value for key, value in raw_headers}
         client = scope.get("client")
         set_actor("open", str(client[0]) if client else "unknown")
+        remember_grant(settings, None, None)
         if settings.auth_required:
             # The dict above keeps the last copy and FastAPI's dependency reads the
             # first; one header, so both checks judge the same key.
@@ -226,6 +232,7 @@ class RequestGuardMiddleware:
                 await _reject(send, 403, READ_ONLY_KEY_ERROR)
                 return
             set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
+            remember_grant(settings, headers.get(b"x-api-key"), grant)
 
         if is_rate_limited(method, path):
             wait = self._rate_limited(scope, settings)
