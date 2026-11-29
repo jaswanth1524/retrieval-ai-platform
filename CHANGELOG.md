@@ -529,6 +529,64 @@ owner's call).
 - Eval: recorded replies keep a fingerprint of each passage, so a replay whose passages
   were reordered by the int8 reranker's drift renumbers the reply's citations.
 
+Pass 25: fixes from another whole-codebase review, and an optional fallback provider.
+**Re-index: none.**
+
+**Before upgrading, check these:**
+- An agent using `docrag-mcp --allow-writes` can no longer delete documents. Add
+  `--allow-deletes` (or `DOCRAG_MCP_ALLOW_DELETES=1`) to keep that.
+- A key without full access (`API_READ_KEY`, or a `read` key of `API_KEYS_FILE`) now
+  sees only the traces of its own questions, in `GET /traces`, a trace, a comparison,
+  Search again and what-if. Everyone using `API_READ_KEY` shares one name, so they see
+  each other's. Traces recorded before this upgrade are shown to the full key only. A
+  question answered from the answer cache carries the first asker's trace id, which
+  another read key can't open.
+- The server refuses to start while another process uses the same data directory
+  (`PROCESS_LOCK_PATH`). Two servers run from one directory need their own paths.
+- `BACKUP_COPY_COMMAND` no longer gets the server's own keys in its environment
+  (`API_KEY`, `API_READ_KEY`, `QDRANT_API_KEY`, the LLM keys, `NOTIFY_URL`). The rest,
+  a copy tool's own credentials included, is passed on.
+
+### Added (pass 25)
+- **Fallback provider** (`LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL`; off by default):
+  asked when the provider answers with a 429 or a 5xx before any text of the reply —
+  not for connection failures, timeouts or refused requests, and not for a question
+  that picked its own provider. The prompt, passages included, goes to it. Its replies
+  aren't cached and carry no cost estimate. The trace names it (`fallback_model`).
+- **One process per data directory**: startup locks `PROCESS_LOCK_PATH`
+  (`./data/docrag.lock`; empty = off). It catches processes on one host (`--workers`, a
+  scaled compose service), not replicas on different machines over a network share.
+
+### Changed (pass 25)
+- **Shared answers**: each cited passage is now read from the index when it is shared —
+  its page, section, excerpt and highlighted words — and one the index doesn't hold
+  (re-indexed or deleted since the answer) is left out, with the shared view saying how
+  many. A client could store any text as a document's. The question and answer are
+  still as the sharer's browser sent them, and the view says so. Shares made before
+  this are shown as unchecked.
+- Chinese and Japanese answers get the citation checks others do: highlighted passages,
+  citations added to an uncited answer, and the count of unsupported sentences (text
+  without those characters is matched as before). Pass 22 had done this for the
+  self-check only.
+- `/admin/notify-test` needs a key for every workspace.
+- A request is judged by one reading of the keys file.
+- The UI's side panels and dialogs load when first opened (main bundle 354 KB to
+  304 KB; 108 to 95 KB gzipped).
+- CI also validates `eval/datasets/compound_eval.jsonl` and replays the `summary` answer
+  set.
+
+### Fixed (pass 25)
+- With `QUERY_DECOMPOSITION_ENABLED`, a follow-up that was split lost the search for the
+  question as typed (kept beside the rewrite since it can drop what was asked), and with
+  `QUERY_EXPANSION_ENABLED` an expansion call was made and its result thrown away.
+- `npm run dev` served the app's HTML for `/workspaces`, `/shares`, `/admin`,
+  `/backups`, `/watch`, `/query-log` and `/answer-cache`.
+- With `SHARES_ENABLED`, every message of a conversation was re-rendered on each
+  streamed update.
+- The README said `--allow-writes` could never delete.
+- `API_KEY` and `API_READ_KEY` are compared as digests, so timing can't show their
+  length; secret settings no longer appear when the settings are printed.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

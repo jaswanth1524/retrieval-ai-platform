@@ -53,6 +53,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 - **Feedback review**: with `FEEDBACK_ENABLED`, a Feedback panel lists answer ratings (filter to thumbs-down) and opens a rated answer's trace.
 - **Security headers**: the UI is served with a strict Content-Security-Policy and may not be framed; every response carries `nosniff` and `no-referrer`. Text in a document imitating a prompt source header (`[2] filename=…`) is rewritten, without its number, before it reaches the model. See [SECURITY.md](SECURITY.md).
 - **Observability**: configurable application logging (`LOG_LEVEL`; `LOG_FORMAT=json` for one JSON object per line, with one access line per request carrying its id), an `X-Request-ID` on every response that also appears in every log line and in the request's trace, `GET /metrics` (Prometheus: stage latencies, answers by grounding status, truncated answers, citation retries, feedback ratings, LLM tokens reported by the provider, questions running, the indexing backlog, document count, build version), `GET /health` (liveness, with the running version — the UI offers a reload when it changes under an open page), `GET /health/ready` (readiness — probes Qdrant and the generation provider, and reports an index built for another embedding setup, which the UI shows as a banner with the way out). Answers carry the token usage the provider reported (`usage` on the response, the `done` frame and the trace).
+- **Fallback provider** (opt-in, `LLM_FALLBACK_PROVIDER`): asked when the provider is rate limiting or failing (429 or 5xx) before it has sent any text; the prompt goes to it, so choosing a hosted one sends passages there.
 - **Provider flexibility**: local Ollama by default; any self-hosted OpenAI-compatible server (vLLM, llama.cpp, LM Studio — `LLM_PROVIDER=openai_compatible`), OpenAI, or Anthropic's Claude (`LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`; `ANTHROPIC_MODEL`, default `claude-sonnet-5-5`) are user-selectable alternatives for generation only — embeddings always stay local, and uploads and indexing never call a hosted API. Provider errors reach clients as a short reason, never the provider's raw message.
 
 ## Stack
@@ -373,14 +374,18 @@ asks each question with the conversation so far, leaving out answers that found 
 no limit); anything still indexing then is reported and goes on on the server.
 
 The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
-`read_document` and `list_workspaces` to an MCP client, all read-only (the read-only key is
+`read_document`, `verify_text`, `index_status`, `list_jobs` and `list_workspaces` to an
+MCP client, all read-only (the read-only key is
 enough). Answers keep their citations and list the exact sentences each one rests on, so
 the client can quote them with filename, page and section; `ask` and `search_passages`
 take `tags`, `ask` takes the conversation so far as `history` for a follow-up, and
 `read_document` reads around a cited chunk (`around_chunk_id`). Started with
 `--allow-writes` (or `DOCRAG_MCP_ALLOW_WRITES=1`) and the full key, it also offers
-`add_url`, `reindex`, `retry_job` and `job_status`, so an agent can add to the corpus
-(never delete). `DOCRAG_WORKSPACE` in its environment points it at a workspace. For Claude Desktop,
+`add_url`, `add_note`, `tag_document`, `reindex`, `retry_job` and `job_status`, so an
+agent can add to the corpus and re-tag it, never delete. Only `--allow-deletes` (or
+`DOCRAG_MCP_ALLOW_DELETES=1`) adds `delete_document`: it removes a document and its
+stored originals, and an agent can repeat the name it asks for, so give it only to an
+agent you would let delete. `DOCRAG_WORKSPACE` in its environment points it at a workspace. For Claude Desktop,
 add to its MCP configuration (with `docrag-mcp` installed as above):
 
 ```json
