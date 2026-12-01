@@ -78,7 +78,9 @@ RUN mkdir -p /home/app/.cache/fastembed /home/app/.cache/huggingface \
 # ownership — so a root-owned or absent /app/data yields a volume the process
 # cannot write either.
 RUN mkdir -p /app/data && chown app:app /app/data
-USER app
+# By number, so a platform that requires a non-root user (Kubernetes runAsNonRoot) can
+# tell it is one: a name can't be checked.
+USER 1000:1000
 
 EXPOSE 8000
 
