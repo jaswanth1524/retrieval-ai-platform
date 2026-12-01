@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 from api.answer_cache import (
@@ -80,7 +81,9 @@ from api.llm import (
     GenerationSlot,
     answer_cost_usd,
     begin_usage,
+    note_degraded,
     reset_finish_reason,
+    someone_is_waiting,
     stopped_at_token_limit,
     usage_totals,
     was_degraded,
@@ -137,6 +140,15 @@ logger = logging.getLogger("api.pipeline")
 
 # Bracketed numbers up to this are taken for an earlier answer's citations.
 HISTORY_MARKER_MAX = 20
+
+
+def _with_prompt_date(chunk: RerankedChunk) -> RerankedChunk:
+    """``chunk`` with its document's month for the source line, when it has a date."""
+
+    if chunk.doc_date is None:
+        return chunk
+    month = datetime.fromtimestamp(chunk.doc_date, UTC).strftime("%Y-%m")
+    return replace(chunk, prompt_date=month)
 
 
 def _is_split(parts: tuple[list[str], float] | None) -> bool:
@@ -369,8 +381,7 @@ class PipelineCore(TraceRecording):
         settings = settings or self._settings
         try:
             if filenames:
-                indexed = self._repository.filename_metadata(settings)
-                if not any(name in indexed for name in filenames):
+                if not self._repository.holds_any(settings, filenames):
                     return True
             if tags:
                 wanted = {" ".join(tag.split()).casefold() for tag in tags}
@@ -501,6 +512,8 @@ class PipelineCore(TraceRecording):
             return list(kept), 0.0
         start = time.monotonic()
         limit = int(settings.max_context_chunks)
+        if settings.source_dates_in_prompt:
+            kept = [_with_prompt_date(chunk) for chunk in kept]
         expanded = [
             # Neighbours stay inside the question's narrowing: a passage left out, or one
             # outside its pages or section, doesn't come back as neighbour text.
@@ -1312,6 +1325,11 @@ class PipelineCore(TraceRecording):
                 effective_settings,
             )
             wants_followups = effective_settings.followups_enabled and status == "answered"
+            if wants_followups and someone_is_waiting(effective_settings):
+                # Suggestions give way to a question waiting for the local model. The
+                # answer isn't cached then, or it would be replayed without them.
+                wants_followups = False
+                note_degraded()
             followups = (
                 generate_followups(
                     question.strip(),

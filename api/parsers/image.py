@@ -16,6 +16,7 @@ from api.parsers.common import (
     normalize_text,
     note_parse_warning,
 )
+from api.parsers.ocr_text import ocr_lines
 from api.parsers.pdf import OCR_MAX_PAGE_PIXELS, _get_ocr_engine
 from api.settings import AppSettings
 
@@ -109,13 +110,13 @@ def parse_image_document(
                     scale = (OCR_MAX_PAGE_PIXELS / pixels) ** 0.5
                     page = page.resize((int(page.width * scale), int(page.height * scale)))
                 result, _ = engine(np.array(page))
-            except Exception:
+            except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
                 logger.warning(
                     "Image %s: OCR failed on page %d; skipping it.", filename, number, exc_info=True
                 )
                 note_parse_warning(f"OCR failed on page {number}: not read.")
                 continue
-            text = normalize_text("\n".join(line[1] for line in (result or [])))
+            text = normalize_text("\n".join(ocr_lines(result, limits)))
             if text:
                 sections.append(
                     DocumentSection(

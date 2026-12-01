@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from io import BytesIO
 from pathlib import PurePosixPath
 from typing import ClassVar
+from zipfile import ZipFile
+
+from pypdf import PdfReader
 
 from api.chunking import (
     TokenCounter,
@@ -351,6 +357,15 @@ def chunking_fingerprint(settings: AppSettings) -> str:
         "csv_rows_per_section": int(settings.csv_rows_per_section),
         "dense_embedding_model": settings.dense_embedding_model,
     }
+    # Options that change the text itself, named only while on: off, the fingerprint is
+    # what it was before they existed, so nothing is listed as stale.
+    optional = {
+        "pdf_table_rows": bool(settings.pdf_table_rows),
+        "ocr_min_confidence": float(settings.ocr_min_confidence),
+        "ocr_reading_order": bool(settings.ocr_reading_order),
+        "ocr_images_on_text_pages": bool(settings.ocr_images_on_text_pages),
+    }
+    decided_by.update({name: value for name, value in optional.items() if value})
     return sha256(json.dumps(decided_by, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -432,6 +447,9 @@ class DocumentChunk:
     # watcher knows, after a restart, which documents are its own to delete when their
     # file is gone. Carried over by re-uploads and re-indexes, as tags are.
     watched_from: str | None = None
+    # The file's own last-modified (else creation) date, Unix seconds, from a PDF's or
+    # Office file's properties; None when it has none.
+    doc_date: float | None = None
 
     PAYLOAD_TEXT_KEY: ClassVar[str] = "text"
     PAYLOAD_ORDINAL_KEY: ClassVar[str] = "chunk_ordinal"
@@ -441,7 +459,7 @@ class DocumentChunk:
     PAYLOAD_CHUNKER_VERSION_KEY: ClassVar[str] = "chunker_version"
     PAYLOAD_TAGS_KEY: ClassVar[str] = "tags"
     PAYLOAD_FINGERPRINT_KEY: ClassVar[str] = "chunking_fingerprint"
-    PAYLOAD_TOKEN_COUNTER_KEY: ClassVar[str] = "token_counter"
+    PAYLOAD_TOKEN_COUNTER_KEY: ClassVar[str] = "token_counter"  # noqa: S105 - a payload key's name, not a password
     PAYLOAD_SHA256_KEY: ClassVar[str] = "content_sha256"
     PAYLOAD_DOCUMENT_CHUNKS_KEY: ClassVar[str] = "document_chunks"
     PAYLOAD_SOURCE_URL_KEY: ClassVar[str] = "source_url"
@@ -484,6 +502,7 @@ class DocumentChunk:
             (self.PAYLOAD_SOURCE_LAST_MODIFIED_KEY, self.source_last_modified),
             (self.PAYLOAD_SOURCE_REFRESH_MINUTES_KEY, self.source_refresh_minutes),
             (self.PAYLOAD_WATCHED_FROM_KEY, self.watched_from),
+            ("doc_date", self.doc_date),
         ):
             if value is not None:
                 payload[key] = value
@@ -523,7 +542,51 @@ def parse_document_bytes(
     kept = [section for section in sections if section.text.strip()]
     if not kept:
         raise EmptyDocumentError(f"'{safe_filename}' has no extractable text.")
-    return kept
+    # Read here, where parsing runs (in its own process): the properties are as
+    # untrusted as the rest of the file.
+    dated = document_date(safe_filename, content)
+    return kept if dated is None else [replace(s, doc_date=dated) for s in kept]
+
+
+_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_CORE_DATE_RE = {
+    tag: re.compile(rf"<dcterms:{tag}\b[^>]*>\s*([0-9T:.+Z-]{{10,35}})\s*</dcterms:{tag}>")
+    for tag in ("modified", "created")
+}
+# docProps/core.xml is a few hundred bytes; a bigger one isn't read.
+_MAX_CORE_XML_BYTES = 64 * 1024
+# Files claim all sorts of dates: outside these they are left out as unset or wrong.
+_EARLIEST_DOC_DATE = datetime(1980, 1, 2, tzinfo=UTC)
+
+
+def document_date(filename: str, content: bytes) -> float | None:
+    """The file's last-modified (else creation) date from its properties, as Unix
+    seconds: PDF and Office files. None when it has none or they can't be read."""
+
+    suffix = PurePosixPath(filename).suffix.lower()
+    try:
+        if suffix == ".pdf":
+            info = PdfReader(BytesIO(content)).metadata
+            found = (info.modification_date or info.creation_date) if info else None
+        elif suffix in _OFFICE_SUFFIXES:
+            with ZipFile(BytesIO(content)) as archive:
+                entry = archive.getinfo("docProps/core.xml")
+                if entry.file_size > _MAX_CORE_XML_BYTES:
+                    return None
+                core = archive.read(entry).decode("utf-8", "replace")
+            match = _CORE_DATE_RE["modified"].search(core) or _CORE_DATE_RE["created"].search(core)
+            found = datetime.fromisoformat(match[1].replace("Z", "+00:00")) if match else None
+        else:
+            return None
+    except Exception:  # noqa: BLE001 - a date is extra: a file without a readable one parses
+        return None
+    if found is None:
+        return None
+    if found.tzinfo is None:
+        found = found.replace(tzinfo=UTC)
+    if not _EARLIEST_DOC_DATE <= found <= datetime.now(UTC) + timedelta(days=366):
+        return None
+    return found.timestamp()
 
 
 def chunk_sections(
@@ -614,6 +677,7 @@ def chunk_sections(
                     chunk_id=build_chunk_id(filename, page, section, chunk_text, occurrence),
                     text=chunk_text,
                     ordinal=ordinal,
+                    doc_date=group[0].doc_date,
                 )
             )
 

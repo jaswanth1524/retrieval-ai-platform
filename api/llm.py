@@ -147,7 +147,20 @@ _NOT_WORTH_RETRYING: tuple[type[Exception], ...] = (
 def _provider_failure(exc: Exception) -> GenerationError:
     """A ``GenerationError`` naming the kind of failure, not the provider's raw text."""
 
-    logger.warning("Generation provider request failed.", exc_info=exc)
+    status = getattr(exc, "status_code", None)
+    answered = not isinstance(exc, (LiteLLMAPIConnectionError, LiteLLMTimeout)) and not (
+        _never_connected(exc)
+    )
+    if answered and isinstance(status, int) and (status == 429 or status >= 500):
+        # The provider answered busy or down: everyday with a hosted one, and what
+        # LLM_FALLBACK_PROVIDER is for. One line; the traceback only at DEBUG. Not a
+        # connection failure (LiteLLM gives those a 500 too): its traceback says why.
+        logger.warning(
+            "Generation provider request failed: %s (HTTP %d).", type(exc).__name__, status
+        )
+        logger.debug("Generation provider failure.", exc_info=exc)
+    else:
+        logger.warning("Generation provider request failed.", exc_info=exc)
     reason = next(
         (text for kind, text in _PROVIDER_FAILURE_REASONS if isinstance(exc, kind)),
         f"{type(exc).__name__}; see the server log for details",
@@ -551,6 +564,17 @@ def expected_prefill_ms(messages: Sequence[ChatMessage], settings: AppSettings) 
 _SLOT_WAIT_SECONDS = 900.0
 _slots: dict[tuple[str, int], threading.BoundedSemaphore] = {}
 _slots_lock = threading.Lock()
+# Threads waiting for a place, by the same key: optional calls give way to them.
+_waiting: dict[tuple[str, int], int] = {}
+
+
+def someone_is_waiting(settings: AppSettings) -> bool:
+    """Whether a call is waiting for a place at the local model."""
+
+    key = GenerationSlot(settings)._key  # noqa: SLF001 - this module's own
+    return key is not None and _waiting.get(key, 0) > 0
+
+
 # The slot keys the current thread holds: a call made while its question already holds
 # the slot (condense, answer, citation retry, follow-ups) doesn't wait for itself.
 _held = threading.local()
@@ -609,16 +633,25 @@ class GenerationSlot:
 
         if not self.needed:
             return True
-        assert self._semaphore is not None
+        assert self._semaphore is not None and self._key is not None
+        if self._semaphore.acquire(blocking=False):
+            self._mark_held()
+            return True
         deadline = time.monotonic() + _SLOT_WAIT_SECONDS
-        while not self._semaphore.acquire(timeout=1.0):
-            if should_stop is not None and should_stop():
-                return False
-            if time.monotonic() >= deadline:
-                raise GenerationError(
-                    "The local model stayed busy with other requests for "
-                    f"{_SLOT_WAIT_SECONDS / 60:g} minutes; try again shortly."
-                )
+        with _slots_lock:
+            _waiting[self._key] = _waiting.get(self._key, 0) + 1
+        try:
+            while not self._semaphore.acquire(timeout=1.0):
+                if should_stop is not None and should_stop():
+                    return False
+                if time.monotonic() >= deadline:
+                    raise GenerationError(
+                        "The local model stayed busy with other requests for "
+                        f"{_SLOT_WAIT_SECONDS / 60:g} minutes; try again shortly."
+                    )
+        finally:
+            with _slots_lock:
+                _waiting[self._key] -= 1
         self._mark_held()
         return True
 
@@ -987,7 +1020,7 @@ def supports_reasoning(model: str) -> bool:
         return False
     try:
         return bool(litellm.supports_reasoning(model))
-    except Exception:
+    except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         return False
 
 

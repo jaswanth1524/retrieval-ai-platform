@@ -22,6 +22,7 @@ from api.embeddings import EmbeddedText
 from api.ingestion import ingest_chunks
 from api.qdrant_schema import clear_readiness_cache
 from api.repository import (
+    PassageFilter,
     VectorRepository,
     _server_side_hybrid_unsupported,
     clear_hybrid_fallback_cache,
@@ -412,3 +413,42 @@ def test_a_passages_own_vectors_are_read_back_to_search_from(
     points = repository.hybrid_search(settings, seed.embedding)
     assert {str(point.payload["chunk_id"]) for point in points if point.payload} == {"c1", "c2"}
     assert repository.seed_passage(settings, "missing") is None
+
+
+def test_document_dates_filter_on_an_index_added_to_an_existing_collection(
+    server: tuple[QdrantClient, AppSettings],
+) -> None:
+    from dataclasses import replace
+
+    from api.repository import PassageFilter
+
+    client, settings = server
+    repository = VectorRepository(client)
+    chunks = [
+        replace(chunk("old", "alpha old", filename="old.pdf"), doc_date=1_000_000_000.0),
+        replace(chunk("new", "alpha new", filename="new.pdf"), doc_date=1_700_000_000.0),
+        chunk("none", "alpha undated", filename="notes.md"),
+    ]
+    ingest_chunks(
+        repository,
+        settings,
+        chunks,
+        StaticEmbeddingProvider([embedding([1.0, 0.0, 0.0], [10], [1.0])] * 3),
+    )
+    # As a collection from before the date was read: no index for it.
+    client.delete_payload_index(settings.qdrant_collection, "doc_date", wait=True)
+    assert "doc_date" not in client.get_collection(settings.qdrant_collection).payload_schema
+    clear_readiness_cache()
+    repository.ensure_ready(settings)
+    assert "doc_date" in client.get_collection(settings.qdrant_collection).payload_schema
+
+    def found(**narrow: float) -> set[str]:
+        points = repository.hybrid_search(
+            settings,
+            embedding([1.0, 0.0, 0.0], [10], [1.0]),
+            narrow=PassageFilter(**narrow),  # type: ignore[arg-type]
+        )
+        return {str(point.payload["chunk_id"]) for point in points if point.payload}
+
+    assert found(doc_date_after=1_500_000_000.0) == {"new"}
+    assert found(doc_date_before=1_500_000_000.0) == {"old"}

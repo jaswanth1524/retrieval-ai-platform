@@ -268,7 +268,7 @@ def test_doctor_finds_risky_settings(tmp_path: object) -> None:
     assert any(f.subject == "BACKUP_DIR" and "MB free" in f.message for f in found)
 
     calm = diagnose(
-        make_test_settings(api_key="k", rate_limit_per_minute=60, parse_memory_limit_mb=1500),
+        make_test_settings(api_key="k" * 32, rate_limit_per_minute=60, parse_memory_limit_mb=1500),
         memory_limit=lambda: 64 * 1024**3,
         disk_usage=lambda path: Usage(100 * 1024**3, 0, 90 * 1024**3),
         environ={},

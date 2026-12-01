@@ -95,9 +95,9 @@ def read_odf(archive: ZipFile) -> tuple[ElementTree.Element, ElementTree.Element
     """An OpenDocument's content.xml, and its styles.xml when it has one (where the
     named styles a hidden paragraph can use are)."""
 
-    root = ElementTree.fromstring(archive.read("content.xml"))
+    root = ElementTree.fromstring(archive.read("content.xml"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
     try:
-        styles = ElementTree.fromstring(archive.read("styles.xml"))
+        styles = ElementTree.fromstring(archive.read("styles.xml"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
     except KeyError:
         styles = None
     return root, styles

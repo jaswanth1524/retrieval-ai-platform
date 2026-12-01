@@ -554,9 +554,13 @@ def format_context_chunk(index: int, chunk: RerankedChunk) -> str:
     # No chunk_id here: the response's structured sources already carry it, the model
     # has no use for a 20-hex id, and seeing one invited it to copy every source's
     # metadata into a trailing references list — pure decode time on a local model.
+    pages = _pages(chunk)
+    if chunk.context_pages is not None and chunk.context_pages[0] < chunk.context_pages[1]:
+        pages = f"{chunk.context_pages[0]}-{chunk.context_pages[1]}"
+    dated = f"; date={chunk.prompt_date}" if chunk.prompt_date else ""
     return (
-        f"[{index}] filename={one_line(chunk.filename)}; page={_pages(chunk)}; "
-        f"section={one_line(chunk.section)}\n{_escape_source_headers(text)}"
+        f"[{index}] filename={one_line(chunk.filename)}; page={pages}; "
+        f"section={one_line(chunk.section)}{dated}\n{_escape_source_headers(text)}"
     )
 
 

@@ -206,7 +206,7 @@ def _notes(document: Any, hidden: bool) -> dict[str, str]:
                 continue
             try:
                 root = parse_xml(rel.target_part.blob)
-            except Exception:  # lxml's syntax errors; a broken notes part is skipped
+            except Exception:  # noqa: S112, BLE001 - lxml's syntax errors; a broken notes part is skipped
                 continue
             for note in root.iterchildren(f"{_W}{kind}"):
                 if note.get(f"{_W}type") not in (None, "normal"):

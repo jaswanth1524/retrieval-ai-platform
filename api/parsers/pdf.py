@@ -6,6 +6,7 @@ import logging
 import math
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from io import BytesIO
 from threading import Lock
 from typing import Any
@@ -20,7 +21,9 @@ from api.parsers.common import (
     infer_section,
     normalize_text,
     note_parse_warning,
+    render_row,
 )
+from api.parsers.ocr_text import ocr_lines
 from api.settings import AppSettings
 
 logger = logging.getLogger(__name__)
@@ -51,7 +54,7 @@ def parse_pdf_document(
     for page_number, page in enumerate(reader.pages, start=1):
         try:
             page_texts.append(normalize_text(page.extract_text() or ""))
-        except Exception:
+        except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             # One malformed content stream shouldn't fail the whole document; the page
             # goes to OCR like a page with no text layer.
             logger.warning(
@@ -78,7 +81,7 @@ def parse_pdf_document(
             continue
         table_blocks = tables_by_page.get(page_number, [])
         if table_blocks:
-            text = _place_tables(text, table_blocks)
+            text = _place_tables(text, table_blocks, rows_named=bool(limits.pdf_table_rows))
         if not text:
             empty_pages.append(page_number)
             continue
@@ -94,7 +97,9 @@ def parse_pdf_document(
             continue
         sections.append(section)
 
-    sections = _with_ocr(filename, content, sections, stamped, empty_pages, max_ocr_pages)
+    if limits.ocr_images_on_text_pages:
+        sections = _with_image_text(filename, reader, sections, stamped, limits, max_ocr_pages)
+    sections = _with_ocr(filename, content, sections, stamped, empty_pages, max_ocr_pages, limits)
     if not sections:
         raise EmptyDocumentError(f"PDF '{filename}' has no extractable text.")
     return sections
@@ -142,6 +147,7 @@ def _with_ocr(
     stamped: dict[int, DocumentSection],
     empty_pages: list[int],
     max_ocr_pages: int,
+    settings: AppSettings,
 ) -> list[DocumentSection]:
     """``sections`` with the OCR'd text of ``empty_pages`` (up to ``max_ocr_pages``)
     merged in by page, and each stamped page OCR didn't read kept as its stamp."""
@@ -164,7 +170,7 @@ def _with_ocr(
         # Every empty page, not only all-empty PDFs: a scanned page bound into an
         # otherwise digital PDF used to be dropped without a word.
         try:
-            ocr_sections = _ocr_pdf_pages(filename, content, empty_pages)
+            ocr_sections = _ocr_pdf_pages(filename, content, empty_pages, settings)
         except EmptyDocumentError:
             if not sections and not stamped:
                 raise
@@ -237,7 +243,7 @@ def _draws_a_large_image(page: Any) -> bool:
             pixels = int(image.get("/Width", 0)) * int(image.get("/Height", 0))
             if pixels >= _LARGE_IMAGE_PIXELS:
                 return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         return False
     return False
 
@@ -343,7 +349,7 @@ def repair_ligature_maps(reader: PdfReader) -> int:
     try:
         for page in reader.pages:
             visit(page.get("/Resources"), 0)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         logger.debug("Could not check the PDF's fonts for ligature mappings.", exc_info=True)
     return len(repaired)
 
@@ -589,7 +595,7 @@ def _pages_that_draw_lines(reader: PdfReader) -> set[int] | None:
                 continue
             if _RULING_OPERATOR_RE.search(contents.get_data()):
                 pages.add(page_number)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         return None
     return pages
 
@@ -625,7 +631,7 @@ def _extract_pdf_tables(content: bytes, pages: set[int] | None = None) -> dict[i
                     blocks = [block for block in blocks if block]
                     if blocks:
                         result[page_number] = blocks
-                except Exception:
+                except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
                     # One page pdfplumber can't read loses its own tables, not those
                     # already read from every page before it.
                     logger.warning(
@@ -646,7 +652,7 @@ def _extract_pdf_tables(content: bytes, pages: set[int] | None = None) -> dict[i
                 no_text_pages,
             )
         return result
-    except Exception:
+    except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         logger.warning("PDF table extraction failed; continuing with text only.", exc_info=True)
         return {}
 
@@ -678,7 +684,21 @@ def _cells_in_line(line: str, cells: set[str], row_sizes: dict[str, int]) -> int
     return row_sizes.get(key, -1)
 
 
-def _place_tables(text: str, blocks: list[str]) -> str:
+def table_block(block: str, *, rows: bool) -> str:
+    """A Markdown table as indexed: as it is, or (PDF_TABLE_ROWS) one line per row,
+    each naming its columns from the first row. Still opening with "|", where the
+    chunker breaks, so a row stays whole."""
+
+    if not rows:
+        return block
+    cells = _markdown_cells(block)
+    if len(cells) < 2:
+        return block
+    rendered = [render_row(cells[0], row) for row in cells[1:]]
+    return "\n".join(f"| {line.replace('|', '/')} |" for line in rendered if line) or block
+
+
+def _place_tables(text: str, blocks: list[str], *, rows_named: bool = False) -> str:
     """Put each ``[Table]`` block where its cells are in the page's text, instead of
     the text layer's copy of them. The text layer reads a ruled table as loose lines
     ("City", "Meal", "Paris", "60", … or "Paris 60 180"): the table was indexed twice,
@@ -711,12 +731,14 @@ def _place_tables(text: str, blocks: list[str]) -> str:
                 best = (covered, start, index + 1)
         if total and best[0] * 10 >= total * 6:
             _, first, last = best
-            lines[first:last] = ["", f"[Table]\n{block}", ""]
+            lines[first:last] = ["", f"[Table]\n{table_block(block, rows=rows_named)}", ""]
         else:
             leftover.append(block)
     placed = normalize_text("\n".join(lines))
     if leftover:
-        table_text = "\n\n".join(f"[Table]\n{block}" for block in leftover)
+        table_text = "\n\n".join(
+            f"[Table]\n{table_block(block, rows=rows_named)}" for block in leftover
+        )
         placed = f"{placed}\n\n{table_text}".strip() if placed else table_text
     return placed
 
@@ -762,7 +784,80 @@ def ocr_resolution(width_pt: float, height_pt: float) -> float | None:
     return dpi if dpi >= OCR_MIN_DPI else None
 
 
-def _ocr_pdf_pages(filename: str, content: bytes, page_numbers: list[int]) -> list[DocumentSection]:
+def read_images(images: Sequence[bytes], settings: AppSettings, budget: int) -> str:
+    """The text OCR reads in ``images`` (encoded picture files), at most ``budget`` of
+    them; "" without the ocr extra. One that can't be read is skipped."""
+
+    try:
+        import numpy as np
+        from PIL import Image
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError:
+        note_parse_warning("Pictures weren't read: OCR isn't installed.")
+        return ""
+    engine = _get_ocr_engine(RapidOCR)
+    found: list[str] = []
+    for blob in images[: max(budget, 0)]:
+        try:
+            with Image.open(BytesIO(blob)) as opened:
+                picture = opened.convert("RGB")
+            pixels = picture.width * picture.height
+            if pixels > OCR_MAX_PAGE_PIXELS:
+                scale = (OCR_MAX_PAGE_PIXELS / pixels) ** 0.5
+                picture = picture.resize((int(picture.width * scale), int(picture.height * scale)))
+            result, _ = engine(np.array(picture))
+        except Exception:  # noqa: BLE001 - one picture that can't be read is skipped
+            logger.warning("OCR could not read a picture; skipping it.", exc_info=True)
+            continue
+        found += ocr_lines(result, settings)
+    return normalize_text("\n".join(found))
+
+
+def _large_pictures(page: Any) -> list[bytes]:
+    """The page's pictures big enough to hold text worth reading, as files."""
+
+    found: list[bytes] = []
+    try:
+        for picture in page.images:
+            image = picture.image
+            if image is not None and image.width * image.height >= _LARGE_IMAGE_PIXELS:
+                found.append(picture.data)
+    except Exception:  # noqa: BLE001 - a picture pypdf can't decode leaves the page as it was
+        logger.warning("Could not read a page's pictures.", exc_info=True)
+    return found
+
+
+def _with_image_text(
+    filename: str,
+    reader: PdfReader,
+    sections: list[DocumentSection],
+    stamped: dict[int, DocumentSection],
+    settings: AppSettings,
+    budget: int,
+) -> list[DocumentSection]:
+    """``sections`` with what OCR reads in the large pictures of pages that have text
+    of their own (OCR_IMAGES_ON_TEXT_PAGES), at most ``budget`` pictures in all."""
+
+    result: list[DocumentSection] = []
+    for section in sections:
+        drawn = (
+            _draws_a_large_image(reader.pages[section.page - 1])
+            and section.page not in stamped
+            and budget > 0
+        )
+        if drawn:
+            pictures = _large_pictures(reader.pages[section.page - 1])[:budget]
+            budget -= max(len(pictures), 1)
+            text = read_images(pictures, settings, len(pictures) or 1)
+            if text:
+                section = replace(section, text=f"{section.text}\n\n[Image text]\n{text}")
+        result.append(section)
+    return result
+
+
+def _ocr_pdf_pages(
+    filename: str, content: bytes, page_numbers: list[int], settings: AppSettings | None = None
+) -> list[DocumentSection]:
     """OCR the given PDF pages when the ``ocr`` extra is installed.
 
     Raises ``EmptyDocumentError`` with an install hint when the extra is absent, so a
@@ -780,6 +875,7 @@ def _ocr_pdf_pages(filename: str, content: bytes, page_numbers: list[int]) -> li
         ) from exc
 
     engine = _get_ocr_engine(RapidOCR)
+    limits = settings if settings is not None else AppSettings.model_construct()
     sections: list[DocumentSection] = []
     with pdfplumber.open(BytesIO(content)) as pdf:
         for page_number in page_numbers:
@@ -788,7 +884,7 @@ def _ocr_pdf_pages(filename: str, content: bytes, page_numbers: list[int]) -> li
             page = pdf.pages[page_number - 1]
             try:
                 resolution = ocr_resolution(float(page.width), float(page.height))
-            except Exception:
+            except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
                 logger.warning(
                     "PDF %s: could not read the size of page %d; skipping its OCR.",
                     filename,
@@ -812,7 +908,7 @@ def _ocr_pdf_pages(filename: str, content: bytes, page_numbers: list[int]) -> li
                 import numpy as np
 
                 ocr_result, _ = engine(np.array(image.original))
-            except Exception:
+            except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
                 # One unreadable image page must not fail the whole document — before
                 # mixed PDFs were OCR'd, such a page was simply skipped.
                 logger.warning(
@@ -826,7 +922,7 @@ def _ocr_pdf_pages(filename: str, content: bytes, page_numbers: list[int]) -> li
                 # A page keeps its parsed objects cached until closed; a long scan
                 # otherwise held every OCR'd page in memory until the PDF closed.
                 page.close()
-            text = normalize_text("\n".join(line[1] for line in (ocr_result or [])))
+            text = normalize_text("\n".join(ocr_lines(ocr_result, limits)))
             if text:
                 sections.append(
                     DocumentSection(

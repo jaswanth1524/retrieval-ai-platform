@@ -201,6 +201,10 @@ def answer_cache_key(
         # An answer cached without follow-ups is replayed without them.
         bool(settings.followups_enabled),
         narrow,
+        # Each changes what the model reads, or which passages reach it.
+        bool(settings.source_page_ranges),
+        bool(settings.source_dates_in_prompt),
+        int(settings.rerank_max_passage_chars),
         corpus_state(settings, filenames, tags),
     )
 

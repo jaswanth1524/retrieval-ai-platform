@@ -83,6 +83,8 @@ class DocumentSection:
     # Each line of ``text`` is one unit, on its own line in the chunk text, with no row
     # labels (a JSON document's ``path: value`` facts).
     line_units: bool = False
+    # The file's own date (``documents.document_date``), the same on every section.
+    doc_date: float | None = None
 
 
 # Ligature characters, written out ("ﬁnance" never matched a search for "finance"), and
