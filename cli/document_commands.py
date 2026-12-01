@@ -968,6 +968,46 @@ def cmd_outline(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     return 0
 
 
+def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """Shared answers: list them, print one, or delete one."""
+
+    if args.action != "list" and not args.share_id:
+        print(f"error: shares {args.action} needs a share id", file=sys.stderr)
+        return 2
+    if args.action == "delete":
+        client.delete_share(args.share_id)
+        print(f"deleted {args.share_id}", file=out)
+        return 0
+    if args.action == "show":
+        share = client.read_share(args.share_id)
+        if args.json:
+            print(json.dumps(share), file=out)
+            return 0
+        print(f"{share.get('title')} (shared by {share.get('created_by')})", file=out)
+        for turn in share.get("conversation") or []:
+            print(f"\nQ: {turn.get('question')}\nA: {turn.get('answer')}", file=out)
+            for source in turn.get("sources") or []:
+                print(
+                    f"  [{source.get('source_number')}] {source.get('filename')} "
+                    f"p.{source.get('page')}",
+                    file=out,
+                )
+        return 0
+    shares = client.shares(mine=args.mine)
+    if args.json:
+        print(json.dumps(shares), file=out)
+        return 0
+    if not shares:
+        print("no shared answers in this workspace", file=out)
+    for share in shares:
+        print(
+            f"{share.get('id')}  {share.get('turns')} answer(s)  by "
+            f"{share.get('created_by')}  {share.get('title')}",
+            file=out,
+        )
+    return 0
+
+
 def cmd_dedupe(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """The listing's same-bytes groups; ``--delete`` keeps each group's first name (the
     server puts the copy with the most tags, or a source URL, first) and deletes the

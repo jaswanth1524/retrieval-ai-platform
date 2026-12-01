@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
@@ -37,6 +38,14 @@ def text_of(result: Any) -> str:
     return "\n".join(part.text for part in result.content if getattr(part, "text", None))
 
 
+async def error_of(server: MCPServer, tool: str, arguments: dict[str, Any]) -> str:
+    """What a failing tool call says: raised here, sent with isError over the protocol."""
+
+    with pytest.raises(ToolError) as raised:
+        await server.call_tool(tool, arguments)
+    return str(raised.value).removeprefix(f"Error executing tool {tool}: ")
+
+
 @pytest.mark.asyncio
 async def test_every_tool_is_listed_as_read_only(server: MCPServer) -> None:
     tools = {tool.name: tool for tool in await server.list_tools()}
@@ -51,6 +60,8 @@ async def test_every_tool_is_listed_as_read_only(server: MCPServer) -> None:
         "list_workspaces",
         "list_jobs",
         "index_status",
+        "document_outline",
+        "document_versions",
     }
     assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools.values())
 
@@ -88,11 +99,11 @@ async def test_tools_answer_from_the_indexed_documents_with_citations(server: MC
 
 @pytest.mark.asyncio
 async def test_server_refusals_come_back_as_readable_text(server: MCPServer) -> None:
-    missing = text_of(await server.call_tool("summarize", {"filenames": ["missing.txt"]}))
+    missing = await error_of(server, "summarize", {"filenames": ["missing.txt"]})
     assert missing == "DocRAG error (404): No indexed document named 'missing.txt'."
     none = text_of(await server.call_tool("summarize", {"filenames": []}))
     assert "at least one document" in none
-    brief = text_of(await server.call_tool("summarize", {"filenames": ["a", "b", "c"]}))
+    brief = await error_of(server, "summarize", {"filenames": ["a", "b", "c"]})
     assert brief.startswith("DocRAG error (404)")
     past_end = text_of(
         await server.call_tool("read_document", {"filename": "guide.txt", "start": 50})
@@ -348,13 +359,11 @@ async def test_search_leaves_out_a_passage_and_reads_upload_dates(server: MCPSer
         )
     )
     assert "guide.txt" not in future
-    bad = text_of(
-        await server.call_tool("search_passages", {"query": "alpha", "uploaded_after": "soon"})
-    )
+    bad = await error_of(server, "search_passages", {"query": "alpha", "uploaded_after": "soon"})
     assert "uploaded_after must be an ISO date" in bad
     similar = text_of(await server.call_tool("search_passages", {"like_chunk_id": chunk_id}))
     assert chunk_id not in similar
-    neither = text_of(await server.call_tool("search_passages", {}))
+    neither = await error_of(server, "search_passages", {})
     assert "Give a query, or like_chunk_id" in neither
 
 
@@ -383,7 +392,7 @@ async def test_each_tool_can_work_in_another_workspace() -> None:
         default = text_of(await server.call_tool("list_documents", {}))
         in_legal = text_of(await server.call_tool("list_documents", {"workspace": "legal"}))
         back = text_of(await server.call_tool("list_documents", {"workspace": "default"}))
-        bad = text_of(await server.call_tool("list_documents", {"workspace": "../x"}))
+        bad = await error_of(server, "list_documents", {"workspace": "../x"})
         read = text_of(
             await server.call_tool("read_document", {"filename": "nda.txt", "workspace": "legal"})
         )
@@ -443,7 +452,7 @@ async def test_write_tools_only_with_allow_writes_and_the_full_key(
         job_id = queued.split("job ")[1].split(";")[0]
         status = text_of(await writer.call_tool("job_status", {"job_id": job_id}))
         assert status.startswith("guide.txt: ")
-        refused = text_of(await writer.call_tool("add_url", {"url": "https://example.com/a"}))
+        refused = await error_of(writer, "add_url", {"url": "https://example.com/a"})
         assert refused.startswith("DocRAG error (404)")
         # An upload holds the name: kept, unless the agent asks to replace it.
         # A name given here is checked first (the server treats it as consent); a name
@@ -456,10 +465,8 @@ async def test_write_tools_only_with_allow_writes_and_the_full_key(
         assert "already indexed from another source" in kept
         assert tools["add_url"].annotations is not None
         assert tools["add_url"].annotations.destructive_hint is True
-        asked = text_of(
-            await writer.call_tool(
-                "add_url", {"url": "https://example.com/guide.txt", "replace": True}
-            )
+        asked = await error_of(
+            writer, "add_url", {"url": "https://example.com/guide.txt", "replace": True}
         )
         assert asked.startswith("DocRAG error (404)")  # URL ingest is off here
 
@@ -467,7 +474,7 @@ async def test_write_tools_only_with_allow_writes_and_the_full_key(
             lambda: DocragClient("http://testserver", "read-key", http=test_client),
             allow_writes=True,
         )
-        denied = text_of(await reader.call_tool("reindex", {"filename": "guide.txt"}))
+        denied = await error_of(reader, "reindex", {"filename": "guide.txt"})
         assert denied.startswith("DocRAG error (403)")
     monkeypatch.undo()
     clear_dependency_caches()

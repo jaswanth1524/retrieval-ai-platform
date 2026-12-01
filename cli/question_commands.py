@@ -528,6 +528,51 @@ def cmd_verify(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     return 1 if any(c.get("status") in bad for c in result.get("sentences") or []) else 0
 
 
+def _saved_answer(text: str) -> tuple[str, list[dict[str, Any]]]:
+    """The answer and cited passages of a saved ``docrag ask --json`` reply (or an API
+    answer); ValueError saying what is missing."""
+
+    data = json.loads(text)
+    if not isinstance(data, dict) or not isinstance(data.get("answer"), str):
+        raise ValueError('it has no "answer"')
+    sources = [
+        {key: source[key] for key in ("source_number", "filename", "chunk_id")}
+        for source in data.get("sources") or []
+        if isinstance(source, dict)
+        and all(key in source for key in ("source_number", "filename", "chunk_id"))
+    ]
+    if not sources:
+        raise ValueError("it cites no sources, so there is nothing to check it against")
+    return data["answer"], sources
+
+
+def cmd_recheck(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """Whether a saved answer (a file, or - for stdin) still holds: exit 1 when a
+    cited document is gone or a sentence is no longer supported, 2 for a file that
+    isn't a saved answer."""
+
+    try:
+        text = sys.stdin.read() if args.path == "-" else Path(args.path).read_text("utf-8")
+        answer, sources = _saved_answer(text)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        print(f"error: {args.path}: {exc}", file=sys.stderr)
+        return 2
+    result = client.recheck(answer, sources)
+    if args.json:
+        print(json.dumps(result), file=out)
+    else:
+        for source in result.get("sources") or []:
+            print(
+                f"  [{source.get('source_number')}] {source.get('filename')}: "
+                f"{source.get('state')}",
+                file=out,
+            )
+        for line in format_checks(result):
+            print(line, file=out)
+        print("still holds" if result.get("still_holds") else "no longer holds", file=out)
+    return 0 if result.get("still_holds") else 1
+
+
 def cmd_search(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     if not (args.query or "").strip() and not args.like:
         print("search needs a query, or --like CHUNK_ID", file=sys.stderr)
@@ -598,7 +643,13 @@ def cmd_continue(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     final = str(result.done.get("answer", ""))
     if not final.rstrip().endswith("".join(streamed).strip()):
         print(f"\n[the whole answer as saved]\n{final}", file=out)
-    if result.done.get("truncated"):
+    if result.done.get("nothing_added"):
+        print(
+            "(the model added nothing; it is still cut off. Continuing again would most "
+            "likely do the same: ask again, or raise LLM_MAX_TOKENS)",
+            file=sys.stderr,
+        )
+    elif result.done.get("truncated"):
         print(
             f"(still cut off: docrag continue {result.done.get('trace_id')} goes on)",
             file=sys.stderr,
