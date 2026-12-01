@@ -101,6 +101,18 @@ jobs:
         # regression before it reaches "the eval extra silently doesn't work."
         run: uv run python -c "import ragas"
 
+      # The eval gates compare a run with the baselines in the same checkout, and
+      # re-recording rewrites them: a lowered bar needs the label to say it is meant.
+      # (Re-run the job after adding the label.)
+      - name: Eval baselines are no lower than the base branch's
+        if: matrix.python-version == '3.12' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ACCEPT: ${{ contains(github.event.pull_request.labels.*.name, 'accept-eval-drop') && '--accept' || '' }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          uv run python -m eval.baseline_guard --base-ref "$BASE_SHA" $ACCEPT
+
       - name: Validate eval datasets
         if: matrix.python-version == '3.12'
         run: |
@@ -118,6 +130,7 @@ jobs:
           uv run python -m eval.harness validate eval/datasets/chain_eval.jsonl
           uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
           uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
+          uv run python -m eval.harness validate eval/datasets/makerspace_eval.jsonl
           uv run python -m eval.make_mixed_corpus --check
 
       - name: Audit runtime dependencies
@@ -251,6 +264,13 @@ jobs:
               --baseline "eval/baselines/answers_${set}.json" --max-regression 0.1 \
               --output "answers-${set}.json"
           done
+          # chain has one borderline follow-up: its best passage scores 0.152 against
+          # the 0.15 bar, and a score under it puts the weak-match line in the prompt,
+          # which the recording doesn't hold. One of its 9 (0.111) is allowed.
+          uv run python -m eval.harness answer eval/datasets/chain_eval.jsonl \
+            --replay eval/baselines/replies/chain.jsonl \
+            --baseline eval/baselines/answers_chain.json --max-regression 0.12 \
+            --output answers-chain.json
 
       # The same handbook as PDF, DOCX, HTML, ODT, PPTX and XLSX (eval/corpus_mixed):
       # a parser change that loses text shows up here, broken down by format. Its
@@ -270,6 +290,23 @@ jobs:
             --baseline eval/baselines/mixed_reranked.json --max-regression 0.06 \
             --output eval-mixed-results.json
 
+      # A second corpus in another domain, 50 questions (eval/corpus_makerspace): two
+      # questions' allowance (0.041 of 50). Its baseline was measured on arm64.
+      - name: Makerspace retrieval eval vs baseline
+        env:
+          LITELLM_MODE: PRODUCTION
+          QDRANT_URL: http://127.0.0.1:6333
+          QDRANT_COLLECTION: eval_makerspace
+          CHUNK_SIZE_TOKENS: "48"
+          CHUNK_OVERLAP_TOKENS: "8"
+          MIN_SECTION_WORDS: "0"
+        run: |
+          export FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed"
+          uv run python -m eval.harness ingest eval/corpus_makerspace
+          uv run python -m eval.harness retrieval eval/datasets/makerspace_eval.jsonl \
+            --baseline eval/baselines/makerspace_reranked.json --max-regression 0.041 \
+            --output eval-makerspace-results.json
+
       - name: Upload eval results
         # Also on a regression: the numbers are what a baseline refresh is made from.
         if: always()
@@ -279,6 +316,7 @@ jobs:
           path: |
             eval-results.json
             eval-mixed-results.json
+            eval-makerspace-results.json
             answers-*.json
           if-no-files-found: ignore
           retention-days: 14
