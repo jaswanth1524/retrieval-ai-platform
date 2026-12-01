@@ -924,7 +924,7 @@ describe('App', () => {
     render(<App />);
     await screen.findByText('api ok');
     await userEvent.click(screen.getByTestId('rail-search'));
-    await userEvent.type(screen.getByTestId('search-input'), 'alpha');
+    await userEvent.type(await screen.findByTestId('search-input'), 'alpha');
     await userEvent.click(screen.getByTestId('search-submit'));
     expect(await screen.findByTestId('search-result')).toBeInTheDocument();
 

@@ -117,6 +117,7 @@ jobs:
           uv run python -m eval.harness validate eval/datasets/recency_history_eval.jsonl
           uv run python -m eval.harness validate eval/datasets/chain_eval.jsonl
           uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
+          uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
           uv run python -m eval.make_mixed_corpus --check
 
       - name: Audit runtime dependencies
@@ -244,7 +245,7 @@ jobs:
               --baseline "eval/baselines/answers_${set}.json" --max-regression 0.06 \
               --output "answers-${set}.json"
           done
-          for set in followup compare; do
+          for set in followup compare summary; do
             uv run python -m eval.harness answer "eval/datasets/${set}_eval.jsonl" \
               --replay "eval/baselines/replies/${set}.jsonl" \
               --baseline "eval/baselines/answers_${set}.json" --max-regression 0.1 \

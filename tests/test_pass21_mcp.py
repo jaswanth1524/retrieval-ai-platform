@@ -36,6 +36,7 @@ async def test_index_status_and_the_tag_and_delete_tools() -> None:
         writer = build_server(
             lambda: DocragClient("http://testserver", "full-key", http=test_client),
             allow_writes=True,
+            allow_deletes=True,
         )
         tools: dict[str, Any] = {tool.name: tool for tool in await writer.list_tools()}
         assert tools["delete_document"].annotations.destructive_hint is True

@@ -41,13 +41,11 @@ def test_cjk_numbers_are_read_the_same_on_both_sides() -> None:
 
 
 def test_latin_words_written_against_characters_are_words_of_their_own() -> None:
-    from api.verify import _claim_words
+    from api.citations import _span_index, claim_words
 
-    words, index_of = _claim_words("使用Kubernetes部署服务。")
-    assert "kubernetes" in words
+    assert "kubernetes" in claim_words("使用Kubernetes部署服务。")
     passage = "我们使用Docker部署服务。"
-    index = index_of(passage)
-    assert "docker" in index.words(0, len(passage))
+    assert "docker" in _span_index(passage).words(0, len(passage))
 
 
 def test_cjk_sentences_split_around_their_citations() -> None:

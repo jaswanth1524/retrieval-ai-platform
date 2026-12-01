@@ -23,6 +23,7 @@ from api.llm import (
     GenerationConfigError,
     completion_model_and_kwargs,
     effective_max_tokens,
+    fallback_model_used,
     reset_finish_reason,
     stopped_at_token_limit,
     was_prompt_cut,
@@ -126,7 +127,14 @@ class CachingGenerator:
         return reply
 
     def _keep(self, messages: Sequence[ChatMessage], settings: AppSettings, reply: str) -> None:
-        if not reply.strip() or stopped_at_token_limit() or was_prompt_cut():
+        # Nor one the fallback model may have written (the flag covers the whole
+        # answer, so a later call's reply goes uncached too).
+        if (
+            not reply.strip()
+            or stopped_at_token_limit()
+            or was_prompt_cut()
+            or fallback_model_used() is not None
+        ):
             return
         key = prompt_key(messages, settings)
         if key is not None:

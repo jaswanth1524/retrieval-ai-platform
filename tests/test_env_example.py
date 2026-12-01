@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from api.settings import AppSettings
 
 ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
@@ -21,8 +23,14 @@ DOCKER_ONLY = {"qdrant_url", "ollama_base_url"}
 
 
 def test_env_example_values_match_the_settings_defaults() -> None:
-    from_file = AppSettings(_env_file=ENV_EXAMPLE).model_dump()  # type: ignore[call-arg]
-    defaults = AppSettings(_env_file=None).model_dump()  # type: ignore[call-arg]
+    def values(settings: AppSettings) -> dict[str, object]:
+        return {
+            name: value.get_secret_value() if isinstance(value, SecretStr) else value
+            for name, value in settings.model_dump().items()
+        }
+
+    from_file = values(AppSettings(_env_file=ENV_EXAMPLE))  # type: ignore[call-arg]
+    defaults = values(AppSettings(_env_file=None))  # type: ignore[call-arg]
 
     drifted = {
         name: (from_file[name], defaults[name])

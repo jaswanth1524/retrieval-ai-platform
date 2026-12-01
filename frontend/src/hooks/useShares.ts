@@ -4,6 +4,7 @@ import type { SharedTurn } from '../api/types';
 import type { ChatTurn } from '../components/ChatMessage';
 import { copyText } from '../utils/clipboard';
 import { parseShareLink, sharedTurns, shareLinkUrl, withPassageText } from '../utils/shares';
+import { useStableHandler } from './useStableHandler';
 import type { UseToastsResult } from './useToasts';
 
 interface SharesOptions {
@@ -62,17 +63,16 @@ export function useShares({ enabled, turns, conversationTitle, pushToast }: Shar
     [pushToast],
   );
 
-  const shareAnswer = useCallback(
-    (turnId: string) => {
-      const shared = sharedTurns(turns, turnId);
-      void publish(shared, shared[0]?.question || conversationTitle);
-    },
-    [turns, conversationTitle, publish],
-  );
+  // Stable: ``turns`` changes with every streamed delta, and a new handler re-rendered
+  // every memoized message in the thread.
+  const shareAnswer = useStableHandler((turnId: string) => {
+    const shared = sharedTurns(turns, turnId);
+    void publish(shared, shared[0]?.question || conversationTitle);
+  });
 
-  const shareConversation = useCallback(() => {
+  const shareConversation = useStableHandler(() => {
     void publish(sharedTurns(turns), conversationTitle);
-  }, [turns, conversationTitle, publish]);
+  });
 
   return {
     openShareId,

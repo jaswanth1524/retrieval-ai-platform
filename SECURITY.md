@@ -82,7 +82,19 @@ Please report it privately through the repository's **Security** tab
   workspace (metrics, the doctor, migration, every workspace's audit log).
 - **Shared answers** (`SHARES_ENABLED`) copy answers and their passage excerpts into
   `SHARE_STORE_PATH`. A link opens only with a key that may use the workspace it came
-  from; it is not public. Delete a share (Settings → Shared links) to withdraw it.
+  from; it is not public. Delete a share (Settings → Shared links) to withdraw it. The
+  cited passages are read from the index when shared; the question and answer are
+  whatever the sharer sent, so read a share as that person's account, not the server's.
+  A share can be deleted by a full key or the key that made it — and everyone using
+  `API_READ_KEY` is one key, so any of them can delete another's share. Give people
+  named keys where that matters.
+- **Traces** hold questions, prompts and answers. A key without full access sees only
+  those of its own questions (by key name: the users of `API_READ_KEY` share one).
+- **One process.** Run one server process per data directory (`PROCESS_LOCK_PATH`
+  refuses a second on the same host; it can't see another machine).
+- **Fallback provider** (`LLM_FALLBACK_PROVIDER`): when the provider answers 429 or
+  5xx, the question and its passages go to the fallback. Naming a hosted one beside a
+  local default means text can leave the machine.
 - **The watched folder** (`WATCH_DIR`) indexes whatever appears in it, and with
   `WATCH_DELETE_MISSING` deletes the documents of files removed from it. Only people
   allowed to change the index should be able to write to that folder.
@@ -90,7 +102,8 @@ Please report it privately through the repository's **Security** tab
   (`DOCRAG_API_KEY`). Give it the read-only key (`API_READ_KEY`): its tools only read.
 - **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
-  removes both, and a backup holds only the current original. The query log
+  removes both from the server. Scheduled backups include the earlier versions, and a
+  deleted document stays in older backups until `BACKUP_KEEP` rotates them out. The query log
   (`QUERY_LOG_ENABLED`, off by default) keeps the text of every question and summary
   request, with its workspace and outcome, in `QUERY_LOG_PATH` (up to
   `QUERY_LOG_MAX_ROWS`); it is read only with the full key (`GET /query-log`) and never

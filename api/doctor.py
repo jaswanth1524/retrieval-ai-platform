@@ -339,7 +339,9 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
         return []
     from api.keys import key_file_error, key_ring, shared_key_hashes
 
-    shared = shared_key_hashes(settings.api_key, settings.api_read_key)
+    shared = shared_key_hashes(
+        settings.api_key.get_secret_value(), settings.api_read_key.get_secret_value()
+    )
     error = key_file_error(path, shared)
     if error is not None:
         return [Finding("warning", "API_KEYS_FILE", f"{error} No key from it is accepted.")]

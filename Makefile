@@ -33,6 +33,7 @@ backend:
 	uv run python -m eval.harness validate eval/datasets/recency_history_eval.jsonl
 	uv run python -m eval.harness validate eval/datasets/chain_eval.jsonl
 	uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
+	uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
 	uv run python -m eval.make_mixed_corpus --check
 	req=$$(mktemp) && uv export --frozen --extra ocr --extra mcp --no-hashes --no-emit-project > "$$req" \
 		&& uvx pip-audit==2.10.1 --disable-pip --no-deps -r "$$req"; \

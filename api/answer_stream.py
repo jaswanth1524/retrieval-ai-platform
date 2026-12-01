@@ -61,15 +61,15 @@ from api.generation import (
 )
 from api.llm import (
     GenerationSlot,
+    answer_cost_usd,
     begin_usage,
     expected_prefill_ms,
     reset_finish_reason,
     stopped_at_token_limit,
-    usage_cost_usd,
     usage_totals,
     was_prompt_cut,
 )
-from api.pipeline_core import PipelineCore
+from api.pipeline_core import PipelineCore, _is_split
 from api.prompting import (
     FittedPrompt,
     estimate_prompt_tokens,
@@ -330,7 +330,7 @@ class StreamingAnswers(PipelineCore):
                     prompt_cached=False,
                     prompt_cut=was_prompt_cut(),
                     usage=usage,
-                    cost_usd=usage_cost_usd(settings, usage),
+                    cost_usd=answer_cost_usd(settings, usage),
                     error=None,
                 )
             )
@@ -352,7 +352,7 @@ class StreamingAnswers(PipelineCore):
             "unsupported_claims": outcome.unsupported_claims,
             "unsupported_numbers": outcome.unsupported_numbers,
             "prompt_cut": was_prompt_cut(),
-            "usage": usage_dict(usage, usage_cost_usd(settings, usage)),
+            "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
 
     def _answer_stream_uncached(
@@ -445,21 +445,11 @@ class StreamingAnswers(PipelineCore):
         finally:
             if condense_slot is not None:
                 condense_slot.release()
-        # Query expansion (opt-in) is an LLM call too: it waits its turn at a local
-        # model like the condense call, and gives the place back for retrieval.
-        expansion: tuple[list[str], float] | None = None
-        if effective_settings.query_expansion_enabled and retrieval_query.strip():
-            expansion_slot = yield from wait_for_model(effective_settings, should_stop)
-            try:
-                yield {"type": "stage", "stage": "searching"}
-                expansion = self._expand_query(retrieval_query, effective_settings)
-            finally:
-                expansion_slot.release()
-        else:
-            yield {"type": "stage", "stage": "searching"}
         # A compound question's parts (QUERY_DECOMPOSITION_ENABLED): an LLM call that
-        # waits its turn at a local model, as the expansion does.
+        # waits its turn at a local model like the condense call, and gives the place
+        # back for retrieval.
         decomposition: tuple[list[str], float] | None = None
+        searching_announced = False
         if (
             effective_settings.query_decomposition_enabled
             and might_be_compound(retrieval_query)
@@ -467,9 +457,29 @@ class StreamingAnswers(PipelineCore):
         ):
             decompose_slot = yield from wait_for_model(effective_settings, should_stop)
             try:
+                searching_announced = True
+                yield {"type": "stage", "stage": "searching"}
                 decomposition = self._decomposition(retrieval_query, effective_settings)
             finally:
                 decompose_slot.release()
+        # Query expansion (opt-in) is an LLM call too. A split question is searched
+        # part by part, without it.
+        expansion: tuple[list[str], float] | None = None
+        if (
+            effective_settings.query_expansion_enabled
+            and retrieval_query.strip()
+            and not _is_split(decomposition)
+        ):
+            expansion_slot = yield from wait_for_model(effective_settings, should_stop)
+            try:
+                if not searching_announced:
+                    searching_announced = True
+                    yield {"type": "stage", "stage": "searching"}
+                expansion = self._expand_query(retrieval_query, effective_settings)
+            finally:
+                expansion_slot.release()
+        if not searching_announced:
+            yield {"type": "stage", "stage": "searching"}
         phase = self._retrieve_and_rerank(
             retrieval_query,
             effective_settings,
@@ -519,7 +529,7 @@ class StreamingAnswers(PipelineCore):
             "rerank_min_score": float(settings.rerank_min_score),
             "weak_matches": phase.below_min_score,
             "passages_left_out": _picked_left_out(run.narrow, []),
-            "usage": usage_dict(usage, usage_cost_usd(settings, usage)),
+            "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
         # As on an answered question (and the sync route): what the follow-up was
         # searched as, so "nothing found" can be checked against the rewrite.
@@ -743,7 +753,7 @@ class StreamingAnswers(PipelineCore):
             "prompt_cached": self._prompt_cached(run),
             "prompt_cut": was_prompt_cut(),
             "passages_left_out": _picked_left_out(run.narrow, selected),
-            "usage": usage_dict(usage, usage_cost_usd(settings, usage)),
+            "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
         if run.condensed_question:
             done["retrieval_query"] = run.condensed_question

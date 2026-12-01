@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import secrets
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -144,8 +146,15 @@ def get_qdrant_reachability_checker() -> Callable[[QdrantClient], bool]:
 def api_key_matches(settings: AppSettings, supplied: bytes) -> bool:
     """Whether ``supplied`` (the X-API-Key header's wire bytes) is the full key."""
 
-    return bool(settings.api_key) and secrets.compare_digest(
-        supplied, settings.api_key.encode("utf-8")
+    return _same_key(supplied, settings.api_key.get_secret_value())
+
+
+def _same_key(supplied: bytes, configured: str) -> bool:
+    """Compared as digests: ``compare_digest`` on the raw bytes can show, by its timing,
+    how long the configured key is. False for an unset key."""
+
+    return bool(configured) and secrets.compare_digest(
+        hashlib.sha256(supplied).digest(), hashlib.sha256(configured.encode("utf-8")).digest()
     )
 
 
@@ -155,6 +164,21 @@ KeyAccess = Literal["full", "read", "none"]
 FULL_KEY_GRANT = KeyGrant("full", "full")
 READ_KEY_GRANT = KeyGrant("read", "read")
 OPEN_GRANT = KeyGrant("open", "full")
+
+
+# The grant the guard found for the request in hand: the dependencies reuse it, so one
+# request is judged by one reading of the keys file. Each request has its own context.
+_guarded_grant: ContextVar[tuple[AppSettings, bytes, KeyGrant] | None] = ContextVar(
+    "docrag_guarded_grant", default=None
+)
+
+
+def remember_grant(settings: AppSettings, supplied: bytes | None, grant: KeyGrant | None) -> None:
+    """Keep ``grant`` as this request's answer to ``supplied`` (None forgets)."""
+
+    _guarded_grant.set(
+        (settings, supplied, grant) if supplied is not None and grant is not None else None
+    )
 
 
 def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
@@ -171,12 +195,16 @@ def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
         return OPEN_GRANT
     if supplied is None:
         return None
+    known = _guarded_grant.get()
+    if known is not None and known[0] is settings and known[1] == supplied:
+        return known[2]
     full = api_key_matches(settings, supplied)
-    read = bool(settings.api_read_key) and secrets.compare_digest(
-        supplied, settings.api_read_key.encode("utf-8")
-    )
+    read = _same_key(supplied, settings.api_read_key.get_secret_value())
     named = key_ring(
-        settings.api_keys_file, shared_key_hashes(settings.api_key, settings.api_read_key)
+        settings.api_keys_file,
+        shared_key_hashes(
+            settings.api_key.get_secret_value(), settings.api_read_key.get_secret_value()
+        ),
     ).match(supplied)
     if full:
         return FULL_KEY_GRANT

@@ -15,6 +15,7 @@ import types
 import typing
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
@@ -57,6 +58,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "reranker_threads",
             "rerank_cache_size",
             "warmup_models",
+            "process_lock_path",
         ),
     ),
     (
@@ -93,6 +95,8 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "llm_provider",
             "allowed_request_providers",
             "llm_model",
+            "llm_fallback_provider",
+            "llm_fallback_model",
             "llm_temperature",
             "llm_max_tokens",
             "llm_request_timeout_seconds",
@@ -330,7 +334,14 @@ def _type_name(annotation: object) -> str:
     if annotation is type(None):
         return "unset"
     name = getattr(annotation, "__name__", str(annotation))
-    plain = {"str": "text", "int": "integer", "float": "number", "bool": "true/false"}
+    # SecretStr: text to an operator (kept out of the settings' printed form).
+    plain = {
+        "str": "text",
+        "SecretStr": "text",
+        "int": "integer",
+        "float": "number",
+        "bool": "true/false",
+    }
     return plain.get(name, name)
 
 
@@ -341,6 +352,8 @@ def _default(field: FieldInfo) -> str:
         return "required"
     else:
         value = field.default
+    if isinstance(value, SecretStr):
+        value = value.get_secret_value()
     if value is None:
         return "unset"
     if value == "":

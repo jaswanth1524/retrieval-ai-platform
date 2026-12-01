@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from api.citations import answer_status, retry_messages, strip_citation_markers
 from api.generation import (
@@ -373,7 +374,7 @@ def test_litellm_generator_routes_to_settings_provider_not_construction_provider
         update={
             "llm_provider": "openai",
             "openai_model": "gpt-test",
-            "openai_api_key": "test-key",
+            "openai_api_key": SecretStr("test-key"),
         }
     )
     generator.complete([{"role": "user", "content": "Hi"}], override)

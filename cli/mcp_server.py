@@ -13,10 +13,11 @@ Every tool goes through the REST API (``cli.client``), so the server's key, read
 key, rate limit and question slots apply; the read-only key is enough, since no tool
 changes the corpus — unless the server is started with ``--allow-writes`` (or
 ``DOCRAG_MCP_ALLOW_WRITES=1``), which adds ``add_url``, ``add_note``,
-``tag_document``, ``delete_document``, ``reindex``, ``retry_job`` and ``job_status``:
-those need the full key, and let an agent change the corpus (add_url replaces a
-document from another source only when asked to, with ``replace``; delete_document
-only with the name repeated in ``confirm_filename``).
+``tag_document``, ``reindex``, ``retry_job`` and ``job_status``: those need the full
+key, and let an agent change the corpus (add_url and add_note replace a document only
+when asked to, with ``replace``). Deleting is separate: only ``--allow-deletes`` (or
+``DOCRAG_MCP_ALLOW_DELETES=1``) adds ``delete_document``, which needs the full key and
+the name repeated in ``confirm_filename``.
 """
 
 from __future__ import annotations
@@ -204,16 +205,22 @@ WORKSPACE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 
 
 def build_server(
-    client_factory: Callable[[], DocragClient] = DocragClient, *, allow_writes: bool = False
+    client_factory: Callable[[], DocragClient] = DocragClient,
+    *,
+    allow_writes: bool = False,
+    allow_deletes: bool = False,
 ) -> MCPServer:
     """The MCP server; ``client_factory`` makes the REST client (tests pass a fake).
-    ``allow_writes`` adds the tools that add to the corpus (see the module docstring)."""
+    ``allow_writes`` adds the tools that add to the corpus, ``allow_deletes`` the one
+    that deletes from it (see the module docstring)."""
 
     server: MCPServer = MCPServer(name="docrag", instructions=INSTRUCTIONS)
     call = _make_call(client_factory)
     _add_read_tools(server, call)
     if allow_writes:
         _add_write_tools(server, call)
+    if allow_deletes:
+        _add_delete_tool(server, call)
     return server
 
 
@@ -638,9 +645,29 @@ def index_status_text(client: DocragClient) -> str:
     return "\n".join(lines)
 
 
+def _add_delete_tool(server: MCPServer, call: Call) -> None:
+    """``delete_document`` (--allow-deletes)."""
+
+    @server.tool(annotations=_DELETES)
+    async def delete_document(
+        filename: str, confirm_filename: str, workspace: str | None = None
+    ) -> str:
+        """Delete a document from the index (and its stored original). Irreversible
+        unless a backup holds it: confirm_filename must repeat the filename exactly."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            if confirm_filename != filename:
+                return "Nothing was deleted: confirm_filename must repeat the filename exactly."
+            client.delete(filename)
+            return f"Deleted {filename}."
+
+        result: str = await call(work, workspace)
+        return result
+
+
 def _add_write_tools(server: MCPServer, call: Call) -> None:
-    """``add_url``, ``add_note``, ``tag_document``, ``delete_document``, ``reindex``,
-    ``retry_job``, ``job_status`` (--allow-writes)."""
+    """``add_url``, ``add_note``, ``tag_document``, ``reindex``, ``retry_job``,
+    ``job_status`` (--allow-writes)."""
 
     def accepted(job: dict[str, Any]) -> str:
         return (
@@ -713,22 +740,6 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         result: str = await call(work, workspace)
         return result
 
-    @server.tool(annotations=_DELETES)
-    async def delete_document(
-        filename: str, confirm_filename: str, workspace: str | None = None
-    ) -> str:
-        """Delete a document from the index (and its stored original). Irreversible
-        unless a backup holds it: confirm_filename must repeat the filename exactly."""
-
-        def work(client: DocragClient, _: Callable[[], bool]) -> str:
-            if confirm_filename != filename:
-                return "Nothing was deleted: confirm_filename must repeat the filename exactly."
-            client.delete(filename)
-            return f"Deleted {filename}."
-
-        result: str = await call(work, workspace)
-        return result
-
     @server.tool(annotations=_WRITES)
     async def reindex(filename: str, workspace: str | None = None) -> str:
         """Re-index a document from its stored original (RAW_DOCUMENT_DIR), e.g. after
@@ -766,11 +777,19 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         return result
 
 
+def _switched_on(flag: str, variable: str) -> bool:
+    return flag in sys.argv[1:] or os.environ.get(variable, "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
 def main() -> None:
-    allow_writes = "--allow-writes" in sys.argv[1:] or os.environ.get(
-        "DOCRAG_MCP_ALLOW_WRITES", ""
-    ).strip().lower() in ("1", "true", "yes")
-    build_server(allow_writes=allow_writes).run("stdio")
+    build_server(
+        allow_writes=_switched_on("--allow-writes", "DOCRAG_MCP_ALLOW_WRITES"),
+        allow_deletes=_switched_on("--allow-deletes", "DOCRAG_MCP_ALLOW_DELETES"),
+    ).run("stdio")
 
 
 if __name__ == "__main__":

@@ -67,7 +67,8 @@ class QdrantSnapshots:
     def __init__(self, client: QdrantClient, settings: AppSettings) -> None:
         self._client = client
         self._base = settings.qdrant_url.rstrip("/")
-        self._headers = {"api-key": settings.qdrant_api_key} if settings.qdrant_api_key else {}
+        key = settings.qdrant_api_key.get_secret_value()
+        self._headers = {"api-key": key} if key else {}
 
     def write(self, collection: str, out: IO[bytes]) -> bool:
         """Snapshot ``collection`` into ``out``; False when this Qdrant can't (the

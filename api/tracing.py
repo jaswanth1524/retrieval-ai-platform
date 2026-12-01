@@ -172,6 +172,13 @@ class QueryTrace:
     dropped_history_messages: int = 0
     # "question" or "summary" (a summary's ``question`` is its task line).
     kind: str = "question"
+    # The name of the key that asked (api/audit.actor_name): a key without full access
+    # is shown only its own traces. "" on traces from before it was kept, which only a
+    # full key sees.
+    key_name: str = ""
+    # LLM_FALLBACK_PROVIDER's model, when it answered one of the trace's LLM calls
+    # (``config.llm_model`` is the configured one).
+    fallback_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +205,7 @@ class TraceSummary:
     kind: str = "question"
     # The relevance bar it was answered under (None on traces from before it was kept).
     rerank_min_score: float | None = None
+    key_name: str = ""
 
 
 def _picked_passages(trace: QueryTrace) -> bool:
@@ -223,6 +231,7 @@ def summarize_trace(trace: QueryTrace) -> TraceSummary:
         gated=not _picked_passages(trace),
         kind=trace.kind,
         rerank_min_score=trace.config.rerank_min_score if trace.config is not None else None,
+        key_name=trace.key_name,
     )
 
 
@@ -251,7 +260,11 @@ class TraceArchiveStore(Protocol):
     def recent(self, workspace: str | None, limit: int) -> list[QueryTrace]: ...
 
     def summaries(
-        self, workspace: str | None, limit: int, answer_statuses: AbstractSet[str] | None
+        self,
+        workspace: str | None,
+        limit: int,
+        answer_statuses: AbstractSet[str] | None,
+        key_name: str | None = None,
     ) -> list[TraceSummary]: ...
 
     def export_lines(self, workspace: str) -> Iterator[str]: ...
@@ -363,16 +376,18 @@ class TraceStore:
         answer_statuses: AbstractSet[str] | None = None,
         *,
         limit: int | None = None,
+        key_name: str | None = None,
     ) -> list[TraceSummary]:
         """The trace list's rows, newest first: ``workspace``'s, and with
         ``answer_statuses`` only traces with one of them. With an archive, its newest
         ``limit`` (default ``max_retained``) matching ones, read from its summary
-        columns (no prompts) — the score report reads the whole archive."""
+        columns (no prompts) — the score report reads the whole archive. With
+        ``key_name``, only the traces that key asked for."""
 
         if self._archive is not None:
             try:
                 return self._archive.summaries(
-                    workspace, limit or self._max_retained, answer_statuses
+                    workspace, limit or self._max_retained, answer_statuses, key_name
                 )
             except Exception:  # noqa: BLE001 - fall back to what memory holds
                 logger.warning("Could not list traces from the archive.", exc_info=True)
@@ -380,7 +395,8 @@ class TraceStore:
             traces = [
                 trace
                 for trace in reversed(self._traces.values())
-                if workspace is None or trace.workspace == workspace
+                if (workspace is None or trace.workspace == workspace)
+                and (key_name is None or trace.key_name == key_name)
             ]
         summaries = [summarize_trace(trace) for trace in traces]
         if answer_statuses is not None:

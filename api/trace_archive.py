@@ -49,13 +49,14 @@ _SUMMARY_COLUMNS = (
     ("gated", "INTEGER NOT NULL DEFAULT 1"),
     ("kind", "TEXT NOT NULL DEFAULT 'question'"),
     ("rerank_min_score", "REAL"),
+    ("key_name", "TEXT NOT NULL DEFAULT ''"),
     # Which set of these columns a row has filled (_SUMMARY_LEVEL); 0 on rows written
     # before any existed, until they are filled in.
     ("summarized", "INTEGER NOT NULL DEFAULT 0"),
 )
 _SUMMARY_FIELDS = tuple(name for name, _ in _SUMMARY_COLUMNS if name != "summarized")
 # Raised when columns are added, so rows filled before are filled again.
-_SUMMARY_LEVEL = 3
+_SUMMARY_LEVEL = 4
 # Rows backfilled per transaction when an older archive is opened.
 _BACKFILL_ROWS = 500
 
@@ -143,7 +144,11 @@ class TraceArchive(CappedRowLog):
         return [trace_from_json(row[0]) for row in rows]
 
     def summaries(
-        self, workspace: str | None, limit: int, answer_statuses: AbstractSet[str] | None
+        self,
+        workspace: str | None,
+        limit: int,
+        answer_statuses: AbstractSet[str] | None,
+        key_name: str | None = None,
     ) -> list[TraceSummary]:
         """The newest ``limit`` traces' list rows (only ``workspace``'s when given; only
         those with one of ``answer_statuses`` when given), newest first."""
@@ -153,6 +158,9 @@ class TraceArchive(CappedRowLog):
         if workspace is not None:
             conditions.append("workspace = ?")
             params.append(workspace)
+        if key_name is not None:
+            conditions.append("key_name = ?")
+            params.append(key_name)
         if answer_statuses is not None:
             if not answer_statuses:
                 return []
