@@ -48,7 +48,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 - **Evaluation harness**: retrieval-quality metrics (hit@k, recall@k, MRR, nDCG@k) at file and chunk level over a labeled dataset — measured on the same retrieval path the API runs, per stage (`--arm reranked|fused|dense|sparse`) — with a fixture corpus, a committed baseline and a regression gate that refuses to compare mismatched runs, plus an answer-generation mode feeding the RAGAS runner (`eval/harness.py`; RAGAS can judge with a local model via `--llm`). CI runs the handbook set against its baseline on every push.
 - **Access and limits**: an optional shared `API_KEY`, plus an optional read-only `API_READ_KEY` for people who should ask questions but not change the corpus (403 on uploads, deletes, re-index, tags, export, import, feedback and metrics; the UI asks `GET /access` and hides those controls). `ALLOWED_REQUEST_PROVIDERS` limits which LLM providers a question may switch to, so a caller can't pick a paid one. Unauthorized or oversized requests are refused before their body is read. At most `MAX_CONCURRENT_QUESTIONS` questions run at once; past that a question gets 429 + `Retry-After`, and uploads past the indexing queue's limit wait and retry on their own. `RATE_LIMIT_PER_MINUTE` (off by default) caps each client's changes and wrong-key attempts per minute.
 - **Backup and restore**: `GET /export` (full key; "Download a backup" in the ⌘K palette) returns a zip with a manifest of every document (tags, upload time, chunker version), the stored originals and the feedback rows. `POST /import` ("Restore documents from a backup") re-indexes each stored original with its tags and upload time and adds the feedback back; documents already indexed are kept as they are.
-- **Named keys** (`API_KEYS_FILE`): keys with a name, a level and the workspaces they may use, in a TOML file of their SHA-256s that is read again when it changes; audit events name the key. `docrag new-key NAME [--read] [--allow WS]` prints a key and its entry.
+- **Named keys** (`API_KEYS_FILE`): keys with a name, a level and the workspaces they may use, in a TOML file of their SHA-256s that is read again when it changes; audit events name the key. A key can also have `expires = 2027-01-31`, `disabled = true`, its own `rate_per_minute`, and two `sha256` values while it is being changed. `docrag new-key NAME [--read] [--allow WS]` prints a key and its entry.
 - **Shared answers** (opt-in, `SHARES_ENABLED`): "Share link" under an answer (or the whole conversation from ⌘K) stores a frozen copy and copies a `#s=…` link that opens read-only for anyone whose key may use that workspace; expires after `SHARE_TTL_DAYS`.
 - **Feedback review**: with `FEEDBACK_ENABLED`, a Feedback panel lists answer ratings (filter to thumbs-down) and opens a rated answer's trace.
 - **Security headers**: the UI is served with a strict Content-Security-Policy and may not be framed; every response carries `nosniff` and `no-referrer`. Text in a document imitating a prompt source header (`[2] filename=…`) is rewritten, without its number, before it reaches the model. See [SECURITY.md](SECURITY.md).
@@ -332,6 +332,8 @@ docrag original handbook.pdf -o copy.pdf # the stored original (RAW_DOCUMENT_DIR
 docrag workspaces list|create NAME|delete NAME
 docrag watch [--scan]                    # the watched folder's state
 docrag versions handbook.pdf [--restore VERSION]   # needs RAW_DOCUMENT_VERSIONS
+docrag shares [show ID | delete ID] [--mine]       # shared answers (SHARES_ENABLED)
+docrag ask "..." --json > a.json && docrag recheck a.json   # does it still hold?
 docrag queries [--uncovered|--recheck]   # the query log (QUERY_LOG_ENABLED)
 docrag export backup.zip                 # and: import backup.zip
 docrag import backup.zip --background    # queued as room frees; nothing deferred
@@ -374,7 +376,8 @@ asks each question with the conversation so far, leaving out answers that found 
 no limit); anything still indexing then is reported and goes on on the server.
 
 The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
-`read_document`, `verify_text`, `index_status`, `list_jobs` and `list_workspaces` to an
+`read_document`, `document_outline`, `document_versions`, `verify_text`, `index_status`,
+`list_jobs` and `list_workspaces` to an
 MCP client, all read-only (the read-only key is
 enough). Answers keep their citations and list the exact sentences each one rests on, so
 the client can quote them with filename, page and section; `ask` and `search_passages`

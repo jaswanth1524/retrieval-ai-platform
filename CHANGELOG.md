@@ -587,6 +587,75 @@ Pass 25: fixes from another whole-codebase review, and an optional fallback prov
 - `API_KEY` and `API_READ_KEY` are compared as digests, so timing can't show their
   length; secret settings no longer appear when the settings are printed.
 
+Pass 26: operations, command line and MCP additions, speed and UI work, and answer
+options that start off. **Re-index: recommended** only for what the new document-date
+filter and header need (PDF and Office files indexed before this have no date until
+re-indexed: ↻ or `docrag reindex FILE`). Nothing else changes stored passages.
+
+**Before upgrading, check these:**
+- **Rate limits** count a named key of `API_KEYS_FILE` by its name, wherever it calls
+  from, and the shared keys by name and address (before: by address alone). IPv6
+  addresses are counted by their /64. Downloading an original now counts.
+- **Follow-up suggestions** are skipped when another question is waiting for the local
+  model, and that answer isn't cached.
+- **MCP failures** are marked as errors (`isError`) instead of coming back as ordinary
+  text.
+- The **settings check** warns about more: `FORWARDED_ALLOW_IPS=*`, an `API_KEY`
+  under 16 characters, private addresses allowed for URL ingest, CORS `*` with a key,
+  and a remote Qdrant without one.
+- **Browser history** is stored one record per conversation. Going back to an earlier
+  version makes it look empty there; nothing is lost, and it returns on upgrading
+  again. The limit is 300 conversations (was 100). Once, the browser is asked to keep
+  the history when space runs short; Firefox shows this as a permission question.
+- **Docker**: the image runs as `1000:1000` (the same user, by number), the compose
+  file starts it under an init, and the optional Ollama is pinned
+  (`ollama/ollama:0.40.19`; set `OLLAMA_IMAGE` to change it).
+
+### Added (pass 26)
+- Metrics `docrag_http_request_seconds` (by method, route template and status class;
+  to the start of the response) and `docrag_auth_failures_total`; a refused key is
+  logged at most once a minute.
+- Keys file: `expires`, `disabled`, `rate_per_minute`, and `sha256` as a list of up to
+  four hashes for changing a key without a gap. The settings check names expired and
+  soon-expiring keys and when each was last used.
+- Downloading an original is audited (`document.download`).
+- Migration bundles can carry shared answers and the audit log (`include_shares`,
+  `include_audit`; `docrag migrate pack --include-shares --include-audit`). Importing
+  a bundle twice adds nothing twice.
+- `docrag shares [list|show|delete]`, `docrag recheck FILE` (a saved `ask --json`
+  answer), and MCP `document_outline` and `document_versions`.
+- Large uploads show how much has been sent; app icons for installing the UI.
+- Eval: a second corpus and 50 questions (`make eval-makerspace`, in CI); the `chain`
+  replay in CI; and a check that a pull request doesn't lower an eval baseline unless
+  it is labelled `accept-eval-drop` (create that label in the repository first).
+- **Answer options, all off by default** (measured on small sets; see
+  `docs/history/PASSES.md`):
+  - `SOURCE_DATES_IN_PROMPT`: passage headers give a PDF's or Office file's date.
+  - `SOURCE_PAGE_RANGES`: headers name the pages the neighbour text comes from.
+  - `RERANK_MAX_PASSAGE_CHARS`: the reranker reads less of each passage (faster, and
+    it changes which passages are kept).
+  - `PDF_TABLE_ROWS`, `OCR_MIN_CONFIDENCE`, `OCR_READING_ORDER`,
+    `OCR_IMAGES_ON_TEXT_PAGES` (PDF only): these change indexed text, so turning one
+    on lists every document as older, to re-index.
+- Questions and searches take `doc_date_after` / `doc_date_before` (the file's own
+  date, now stored for new PDF and Office uploads). Documents without one are left out
+  by it.
+
+### Changed (pass 26)
+- The browser no longer looks up passage text before sharing: the server has it.
+- Checking whether a scope names any document reads one passage, not the whole listing.
+- The audit log (`GET /admin/audit`) is listed newest first by each event's time, not
+  by when it was stored: events imported from a bundle are older.
+- Security lint rules (ruff `S`, `BLE`) are on.
+- A **Continue that adds nothing** (the model replies empty, or only repeats what the
+  answer already says) is marked `nothing_added` on its `done` frame; the UI then
+  stops offering Continue on that answer and says why, and `docrag continue` says so
+  instead of suggesting another try. The answer stays marked cut off.
+- Files being uploaded, and failed uploads, are listed **above** the indexed documents:
+  in a long corpus their progress was far down the list.
+- A provider that answers 429 or 5xx is logged on one line (its traceback at DEBUG);
+  other provider failures keep their traceback.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

@@ -88,6 +88,11 @@ Please report it privately through the repository's **Security** tab
   A share can be deleted by a full key or the key that made it — and everyone using
   `API_READ_KEY` is one key, so any of them can delete another's share. Give people
   named keys where that matters.
+- **Retiring a key.** In `API_KEYS_FILE`, give a key `expires` or `disabled = true`,
+  or list the old and new hashes while changing it; the file is read again at once. Wrong
+  keys are counted (`docrag_auth_failures_total`) and logged at most once a minute.
+- **Migration bundles** made with `include_shares` or `include_audit` hold shared
+  answers and who did what: protect them as you would the server's data.
 - **Traces** hold questions, prompts and answers. A key without full access sees only
   those of its own questions (by key name: the users of `API_READ_KEY` share one).
 - **One process.** Run one server process per data directory (`PROCESS_LOCK_PATH`
