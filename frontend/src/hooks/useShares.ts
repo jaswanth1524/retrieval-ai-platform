@@ -3,7 +3,7 @@ import { api, apiErrorMessage } from '../api/client';
 import type { SharedTurn } from '../api/types';
 import type { ChatTurn } from '../components/ChatMessage';
 import { copyText } from '../utils/clipboard';
-import { parseShareLink, sharedTurns, shareLinkUrl, withPassageText } from '../utils/shares';
+import { parseShareLink, sharedTurns, shareLinkUrl } from '../utils/shares';
 import { useStableHandler } from './useStableHandler';
 import type { UseToastsResult } from './useToasts';
 
@@ -13,12 +13,6 @@ interface SharesOptions {
   turns: ChatTurn[];
   conversationTitle: string;
   pushToast: UseToastsResult['push'];
-}
-
-/** A cited passage's text as indexed now (null: no longer there). */
-async function readChunk(filename: string, chunkId: string): Promise<string | null> {
-  const content = await api.getDocumentContent(filename, undefined, { around: chunkId, radius: 0 });
-  return content.chunks.find((chunk) => chunk.chunk_id === chunkId)?.text ?? null;
 }
 
 /** Shared answers: sharing one (or the conversation) by link, and opening a share link
@@ -45,8 +39,11 @@ export function useShares({ enabled, turns, conversationTitle, pushToast }: Shar
         return;
       }
       try {
-        const turns = await withPassageText(shared, readChunk);
-        const share = await api.createShare({ title: title.slice(0, 200) || 'Shared answer', turns });
+        // The server reads each cited passage's text from the index itself.
+        const share = await api.createShare({
+          title: title.slice(0, 200) || 'Shared answer',
+          turns: shared,
+        });
         const link = shareLinkUrl(share.id, window.location);
         const copied = await copyText(link);
         pushToast({

@@ -168,6 +168,9 @@ export interface SearchRequest {
   exclude_chunk_ids?: string[];
   uploaded_after?: number;
   uploaded_before?: number;
+  /** Documents whose own date (PDF and Office properties) is in this range. */
+  doc_date_after?: number;
+  doc_date_before?: number;
   /** Each result's rank on the dense and the BM25 search, and where an expected
    *  passage was lost (`explanation`). */
   explain?: boolean;
@@ -542,6 +545,9 @@ export interface PassageNarrowing {
   /** Documents uploaded in this range (Unix seconds). */
   uploaded_after?: number;
   uploaded_before?: number;
+  /** Documents whose own date (PDF and Office properties) is in this range. */
+  doc_date_after?: number;
+  doc_date_before?: number;
 }
 
 export interface QuestionOptions {

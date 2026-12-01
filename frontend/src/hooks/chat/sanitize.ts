@@ -245,6 +245,7 @@ export function sanitizeTurn(value: unknown): ChatTurn | null {
     'truncated',
     'promptCut',
     'cannotContinue',
+    'continueAddedNothing',
     'followUp',
     'weakMatch',
     'autoCited',

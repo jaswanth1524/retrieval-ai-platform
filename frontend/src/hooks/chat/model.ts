@@ -113,13 +113,13 @@ export const CHAT_STORAGE_MAX_TURNS = 100;
 export const CHAT_STORAGE_FALLBACK_TURNS = 20;
 // IndexedDB holds the history now (chatStore.ts); 20 dated from when localStorage's
 // ~5 MB quota held all of it, and the 21st conversation silently dropped the oldest.
-export const MAX_CONVERSATIONS = 100;
+export const MAX_CONVERSATIONS = 300;
 // localStorage keeps only a copy for first paint and the other tabs' storage events:
 // the active conversation, the pinned ones, and the most recently used, up to this.
 export const LOCAL_STORAGE_MAX_CONVERSATIONS = 20;
 // IndexedDB keeps passage text on this many most recently used conversations; older
 // ones keep their citations (file, page, section, chunk id), which open the viewer.
-// The whole history is one record, rewritten on every save.
+// Each conversation is its own record there (chatStore.ts).
 export const FULL_TEXT_CONVERSATIONS = 20;
 // Pinned conversations are never the ones dropped past MAX_CONVERSATIONS; at most this
 // many, so there is always room left for the conversations in use.

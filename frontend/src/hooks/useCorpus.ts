@@ -351,12 +351,35 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       uploadTagsRef.current.length > 0 ? [...uploadTagsRef.current] : undefined;
 
     // Every upload body, first try or retry, goes through the same few send slots.
-    const sendUpload = (file: File, signal: AbortSignal, workspace: string, tags?: string[]) =>
-      sendSlots.run(() => api.uploadDocument(file, signal, workspace, tags), signal);
+    const sendUpload = (
+      file: File,
+      signal: AbortSignal,
+      workspace: string,
+      tags?: string[],
+      onSent?: (sent: number, total: number) => void,
+    ) => sendSlots.run(() => api.uploadDocument(file, signal, workspace, tags, onSent), signal);
+
+    // A large file's bytes on their way up, shown as its card's progress; redrawn only
+    // when the whole percent changes.
+    const showSent = (id: string) => {
+      let shown = -1;
+      return (sent: number, total: number) => {
+        const percent = total > 0 ? Math.floor((sent / total) * 100) : 0;
+        if (percent === shown) return;
+        shown = percent;
+        setUploads((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? { ...item, progress: { state: 'sending', chunksDone: sent, chunksTotal: total } }
+              : item,
+          ),
+        );
+      };
+    };
 
     const uploadOne = (file: File, id: string, workspace: string, tags?: string[]) =>
       runIngestJob(id, file.name, workspace, (signal) =>
-        sendUpload(file, signal, workspace, tags),
+        sendUpload(file, signal, workspace, tags, showSent(id)),
       );
 
     // Stops an upload or re-index: before the server has it, locally; after, by asking
@@ -740,7 +763,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       const { file, filename, sourceUrl, workspace = '', tags } = item;
       await runIngestJob(id, filename, workspace, (signal) =>
         file
-          ? sendUpload(file, signal, workspace, tags)
+          ? sendUpload(file, signal, workspace, tags, showSent(id))
           : sourceUrl
             ? startFromUrl(id, sourceUrl, workspace, tags)(signal)
             : api.reindexDocument(filename, signal, workspace),

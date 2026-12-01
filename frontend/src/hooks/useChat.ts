@@ -334,6 +334,7 @@ export function answeredTurn(
     ...(status === 'uncited' ? { uncited: true } : {}),
     ...(grounding?.weakMatches ? { weakMatch: true } : {}),
     ...(grounding?.truncated ? { truncated: true } : {}),
+    ...(grounding?.nothingAdded ? { continueAddedNothing: true } : {}),
     ...(grounding?.promptCut ? { promptCut: true } : {}),
     ...(grounding?.coverage && coverageWorthShowing(grounding.coverage)
       ? { coverage: grounding.coverage }

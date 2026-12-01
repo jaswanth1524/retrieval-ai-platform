@@ -10,7 +10,8 @@ export type UploadItemStatus = 'uploading' | 'success' | 'error';
 
 export interface UploadProgress {
   // 'waiting': the server's indexing queue was full (503); retrying after its Retry-After.
-  state: IngestJobState | 'waiting';
+  // 'sending': a large file still going up; the chunk counts are its bytes.
+  state: IngestJobState | 'waiting' | 'sending';
   chunksDone: number;
   chunksTotal: number;
 }

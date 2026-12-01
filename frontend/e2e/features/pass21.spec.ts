@@ -136,7 +136,7 @@ test('making room for an import keeps what Recently deleted already holds', asyn
       JSON.stringify({
         version: 2,
         activeConversationId: 'h0',
-        conversations: Array.from({ length: 100 }, (_, i) => conversation(`h${i}`, now - i * 1000)),
+        conversations: Array.from({ length: 300 }, (_, i) => conversation(`h${i}`, now - i * 1000)),
       }),
     );
     localStorage.setItem(

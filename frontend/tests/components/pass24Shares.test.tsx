@@ -11,7 +11,6 @@ import {
   sharedTurns,
   shareLinkUrl,
   turnsFromShare,
-  withPassageText,
 } from '../../src/utils/shares';
 
 afterEach(() => {
@@ -171,32 +170,6 @@ describe('pass 24: shared answers', () => {
     await userEvent.click(screen.getByTestId('shared-link-delete'));
     await waitFor(() => expect(screen.queryByTestId('shared-link')).toBeNull());
     expect(remove).toHaveBeenCalledWith('AbC_def-123456');
-  });
-
-  it('fills in passage text older turns had dropped, and never fails over one', async () => {
-    const shared = sharedTurns([
-      turn({ id: 'q', role: 'user', content: 'Q' }),
-      turn({
-        id: 'a',
-        content: 'A [1] [2] [3].',
-        sources: [
-          { ...SOURCE, text: '' },
-          { ...SOURCE, source_number: 2, chunk_id: 'gone', text: '' },
-          { ...SOURCE, source_number: 3, chunk_id: 'kept' },
-        ],
-      }),
-    ]);
-    const read = vi.fn(async (_filename: string, chunkId: string) => {
-      if (chunkId === 'gone') throw new Error('404');
-      return `text of ${chunkId}`;
-    });
-    const filled = await withPassageText(shared, read);
-    expect(filled[0].sources.map((source) => source.text)).toEqual([
-      'text of c1',
-      '',
-      'The allowance is 60 euros in Paris.',
-    ]);
-    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('imports a share as a conversation of this browser', async () => {

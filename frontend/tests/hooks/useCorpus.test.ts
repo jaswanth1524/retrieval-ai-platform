@@ -465,7 +465,7 @@ describe('useCorpus across workspaces', () => {
     setWorkspace('');
     await act(() => result.current.handleRetryUpload(result.current.uploads[0].id));
 
-    expect(api.uploadDocument).toHaveBeenLastCalledWith(file, expect.anything(), 'legal', undefined);
+    expect(api.uploadDocument).toHaveBeenLastCalledWith(file, expect.anything(), 'legal', undefined, expect.any(Function));
   });
 
   it('leaves the list of the workspace now in use alone when a delete or tag change ends', async () => {
