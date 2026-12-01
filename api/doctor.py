@@ -9,16 +9,20 @@ server runs either way.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import shutil
 import tempfile
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
+from api.keys import KeyGrant
 from api.repository import IndexSize
 from api.settings import AppSettings
 from api.storage import enabled_store_directories
@@ -237,6 +241,8 @@ def diagnose(
             )
         )
 
+    found.extend(_exposure_findings(settings, env))
+
     workers = env.get("WEB_CONCURRENCY", "").strip()
     if workers.isdigit() and int(workers) > 1:
         found.append(
@@ -330,6 +336,122 @@ def _index_findings(index: IndexSize, memory: int | None) -> list[Finding]:
     return found
 
 
+# A shared key shorter than this can be worked through (new keys are 47 characters).
+_SHORT_KEY_CHARS = 16
+# Keys that expire within this long are named.
+_EXPIRY_WARNING_SECONDS = 14 * 86400
+
+
+def _is_local_host(host: str) -> bool:
+    """This machine, or a name only a private network resolves (a compose service)."""
+
+    if "." not in host and ":" not in host:
+        return True
+    if host in ("host.docker.internal", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _exposure_findings(settings: AppSettings, env: Mapping[str, str]) -> list[Finding]:
+    """Settings that quietly open the server up."""
+
+    found: list[Finding] = []
+    if "*" in [part.strip() for part in env.get("FORWARDED_ALLOW_IPS", "").split(",")]:
+        found.append(
+            Finding(
+                "warning",
+                "FORWARDED_ALLOW_IPS",
+                "'*' believes the client address any caller claims (X-Forwarded-For): the "
+                "rate limits and the audit log's addresses can be faked. Name your proxy.",
+            )
+        )
+    shared = (settings.api_key, settings.api_read_key)
+    if any(0 < len(key.get_secret_value()) < _SHORT_KEY_CHARS for key in shared):
+        found.append(
+            Finding(
+                "warning",
+                "API_KEY_LENGTH",
+                f"API_KEY or API_READ_KEY is shorter than {_SHORT_KEY_CHARS} characters: "
+                "short enough to guess. `docrag new-key` prints a long random one.",
+            )
+        )
+    if settings.url_ingest_enabled and settings.url_ingest_allow_private:
+        found.append(
+            Finding(
+                "warning",
+                "URL_INGEST_ALLOW_PRIVATE",
+                "Anyone who may add a document by URL can make the server fetch addresses "
+                "on its own network (cloud metadata services included) and read them.",
+            )
+        )
+    if settings.auth_required and "*" in settings.cors_allow_origins:
+        found.append(
+            Finding(
+                "warning",
+                "CORS_ALLOW_ORIGINS",
+                "'*' lets any web page call this API from a visitor's browser with a key "
+                "it was given. Name the origins that need it.",
+            )
+        )
+    host = urlsplit(settings.qdrant_url).hostname or ""
+    if not settings.qdrant_api_key and host and not _is_local_host(host):
+        found.append(
+            Finding(
+                "warning",
+                "QDRANT_API_KEY",
+                f"Qdrant at {host} is used without a key: anyone who can reach it reads "
+                "or drops the index, whatever DocRAG's own keys say.",
+            )
+        )
+    return found
+
+
+def _key_use_findings(entries: Sequence[tuple[bytes, KeyGrant]]) -> list[Finding]:
+    """Named keys that have expired or are about to, and when each was last used."""
+
+    from api.keys import last_used
+
+    grants = {grant.name: grant for _, grant in entries}
+    now = time.time()
+    found: list[Finding] = []
+
+    def names(wanted: Callable[[KeyGrant], bool]) -> str:
+        return ", ".join(sorted(g.name for g in grants.values() if wanted(g))[:10])
+
+    if expired := names(lambda g: g.expired):
+        found.append(Finding("note", "API_KEYS_FILE", f"Key(s) expired, so refused: {expired}."))
+    if soon := names(
+        lambda g: (
+            not g.expired
+            and g.expires_at is not None
+            and g.expires_at - now < _EXPIRY_WARNING_SECONDS
+        )
+    ):
+        found.append(
+            Finding("note", "API_KEYS_FILE", f"Key(s) that expires within 14 days: {soon}.")
+        )
+    # Only a running server has seen any use.
+    used = last_used()
+    if used:
+        seen = ", ".join(
+            f"{name} last used {int((now - when) // 60)} min ago"
+            for name, when in sorted(used.items())[:20]
+            if name in grants
+        )
+        unused = names(lambda g: g.name not in used and not g.expired)
+        text = "; ".join(
+            part
+            for part in (seen, f"not used since this server started: {unused}" if unused else "")
+            if part
+        )
+        if text:
+            found.append(Finding("note", "API_KEYS_FILE", f"{text}."))
+    return found
+
+
 def _key_file_findings(settings: AppSettings) -> list[Finding]:
     """API_KEYS_FILE that doesn't read (no key from it works), that others can read,
     or that names workspaces this server doesn't have."""
@@ -359,6 +481,7 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
                 "keys, but says who may use what): chmod 600 it.",
             )
         )
+    found.extend(_key_use_findings(key_ring(path, shared).entries))
     if not settings.workspaces_enabled:
         limited = [
             grant.name

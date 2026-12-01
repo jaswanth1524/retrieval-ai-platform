@@ -6,13 +6,26 @@
  * lives here. localStorage keeps a compact copy for an instant first paint and for
  * other tabs' `storage` events, which IndexedDB doesn't fire.
  *
+ * One record per conversation (``conversation:<id>``) beside an ``index`` record with
+ * the rest and their order: a save rewrites only the conversations that changed (the
+ * history used to be one record, rewritten whole on every rating or scope click).
+ * Callers still read and write the history as one value. A tab running the old code
+ * knows only the single ``history`` record: whatever is found there is combined with
+ * the new records, the newest copy of each conversation winning, and the next save
+ * moves it over.
+ *
  * Every call degrades to a no-op (load resolves null) where IndexedDB is missing or
  * blocked — private windows in some browsers, test environments.
  */
 
+import { readStored, writeStored } from '../utils/safeStorage';
+
 const DB_NAME = 'docrag';
 const STORE = 'chat';
-const KEY = 'history';
+// The single record the history was before, which an old tab may still write.
+const LEGACY_KEY = 'history';
+const INDEX_KEY = 'index';
+const CONVERSATION_PREFIX = 'conversation:';
 
 let connection: Promise<IDBDatabase> | null = null;
 
@@ -73,15 +86,128 @@ export type ChatStoreRead =
   | { status: 'empty' }
   | { status: 'failed' };
 
+interface StoredConversation {
+  id: string;
+  updatedAt?: number;
+  editedAt?: number;
+}
+
+interface StoredHistory {
+  conversations: StoredConversation[];
+  deleted?: Array<{ id: string; at: number }>;
+}
+
+function isHistory(value: unknown): value is StoredHistory {
+  const conversations = (value as StoredHistory | null)?.conversations;
+  return (
+    Array.isArray(conversations) &&
+    conversations.every((c) => c !== null && typeof c === 'object' && typeof c.id === 'string')
+  );
+}
+
+const lastEditOf = (c: StoredConversation) => Math.max(c.updatedAt ?? 0, c.editedAt ?? 0);
+
+/** Both layouts as one history: the new records' conversations, plus what an old tab
+ *  wrote to the single record since (the newer copy of each), and both sides'
+ *  deletions. Applying the deletions is the caller's merge, as ever. */
+function combined(mine: StoredHistory, legacy: StoredHistory): StoredHistory {
+  const byId = new Map(mine.conversations.map((c) => [c.id, c]));
+  for (const other of legacy.conversations) {
+    const held = byId.get(other.id);
+    if (!held || lastEditOf(other) > lastEditOf(held)) byId.set(other.id, other);
+  }
+  const deleted = new Map<string, { id: string; at: number }>();
+  for (const entry of [...(mine.deleted ?? []), ...(legacy.deleted ?? [])]) {
+    if ((deleted.get(entry.id)?.at ?? -1) < entry.at) deleted.set(entry.id, entry);
+  }
+  return {
+    ...mine,
+    conversations: [...byId.values()],
+    ...(deleted.size ? { deleted: [...deleted.values()] } : {}),
+  };
+}
+
+/** The stored history as one value (undefined: nothing stored), from every record. */
+function assemble(records: Map<string, unknown>): unknown {
+  const index = records.get(INDEX_KEY) as { rest: object; order: string[] } | undefined;
+  const legacy = records.get(LEGACY_KEY);
+  if (!index) return legacy;
+  const split = {
+    ...index.rest,
+    conversations: index.order
+      .map((id) => records.get(CONVERSATION_PREFIX + id))
+      .filter((c) => c !== undefined),
+  } as StoredHistory;
+  return isHistory(legacy) ? combined(split, legacy) : split;
+}
+
+/** Every record, read inside ``store``'s transaction, then handed to ``use``. */
+function readRecords(store: IDBObjectStore, then: (records: Map<string, unknown>) => void) {
+  const keys = store.getAllKeys();
+  // Requests of one transaction finish in the order they were made.
+  const values = store.getAll();
+  values.onsuccess = () =>
+    then(new Map(keys.result.map((key, i) => [String(key), values.result[i] as unknown])));
+}
+
+/** ``value`` written over ``records``: only the conversations that differ, and the
+ *  records of those no longer in it removed. */
+function put(store: IDBObjectStore, records: Map<string, unknown>, value: unknown): void {
+  if (!isHistory(value)) {
+    // Nothing this module can split: kept as it is, as the single record.
+    store.clear();
+    store.put(value, LEGACY_KEY);
+    return;
+  }
+  const { conversations, ...rest } = value;
+  const wanted = new Set([INDEX_KEY]);
+  for (const conversation of conversations) {
+    const key = CONVERSATION_PREFIX + conversation.id;
+    wanted.add(key);
+    const held = records.get(key);
+    if (held === undefined || JSON.stringify(held) !== JSON.stringify(conversation)) {
+      store.put(conversation, key);
+    }
+  }
+  store.put({ rest, order: conversations.map((c) => c.id) }, INDEX_KEY);
+  for (const key of records.keys()) {
+    if (!wanted.has(key)) store.delete(key);
+  }
+}
+
+// Remembered across loads: Firefox asks the user, and one who dismissed the question
+// must not be asked again at every visit.
+const ASKED_TO_PERSIST_KEY = 'docrag-asked-persist';
+let askedToPersist = false;
+
+/** Once a history is saved, ask the browser (once) not to evict it when space runs
+ *  short. It may refuse, or ask the user (Firefox). */
+function askToPersist(): void {
+  if (askedToPersist || readStored(ASKED_TO_PERSIST_KEY) !== null) return;
+  askedToPersist = true;
+  const storage = typeof navigator === 'undefined' ? undefined : navigator.storage;
+  if (!storage?.persist || !storage.persisted) return;
+  writeStored(ASKED_TO_PERSIST_KEY, 'yes');
+  void storage
+    .persisted()
+    .then((persisted) => persisted || storage.persist())
+    .catch(() => {});
+}
+
 export async function readChatStore(): Promise<ChatStoreRead> {
   if (!chatStoreAvailable()) return { status: 'empty' };
   try {
     const value = await withDb(
       (db) =>
         new Promise<unknown>((resolve, reject) => {
-          const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(KEY);
-          request.onsuccess = () => resolve(request.result ?? null);
-          request.onerror = () => reject(request.error);
+          const transaction = db.transaction(STORE, 'readonly');
+          let found: unknown;
+          readRecords(transaction.objectStore(STORE), (records) => {
+            found = assemble(records);
+          });
+          transaction.oncomplete = () => resolve(found ?? null);
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
         }),
     );
     return value === null ? { status: 'empty' } : { status: 'data', value };
@@ -120,27 +246,27 @@ export async function saveChatStore(
 ): Promise<boolean> {
   if (!chatStoreAvailable()) return false;
   try {
-    return await write((store) => {
-      if (!merge) {
-        store.put(value, KEY);
-        return;
-      }
-      const read = store.get(KEY);
-      read.onsuccess = () => {
-        let merged: unknown;
-        try {
-          merged = read.result === undefined ? value : merge(read.result);
-        } catch {
-          // Never this tab's copy over what is stored: that is the cross-tab loss the
-          // merge exists to prevent. Nothing is written (false); the next save merges.
-          store.transaction.abort();
-          return;
+    const saved = await write((store) => {
+      readRecords(store, (records) => {
+        const stored = assemble(records);
+        let merged: unknown = value;
+        if (merge && stored !== undefined) {
+          try {
+            merged = merge(stored);
+          } catch {
+            // Never this tab's copy over what is stored: that is the cross-tab loss the
+            // merge exists to prevent. Nothing is written (false); the next save merges.
+            store.transaction.abort();
+            return;
+          }
         }
         // ``undefined``: nothing worth keeping (see clearChatStore).
-        if (merged === undefined) store.delete(KEY);
-        else store.put(merged, KEY);
-      };
+        if (merged === undefined) store.clear();
+        else put(store, records, merged);
+      });
     });
+    if (saved) askToPersist();
+    return saved;
   } catch {
     return false;
   }
@@ -150,7 +276,7 @@ export async function saveChatStore(
 export async function clearChatStore(): Promise<boolean> {
   if (!chatStoreAvailable()) return false;
   try {
-    return await write((store) => store.delete(KEY));
+    return await write((store) => store.clear());
   } catch {
     return false;
   }
@@ -159,4 +285,5 @@ export async function clearChatStore(): Promise<boolean> {
 /** Test seam: drop the cached connection (e.g. after swapping in a fresh fake). */
 export function resetChatStoreConnection(): void {
   connection = null;
+  askedToPersist = false;
 }

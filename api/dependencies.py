@@ -23,6 +23,7 @@ from api.feedback import FeedbackStore
 from api.generation import LiteLLMGenerator
 from api.jobs import IngestBacklog, IngestJobStore, JobStore, SqliteIngestJobStore
 from api.keys import KeyGrant, clear_key_file_cache, key_ring, shared_key_hashes
+from api.metrics import auth_failures_total
 from api.pipeline import IngestService, RagPipeline
 from api.provider_health import (
     check_ollama_reachable_cached,
@@ -302,6 +303,7 @@ def check_workspace_access(grant: KeyGrant, name: str) -> None:
     """403 unless ``grant`` may use workspace ``name`` ("" is the default)."""
 
     if not grant.can_use(name):
+        auth_failures_total.labels(reason="workspace").inc()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"This API key can't use the workspace '{name or 'default'}'.",

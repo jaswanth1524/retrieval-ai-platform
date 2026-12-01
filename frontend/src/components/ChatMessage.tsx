@@ -135,6 +135,9 @@ export interface ChatTurn {
   cannotContinue?: boolean;
   // Why the last Continue didn't work (this session only); the answer is as it was.
   continueFailed?: string;
+  // The last Continue added nothing (the model wrote nothing new): another would most
+  // likely do the same, so it isn't offered again.
+  continueAddedNothing?: boolean;
   /** Regenerating this answer failed (why); it stays the answer. Not kept on reload. */
   regenerateFailed?: string;
   // A whole-document task (summary, comparison) rather than a question: on the user
@@ -325,6 +328,10 @@ function groundingNotes(turn: ChatTurn): string[] {
   if (turn.truncated) notes.push('The model reached its output limit and stopped mid-answer.');
   if (turn.cannotContinue) {
     notes.push("This answer can't be continued any more (the server no longer has its prompt). Regenerate asks it again.");
+  } else if (turn.continueAddedNothing) {
+    notes.push(
+      'Continuing added nothing: the model wrote nothing new. Regenerate asks again; a higher output limit (LLM_MAX_TOKENS) lets it finish.',
+    );
   } else if (turn.continueFailed) {
     notes.push(`Continuing didn't work: ${turn.continueFailed}`);
   }
@@ -692,6 +699,7 @@ function ChatMessage({
               {turn.content &&
                 (turn.truncated || turn.stopped || turn.incomplete) &&
                 !turn.cannotContinue &&
+                !turn.continueAddedNothing &&
                 turn.traceId &&
                 regenerateQuestion &&
                 onContinue &&

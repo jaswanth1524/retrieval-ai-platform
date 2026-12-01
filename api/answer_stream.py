@@ -64,7 +64,9 @@ from api.llm import (
     answer_cost_usd,
     begin_usage,
     expected_prefill_ms,
+    note_degraded,
     reset_finish_reason,
+    someone_is_waiting,
     stopped_at_token_limit,
     usage_totals,
     was_prompt_cut,
@@ -277,13 +279,17 @@ class StreamingAnswers(PipelineCore):
             generate_ms = (time.monotonic() - generate_start) * 1000
             # Nothing came: the answer is still cut off where it was, whatever the
             # empty reply's own finish reason says.
-            truncated = stopped_at_token_limit() or not "".join(parts).strip()
             before = normalize_citation_markers(trace.answer)
-            answer = join_continuation(
-                before,
-                drop_restart(before, normalize_citation_markers("".join(parts))),
-                prefilled=messages[-1]["role"] == "assistant",
-            )
+            added = drop_restart(before, normalize_citation_markers("".join(parts)))
+            # Nothing new: empty (a reasoning model's budget spent thinking) or only
+            # what the answer already says (gpt-4o-mini at a small LLM_MAX_TOKENS sent
+            # its cut-off words again, twice). Asking again would most likely do the
+            # same, so the client is told and stops offering Continue.
+            nothing_added = not added.strip()
+            # Nothing new: the answer is still cut off where it was, whatever the reply's
+            # own finish reason says (a repeat that ends in "stop" finishes nothing).
+            truncated = stopped_at_token_limit() or nothing_added
+            answer = join_continuation(before, added, prefilled=messages[-1]["role"] == "assistant")
             outcome, cited = finish_answer(
                 base,
                 answer,
@@ -348,6 +354,7 @@ class StreamingAnswers(PipelineCore):
             "rerank_min_score": float(settings.rerank_min_score),
             "weak_matches": trace.weak_matches,
             "truncated": truncated,
+            "nothing_added": nothing_added,
             "citation_backfilled": outcome.backfilled,
             "unsupported_claims": outcome.unsupported_claims,
             "unsupported_numbers": outcome.unsupported_numbers,
@@ -758,11 +765,17 @@ class StreamingAnswers(PipelineCore):
         if run.condensed_question:
             done["retrieval_query"] = run.condensed_question
         yield done
-        if (
+        wants_followups = (
             settings.followups_enabled
             and status == "answered"
             and not (should_stop is not None and should_stop())
-        ):
+        )
+        if wants_followups and someone_is_waiting(settings):
+            # Suggestions give way to a question waiting for the local model. The
+            # answer isn't cached then, or it would be replayed without them.
+            wants_followups = False
+            note_degraded()
+        if wants_followups:
             followups = generate_followups(
                 run.question.strip(),
                 answer,

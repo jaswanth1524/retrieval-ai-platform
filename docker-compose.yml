@@ -59,6 +59,9 @@ services:
         # this setting does nothing there — build instead to get it.
         UV_EXTRAS: ${UV_EXTRAS:-}
     restart: unless-stopped
+    # A real init as process 1: it reaps what the parser processes leave behind and
+    # passes the stop signal on.
+    init: true
     # Running ingests finish when the container is stopped (queued ones are failed), and
     # a large PDF can take minutes: Docker's default 10 s killed them midway.
     stop_grace_period: 60s
@@ -154,7 +157,7 @@ services:
   # ollama_models volume. CPU only as written: for a GPU, add your runtime's device
   # reservation to the ollama service.
   ollama:
-    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4}
     profiles: ["ollama"]
     restart: unless-stopped
     logging: *default-logging
@@ -169,7 +172,7 @@ services:
       retries: 12
 
   ollama-pull:
-    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4}
     profiles: ["ollama"]
     restart: "no"
     logging: *default-logging

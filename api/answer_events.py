@@ -83,6 +83,8 @@ class DoneEvent(TypedDict):
     weak_matches: NotRequired[bool]
     # The provider cut the answer off at the token limit.
     truncated: NotRequired[bool]
+    # POST /questions/continue only: the model wrote nothing new.
+    nothing_added: NotRequired[bool]
     # The answer's citations were added by matching it to the sources (backfill).
     citation_backfilled: NotRequired[bool]
     unsupported_claims: NotRequired[int]

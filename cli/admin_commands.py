@@ -749,10 +749,15 @@ def cmd_migrate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         # The bundle (and its background export) belongs to the default workspace,
         # whichever one this command names: polled under another, it read as unknown.
         client.use_workspace("")
+        extras = {
+            f"include_{part}": "true"
+            for part in ("shares", "audit")
+            if getattr(args, f"include_{part}")
+        }
         written = (
-            client.migrate_pack_in_background(target, timeout=_wait_limit(args))
+            client.migrate_pack_in_background(target, timeout=_wait_limit(args), extras=extras)
             if args.background
-            else client.migrate_pack(target)
+            else client.migrate_pack(target, extras)
         )
         if args.json:
             print(json.dumps({"output": str(target), "bytes": written}), file=out)

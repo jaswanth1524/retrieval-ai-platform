@@ -469,6 +469,8 @@ def passage_narrowing(request: PassageNarrowing) -> PassageFilter | None:
         exclude_chunk_ids=tuple(sorted(set(request.exclude_chunk_ids or ()))),
         uploaded_after=request.uploaded_after,
         uploaded_before=request.uploaded_before,
+        doc_date_after=request.doc_date_after,
+        doc_date_before=request.doc_date_before,
     )
     return None if narrow == PassageFilter() else narrow
 
@@ -523,7 +525,7 @@ def sse_response(
                 if event["type"] == "done":
                     on_done(event)
                 yield sse_event(dict(event))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             on_error(exc)
             logger.warning("Streamed %s failed: %s", what, exc, exc_info=True)
             yield sse_event({"type": "error", "detail": public_error_message(exc)})

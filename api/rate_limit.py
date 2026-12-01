@@ -15,6 +15,7 @@ too) to the proxy's address so that is the real client and not the proxy itself
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import time
 from collections import OrderedDict
@@ -58,6 +59,22 @@ class RateLimiter:
         while len(self._buckets) > self._max_clients:
             self._buckets.popitem(last=False)
         return wait
+
+
+def client_bucket(address: str) -> str:
+    """``address`` as a client is counted: an IPv6 one by its /64 (a single host holds
+    that whole range, so per-address buckets limited nothing), an IPv4-mapped one as
+    its IPv4 address."""
+
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network((parsed, 64), strict=False))
+    return address
 
 
 def retry_after_seconds(wait: float) -> int:

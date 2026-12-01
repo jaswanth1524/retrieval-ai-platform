@@ -93,6 +93,8 @@ def narrowing_record(narrow: PassageFilter | None) -> dict[str, Any] | None:
         "exclude_chunk_ids": list(narrow.exclude_chunk_ids),
         "uploaded_after": narrow.uploaded_after,
         "uploaded_before": narrow.uploaded_before,
+        "doc_date_after": narrow.doc_date_after,
+        "doc_date_before": narrow.doc_date_before,
     }
     return {key: value for key, value in record.items() if value not in (None, [])} or None
 

@@ -110,6 +110,7 @@ def _fresh_llm_process_state() -> Generator[None]:
 
     def reset() -> None:
         llm._slots.clear()
+        llm._waiting.clear()
         llm._measured_rates.clear()
         llm._slow_samples.clear()
         llm._usage_refused.clear()

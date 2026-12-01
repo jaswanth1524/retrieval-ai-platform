@@ -361,7 +361,7 @@ def test_the_settings_check_does_not_warn_on_the_stock_container() -> None:
 
     # The compose file's limit (4g) with every default.
     found = diagnose(
-        make_test_settings(api_key="k", rate_limit_per_minute=60, parse_memory_limit_mb=1500),
+        make_test_settings(api_key="k" * 32, rate_limit_per_minute=60, parse_memory_limit_mb=1500),
         memory_limit=lambda: 4 * 1024**3,
         environ={},
         cpu_count=4,

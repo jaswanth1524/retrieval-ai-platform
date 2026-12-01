@@ -218,7 +218,9 @@ def test_parse_pdf_ocrs_scanned_pages_inside_a_mixed_pdf(monkeypatch: pytest.Mon
     monkeypatch.setattr(pdf_parser, "_extract_pdf_tables", lambda content, pages=None: {})
     ocr_calls: list[list[int]] = []
 
-    def fake_ocr(filename: str, content: bytes, pages: list[int]) -> list[DocumentSection]:
+    def fake_ocr(
+        filename: str, content: bytes, pages: list[int], *_: object
+    ) -> list[DocumentSection]:
         ocr_calls.append(pages)
         return [DocumentSection(filename=filename, page=2, section="Scan", text="OCR text.")]
 
@@ -253,7 +255,9 @@ def test_parse_pdf_mixed_keeps_text_pages_when_ocr_breaks(
     monkeypatch.setattr(pdf_parser, "PdfReader", _MixedReader)
     monkeypatch.setattr(pdf_parser, "_extract_pdf_tables", lambda content, pages=None: {})
 
-    def broken_ocr(filename: str, content: bytes, pages: list[int]) -> list[DocumentSection]:
+    def broken_ocr(
+        filename: str, content: bytes, pages: list[int], *_: object
+    ) -> list[DocumentSection]:
         raise RuntimeError("onnxruntime could not load the detection model")
 
     monkeypatch.setattr(pdf_parser, "_ocr_pdf_pages", broken_ocr)
@@ -279,7 +283,9 @@ def test_parse_pdf_fully_scanned_still_fails_when_ocr_breaks(
     monkeypatch.setattr(pdf_parser, "PdfReader", EmptyReader)
     monkeypatch.setattr(pdf_parser, "_extract_pdf_tables", lambda content, pages=None: {})
 
-    def broken_ocr(filename: str, content: bytes, pages: list[int]) -> list[DocumentSection]:
+    def broken_ocr(
+        filename: str, content: bytes, pages: list[int], *_: object
+    ) -> list[DocumentSection]:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(pdf_parser, "_ocr_pdf_pages", broken_ocr)
@@ -456,7 +462,7 @@ def test_parse_pdf_with_only_an_owner_password_opens(monkeypatch: pytest.MonkeyP
         parse_document_bytes("owner-only.pdf", _encrypted_pdf(""))
 
 
-def _no_ocr(filename: str, content: bytes, pages: list[int]) -> list[DocumentSection]:
+def _no_ocr(filename: str, content: bytes, pages: list[int], *_: object) -> list[DocumentSection]:
     raise EmptyDocumentError("no OCR in this test")
 
 
@@ -476,7 +482,9 @@ def test_parse_pdf_page_whose_text_extraction_raises_goes_to_ocr(
     monkeypatch.setattr(pdf_parser, "_extract_pdf_tables", lambda content, pages=None: {})
     ocr_calls: list[list[int]] = []
 
-    def fake_ocr(filename: str, content: bytes, pages: list[int]) -> list[DocumentSection]:
+    def fake_ocr(
+        filename: str, content: bytes, pages: list[int], *_: object
+    ) -> list[DocumentSection]:
         ocr_calls.append(pages)
         return []
 
@@ -595,7 +603,9 @@ def test_only_the_first_max_ocr_pages_scanned_pages_are_ocred(
 
     ocr_requests: list[list[int]] = []
 
-    def fake_ocr(filename: str, content: bytes, pages: list[int]) -> list[DocumentSection]:
+    def fake_ocr(
+        filename: str, content: bytes, pages: list[int], *_: object
+    ) -> list[DocumentSection]:
         ocr_requests.append(list(pages))
         return [
             DocumentSection(filename=filename, page=page, section="Scan", text=f"page {page}")

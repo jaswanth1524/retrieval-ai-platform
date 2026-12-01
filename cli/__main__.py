@@ -97,6 +97,7 @@ from cli.document_commands import cmd_preview as cmd_preview
 from cli.document_commands import cmd_read as cmd_read
 from cli.document_commands import cmd_refresh as cmd_refresh
 from cli.document_commands import cmd_reindex as cmd_reindex
+from cli.document_commands import cmd_shares as cmd_shares
 from cli.document_commands import cmd_sync as cmd_sync
 from cli.document_commands import cmd_tags as cmd_tags
 from cli.document_commands import cmd_versions as cmd_versions
@@ -120,6 +121,7 @@ from cli.question_commands import answer_markdown as answer_markdown
 from cli.question_commands import cmd_ask as cmd_ask
 from cli.question_commands import cmd_chat as cmd_chat
 from cli.question_commands import cmd_continue as cmd_continue
+from cli.question_commands import cmd_recheck as cmd_recheck
 from cli.question_commands import cmd_search as cmd_search
 from cli.question_commands import cmd_summarize as cmd_summarize
 from cli.question_commands import cmd_verify as cmd_verify
@@ -665,6 +667,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="pack: have the server write the bundle in the background, then download it "
         "(for a large server, past a proxy's request timeout).",
     )
+    for part, what in (("shares", "shared answers"), ("audit", "the audit log")):
+        migrate.add_argument(f"--include-{part}", action="store_true", help=f"pack: also {what}.")
     wait_flag(migrate)
     command("notify-test", "Send a test notification through the server's NOTIFY_URL (full key).")
     rebuild = command(
@@ -692,6 +696,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cache = command("cache", "This workspace's cached answers (full key).")
     cache.add_argument("--clear", action="store_true", help="Empty them.")
+    shares = command("shares", "Shared answers (SHARES_ENABLED): list, show or delete.")
+    shares.add_argument("action", nargs="?", choices=("list", "show", "delete"), default="list")
+    shares.add_argument("share_id", nargs="?")
+    shares.add_argument("--mine", action="store_true", help="list: only this key's.")
+    recheck = command(
+        "recheck",
+        "Whether a saved answer (`ask --json` output; - for stdin) still holds.",
+    )
+    recheck.add_argument("path")
     outline = command("outline", "A document's sections and the page each starts on.")
     outline.add_argument("filename")
     cont = command("continue", "The rest of an answer cut off at the output limit.")
@@ -718,6 +731,8 @@ COMMANDS = {
     "settings": cmd_settings,
     "cache": cmd_cache,
     "outline": cmd_outline,
+    "shares": cmd_shares,
+    "recheck": cmd_recheck,
     "continue": cmd_continue,
     "migrate": cmd_migrate,
     "doctor": cmd_doctor,

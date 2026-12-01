@@ -94,6 +94,8 @@ SEARCH_PAYLOAD_FIELDS = [
     "chunk_ordinal",
     # RECENCY_BOOST_WEIGHT orders kept passages by it.
     "uploaded_at",
+    # SOURCE_DATES_IN_PROMPT puts it in the passage's source line.
+    "doc_date",
 ]
 # Neighbour expansion reads only these.
 NEIGHBOR_PAYLOAD_FIELDS = ["chunk_ordinal", "text", "chunk_id", "page", "page_end", "section"]
@@ -504,6 +506,28 @@ class VectorRepository:
             payload = point.payload or {}
             found[(str(payload.get("filename")), str(payload.get("chunk_id")))] = payload
         return found
+
+    def holds_any(self, settings: AppSettings, filenames: Sequence[str]) -> bool:
+        """Whether any of ``filenames`` has a passage indexed: one filtered read, where
+        a listing that isn't cached reads the whole collection."""
+
+        self.ensure_ready(settings, strict=False)
+        points, _ = self._call(
+            settings,
+            "scroll",
+            collection_name=settings.qdrant_collection,
+            scroll_filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="filename", match=models.MatchAny(any=list(filenames))
+                    )
+                ]
+            ),
+            with_payload=False,
+            with_vectors=False,
+            limit=1,
+        )
+        return bool(points)
 
     def point_ids_for_filename(self, settings: AppSettings, filename: str) -> list[str]:
         """Return all point IDs currently indexed for a filename.
@@ -1321,6 +1345,8 @@ class PassageFilter:
     exclude_chunk_ids: tuple[str, ...] = ()
     # Documents uploaded in this range (Unix seconds).
     uploaded_after: float | None = None
+    doc_date_after: float | None = None
+    doc_date_before: float | None = None
     uploaded_before: float | None = None
 
     def admits_neighbour(self, payload: Mapping[str, Any]) -> bool:
@@ -1380,6 +1406,13 @@ def _scope_filter(
                 models.FieldCondition(
                     key="uploaded_at",
                     range=models.Range(gte=narrow.uploaded_after, lte=narrow.uploaded_before),
+                )
+            )
+        if narrow.doc_date_after is not None or narrow.doc_date_before is not None:
+            must.append(
+                models.FieldCondition(
+                    key="doc_date",
+                    range=models.Range(gte=narrow.doc_date_after, lte=narrow.doc_date_before),
                 )
             )
         if narrow.section:

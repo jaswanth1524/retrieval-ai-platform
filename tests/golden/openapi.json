@@ -842,6 +842,30 @@
       ],
       "title": "Chunk Ids"
      },
+     "doc_date_after": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doc Date After"
+     },
+     "doc_date_before": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doc Date Before"
+     },
      "exclude_chunk_ids": {
       "anyOf": [
        {
@@ -3469,6 +3493,30 @@
       ],
       "title": "Chunk Ids"
      },
+     "doc_date_after": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doc Date After"
+     },
+     "doc_date_before": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doc Date Before"
+     },
      "exclude_chunk_ids": {
       "anyOf": [
        {
@@ -3734,6 +3782,11 @@
       },
       "title": "Followups",
       "type": "array"
+     },
+     "nothing_added": {
+      "default": false,
+      "title": "Nothing Added",
+      "type": "boolean"
      },
      "passages_left_out": {
       "default": 0,
@@ -4309,6 +4362,30 @@
        }
       ],
       "title": "Chunk Ids"
+     },
+     "doc_date_after": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doc Date After"
+     },
+     "doc_date_before": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Doc Date Before"
      },
      "exclude_chunk_ids": {
       "anyOf": [
@@ -5313,6 +5390,11 @@
       "default": 0,
       "title": "Notes Truncated",
       "type": "integer"
+     },
+     "nothing_added": {
+      "default": false,
+      "title": "Nothing Added",
+      "type": "boolean"
      },
      "parts_skipped": {
       "default": 0,
@@ -7885,6 +7967,30 @@
     "operationId": "migrate_export_admin_migrate_export_get",
     "parameters": [
      {
+      "description": "Also every shared answer (SHARES_ENABLED), links and all.",
+      "in": "query",
+      "name": "include_shares",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also every shared answer (SHARES_ENABLED), links and all.",
+       "title": "Include Shares",
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Also the audit log (AUDIT_LOG_PATH).",
+      "in": "query",
+      "name": "include_audit",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also the audit log (AUDIT_LOG_PATH).",
+       "title": "Include Audit",
+       "type": "boolean"
+      }
+     },
+     {
       "in": "header",
       "name": "X-API-Key",
       "required": false,
@@ -7929,6 +8035,30 @@
    "post": {
     "operationId": "migrate_export_in_background_admin_migrate_export_post",
     "parameters": [
+     {
+      "description": "Also every shared answer (SHARES_ENABLED), links and all.",
+      "in": "query",
+      "name": "include_shares",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also every shared answer (SHARES_ENABLED), links and all.",
+       "title": "Include Shares",
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Also the audit log (AUDIT_LOG_PATH).",
+      "in": "query",
+      "name": "include_audit",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also the audit log (AUDIT_LOG_PATH).",
+       "title": "Include Audit",
+       "type": "boolean"
+      }
+     },
      {
       "in": "header",
       "name": "X-API-Key",

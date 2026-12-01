@@ -118,6 +118,7 @@ const RUN_FIELDS = [
   'searchedAs',
   'cannotContinue',
   'continueFailed',
+  'continueAddedNothing',
   'regenerateFailed',
 ] as const;
 

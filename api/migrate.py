@@ -22,7 +22,7 @@ import shutil
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 MIGRATE_VERSION = 1
 _COPY_BLOCK = 1 << 20
+# A share is at most SHARE_MAX_BYTES (2 MiB by default); well past it.
+_MAX_EXTRA_LINE_BYTES = 16 * 1024 * 1024
 _SNAPSHOT_TIMEOUT = httpx.Timeout(30.0, read=3600.0, write=3600.0)
 
 
@@ -126,8 +128,10 @@ def pack(
     own_settings: Callable[[str], dict[str, Any]],
     snapshots: QdrantSnapshots | None,
     out: Path,
+    extras: Mapping[str, Iterable[str]] | None = None,
 ) -> dict[str, Any]:
-    """Write the bundle to ``out``; its manifest."""
+    """Write the bundle to ``out``; its manifest. ``extras``: the opt-in members
+    (``EXTRA_MEMBERS``) and their JSON lines."""
 
     workspaces: list[dict[str, Any]] = []
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as bundle:
@@ -160,6 +164,11 @@ def pack(
                     "documents": len(repository.filename_metadata(target.settings)),
                 }
             )
+        # Additions a server without them just doesn't read.
+        for member_name, lines in (extras or {}).items():
+            with bundle.open(member_name, "w", force_zip64=True) as member:
+                for line in lines:
+                    member.write(line.encode("utf-8") + b"\n")
         manifest = {
             "migrate_version": MIGRATE_VERSION,
             "app_version": app_version(),
@@ -169,6 +178,33 @@ def pack(
         }
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2))
     return manifest
+
+
+SHARES_MEMBER = "shares.jsonl"
+AUDIT_MEMBER = "audit.jsonl"
+
+
+def extra_lines(bundle: zipfile.ZipFile, member_name: str) -> Iterator[dict[str, Any]]:
+    """The JSON objects of an opt-in member, one per line; a line that is too long or
+    isn't an object is left out. Nothing when the bundle has no such member."""
+
+    try:
+        handle = bundle.open(member_name)
+    except KeyError:
+        return
+    with handle:
+        while line := handle.readline(_MAX_EXTRA_LINE_BYTES + 1):
+            if len(line) > _MAX_EXTRA_LINE_BYTES:
+                # The rest of an over-long line, so it isn't read as lines of its own.
+                while line and not line.endswith(b"\n"):
+                    line = handle.readline(_MAX_EXTRA_LINE_BYTES)
+                continue
+            try:
+                value = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(value, dict):
+                yield value
 
 
 def read_manifest(bundle: zipfile.ZipFile) -> dict[str, Any]:

@@ -96,6 +96,11 @@ class PassageNarrowing(BaseModel):
     # indexed before upload times were recorded have none and are left out by it.
     uploaded_after: float | None = Field(default=None, ge=0)
     uploaded_before: float | None = Field(default=None, ge=0)
+    # Documents whose own date (a PDF's or Office file's last-modified property) is in
+    # this range. A document without one — most formats, and everything indexed before
+    # dates were read, until re-indexed — is left out by either end.
+    doc_date_after: float | None = Field(default=None, ge=0)
+    doc_date_before: float | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _page_range_in_order(self) -> PassageNarrowing:
@@ -105,6 +110,9 @@ class PassageNarrowing(BaseModel):
         if self.uploaded_after is not None and self.uploaded_before is not None:
             if self.uploaded_after > self.uploaded_before:
                 raise ValueError("uploaded_after must not be later than uploaded_before.")
+        if self.doc_date_after is not None and self.doc_date_before is not None:
+            if self.doc_date_after > self.doc_date_before:
+                raise ValueError("doc_date_after must not be later than doc_date_before.")
         return self
 
 
@@ -1108,6 +1116,10 @@ class QuestionResponse(BaseModel):
     weak_matches: bool = False
     # The provider stopped at the token limit (LLM_MAX_TOKENS): the answer is cut off.
     truncated: bool = False
+    # Continuing (POST /questions/continue) added nothing: the model replied empty or
+    # only repeated the answer. It is still cut off; another Continue would most likely
+    # do the same (raise LLM_MAX_TOKENS, or ask again).
+    nothing_added: bool = False
     # The model cited nothing; its citations were added by matching its sentences to the
     # sources (CITATION_RETRY_MODE), so check them ("auto-cited" in the UI).
     citation_backfilled: bool = False

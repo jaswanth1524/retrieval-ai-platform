@@ -12,4 +12,8 @@ in `X-API-Key`).
   small context window, questions erroring, URL refreshes falling behind, background
   (URL, watcher, re-index) jobs that keep failing.
 
+Requests are in `docrag_http_request_seconds` (by method, route template and status
+class; the time to the start of the response), and refused API keys in
+`docrag_auth_failures_total` (by reason). The dashboard and alerts don't use these two yet.
+
 `tests/test_observability.py` checks that every metric these files name exists.

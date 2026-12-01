@@ -857,3 +857,10 @@
   gap: 4px;
   min-height: 24px;
 }
+
+/* A large corpus lays out and paints only the cards near the viewport. Not the one
+   being used: containment would clip its menu and the focus ring. */
+.corpus-panel__card:not(:hover):not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}

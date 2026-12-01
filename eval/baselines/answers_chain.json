@@ -50,15 +50,15 @@
   },
   "metrics": {
     "cited_relevant_rate": 1.0,
-    "answered_rate": 0.8889,
+    "answered_rate": 1.0,
     "fact_hit_rate": 1.0,
     "excluded_rate": 0.0,
     "uncited_rate": 0.0,
     "error_rate": 0.0,
-    "unsupported_claims_mean": 0.3333,
+    "unsupported_claims_mean": 0.0,
     "unsupported_numbers_mean": 0.0,
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0,
-    "cited_chunk_precision": 0.8704
+    "cited_chunk_precision": 0.9444
   }
 }

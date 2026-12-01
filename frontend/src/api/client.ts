@@ -243,6 +243,71 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
   }
 }
 
+/** A file this large goes up with its progress shown. */
+export const UPLOAD_PROGRESS_MIN_BYTES = 2 * 1024 * 1024;
+
+/** ``request``'s POST of a form through XMLHttpRequest, which reports the bytes sent
+ *  (fetch can't). Same headers, errors and cancellation. */
+function sendWithProgress<T>(
+  path: string,
+  body: FormData,
+  options: {
+    timeoutMs: number;
+    signal?: AbortSignal;
+    workspace?: string;
+    onSent: (sent: number, total: number) => void;
+  },
+): Promise<T> {
+  const { timeoutMs, signal, workspace = getWorkspace(), onSent } = options;
+  const cancelled = () => new ApiClientError('Request timed out or was cancelled.');
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(cancelled());
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    const settle = () => signal?.removeEventListener('abort', abort);
+    xhr.open('POST', `${BASE_URL}${path}`);
+    for (const [name, value] of Object.entries(authHeaders(workspace))) {
+      xhr.setRequestHeader(name, value);
+    }
+    xhr.timeout = timeoutMs;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onSent(event.loaded, event.total);
+    };
+    xhr.onload = () => {
+      settle();
+      const response = new Response(xhr.responseText, {
+        status: xhr.status,
+        headers: { 'Retry-After': xhr.getResponseHeader('Retry-After') ?? '' },
+      });
+      if (!response.ok) {
+        void extractErrorDetail(response.clone()).then((detail) => {
+          noteWorkspaceMissing(workspace, xhr.status, detail);
+          reject(new ApiClientError(detail, xhr.status, retryAfterSeconds(response)));
+        });
+        return;
+      }
+      try {
+        resolve(JSON.parse(xhr.responseText) as T);
+      } catch {
+        reject(new ApiClientError('API response was not valid JSON.'));
+      }
+    };
+    xhr.onerror = () => {
+      settle();
+      reject(new ApiClientError('API request failed: the connection was lost.'));
+    };
+    xhr.ontimeout = xhr.onabort = () => {
+      settle();
+      reject(cancelled());
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    xhr.send(body);
+  });
+}
+
 export async function extractErrorDetail(response: Response): Promise<string> {
   let payload: unknown;
   try {
@@ -453,6 +518,8 @@ export interface QuestionStreamHandlers {
       /** No passage cleared the server's bar: answered from the closest ones. */
       weakMatches?: boolean;
       truncated?: boolean;
+      /** A Continue added nothing (empty, or only what the answer already said). */
+      nothingAdded?: boolean;
       /** The provider cut the prompt to fit its window (its grounding rules first). */
       promptCut?: boolean;
       /** The model cited nothing; the citations were matched to its sentences. */
@@ -575,11 +642,26 @@ export const api = {
     request<DocumentListResponse>('/documents', { signal, workspace }),
 
   // `tags` (optional) replace the document's tags; giving any re-indexes the same bytes.
-  uploadDocument: (file: File, signal?: AbortSignal, workspace?: string, tags?: string[]) => {
+  // ``onSent``: told the bytes sent as a large file goes up.
+  uploadDocument: (
+    file: File,
+    signal?: AbortSignal,
+    workspace?: string,
+    tags?: string[],
+    onSent?: (sent: number, total: number) => void,
+  ) => {
     const form = new FormData();
     // Do NOT set Content-Type manually — the browser sets the multipart boundary.
     form.append('file', file);
     for (const tag of tags ?? []) form.append('tags', tag);
+    if (onSent && file.size >= UPLOAD_PROGRESS_MIN_BYTES) {
+      return sendWithProgress<DocumentJobAcceptedResponse>('/documents', form, {
+        timeoutMs: uploadTimeoutMs(file.size),
+        signal,
+        workspace,
+        onSent,
+      });
+    }
     return request<DocumentJobAcceptedResponse>('/documents', {
       method: 'POST',
       body: form,
@@ -1250,6 +1332,7 @@ export const api = {
                     : {}),
                   ...(Array.isArray(event.verification) ? { selfChecked: true } : {}),
                   truncated: event.truncated,
+                  ...(event.nothing_added === true ? { nothingAdded: true } : {}),
                   ...(event.prompt_cut === true ? { promptCut: true } : {}),
                   ...(event.usage ? { usage: event.usage } : {}),
                   ...(typeof event.chunks_read === 'number' && typeof event.chunks_total === 'number'

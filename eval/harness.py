@@ -519,8 +519,23 @@ def settings_fingerprint(
         if follow_ups or arm == "decomposed"
         else {}
     )
+    # Named only while on, so a baseline recorded with them off compares as before.
+    optional = {
+        name: value
+        for name, value in (
+            ("source_page_ranges", bool(settings.source_page_ranges)),
+            ("source_dates_in_prompt", bool(settings.source_dates_in_prompt)),
+            ("rerank_max_passage_chars", int(settings.rerank_max_passage_chars)),
+            ("pdf_table_rows", bool(settings.pdf_table_rows)),
+            ("ocr_min_confidence", float(settings.ocr_min_confidence)),
+            ("ocr_reading_order", bool(settings.ocr_reading_order)),
+            ("ocr_images_on_text_pages", bool(settings.ocr_images_on_text_pages)),
+        )
+        if value
+    }
     return {
         **condense,
+        **optional,
         "arm": arm,
         "embedding_model_tag": settings.embedding_model_tag,
         "sparse_embedding_model": settings.sparse_embedding_model,

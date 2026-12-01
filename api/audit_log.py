@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+import sqlite3
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from api.sqlite_store import CappedRowLog, add_missing_columns
@@ -55,6 +57,18 @@ class AuditLog(CappedRowLog):
                 "CREATE INDEX IF NOT EXISTS audit_workspace_created_at "
                 "ON audit (workspace, created_at)"
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS audit_created_at ON audit (created_at)")
+
+    def _trim(self, conn: sqlite3.Connection) -> None:
+        """Newest by when it happened, not when it was stored: events imported from a
+        migration bundle are stored last but are old, and trimming by insertion order
+        removed this server's own newer ones to keep them."""
+
+        conn.execute(
+            "DELETE FROM audit WHERE rowid IN "
+            "(SELECT rowid FROM audit ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+            (self._max_rows,),
+        )
 
     def add(self, entry: AuditEntry) -> None:
         with self._lock, self._connect() as conn:
@@ -73,6 +87,39 @@ class AuditLog(CappedRowLog):
                 ),
             )
             self._added_one(conn)
+
+    def export_lines(self) -> Iterator[str]:
+        """Every event as one JSON line, oldest first (a migration bundle's)."""
+
+        for entry in reversed(self.recent(None, limit=self._max_rows)):
+            yield json.dumps(asdict(entry), default=str, ensure_ascii=False)
+
+    def import_entry(self, row: dict[str, Any]) -> bool:
+        """An event from another server's bundle, unless it is here already; False
+        for one skipped (here, or not an event)."""
+
+        try:
+            entry = AuditEntry(
+                float(row["created_at"]),
+                str(row["workspace"]),
+                str(row["event"]),
+                str(row["key"]),
+                None if row.get("client") is None else str(row["client"]),
+                dict(row.get("fields") or {}),
+                str(row.get("key_name") or ""),
+            )
+        except (KeyError, TypeError, ValueError):
+            return False
+        with self._lock, self._connect() as conn:
+            here = conn.execute(
+                "SELECT 1 FROM audit WHERE created_at = ? AND workspace = ? AND event = ? "
+                "AND key_name = ? LIMIT 1",
+                (entry.created_at, entry.workspace, entry.event, entry.key_name),
+            ).fetchone()
+        if here is not None:
+            return False
+        self.add(entry)
+        return True
 
     def recent(
         self,
@@ -107,7 +154,8 @@ class AuditLog(CappedRowLog):
             rows = conn.execute(
                 "SELECT created_at, workspace, event, key, client, fields_json, key_name "
                 "FROM audit "
-                f"{clause}ORDER BY rowid DESC LIMIT ?",
+                # By time, not insertion: rows imported from a bundle are older.
+                f"{clause}ORDER BY created_at DESC, rowid DESC LIMIT ?",
                 (*params, limit),
             ).fetchall()
         entries = []

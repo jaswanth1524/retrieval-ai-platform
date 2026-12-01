@@ -31,6 +31,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Protocol
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from cli.client import (
@@ -259,7 +260,7 @@ def _make_call(client_factory: Callable[[], DocragClient]) -> ToolCall:
             with client_factory() as client:
                 if workspace is not None:
                     if workspace not in ("", "default") and not WORKSPACE_NAME_RE.match(workspace):
-                        return (
+                        raise ToolError(
                             f"{workspace!r} is not a workspace name (lowercase letters, "
                             "digits and hyphens; list_workspaces names them)."
                         )
@@ -269,10 +270,11 @@ def _make_call(client_factory: Callable[[], DocragClient]) -> ToolCall:
                 except Cancelled:
                     return "Cancelled."
                 except DocragError as exc:
-                    # Returned as text, not raised: the model can read it and react
-                    # (a 404 names the document, a 429 says to retry).
+                    # ToolError: the result is marked isError, and its text still
+                    # reaches the model to react to (a 404 names the document, a 429
+                    # says to retry).
                     code = f" ({exc.status_code})" if exc.status_code else ""
-                    return f"DocRAG error{code}: {exc}"
+                    raise ToolError(f"DocRAG error{code}: {exc}") from exc
 
         try:
             return await asyncio.to_thread(run)
@@ -548,6 +550,36 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
             return result
 
         return await call(work, workspace)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def document_outline(filename: str, workspace: str | None = None) -> str:
+        """A document's sections and the page each starts on: what to read_document."""
+
+        def work(client: DocragClient, should_stop: Callable[[], bool]) -> str:
+            outline = client.outline(filename)
+            lines = [
+                f"p.{entry.get('page')}  {entry.get('section')}"
+                for entry in outline.get("sections", [])
+            ]
+            if outline.get("truncated"):
+                lines.append("(more sections than the outline lists)")
+            return "\n".join([UNTRUSTED_NOTE, *lines]) if lines else "No sections."
+
+        result: str = await call(work, workspace)
+        return result
+
+    @server.tool(annotations=_READ_ONLY)
+    async def document_versions(filename: str, workspace: str | None = None) -> str:
+        """A document's earlier originals, newest first (RAW_DOCUMENT_VERSIONS)."""
+
+        def work(client: DocragClient, should_stop: Callable[[], bool]) -> str:
+            versions = client.versions(filename)
+            if not versions:
+                return f"No earlier versions of {filename}."
+            return "\n".join(f"{v['version']}  {v['size']} bytes" for v in versions)
+
+        result: str = await call(work, workspace)
+        return result
 
     @server.tool(annotations=_READ_ONLY)
     async def list_workspaces() -> str:

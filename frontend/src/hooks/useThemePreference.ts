@@ -3,6 +3,9 @@ import { THEME_STORAGE_KEY } from '../appHelpers';
 import { readStored, writeStored } from '../utils/safeStorage';
 import { useStableHandler } from './useStableHandler';
 
+// Each theme's page background (--paper).
+const THEME_COLORS = { dark: '#141211', light: '#f3f0ea' } as const;
+
 /** The page's theme (on ``<html data-theme>``) and the rail's toggle for it. */
 export function useThemePreference() {
   const [theme, setTheme] = useState<'dark' | 'light'>(
@@ -33,6 +36,13 @@ export function useThemePreference() {
       window.removeEventListener('storage', onStorage);
     };
   }, []);
+
+  // The browser's own bars (and an installed app's title bar) follow the theme.
+  useEffect(() => {
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', THEME_COLORS[theme]);
+  }, [theme]);
 
   const toggleTheme = useStableHandler(() => {
     const next = theme === 'dark' ? 'light' : 'dark';

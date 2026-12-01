@@ -61,47 +61,6 @@ export function sharedTurns(turns: ChatTurn[], onlyTurnId?: string): SharedTurn[
   return shared.slice(-100);
 }
 
-/** Passages a share's sources may fill in at most (one request each). */
-export const SHARE_FILL_MAX = 40;
-
-/** ``shared`` with the passage text older turns had dropped (a browser keeps it only for
- *  its latest answers) read back from the server: each source whose ``text`` is empty
- *  is looked up by its chunk id. One still not found (re-indexed, deleted) stays empty;
- *  a failed lookup never stops the share. */
-export async function withPassageText(
-  shared: SharedTurn[],
-  readChunk: (filename: string, chunkId: string) => Promise<string | null>,
-): Promise<SharedTurn[]> {
-  const wanted = new Map<string, Promise<string | null>>();
-  for (const turn of shared) {
-    for (const source of turn.sources) {
-      if (source.text || !source.chunk_id) continue;
-      const key = `${source.filename}\u0000${source.chunk_id}`;
-      if (!wanted.has(key) && wanted.size < SHARE_FILL_MAX) {
-        wanted.set(
-          key,
-          readChunk(source.filename, source.chunk_id).catch(() => null),
-        );
-      }
-    }
-  }
-  if (wanted.size === 0) return shared;
-  const found = new Map<string, string | null>();
-  await Promise.all(
-    [...wanted].map(async ([key, text]) => {
-      found.set(key, await text);
-    }),
-  );
-  return shared.map((turn) => ({
-    ...turn,
-    sources: turn.sources.map((source) => {
-      if (source.text) return source;
-      const text = found.get(`${source.filename}\u0000${source.chunk_id}`);
-      return text ? { ...source, text } : source;
-    }),
-  }));
-}
-
 /** A share as a conversation of this browser ("Import as conversation"): each shared
  *  answer after its question, flagged as it was answered. Ids are given on import. */
 export function turnsFromShare(share: SharedConversationResponse): ChatTurn[] {

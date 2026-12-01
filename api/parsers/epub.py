@@ -110,7 +110,7 @@ def _read_xml(filename: str, archive: ZipFile, path: str) -> ElementTree.Element
     if declares_dtd(raw):
         raise DocumentParseError(f"Could not parse EPUB '{filename}'.")
     try:
-        return ElementTree.fromstring(raw)
+        return ElementTree.fromstring(raw)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
     except ElementTree.ParseError as exc:
         raise DocumentParseError(f"Could not parse EPUB '{filename}'.") from exc
 

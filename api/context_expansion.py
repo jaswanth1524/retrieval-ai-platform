@@ -172,6 +172,7 @@ def expand_with_neighbors(
         lambda item: repository.fetch_neighbors(settings, item[0], item[1]), wanted
     )
     neighbor_text: dict[tuple[str, int], str] = {}
+    neighbor_pages: dict[tuple[str, int], tuple[int, int]] = {}
     for (filename, _), points in zip(wanted, fetched, strict=True):
         for point in points:
             payload = point.payload or {}
@@ -183,6 +184,12 @@ def expand_with_neighbors(
                 continue
             if isinstance(ordinal, int) and not isinstance(ordinal, bool) and text:
                 neighbor_text[(filename, ordinal)] = str(text)
+                first, last = payload.get("page"), payload.get("page_end")
+                if isinstance(first, int):
+                    neighbor_pages[(filename, ordinal)] = (
+                        first,
+                        last if isinstance(last, int) else first,
+                    )
 
     expanded: list[RerankedChunk] = []
     for chunk in chunks:
@@ -223,5 +230,16 @@ def expand_with_neighbors(
             *center,
             _clip_head("\n\n".join(after), max_chars),
         ]
-        expanded.append(replace(chunk, expanded_text="\n\n".join(part for part in merged if part)))
+        widened = replace(chunk, expanded_text="\n\n".join(part for part in merged if part))
+        if settings.source_page_ranges:
+            spans = [
+                neighbor_pages[(chunk.filename, ordinal)]
+                for ordinal, _ in neighbors
+                if (chunk.filename, ordinal) in neighbor_pages
+            ]
+            spans.append((chunk.page, chunk.page_end or chunk.page))
+            widened = replace(
+                widened, context_pages=(min(a for a, _ in spans), max(b for _, b in spans))
+            )
+        expanded.append(widened)
     return expanded

@@ -106,7 +106,7 @@ def paired_interval(
 
     if len(pairs) < 2:
         return None
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - a seeded sample, not a secret
     deltas = [after - before for before, after in pairs]
     n = len(deltas)
     means = sorted(sum(deltas[rng.randrange(n)] for _ in range(n)) / n for _ in range(resamples))

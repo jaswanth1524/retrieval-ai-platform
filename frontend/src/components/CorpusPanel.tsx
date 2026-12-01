@@ -411,7 +411,9 @@ function CorpusPanel({
               ? 'cancelling…'
               : item.progress?.state === 'waiting'
                 ? 'waiting for room in the indexing queue…'
-                : `${reindexing ? 're-indexing' : 'indexing'} ${progressPercent(item.progress)}%`,
+                : item.progress?.state === 'sending'
+                  ? `sending ${progressPercent(item.progress)}%`
+                  : `${reindexing ? 're-indexing' : 'indexing'} ${progressPercent(item.progress)}%`,
             pct: progressPercent(item.progress),
             tags: NO_TAGS,
           };
@@ -443,7 +445,9 @@ function CorpusPanel({
   // The whole indexed corpus at a glance (pages and sizes only where the server
   // recorded them).
   const totals = useMemo(() => corpusTotals(filenames, documents), [filenames, documents]);
-  const filteredCards = [...visibleIndexed, ...visibleUploads];
+  // Uploads first: with a long corpus, a card at the end of the list (its progress, or
+  // why it failed) was off screen, several thousand pixels down.
+  const filteredCards = [...visibleUploads, ...visibleIndexed];
   const cardCount = indexedCards.length + uploadCards.length;
 
   // Selection is of the indexed documents on screen: one deleted (here or in another

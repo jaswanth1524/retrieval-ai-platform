@@ -27,6 +27,8 @@ export type QuestionStreamEvent =
       rerank_min_score?: number;
       weak_matches?: boolean;
       truncated?: boolean;
+      /** A Continue added nothing: the model replied empty or only repeated the answer. */
+      nothing_added?: boolean;
       citation_backfilled?: boolean;
       /** The provider read far less of the prompt than was sent (its window cut it). */
       prompt_cut?: boolean;

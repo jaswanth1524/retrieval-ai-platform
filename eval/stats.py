@@ -29,7 +29,7 @@ def paired_bootstrap(
         raise ValueError("paired_bootstrap needs two equal, non-empty lists")
     differences = [a - b for a, b in zip(current, baseline, strict=True)]
     count = len(differences)
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - a seeded sample, not a secret
     means = sorted(
         sum(differences[rng.randrange(count)] for _ in range(count)) / count for _ in range(draws)
     )

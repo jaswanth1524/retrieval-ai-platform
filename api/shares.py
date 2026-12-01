@@ -15,13 +15,14 @@ import json
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from api.schemas import SHARE_MAX_TURNS, SharedTurn
 from api.sqlite_store import enable_wal, sqlite_transaction
 
 _CREATE_TABLE = """
@@ -166,6 +167,59 @@ class ShareStore:
                 params,
             ).fetchall()
         return [_share(row) for row in rows]
+
+    def export_lines(self) -> Iterator[str]:
+        """Every live share with its turns, one JSON line each (a migration
+        bundle's)."""
+
+        with self._lock, self._connect() as conn:
+            ids = [
+                row[0]
+                for row in conn.execute("SELECT id FROM shares ORDER BY created_at").fetchall()
+            ]
+        for share_id in ids:
+            if (share := self.get(share_id)) is not None:
+                yield json.dumps(share.__dict__, ensure_ascii=False)
+
+    def import_row(self, row: Mapping[str, Any]) -> bool:
+        """A share from another server's bundle, under its own id (so its links still
+        open); False for one here already, expired, or not a share (every turn is
+        checked as opening it will: one stored unchecked could never be opened). Past
+        the workspace's cap it is still taken: it is a move, not a new share."""
+
+        try:
+            share_id = str(row["id"])
+            expires = None if row.get("expires_at") is None else float(row["expires_at"])
+            payload = row["payload"]
+            if not isinstance(payload, list) or not 0 < len(payload) <= SHARE_MAX_TURNS:
+                return False
+            for turn in payload:
+                SharedTurn.model_validate(turn)
+            values = (
+                share_id,
+                str(row["workspace"]),
+                float(row["created_at"]),
+                expires,
+                str(row["created_by"]),
+                str(row["title"]),
+                len(payload),
+                json.dumps(payload, ensure_ascii=False),
+            )
+        except (KeyError, TypeError, ValueError):  # a ValidationError is a ValueError
+            return False
+        if not 0 < len(share_id) <= 64:
+            return False
+        if expires is not None and expires <= self._clock():
+            return False
+        with self._lock, self._connect() as conn:
+            return (
+                conn.execute(
+                    "INSERT OR IGNORE INTO shares (id, workspace, created_at, expires_at, "
+                    "created_by, title, turns, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    values,
+                ).rowcount
+                > 0
+            )
 
     def delete(self, share_id: str) -> bool:
         with self._lock, self._connect() as conn:

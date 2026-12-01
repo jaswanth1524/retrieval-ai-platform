@@ -9,21 +9,25 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from qdrant_client import QdrantClient
 from starlette.types import Receive, Scope, Send
 
 from api.audit import audit
+from api.audit_log import AuditLog
 from api.chunking import TokenCounter
 from api.corpus import bump_corpus_generation
 from api.dependencies import (
     get_app_settings,
+    get_audit_log,
     get_embedding_provider,
+    get_share_store,
     get_workspace_settings_store,
     raw_store_for,
     require_all_workspaces,
@@ -35,10 +39,13 @@ from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
 from api.ingestion import ingest_sequencer
 from api.migrate import (
+    AUDIT_MEMBER,
+    SHARES_MEMBER,
     MigrateError,
     QdrantSnapshots,
     backup_of,
     can_use_snapshot,
+    extra_lines,
     pack,
     read_manifest,
     recover_workspace,
@@ -62,6 +69,7 @@ from api.schemas import (
     WorkspaceSettingsRequest,
 )
 from api.settings import AppSettings
+from api.shares import ShareStore
 from api.storage import require_free_space
 from api.workspace_settings import WORKSPACE_SETTING_FIELDS, WorkspaceSettingsStore
 from api.workspace_target import WorkspaceTarget
@@ -73,6 +81,7 @@ from api.workspaces import (
     list_workspaces,
     settings_for,
     validate_name,
+    workspace_of,
 )
 from api.zip_safety import too_many_entries
 
@@ -83,6 +92,60 @@ router = APIRouter()
 BaseSettingsDep = Annotated[AppSettings, Depends(get_app_settings)]
 EmbeddingProviderDep = Annotated[LocalEmbeddingProvider, Depends(get_embedding_provider)]
 WorkspaceSettingsStoreDep = Annotated[WorkspaceSettingsStore, Depends(get_workspace_settings_store)]
+ShareStoreDep = Annotated[ShareStore | None, Depends(get_share_store)]
+AuditLogDep = Annotated[AuditLog | None, Depends(get_audit_log)]
+IncludeShares = Annotated[
+    bool, Query(description="Also every shared answer (SHARES_ENABLED), links and all.")
+]
+IncludeAudit = Annotated[bool, Query(description="Also the audit log (AUDIT_LOG_PATH).")]
+
+
+def _extras(
+    shares: ShareStore | None, audit_log: AuditLog | None, wanted: tuple[bool, bool]
+) -> dict[str, Iterator[str]]:
+    """The opt-in members asked for; a 400 for one whose store is off here."""
+
+    extras: dict[str, Iterator[str]] = {}
+    if wanted[0]:
+        if shares is None:
+            raise HTTPException(status_code=400, detail="Sharing is off (SHARES_ENABLED).")
+        extras[SHARES_MEMBER] = shares.export_lines()
+    if wanted[1]:
+        if audit_log is None:
+            raise HTTPException(status_code=400, detail="The audit log is off (AUDIT_LOG_PATH).")
+        extras[AUDIT_MEMBER] = audit_log.export_lines()
+    return extras
+
+
+def _import_extras(
+    bundle: zipfile.ZipFile,
+    server: _Server,
+    shares: ShareStore | None,
+    audit_log: AuditLog | None,
+    status: BackgroundImport,
+) -> None:
+    """The bundle's shares and audit events, into the stores this server has on."""
+
+    members = set(bundle.namelist())
+    if SHARES_MEMBER in members:
+        if shares is None:
+            status.note("shared answers left out: sharing is off here (SHARES_ENABLED)")
+        else:
+            # Only of workspaces this server has now: a share of one left out would
+            # open for whoever makes a workspace of that name later.
+            here = {"default", *(workspace_of(t.settings) for t in server.targets())}
+            taken = sum(
+                shares.import_row(row)
+                for row in extra_lines(bundle, SHARES_MEMBER)
+                if row.get("workspace") in here
+            )
+            status.note(f"shared answers: {taken} added")
+    if AUDIT_MEMBER in members:
+        if audit_log is None:
+            status.note("audit log left out: it is off here (AUDIT_LOG_PATH)")
+        else:
+            taken = sum(audit_log.import_entry(row) for row in extra_lines(bundle, AUDIT_MEMBER))
+            status.note(f"audit log: {taken} events added")
 
 
 class _Server:
@@ -164,8 +227,13 @@ def migrate_export(
     server: ServerDep,
     feedback_store: FeedbackStoreDep,
     own_settings: WorkspaceSettingsStoreDep,
+    shares: ShareStoreDep,
+    audit_log: AuditLogDep,
+    include_shares: IncludeShares = False,
+    include_audit: IncludeAudit = False,
 ) -> FileResponse:
     settings = server.settings
+    extras = _extras(shares, audit_log, (include_shares, include_audit))
     directory = _scratch(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     if not backup_routes._export_running.acquire(blocking=False):
@@ -188,6 +256,7 @@ def migrate_export(
             own_settings.get,
             server.snapshots(),
             path,
+            extras,
         )
     except MigrateError as exc:
         path.unlink(missing_ok=True)
@@ -308,8 +377,13 @@ def migrate_export_in_background(
     server: ServerDep,
     feedback_store: FeedbackStoreDep,
     own_settings: WorkspaceSettingsStoreDep,
+    shares: ShareStoreDep,
+    audit_log: AuditLogDep,
+    include_shares: IncludeShares = False,
+    include_audit: IncludeAudit = False,
 ) -> MigrateExportStartedResponse:
     settings = server.settings
+    extras = _extras(shares, audit_log, (include_shares, include_audit))
     directory = _scratch(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     _forget_old_exports(time.time())
@@ -333,6 +407,7 @@ def migrate_export_in_background(
                 own_settings.get,
                 server.snapshots(),
                 path,
+                extras,
             )
         except BaseException:
             path.unlink(missing_ok=True)
@@ -420,6 +495,8 @@ def migrate_import(
     server: ServerDep,
     feedback_store: FeedbackStoreDep,
     own_settings: WorkspaceSettingsStoreDep,
+    shares: ShareStoreDep,
+    audit_log: AuditLogDep,
 ) -> MigrateImportResponse:
     settings = server.settings
     # Before anything is copied or its directory read into memory: a bundle holds a
@@ -465,6 +542,8 @@ def migrate_import(
                     _unpack_workspace(
                         bundle, manifest, entry, server, feedback_store, own_settings, status
                     )
+            if not status.cancel.is_set():
+                _import_extras(bundle, server, shares, audit_log, status)
 
     started = start_import(
         "migrate",

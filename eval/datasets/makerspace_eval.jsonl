@@ -1,0 +1,50 @@
+{"question": "How old do you have to be to join?", "relevant_filenames": ["membership.md"], "relevant_passages": ["at least eighteen years old"], "answer_contains": ["eighteen", "18"]}
+{"question": "What do I need to do before I get a door fob?", "relevant_filenames": ["membership.md"], "relevant_passages": ["attends a one-hour orientation"], "answer_contains": ["orientation"]}
+{"question": "When can day members use the workshop?", "relevant_filenames": ["membership.md"], "relevant_passages": ["between nine in the morning and six in the evening"], "answer_contains": ["nine", "9"]}
+{"question": "Who can get into the building at night?", "relevant_filenames": ["membership.md"], "relevant_passages": ["Full members have access at all hours"], "answer_contains": ["full member"]}
+{"question": "How much notice do I give to end my membership?", "relevant_filenames": ["membership.md"], "relevant_passages": ["fourteen days of written notice"], "answer_contains": ["fourteen", "14"]}
+{"question": "How much deposit comes back when I hand in my fob?", "relevant_filenames": ["membership.md"], "relevant_passages": ["refunds the ten pound deposit"], "answer_contains": ["ten", "10"]}
+{"question": "How many visitors can I take in with me?", "relevant_filenames": ["membership.md"], "relevant_passages": ["may bring two guests"], "answer_contains": ["two", "2"]}
+{"question": "Can a visitor use the powered tools?", "relevant_filenames": ["membership.md"], "relevant_passages": ["Guests may not operate any powered machine"], "answer_contains": ["no", "may not"]}
+{"question": "What is the current monthly price of full membership?", "relevant_filenames": ["fees_2026.md"], "relevant_passages": ["forty-two pounds a month"], "answer_contains": ["forty-two", "42"]}
+{"question": "What does day membership cost per month now?", "relevant_filenames": ["fees_2026.md"], "relevant_passages": ["twenty-four pounds a month"], "answer_contains": ["twenty-four", "24"]}
+{"question": "Is there a discount for students?", "relevant_filenames": ["fees_2026.md"], "relevant_passages": ["pay half the monthly fee"], "answer_contains": ["half", "50"]}
+{"question": "What is the current charge per minute of laser time?", "relevant_filenames": ["fees_2026.md"], "relevant_passages": ["fifteen pence a minute"], "answer_contains": ["fifteen", "15"]}
+{"question": "How is 3D printing priced?", "relevant_filenames": ["fees_2026.md"], "relevant_passages": ["four pence per gram of filament"], "answer_contains": ["four pence", "4p", "4 pence"]}
+{"question": "What happens if I don't pay my fee?", "relevant_filenames": ["fees_2026.md"], "relevant_passages": ["suspends door access after twenty-one days"], "answer_contains": ["twenty-one", "21"]}
+{"question": "What did full membership cost back in 2019?", "relevant_filenames": ["fees_2019_archived.md"], "relevant_passages": ["thirty pounds a month"], "answer_contains": ["thirty", "30"]}
+{"question": "Who is allowed to start a laser job?", "relevant_filenames": ["laser_cutter.md"], "relevant_passages": ["passed the laser induction"], "answer_contains": ["induction"]}
+{"question": "Am I allowed to laser cut vinyl?", "relevant_filenames": ["laser_cutter.md"], "relevant_passages": ["Never cut PVC or vinyl"], "answer_contains": ["no", "never"]}
+{"question": "What is the thickest plywood the laser can cut?", "relevant_filenames": ["laser_cutter.md"], "relevant_passages": ["up to six millimetres thick"], "answer_contains": ["six", "6"]}
+{"question": "Can I leave the room while the laser is working?", "relevant_filenames": ["laser_cutter.md"], "relevant_passages": ["Stay beside the laser cutter for the whole job"], "answer_contains": ["no", "stay"]}
+{"question": "What should I do if something catches fire in the laser?", "relevant_filenames": ["laser_cutter.md"], "relevant_passages": ["press the red stop button"], "answer_contains": ["stop button", "extinguisher"]}
+{"question": "What has to be emptied after using the laser?", "relevant_filenames": ["laser_cutter.md"], "relevant_passages": ["Empty the crumb tray"], "answer_contains": ["crumb tray"]}
+{"question": "Do I need eye protection in the wood shop?", "relevant_filenames": ["woodshop.md"], "relevant_passages": ["Safety glasses are required"], "answer_contains": ["yes", "glasses"]}
+{"question": "Should I wear gloves on the lathe in the wood shop?", "relevant_filenames": ["woodshop.md"], "relevant_passages": ["Gloves must not be worn"], "answer_contains": ["no", "must not"]}
+{"question": "When do I need a push stick?", "relevant_filenames": ["woodshop.md"], "relevant_passages": ["narrower than ten centimetres"], "answer_contains": ["ten", "10"]}
+{"question": "What must be running before I start a woodworking machine?", "relevant_filenames": ["woodshop.md"], "relevant_passages": ["dust extractor on before starting"], "answer_contains": ["dust extractor"]}
+{"question": "How do I check salvaged wood before cutting it?", "relevant_filenames": ["woodshop.md"], "relevant_passages": ["checked with the metal detector for nails"], "answer_contains": ["metal detector"]}
+{"question": "Where is welding permitted?", "relevant_filenames": ["metalshop.md"], "relevant_passages": ["only in the welding bay"], "answer_contains": ["welding bay"]}
+{"question": "Can I weld when nobody else is around?", "relevant_filenames": ["metalshop.md"], "relevant_passages": ["second trained member must be in the building"], "answer_contains": ["no", "second"]}
+{"question": "How long is the fire watch after welding?", "relevant_filenames": ["metalshop.md"], "relevant_passages": ["thirty minutes after the last weld"], "answer_contains": ["thirty", "30"]}
+{"question": "Where does metal swarf go?", "relevant_filenames": ["metalshop.md"], "relevant_passages": ["red steel bin"], "answer_contains": ["red"]}
+{"question": "How do I reserve a machine?", "relevant_filenames": ["bookings.md"], "relevant_passages": ["booked through the members' calendar"], "answer_contains": ["calendar"]}
+{"question": "What is the longest I can book a machine for?", "relevant_filenames": ["bookings.md"], "relevant_passages": ["at most three hours"], "answer_contains": ["three", "3"]}
+{"question": "How many bookings can I have lined up?", "relevant_filenames": ["bookings.md"], "relevant_passages": ["two future bookings at a time"], "answer_contains": ["two", "2"]}
+{"question": "What if I turn up late for my slot?", "relevant_filenames": ["bookings.md"], "relevant_passages": ["within fifteen minutes"], "answer_contains": ["fifteen", "15"]}
+{"question": "How early should I cancel a booking?", "relevant_filenames": ["bookings.md"], "relevant_passages": ["at least two hours ahead"], "answer_contains": ["two hours", "2 hours"]}
+{"question": "Where can I find a plaster?", "relevant_filenames": ["safety_and_incidents.md"], "relevant_passages": ["beside the kitchen door"], "answer_contains": ["kitchen"]}
+{"question": "How soon must a near miss be written up?", "relevant_filenames": ["safety_and_incidents.md"], "relevant_passages": ["within twenty-four hours"], "answer_contains": ["twenty-four", "24"]}
+{"question": "Where do we gather if the building is evacuated?", "relevant_filenames": ["safety_and_incidents.md"], "relevant_passages": ["bicycle shelter across the yard"], "answer_contains": ["bicycle shelter", "bike shelter"]}
+{"question": "Which machines can't I use on my own?", "relevant_filenames": ["safety_and_incidents.md"], "relevant_passages": ["table saw, lathe or welder while alone"], "answer_contains": ["table saw"]}
+{"question": "A machine is broken, what do I do?", "relevant_filenames": ["safety_and_incidents.md"], "relevant_passages": ["Hang a red tag on a faulty machine"], "answer_contains": ["red tag"]}
+{"question": "How big is a member's shelf?", "relevant_filenames": ["storage.md"], "relevant_passages": ["sixty centimetres wide"], "answer_contains": ["sixty", "60"]}
+{"question": "What has to be written on things I leave there?", "relevant_filenames": ["storage.md"], "relevant_passages": ["owner's name and the date"], "answer_contains": ["name"]}
+{"question": "What happens to unmarked items?", "relevant_filenames": ["storage.md"], "relevant_passages": ["given away after thirty days"], "answer_contains": ["thirty", "30"]}
+{"question": "Can I keep a gas bottle at the workshop?", "relevant_filenames": ["storage.md"], "relevant_passages": ["gas cylinders and fireworks may not be stored"], "answer_contains": ["no", "may not"]}
+{"question": "Can volunteering get me free membership?", "relevant_filenames": ["volunteering.md"], "relevant_passages": ["four shifts a month pays no membership fee"], "answer_contains": ["four", "4"]}
+{"question": "Who can sign off my induction?", "relevant_filenames": ["volunteering.md"], "relevant_passages": ["Only approved instructors"], "answer_contains": ["instructor"]}
+{"question": "When is the monthly members' meeting?", "relevant_filenames": ["volunteering.md"], "relevant_passages": ["first Tuesday of each month"], "answer_contains": ["first Tuesday"]}
+{"question": "Do I need training for the industrial sewing machine?", "relevant_filenames": ["textiles_and_electronics.md"], "relevant_passages": ["needs its own short induction"], "answer_contains": ["yes", "induction"]}
+{"question": "What should I switch on while soldering?", "relevant_filenames": ["textiles_and_electronics.md"], "relevant_passages": ["Use the fume extractor whenever you solder"], "answer_contains": ["fume extractor"]}
+{"question": "Where do I put a swollen lithium battery?", "relevant_filenames": ["textiles_and_electronics.md"], "relevant_passages": ["sand bucket by the back door"], "answer_contains": ["sand bucket"]}

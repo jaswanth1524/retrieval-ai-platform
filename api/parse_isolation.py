@@ -150,11 +150,11 @@ def _parse_in_child(
         from api.logging_config import configure_logging
 
         configure_logging(settings.log_level, settings.log_format)
-    except Exception:  # noqa: BLE001 - logging is no reason to fail a parse
+    except Exception:  # noqa: BLE001, S110 - logging is no reason to fail a parse
         pass
     try:
         _limit_memory(settings)
-    except Exception:  # noqa: BLE001 - parse without the cap rather than not at all
+    except Exception:  # noqa: BLE001, S110 - parse without the cap rather than not at all
         pass
     try:
         parsed = _parse(filename, content, settings)
@@ -173,7 +173,7 @@ def _parse_in_child(
         result = ("error", f"{type(exc).__name__}: {exc}")
     try:
         connection.send(result)
-    except Exception as exc:  # an unpicklable exception or result
+    except Exception as exc:  # noqa: BLE001 - an unpicklable exception or result
         connection.send(("error", f"{type(exc).__name__}: {exc}"))
     finally:
         connection.close()

@@ -73,6 +73,12 @@ class RerankedChunk:
     expanded_text: str | None = None
     page_end: int | None = None
     uploaded_at: float | None = None
+    doc_date: float | None = None
+    # Only for the prompt's source line, and only with the option that asks for it:
+    # the pages its neighbour text spans (SOURCE_PAGE_RANGES) and its document's
+    # month (SOURCE_DATES_IN_PROMPT).
+    context_pages: tuple[int, int] | None = None
+    prompt_date: str | None = None
 
 
 _custom_model_lock = threading.Lock()
@@ -308,10 +314,13 @@ def rerank_candidates_detailed(
     candidates_to_score = list(candidates[:candidates_considered])
     # Scored with the same "filename › section" prefix the chunk was embedded with, so
     # the reranker can't discard a match that rested on the document or heading name.
+    cap = int(settings.rerank_max_passage_chars)
     documents = [
         contextual_text(candidate.filename, candidate.section, candidate.text)
         for candidate in candidates_to_score
     ]
+    if cap:
+        documents = [document[:cap] for document in documents]
     scores = reranker.score(normalized_query, documents)
 
     if len(scores) != len(candidates_to_score):
@@ -333,6 +342,7 @@ def rerank_candidates_detailed(
             chunk_ordinal=candidate.chunk_ordinal,
             page_end=candidate.page_end,
             uploaded_at=candidate.uploaded_at,
+            doc_date=candidate.doc_date,
         )
         for candidate, score in zip(candidates_to_score, scores, strict=True)
     ]

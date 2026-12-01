@@ -50,7 +50,7 @@ def sample_passages(
     """Up to ``count`` passages, spread over the documents (round robin over each one's
     shuffled passages), skipping ones under ``MIN_PASSAGE_WORDS``."""
 
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - a seeded sample, not a secret
     by_file: list[list[Passage]] = []
     for filename in sorted(repository.filename_metadata(settings)):
         passages = [

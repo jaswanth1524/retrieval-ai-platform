@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -1150,6 +1150,30 @@ class DocragClient:
         result: dict[str, Any] = self._json("DELETE", "/answer-cache")
         return result
 
+    def shares(self, mine: bool = False) -> list[dict[str, Any]]:
+        """This workspace's shared answers (``mine``: only this key's), newest first."""
+
+        params = {"mine": "true"} if mine else None
+        result: dict[str, Any] = self._json("GET", "/shares", params=params)
+        return list(result.get("shares", []))
+
+    def read_share(self, share_id: str) -> dict[str, Any]:
+        result: dict[str, Any] = self._json("GET", f"/shares/{_quote(share_id)}")
+        return result
+
+    def delete_share(self, share_id: str) -> None:
+        self._request("DELETE", f"/shares/{_quote(share_id)}")
+
+    def recheck(self, answer: str, sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """``POST /questions/recheck``: a saved answer against the documents now."""
+
+        result: dict[str, Any] = self._json(
+            "POST",
+            "/questions/recheck",
+            json={"answer": answer, "sources": [dict(source) for source in sources]},
+        )
+        return result
+
     def outline(self, filename: str) -> dict[str, Any]:
         result: dict[str, Any] = self._json("GET", f"/documents/{_quote_name(filename)}/outline")
         return result
@@ -1378,17 +1402,23 @@ class DocragClient:
         result: dict[str, Any] = self._json("DELETE", f"/backups/{_quote(name)}")
         return result
 
-    def migrate_pack(self, destination: Path) -> int:
-        """``GET /admin/migrate/export`` into ``destination``; the bytes written."""
+    def migrate_pack(self, destination: Path, extras: Mapping[str, str] | None = None) -> int:
+        """``GET /admin/migrate/export`` into ``destination``; the bytes written.
+        ``extras``: the opt-in query parameters (``include_shares``, ``include_audit``)."""
 
-        return self.download("/admin/migrate/export", destination)
+        return self.download("/admin/migrate/export" + _query(extras), destination)
 
-    def migrate_pack_in_background(self, destination: Path, timeout: float | None = None) -> int:
+    def migrate_pack_in_background(
+        self,
+        destination: Path,
+        timeout: float | None = None,
+        extras: Mapping[str, str] | None = None,
+    ) -> int:
         """``POST /admin/migrate/export``, followed until the bundle is written, then
         downloaded into ``destination``; the bytes written. For a server whose pack
         outlasts a proxy's request timeout."""
 
-        started: dict[str, Any] = self._json("POST", "/admin/migrate/export")
+        started: dict[str, Any] = self._json("POST", "/admin/migrate/export" + _query(extras))
         import_id = str(started["import_id"])
         status = self.wait_for_import(import_id, timeout=timeout)
         if status.get("state") != "done":
@@ -1473,6 +1503,10 @@ def _until(lines: Iterator[str], should_stop: Callable[[], bool]) -> Iterator[st
         if should_stop():
             raise Cancelled
         yield line
+
+
+def _query(params: Mapping[str, str] | None) -> str:
+    return f"?{urlencode(params)}" if params else ""
 
 
 def _quote(segment: str) -> str:

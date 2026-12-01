@@ -1,0 +1,40 @@
+"""What the OCR engine returns, as lines of text (OCR_MIN_CONFIDENCE and
+OCR_READING_ORDER, both off by default: either changes the indexed text)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from api.settings import AppSettings
+
+
+def ocr_lines(result: Sequence[Sequence[Any]] | None, settings: AppSettings) -> list[str]:
+    """``result``'s lines (each ``[four corners, text, confidence]``): all of them as
+    the engine lists them, or without the ones under the confidence bar, and in reading
+    order — rows top to bottom, each left to right. Columns aren't told apart."""
+
+    lines = list(result or [])
+    bar = float(settings.ocr_min_confidence)
+    if bar > 0:
+        lines = [line for line in lines if len(line) < 3 or float(line[2]) >= bar]
+    if settings.ocr_reading_order:
+        lines = _reading_order(lines)
+    return [str(line[1]) for line in lines]
+
+
+def _reading_order(lines: list[Sequence[Any]]) -> list[Sequence[Any]]:
+    placed = []
+    for line in lines:
+        xs = [float(corner[0]) for corner in line[0]]
+        ys = [float(corner[1]) for corner in line[0]]
+        placed.append(((min(ys) + max(ys)) / 2, min(xs), max(ys) - min(ys), line))
+    placed.sort(key=lambda item: item[0])
+    rows: list[list[tuple[float, float, float, Sequence[Any]]]] = []
+    for item in placed:
+        # The same row when its middle is within half a line's height of the row's first.
+        if rows and item[0] - rows[-1][0][0] <= max(rows[-1][0][2], item[2]) / 2:
+            rows[-1].append(item)
+        else:
+            rows.append([item])
+    return [item[3] for row in rows for item in sorted(row, key=lambda item: item[1])]

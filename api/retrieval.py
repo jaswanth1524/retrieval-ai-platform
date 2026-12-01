@@ -51,6 +51,8 @@ class RetrievedChunk:
     page_end: int | None = None
     # When its document was uploaded (Unix seconds); None when not stamped.
     uploaded_at: float | None = None
+    # The document's own date (``DocumentChunk.doc_date``).
+    doc_date: float | None = None
 
 
 def points_to_chunks(points: Sequence[models.ScoredPoint]) -> list[RetrievedChunk]:
@@ -110,6 +112,7 @@ def scored_point_to_chunk(point: models.ScoredPoint) -> RetrievedChunk:
         chunk_ordinal=payload_optional_int(payload, "chunk_ordinal"),
         page_end=payload_optional_int(payload, "page_end"),
         uploaded_at=_payload_optional_float(payload, "uploaded_at"),
+        doc_date=_payload_optional_float(payload, "doc_date"),
     )
 
 

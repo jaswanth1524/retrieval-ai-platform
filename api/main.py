@@ -51,6 +51,7 @@ from api.document_ops import (
 from api.documents import normalize_tags
 from api.embeddings import EmbeddedText
 from api.error_handlers import register_exception_handlers
+from api.http_metrics import HttpMetricsMiddleware
 from api.imports import leftover, spool_directory
 from api.imports import shutdown as shutdown_background_imports
 from api.imports import start as start_import
@@ -940,6 +941,8 @@ def create_app() -> FastAPI:
     # Outside CORS and the guard, so their rejections carry the headers too.
     app.add_middleware(SecurityHeadersMiddleware)
     # Outermost, so even a CORS or guard rejection carries the id it was logged under.
+    # Outside the guard, so what it refuses is counted too.
+    app.add_middleware(HttpMetricsMiddleware)
     app.add_middleware(RequestIdMiddleware)
     register_exception_handlers(app)
     register_routes(app)

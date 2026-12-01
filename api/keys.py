@@ -24,9 +24,11 @@ import os
 import re
 import secrets
 import threading
+import time
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,10 @@ ALL_WORKSPACES = "*"
 DEFAULT_WORKSPACE = "default"
 KEY_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_KEY_FIELDS = frozenset(
+    {"name", "sha256", "level", "workspaces", "expires", "disabled", "rate_per_minute"}
+)
+_MAX_HASHES = 4
 # Keys one file may name: each request compares against every one of them.
 MAX_KEYS = 500
 
@@ -51,11 +57,19 @@ class KeyGrant:
     name: str
     level: KeyLevel
     workspaces: frozenset[str] | None = None
+    # When it stops working (epoch seconds), and its own requests per minute in place
+    # of RATE_LIMIT_PER_MINUTE. None: neither.
+    expires_at: float | None = None
+    rate_per_minute: int | None = None
 
     def can_use(self, workspace: str) -> bool:
         """Whether this key may use ``workspace`` ("" is the default workspace)."""
 
         return self.workspaces is None or (workspace or DEFAULT_WORKSPACE) in self.workspaces
+
+    @property
+    def expired(self) -> bool:
+        return self.expires_at is not None and self.expires_at <= time.time()
 
     @property
     def everywhere(self) -> bool:
@@ -75,11 +89,12 @@ class KeyRing:
         for expected, grant in self.entries:
             if secrets.compare_digest(digest, expected) and found is None:
                 found = grant
-        return found
+        # Expiry is judged now, not when the file was read.
+        return None if found is not None and found.expired else found
 
     @property
     def names(self) -> list[str]:
-        return [grant.name for _, grant in self.entries]
+        return list(dict.fromkeys(grant.name for _, grant in self.entries))
 
 
 def hash_key(key: str) -> str:
@@ -101,6 +116,21 @@ def key_table(name: str, key: str, level: KeyLevel, workspaces: Iterable[str]) -
         f'level = "{level}"\n'
         f"workspaces = [{names}]\n"
     )
+
+
+def _expiry(value: object, where: str) -> float | None:
+    """``expires``: a TOML date (it stops working as that day begins, UTC) or date-time
+    (UTC when it names no zone)."""
+
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, date):
+        moment = datetime(value.year, value.month, value.day)
+    else:
+        raise KeyFileError(f"{where}: expires must be a date, e.g. expires = 2027-01-31.")
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).timestamp()
 
 
 def parse_key_file(
@@ -129,7 +159,7 @@ def parse_key_file(
         where = f"API_KEYS_FILE key {index}"
         if not isinstance(table, dict):
             raise KeyFileError(f"{where}: not a table.")
-        extra = set(table) - {"name", "sha256", "level", "workspaces"}
+        extra = set(table) - _KEY_FIELDS
         if extra:
             raise KeyFileError(f"{where}: unknown field(s) {sorted(extra)}.")
         name = table.get("name")
@@ -138,17 +168,24 @@ def parse_key_file(
         if name in taken:
             raise KeyFileError(f"{where}: the name '{name}' is used twice (or is reserved).")
         taken.add(name)
-        digest = table.get("sha256")
-        if not isinstance(digest, str) or not _SHA256_RE.match(digest.lower()):
-            raise KeyFileError(f"{where} ({name}): sha256 must be 64 hex characters.")
-        digest = digest.lower()
-        if digest in set(shared_hashes):
-            raise KeyFileError(
-                f"{where} ({name}): the same key as API_KEY or API_READ_KEY; give it its own."
-            )
-        if digest in hashes:
-            raise KeyFileError(f"{where} ({name}): the same key is listed twice.")
-        hashes.add(digest)
+        # One hash, or the old and new one while a key is being changed.
+        listed = table.get("sha256")
+        given = listed if isinstance(listed, list) else [listed]
+        if not 1 <= len(given) <= _MAX_HASHES:
+            raise KeyFileError(f"{where} ({name}): sha256 takes 1 to {_MAX_HASHES} hashes.")
+        digests: list[str] = []
+        for digest in given:
+            if not isinstance(digest, str) or not _SHA256_RE.match(digest.lower()):
+                raise KeyFileError(f"{where} ({name}): sha256 must be 64 hex characters.")
+            digest = digest.lower()
+            if digest in set(shared_hashes):
+                raise KeyFileError(
+                    f"{where} ({name}): the same key as API_KEY or API_READ_KEY; give it its own."
+                )
+            if digest in hashes:
+                raise KeyFileError(f"{where} ({name}): the same key is listed twice.")
+            hashes.add(digest)
+            digests.append(digest)
         level = table.get("level", "full")
         if level not in ("full", "read"):
             raise KeyFileError(f'{where} ({name}): level must be "full" or "read".')
@@ -160,7 +197,21 @@ def parse_key_file(
         ):
             raise KeyFileError(f'{where} ({name}): workspaces must be a list of names, or ["*"].')
         workspaces = None if ALL_WORKSPACES in spaces else frozenset(spaces)
-        entries.append((bytes.fromhex(digest), KeyGrant(name, level, workspaces)))
+        disabled = table.get("disabled", False)
+        if not isinstance(disabled, bool):
+            raise KeyFileError(f"{where} ({name}): disabled must be true or false.")
+        rate = table.get("rate_per_minute")
+        if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int) or rate < 1):
+            raise KeyFileError(f"{where} ({name}): rate_per_minute must be a whole number >= 1.")
+        grant = KeyGrant(
+            name,
+            level,
+            workspaces,
+            expires_at=_expiry(table.get("expires"), f"{where} ({name})"),
+            rate_per_minute=rate,
+        )
+        if not disabled:
+            entries.extend((bytes.fromhex(digest), grant) for digest in digests)
     return KeyRing(tuple(entries))
 
 
@@ -219,6 +270,18 @@ class _KeyFile:
 
 
 _key_file = _KeyFile()
+
+# When each named key was last accepted, since this process started (for the doctor).
+_last_used: dict[str, float] = {}
+
+
+def note_used(name: str) -> None:
+    _last_used[name] = time.time()
+
+
+def last_used() -> dict[str, float]:
+    return dict(_last_used)
+
 
 # The names API_KEY and API_READ_KEY are known by: a file key can't take them.
 RESERVED_NAMES = ("full", "read", "open", "system")

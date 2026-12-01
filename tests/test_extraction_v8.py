@@ -99,7 +99,7 @@ def test_a_scanned_page_with_only_a_stamp_is_ocred(monkeypatch: pytest.MonkeyPat
     )
     asked: list[list[int]] = []
 
-    def fake_ocr(filename: str, data: bytes, pages: list[int]) -> list[DocumentSection]:
+    def fake_ocr(filename: str, data: bytes, pages: list[int], *_: object) -> list[DocumentSection]:
         asked.append(pages)
         return [DocumentSection(filename, 2, "Scan", "Signed by both parties on 2 May.")]
 
@@ -112,7 +112,7 @@ def test_a_scanned_page_with_only_a_stamp_is_ocred(monkeypatch: pytest.MonkeyPat
     ]
 
     # OCR not installed: the stamp's own text is kept rather than the page lost.
-    def no_ocr(filename: str, data: bytes, pages: list[int]) -> list[DocumentSection]:
+    def no_ocr(filename: str, data: bytes, pages: list[int], *_: object) -> list[DocumentSection]:
         raise pdf_parser.EmptyDocumentError("no OCR")
 
     monkeypatch.setattr(pdf_parser, "_ocr_pdf_pages", no_ocr)
