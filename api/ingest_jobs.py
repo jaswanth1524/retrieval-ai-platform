@@ -288,7 +288,7 @@ def run_ingest_job(
             job_id, state="failed", error=job_error_message(exc), error_type="cancelled"
         )
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         logger.warning("Ingest job %s for %r failed: %s", job_id, filename, exc, exc_info=True)
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
         error_type = ingest_error_type(exc)

@@ -105,11 +105,17 @@ class CappedRowLog:
 
         self._added += 1
         if self._added % _TRIM_EVERY == 1:
-            conn.execute(
-                f"DELETE FROM {self._table} WHERE rowid <= "  # noqa: S608 - a class constant
-                f"(SELECT MAX(rowid) FROM {self._table}) - ?",
-                (self._max_rows,),
-            )
+            self._trim(conn)
+
+    def _trim(self, conn: sqlite3.Connection) -> None:
+        """Remove all but the newest ``max_rows``, newest meaning last inserted: right
+        for a log only ever appended to as things happen."""
+
+        conn.execute(
+            f"DELETE FROM {self._table} WHERE rowid <= "  # noqa: S608 - a class constant
+            f"(SELECT MAX(rowid) FROM {self._table}) - ?",
+            (self._max_rows,),
+        )
 
     def delete_workspace(self, workspace: str) -> int:
         """Remove every row of ``workspace`` (deleted), so one created again under its

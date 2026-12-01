@@ -775,7 +775,7 @@ def drill_backup(
             # reported apart: the scheduled drill failed every backup over them.
             documents = [d for d in documents if f"originals/{d['filename']}" in members]
         if sample is not None and sample < len(documents):
-            documents = (rng or random.Random()).sample(documents, sample)
+            documents = (rng or random.Random()).sample(documents, sample)  # noqa: S311 - a seeded sample, not a secret
         # A drill of every original (sample 0, up to 10,000) holds a request thread: past
         # its budget it stops and says how far it got, rather than running for hours.
         deadline = clock() + budget_seconds if budget_seconds else None

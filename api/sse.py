@@ -54,7 +54,7 @@ def with_keepalive[T](
                 if stop.is_set():
                     break
                 items.put(item)
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             items.put(exc)
         finally:
             try:

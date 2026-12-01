@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
+from api.audit import audit
 from api.dependencies import (
     get_url_refresh_state_store,
     require_api_key,
@@ -394,7 +395,9 @@ def document_content(
 # particular filename predates the feature or was never stored — the client sees
 # the same "not found" either way, not a distinct "feature unavailable" state.
 @router.get("/documents/{filename:path}/original", dependencies=[Depends(require_api_key)])
-def document_original(filename: str, raw_store: RawDocumentStoreDep) -> Response:
+def document_original(
+    filename: str, raw_store: RawDocumentStoreDep, settings: SettingsDep
+) -> Response:
     filename = stored_filename(filename)
     path = raw_store.path(filename) if raw_store is not None else None
     if path is None:
@@ -430,6 +433,8 @@ def document_original(filename: str, raw_store: RawDocumentStoreDep) -> Response
         with handle:
             while block := handle.read(_ORIGINAL_CHUNK_BYTES):
                 yield block
+
+    audit("document.download", workspace=workspace_of(settings), filename=filename)
 
     # Closing: a client that leaves mid-download lets go of the file at once.
     return ClosingStreamingResponse(chunks(), media_type=media_type, headers=headers)

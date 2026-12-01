@@ -338,7 +338,7 @@ class ExportStream:
             self._put(_END)
         except _ClientGone:
             pass
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             try:
                 self._put(exc)
             except _ClientGone:

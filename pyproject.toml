@@ -98,7 +98,17 @@ target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+# S: security checks (bandit's); BLE: catching every exception.
+select = ["E", "F", "I", "UP", "B", "S", "BLE"]
+# S101: the asserts here narrow types after a check; nothing relies on them to refuse.
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "BLE"]
+# S608: their f-strings put only column-name constants, "?" placeholders and clauses
+# built from fixed pieces into SQL; every value is a parameter.
+"api/{audit_log,feedback,jobs,query_log,shares,trace_archive,url_refresh_state}.py" = ["S608"]
+"eval/feedback_dataset.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.12"

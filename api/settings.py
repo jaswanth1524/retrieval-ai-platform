@@ -213,6 +213,13 @@ class AppSettings(BaseSettings):
     ) = None
     # Generation model for LLM_PROVIDER=ollama (an Ollama model name).
     llm_model: str = "llama3.1:8b"
+    # Passage headers in the prompt name the pages their neighbour text comes from
+    # ("page=4-6"), not only the passage's own page; citations are unchanged. Off.
+    source_page_ranges: bool = False
+    # Passage headers also give the document's own date when it has one
+    # ("date=2019-03": a PDF or Office file's last-modified or creation property). Off.
+    source_dates_in_prompt: bool = False
+
     # A second provider asked when LLM_PROVIDER answers with a 429 or a 5xx, before
     # any text of the reply: ollama, openai, openai_compatible or anthropic. Empty = off.
     # The prompt, passages included, goes to it. Not used for a question that picked a
@@ -612,6 +619,23 @@ class AppSettings(BaseSettings):
     # for fp32) — enabling warmup or asking the first question after a config change
     # pays that download cost once.
     warmup_models: bool = False
+
+    # The cross-encoder reads at most this many characters of each passage (its
+    # filename and section prefix included); 0 = all of it. Faster, and it can change
+    # which passages are kept.
+    rerank_max_passage_chars: int = Field(default=0, ge=0, le=100_000)
+    # PDF tables indexed with each row naming its columns ("| City: Paris; Meal: 60 |"),
+    # so a table split across passages keeps them. Off. Changes indexed text: turning it
+    # on lists every document as chunked under older settings, to re-index.
+    pdf_table_rows: bool = False
+    # OCR lines the engine is less sure of than this (0-1) are left out; 0 = keep all.
+    # This and the next two change indexed text, as PDF_TABLE_ROWS does.
+    ocr_min_confidence: float = Field(default=0.0, ge=0, le=1)
+    # OCR lines ordered top to bottom, then left to right, instead of as detected.
+    ocr_reading_order: bool = False
+    # Also OCR large pictures on PDF pages that have text (charts, scanned figures),
+    # within MAX_OCR_PAGES pictures per document. Needs the ocr extra.
+    ocr_images_on_text_pages: bool = False
 
     # Startup takes an exclusive lock on this file and refuses when another process
     # holds it: the server's locks, queues and background tasks live in one process's

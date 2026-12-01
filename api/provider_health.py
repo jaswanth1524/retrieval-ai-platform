@@ -69,6 +69,6 @@ def check_qdrant_reachable(client: QdrantClient) -> bool:
 
     try:
         client.get_collections()
-    except Exception:
+    except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         return False
     return True

@@ -25,6 +25,21 @@ questions_total = Counter(
     labelnames=("outcome", "error_type"),
 )
 
+http_request_seconds = Histogram(
+    "docrag_http_request_seconds",
+    "Time to the start of each HTTP response, by method, route template and status class.",
+    labelnames=("method", "route", "status"),
+    buckets=STAGE_LATENCY_BUCKETS,
+)
+
+auth_failures_total = Counter(
+    "docrag_auth_failures_total",
+    "Requests refused for their key: reason=missing, invalid (wrong, expired or "
+    "disabled), read_only (a read key on a route that changes things) or workspace "
+    "(a key not allowed there).",
+    labelnames=("reason",),
+)
+
 rate_limited_total = Counter(
     "docrag_rate_limited_total",
     "Requests refused with 429 by RATE_LIMIT_PER_MINUTE.",

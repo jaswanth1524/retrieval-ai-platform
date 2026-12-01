@@ -14,8 +14,10 @@ headers alone, and counts bytes for a body sent without a ``Content-Length``.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import tempfile
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -28,10 +30,13 @@ from api.dependencies import (
     key_grant,
     remember_grant,
 )
-from api.metrics import rate_limited_total
-from api.rate_limit import RateLimiter, retry_after_seconds
+from api.keys import RESERVED_NAMES, KeyGrant, note_used
+from api.metrics import auth_failures_total, rate_limited_total
+from api.rate_limit import RateLimiter, client_bucket, retry_after_seconds
 from api.settings import AppSettings
 from api.storage import free_bytes
+
+logger = logging.getLogger(__name__)
 
 # Every route under these prefixes (and the exact paths) is key-guarded; see CLAUDE.md.
 # /health, /health/ready, /config and the static frontend stay open. The API docs are
@@ -85,6 +90,8 @@ def is_rate_limited(method: str, path: str) -> bool:
         method == "GET"
         and (
             path in ("/export", "/traces/export", "/admin/migrate/export")
+            # A stored original: a whole file, as sent.
+            or (path.startswith("/documents/") and path.endswith("/original"))
             # A background export's bundle, the whole server in one download.
             or path.startswith("/admin/migrate/export/")
             # A stored backup's download reads a whole archive, like /export.
@@ -159,22 +166,57 @@ class _BodyTooLarge(Exception):
     pass
 
 
+# At most one "refused for its key" log line in this long.
+AUTH_WARNING_INTERVAL_SECONDS = 60.0
+
+
+def _address(scope: Scope) -> str:
+    client = scope.get("client")
+    return client_bucket(str(client[0])) if client else "unknown"
+
+
 class RequestGuardMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         # One limiter per configured rate, so a settings override (tests) gets its own.
         self._limiters: dict[int, RateLimiter] = {}
         self._failed_key_limiters: dict[int, RateLimiter] = {}
+        self._warned_at = float("-inf")
+        self._unwarned = 0
 
-    def _rate_limited(self, scope: Scope, settings: AppSettings) -> float:
-        """Spend one of this client's tokens: 0.0 when allowed, else seconds to wait."""
+    def _rate_limited(
+        self, scope: Scope, settings: AppSettings, grant: KeyGrant | None = None
+    ) -> float:
+        """Spend one token: 0.0 when allowed, else seconds to wait. A named key of
+        API_KEYS_FILE has a bucket of its own, wherever it comes from (and may have its
+        own rate); the shared keys, which many people hold, one per client address."""
 
+        named = grant is not None and grant.name not in RESERVED_NAMES
         per_minute = int(settings.rate_limit_per_minute)
+        if grant is not None and grant.rate_per_minute:
+            per_minute = grant.rate_per_minute
         if per_minute <= 0:
             return 0.0
         limiter = self._limiters.setdefault(per_minute, RateLimiter(per_minute))
-        client = scope.get("client")
-        return limiter.take(str(client[0]) if client else "unknown")
+        if named and grant is not None:
+            return limiter.take(f"key:{grant.name}")
+        address = _address(scope)
+        return limiter.take(f"{grant.name}@{address}" if grant is not None else address)
+
+    def _refused(self, scope: Scope, reason: str) -> None:
+        """Count a refused key, and say so in the log at most once a minute: guessing
+        showed nowhere, and a line per attempt would bury the log."""
+
+        auth_failures_total.labels(reason=reason).inc()
+        now = time.monotonic()
+        if now - self._warned_at < AUTH_WARNING_INTERVAL_SECONDS:
+            self._unwarned += 1
+            return
+        also = f" ({self._unwarned} more since the last such line)" if self._unwarned else ""
+        logger.warning(
+            "A request from %s was refused for its key: %s%s.", _address(scope), reason, also
+        )
+        self._warned_at, self._unwarned = now, 0
 
     def _failed_key(self, scope: Scope, settings: AppSettings) -> float:
         """Spend one of this client's wrong-key tokens (FAILED_KEY_ATTEMPTS_PER_MINUTE):
@@ -184,8 +226,7 @@ class RequestGuardMiddleware:
         if per_minute <= 0:
             return 0.0
         limiter = self._failed_key_limiters.setdefault(per_minute, RateLimiter(per_minute))
-        client = scope.get("client")
-        return limiter.take(str(client[0]) if client else "unknown")
+        return limiter.take(_address(scope))
 
     def _settings(self, scope: Scope) -> AppSettings:
         # Through the app's dependency overrides, so tests (and anything else that
@@ -211,6 +252,7 @@ class RequestGuardMiddleware:
         client = scope.get("client")
         set_actor("open", str(client[0]) if client else "unknown")
         remember_grant(settings, None, None)
+        grant: KeyGrant | None = None
         if settings.auth_required:
             # The dict above keeps the last copy and FastAPI's dependency reads the
             # first; one header, so both checks judge the same key.
@@ -219,6 +261,7 @@ class RequestGuardMiddleware:
                 return
             grant = key_grant(settings, headers.get(b"x-api-key"))
             if grant is None:
+                self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
                 # Counted on every method: guessing the key is the attempt to limit —
                 # by its own limit too, so a server without RATE_LIMIT_PER_MINUTE isn't
                 # open to unlimited guesses.
@@ -229,13 +272,16 @@ class RequestGuardMiddleware:
                 await _reject(send, 401, "Missing or invalid API key.")
                 return
             if grant.level == "read" and needs_full_key(method, path):
+                self._refused(scope, "read_only")
                 await _reject(send, 403, READ_ONLY_KEY_ERROR)
                 return
             set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
             remember_grant(settings, headers.get(b"x-api-key"), grant)
+            if grant.name not in RESERVED_NAMES:
+                note_used(grant.name)
 
         if is_rate_limited(method, path):
-            wait = self._rate_limited(scope, settings)
+            wait = self._rate_limited(scope, settings, grant)
             if wait > 0:
                 await _reject_rate_limited(send, wait)
                 return
