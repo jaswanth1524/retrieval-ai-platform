@@ -60,6 +60,7 @@ export type {
 // and tests that import it from here.
 import { buildHistory, historyForQuestion } from '../utils/history';
 import { addToTrash } from '../utils/trash';
+import { busyStageLabel } from '../utils/stages';
 export { buildHistory, historyForQuestion };
 
 // Server stage labels mapped to what the reader sees. Anything the server sends that
@@ -121,8 +122,8 @@ export interface UseChatResult {
   conversations: ConversationSummary[];
   /** Every saved answer across the conversations, newest first. */
   savedAnswers: SavedAnswer[];
-  /** Every answer in this browser's conversations citing ``filename``, newest first. */
-  /** Answers citing `filename` in conversations asked in `workspace` ('' = default). */
+  /** Answers citing `filename` in conversations asked in `workspace` ('' = default),
+   *  newest first. */
   answersCiting: (filename: string, workspace: string) => SavedAnswer[];
   /** Every answer in ``workspace``'s conversations, newest first, with its question. */
   answersIn: (workspace: string) => SavedAnswer[];
@@ -762,7 +763,7 @@ export function useChat(): UseChatResult {
             { ...options, workspace },
           ),
         controller.signal,
-        (left) => setStage(`server busy — asking again in ${left}s…`),
+        (left) => setStage(busyStageLabel(left)),
         () => setStage(DEFAULT_STAGE_LABEL),
       );
     } catch (err) {

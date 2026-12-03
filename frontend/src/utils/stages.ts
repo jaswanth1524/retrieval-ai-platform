@@ -5,3 +5,10 @@ export const STREAMING_STAGE_LABELS: ReadonlySet<string> = new Set([
   'generating answer…',
   'writing the summary…',
 ]);
+
+/** The 429 countdown's label starts with this; it changes every second, so the thread's
+ *  status region announces it once (``busyStageLabel`` makes it). */
+export const BUSY_STAGE_PREFIX = 'server busy';
+
+export const busyStageLabel = (secondsLeft: number) =>
+  `${BUSY_STAGE_PREFIX} — asking again in ${secondsLeft}s…`;

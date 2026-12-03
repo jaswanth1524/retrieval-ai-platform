@@ -494,7 +494,10 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       workspace = getWorkspace(),
     ) => {
       const id = newId();
-      setUploads((prev) => [...prev, { id, filename, status: 'uploading', reindex: true, workspace }]);
+      setUploads((prev) => [
+        ...prev,
+        { id, filename, status: 'uploading', reindex: true, restoreVersion: version, workspace },
+      ]);
       await runIngestJob(id, filename, workspace, (signal) =>
         api.restoreDocumentVersion(filename, version, signal, workspace),
       );
@@ -523,7 +526,10 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       }
       const accepted = result;
       const id = newId();
-      setUploads((prev) => [...prev, { id, filename, status: 'uploading', reindex: true, workspace }]);
+      setUploads((prev) => [
+        ...prev,
+        { id, filename, status: 'uploading', reindex: true, refreshFromUrl: true, workspace },
+      ]);
       await runIngestJob(id, filename, workspace, async () => accepted);
       await refreshAfterIngest(workspace);
     };
@@ -665,6 +671,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         return;
       } finally {
         sending.delete(zipId);
+        cancelRequested.delete(zipId);
       }
       removeUpload(zipId);
       if (report.import_id) {
@@ -752,6 +759,12 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     const handleRetryUpload = async (id: string) => {
       const item = uploadsRef.current.find((candidate) => candidate.id === id);
       if (!item || (!item.file && !item.reindex && !item.sourceUrl)) return;
+      if (item.refreshFromUrl) {
+        // Fetched again as the first time: the source may be unchanged by now (no job).
+        removeUpload(id);
+        await handleRefreshFromUrl(item.filename, item.workspace ?? '');
+        return;
+      }
       setUploads((prev) =>
         prev.map((candidate) =>
           candidate.id === id
@@ -760,13 +773,15 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         ),
       );
       // Retried where it was first sent, whichever workspace is in use now.
-      const { file, filename, sourceUrl, workspace = '', tags } = item;
+      const { file, filename, sourceUrl, restoreVersion, workspace = '', tags } = item;
       await runIngestJob(id, filename, workspace, (signal) =>
         file
           ? sendUpload(file, signal, workspace, tags, showSent(id))
           : sourceUrl
             ? startFromUrl(id, sourceUrl, workspace, tags)(signal)
-            : api.reindexDocument(filename, signal, workspace),
+            : restoreVersion !== undefined
+              ? api.restoreDocumentVersion(filename, restoreVersion, signal, workspace)
+              : api.reindexDocument(filename, signal, workspace),
       );
       await refreshAfterIngest(workspace);
     };
