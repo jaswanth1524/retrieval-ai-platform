@@ -36,7 +36,9 @@
   padding: 4px;
   list-style: none;
   border-radius: var(--radius-md);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-pop);
+  transform-origin: top right;
+  animation: dr-pop var(--dur-1) var(--ease-out);
 }
 
 .overflow-menu--page .overflow-menu__list {

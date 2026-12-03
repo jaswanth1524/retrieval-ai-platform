@@ -6,6 +6,7 @@ import { useMarkdownRenderer } from '../markdownLoader';
 import { styleLabel } from '../../utils/answerVersions';
 import { formatTurnTime } from '../../utils/exportChat';
 import { wordDiff } from '../../utils/textDiff';
+import Icon from '../Icon';
 
 interface AnswerVersionsProps {
   versions: AnswerVersion[];
@@ -100,7 +101,7 @@ export default function AnswerVersions({
           onClick={() => show(null)}
           aria-label="Hide earlier answers"
         >
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
       <div className="chat-message__versions-actions">

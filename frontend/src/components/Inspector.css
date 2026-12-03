@@ -108,7 +108,7 @@
   background: var(--paper);
   padding: 13px 14px;
   cursor: pointer;
-  animation: dr-in 0.14s ease both;
+  animation: dr-in var(--dur-2) var(--ease-out) both;
 }
 
 .sources-tab__card:disabled {
@@ -456,6 +456,7 @@
    of vanishing, so the header toggle and a trace click still show something. */
 .inspector--overlay {
   position: fixed;
+  padding-bottom: env(safe-area-inset-bottom);
   top: 0;
   right: 0;
   bottom: 0;
@@ -463,8 +464,8 @@
   /* A strip of the page stays visible to tap outside and close it, as the context
      panel's drawer leaves. */
   width: min(var(--w-inspector), calc(100vw - 48px));
-  box-shadow: -8px 0 24px rgba(12, 10, 8, 0.35);
-  animation: dr-in 0.16s ease-out;
+  box-shadow: var(--shadow-drawer);
+  animation: dr-slide-right var(--dur-3) var(--ease-out);
 }
 
 .retrieval-tab__candidate-open {

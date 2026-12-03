@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { endOfDayFromDateInput, fromDateInput, toDateInput } from '../utils/dates';
 import { MAX_SCOPE_FILENAMES } from '../utils/limits';
 import { SCOPE_PRESET_NAME_MAX_CHARS, type ScopePreset } from '../utils/scopePresets';
+import Icon from './Icon';
 
 // The most tags and files one question may be scoped to (api/schemas.py's
 // MAX_TAGS_PER_DOCUMENT and REQUEST_FILENAMES_MAX): one more was a 422 on every
@@ -137,7 +138,7 @@ export default function ScopePopover({
                   aria-label={`Delete the saved scope ${preset.name}`}
                   data-testid="scope-preset-delete"
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               )}
             </span>

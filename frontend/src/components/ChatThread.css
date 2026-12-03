@@ -80,5 +80,11 @@
   font-size: 12px;
   padding: 5px 12px;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-pop);
+  animation: dr-in var(--dur-2) var(--ease-out) both;
+}
+
+.chat-thread__jump--leaving {
+  pointer-events: none;
+  animation: dr-fade-out var(--dur-2) var(--ease-in) forwards;
 }

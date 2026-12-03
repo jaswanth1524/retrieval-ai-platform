@@ -14,6 +14,8 @@ import { copyText } from '../utils/clipboard';
 import ViewerOutline from './ViewerOutline';
 import MarkedText from './MarkedText';
 import { MAX_QUESTION_CHARS } from '../utils/limits';
+import SkeletonRows from './SkeletonRows';
+import Icon from './Icon';
 
 interface DocumentViewerProps {
   filename: string;
@@ -616,7 +618,7 @@ function DocumentViewer({
             aria-label="Close document viewer"
             data-testid="viewer-close"
           >
-            &times;
+            <Icon name="close" size={16} />
           </button>
           {mode === 'passages' && onGoTo && (
             <button
@@ -728,7 +730,7 @@ function DocumentViewer({
               </button>
             )}
             <button type="button" onClick={closeFind} aria-label="Close find">
-              ✕
+              <Icon name="close" size={12} />
             </button>
           </div>
         )}
@@ -739,7 +741,7 @@ function DocumentViewer({
           onScroll={rememberPlace}
         >
           {error && <p className="document-viewer__error" role="alert">{error}</p>}
-          {!error && chunks === null && <p className="document-viewer__loading">Loading…</p>}
+          {!error && chunks === null && <SkeletonRows rows={6} />}
           {/* Chunk ids hash the chunk text, so a re-index or re-upload since the answer
               leaves the citation pointing at a passage that no longer exists. Opening at
               the top with nothing highlighted read as a broken link. */}

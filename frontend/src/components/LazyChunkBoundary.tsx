@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import './LazyChunkBoundary.css';
+import Icon from './Icon';
 
 interface LazyChunkBoundaryProps {
   children: ReactNode;
@@ -61,7 +62,7 @@ class LazyChunkBoundary extends Component<LazyChunkBoundaryProps, LazyChunkBound
           Reload
         </button>
         <button type="button" onClick={this.dismiss} aria-label="Dismiss">
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
     );

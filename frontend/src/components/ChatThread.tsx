@@ -3,10 +3,11 @@ import type { CitationResponse } from '../api/types';
 import type { StageTiming } from '../hooks/useChat';
 import type { SourceChange } from '../utils/citationFreshness';
 import { findAnswer } from '../utils/answerVersions';
-import { STREAMING_STAGE_LABELS } from '../utils/stages';
+import { BUSY_STAGE_PREFIX, STREAMING_STAGE_LABELS } from '../utils/stages';
 import type { ComponentProps } from 'react';
 import ChatMessage, { type AskAgain, type ChatTurn, type FeedbackPayload } from './ChatMessage';
 import StreamingSkeleton from './StreamingSkeleton';
+import { usePresence } from '../hooks/usePresence';
 import './ChatThread.css';
 
 const NO_SUGGESTIONS: string[] = [];
@@ -81,6 +82,10 @@ interface ChatThreadProps {
 const PIN_THRESHOLD_PX = 48;
 
 /** What the screen-reader status line says about the question in flight. */
+// The 429 countdown's label changes every second: announced once, as this, not read
+// aloud on each tick.
+const BUSY_ANNOUNCEMENT = 'Server busy, asking again shortly.';
+
 function progressAnnouncement(
   pending: boolean,
   lastTurn: ChatTurn | undefined,
@@ -88,6 +93,8 @@ function progressAnnouncement(
   justFinished: boolean,
 ): string {
   if (pending) {
+    // A Continue waiting out a 429 has text already: still said once.
+    if (stage?.startsWith(BUSY_STAGE_PREFIX)) return BUSY_ANNOUNCEMENT;
     // Once text streams, only a stage after it (checking citations) is news.
     if (lastTurn?.role === 'assistant' && lastTurn.content) {
       return stage && !STREAMING_STAGE_LABELS.has(stage) ? stage : 'Answer streaming.';
@@ -309,8 +316,18 @@ function ChatThread({
       if (pinnedRef.current) scrollToBottom();
     });
     observer.observe(rail);
+    // The thread itself shrinks too (a toast appears below it, the composer grows): a
+    // view pinned to the bottom stays there instead of losing those pixels.
+    if (containerRef.current) observer.observe(containerRef.current);
     return () => observer.disconnect();
   }, [showsRail]);
+
+  // The turns there when this conversation was shown (the thread is keyed per
+  // conversation): they appear at once. Only turns added since animate in.
+  const [shownIds] = useState(() => new Set(turns.map((turn) => turn.id)));
+
+  // "Jump to latest" fades out when the view gets back to the bottom.
+  const { mounted: jumpShown, closing: jumpLeaving } = usePresence(showJump);
 
   const lastTurn = turns[turns.length - 1];
   // The answer being written: the last turn, or the earlier one a Continue writes into.
@@ -390,6 +407,7 @@ function ChatThread({
             key={turn.id}
             turn={turn}
             engineerMode={engineerMode}
+            entering={!shownIds.has(turn.id)}
             currentModelLabel={currentModelLabel}
             streamStage={
               pending && turn.id === writingId && turn.role === 'assistant'
@@ -439,7 +457,7 @@ function ChatThread({
           />
         ))}
         {awaitingFirstEvent && (
-          <div className="chat-message" data-testid="chat-pending">
+          <div className="chat-message chat-message--new" data-testid="chat-pending">
             <div className="chat-message__row">
               <span className="chat-message__gutter chat-message__gutter--answer" aria-hidden="true">
                 A
@@ -455,12 +473,13 @@ function ChatThread({
           </div>
         )}
       </div>
-      {showJump && (
+      {jumpShown && (
         <button
           type="button"
-          className="chat-thread__jump"
+          className={`chat-thread__jump${jumpLeaving ? ' chat-thread__jump--leaving' : ''}`}
           onClick={jumpToLatest}
-          data-testid="chat-jump-latest"
+          tabIndex={jumpLeaving ? -1 : undefined}
+          data-testid={jumpLeaving ? undefined : 'chat-jump-latest'}
         >
           {pending ? '↓ Follow the answer' : '↓ Latest'}
         </button>

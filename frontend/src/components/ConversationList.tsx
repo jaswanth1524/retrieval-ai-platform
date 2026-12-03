@@ -8,6 +8,7 @@ import { ALL_WORKSPACES, type ListFilter, dateGroup, listedConversations } from 
 import ConfirmInline from './ConfirmInline';
 import './ConversationList.css';
 import { isImeComposing } from '../utils/keyboard';
+import Icon from './Icon';
 
 // Below this many conversations a search box is clutter; above it, scrolling is slower.
 const SEARCH_THRESHOLD = 5;
@@ -779,7 +780,7 @@ function ConversationList({
                         }
                         aria-label={`Delete ${conversation.title}`}
                       >
-                        ✕
+                        <Icon name="close" size={12} />
                       </button>
                     </>
                   )}

@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import type { Toast } from '../hooks/useToasts';
 import './ToastRow.css';
+import Icon from './Icon';
 
 interface ToastRowProps {
   toasts: Toast[];
@@ -20,7 +21,8 @@ function ToastRow({ toasts, onDismiss, onHold, onRelease }: ToastRowProps) {
   const renderToast = (toast: Toast) => (
     <div
       key={toast.id}
-      className={`toast toast--${toast.tone}`}
+      className={`toast toast--${toast.tone}${toast.leaving ? ' toast--leaving' : ''}`}
+      inert={toast.leaving}
       onMouseEnter={() => onHold?.(toast.id)}
       onMouseLeave={() => onRelease?.(toast.id)}
       onFocus={() => onHold?.(toast.id)}
@@ -52,7 +54,7 @@ function ToastRow({ toasts, onDismiss, onHold, onRelease }: ToastRowProps) {
         aria-label={`Dismiss: ${toast.title}`}
         data-testid="toast-dismiss"
       >
-        <span aria-hidden="true">✕</span>
+        <Icon name="close" size={12} />
       </button>
     </div>
   );

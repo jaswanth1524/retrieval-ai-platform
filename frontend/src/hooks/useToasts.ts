@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { newId } from '../utils/id';
+import { exitDelay } from './usePresence';
 
 export type ToastTone = 'info' | 'good' | 'warn' | 'bad';
 
@@ -10,6 +11,8 @@ export interface Toast {
   tone: ToastTone;
   /** One button on the toast ("Undo"); pressing it also dismisses the toast. */
   action?: { label: string; run: () => void };
+  /** Dismissed, fading out (gone after its exit animation). */
+  leaving?: boolean;
 }
 
 export type ToastInput = Omit<Toast, 'id'> & { id?: string; sticky?: boolean };
@@ -54,22 +57,39 @@ export function useToasts(): UseToastsResult {
     }
   }, []);
 
+  // Out with a short fade (and the row closing up), not a jump: marked leaving, then
+  // removed. A toast pushed again under the same id meanwhile replaces it, and stays.
+  const remove = useCallback((id: string) => {
+    const delay = exitDelay();
+    if (delay === 0) {
+      setToasts((prev) => prev.filter((candidate) => candidate.id !== id));
+      return;
+    }
+    setToasts((prev) =>
+      prev.map((candidate) => (candidate.id === id ? { ...candidate, leaving: true } : candidate)),
+    );
+    setTimeout(
+      () => setToasts((prev) => prev.filter((candidate) => candidate.id !== id || !candidate.leaving)),
+      delay,
+    );
+  }, []);
+
   const startTimer = useCallback((id: string, ms: number) => {
     timers.current.set(
       id,
       setTimeout(() => {
         timers.current.delete(id);
         durations.current.delete(id);
-        setToasts((prev) => prev.filter((candidate) => candidate.id !== id));
+        remove(id);
       }, ms),
     );
-  }, []);
+  }, [remove]);
 
   const dismiss = useCallback((id: string) => {
     stopTimer(id);
     durations.current.delete(id);
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
-  }, [stopTimer]);
+    remove(id);
+  }, [stopTimer, remove]);
 
   const hold = useCallback((id: string) => stopTimer(id), [stopTimer]);
 

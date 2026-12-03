@@ -4,6 +4,7 @@ import type { ChatMode } from '../components/ChatHeader';
 import type { Command } from '../components/CommandPalette';
 import { isShortcutModifier } from '../utils/platform';
 import type { ConversationSummary } from './chatPersistence';
+import { modalDialogOpen } from '../utils/openDialog';
 
 /** What the command list shows: labels that flip, commands that can't run right now. */
 export interface CommandState {
@@ -406,7 +407,7 @@ export function useCommands(
       if (event.repeat || paletteRef.current.otherDialogOpen) return;
       if (!singleKeyShortcutsOn()) return;
       if (isEditable(event.target)) return;
-      if (document.querySelector('[aria-modal="true"]')) return;
+      if (modalDialogOpen()) return;
       const actions = actionsRef.current;
       if (event.key === '?') {
         event.preventDefault();

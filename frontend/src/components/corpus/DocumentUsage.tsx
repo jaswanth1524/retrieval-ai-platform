@@ -3,6 +3,7 @@ import { api, apiErrorMessage } from '../../api/client';
 import type { QueryLogEntryResponse } from '../../api/types';
 import type { SavedAnswer } from '../../hooks/useChat';
 import { formatRelativeTime } from '../../utils/relativeTime';
+import Icon from '../Icon';
 
 // How many of each list the card shows.
 const USAGE_ROWS = 20;
@@ -47,7 +48,7 @@ export default function DocumentUsage({
       <div className="corpus-panel__versions-head">
         <span>Questions that cited this</span>
         <button type="button" onClick={onClose} aria-label={`Close the questions that cited ${filename}`}>
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
       {answers.length === 0 ? (

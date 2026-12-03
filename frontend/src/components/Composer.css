@@ -1,6 +1,6 @@
 .composer {
   flex: 0 0 auto;
-  padding: 14px 24px 20px;
+  padding: 14px 24px max(20px, env(safe-area-inset-bottom));
 }
 
 .composer__hint {
@@ -134,7 +134,7 @@
   flex-direction: column;
   gap: 2px;
   z-index: 40;
-  animation: dr-in 0.14s ease both;
+  animation: dr-in var(--dur-2) var(--ease-out) both;
 }
 
 .composer__popover-search {
@@ -208,7 +208,7 @@
   }
 
   .composer {
-    padding: 12px 14px 16px;
+    padding: 12px 14px max(16px, env(safe-area-inset-bottom));
   }
 
   /* The scope and provider chips carry variable-length labels ("ALL 12 DOCUMENTS",

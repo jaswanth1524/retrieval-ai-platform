@@ -73,7 +73,7 @@
   gap: 8px;
   padding: 5px 8px;
   border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--rail-raised);
   font-size: 11.5px;
 }
 
@@ -126,7 +126,7 @@
 
 .corpus-panel__card {
   border-radius: var(--radius-lg);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--rail-raised);
   padding: 11px 12px;
   display: flex;
   flex-direction: column;
@@ -219,6 +219,16 @@
 .corpus-panel__bar-fill {
   height: 100%;
   background: var(--accent);
+  /* Each progress poll moves the bar along instead of stepping it. */
+  transition: width var(--dur-3) var(--ease-out);
+}
+
+.corpus-panel__bar-fill--waiting {
+  width: 100%;
+  background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%);
+  background-size: 320px 100%;
+  opacity: 0.6;
+  animation: dr-shimmer 1.4s linear infinite;
 }
 
 /* ConfirmInline supplies the buttons; the card's top row only needs it not to shrink. */
@@ -305,7 +315,7 @@
 }
 
 .corpus-panel__reindex-all:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--rail-hover);
 }
 
 .corpus-panel__tags {

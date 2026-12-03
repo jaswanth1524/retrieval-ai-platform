@@ -9,6 +9,7 @@ import type { SavedAnswer } from '../../hooks/useChat';
 import { extensionOf } from './cardHelpers';
 import { REFRESH_CHOICES, refreshSummary } from '../../utils/urlRefresh';
 import type { DocCard } from './types';
+import Icon from '../Icon';
 
 interface DocumentCardProps {
   card: DocCard;
@@ -298,7 +299,7 @@ const DocumentCard = memo(function DocumentCard({
                   disabled={disabled}
                   aria-label={`Delete ${card.filename}`}
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               )}
               </>
@@ -342,7 +343,7 @@ const DocumentCard = memo(function DocumentCard({
                   onClick={() => onDismissUpload(card.uploadId!)}
                   aria-label={`Dismiss ${card.filename}`}
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               )}
             </div>
@@ -451,7 +452,12 @@ const DocumentCard = memo(function DocumentCard({
           aria-valuemax={100}
           aria-valuenow={card.pct}
         >
-          <div className="corpus-panel__bar-fill" style={{ width: `${card.pct}%` }} />
+          <div
+            // Nothing measured yet (queued, parsing, waiting for room): a moving shimmer,
+            // not a bar stuck at zero.
+            className={`corpus-panel__bar-fill${card.pct <= 0 ? ' corpus-panel__bar-fill--waiting' : ''}`}
+            style={card.pct > 0 ? { width: `${card.pct}%` } : undefined}
+          />
         </div>
       )}
       {showVersions && card.status === 'indexed' && onRestoreVersion && (

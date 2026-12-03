@@ -4,6 +4,8 @@ import type { DocumentVersionResponse } from '../../api/types';
 import { formatBytes } from '../../utils/uploadValidation';
 import { formatRelativeTime } from '../../utils/relativeTime';
 import ConfirmInline from '../ConfirmInline';
+import SkeletonRows from '../SkeletonRows';
+import Icon from '../Icon';
 
 interface VersionHistoryProps {
   filename: string;
@@ -43,11 +45,11 @@ export default function VersionHistory({
       <div className="corpus-panel__versions-head">
         <span>Earlier versions</span>
         <button type="button" onClick={onClose} aria-label={`Close the versions of ${filename}`}>
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!error && versions === null && <p>Loading…</p>}
+      {!error && versions === null && <SkeletonRows rows={2} />}
       {versions !== null && versions.length === 0 && <p>No earlier versions are kept.</p>}
       {versions !== null && versions.length > 0 && (
         <ul>

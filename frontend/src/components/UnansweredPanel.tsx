@@ -13,6 +13,7 @@ import {
   stillUnanswered,
 } from '../utils/questions';
 import './UnansweredPanel.css';
+import SkeletonRows from './SkeletonRows';
 
 interface UnansweredPanelProps {
   /** Every logged question and summary, newest first (GET /query-log). */
@@ -67,7 +68,7 @@ function UnansweredPanel({ questions, error, onAsk, onSearch, onSelectTrace }: U
       </p>
     );
   }
-  if (questions === null) return <p className="unanswered-panel__message">Loading…</p>;
+  if (questions === null) return <SkeletonRows rows={4} />;
 
   // The rate over the latest window only (older unanswered asks were fetched as well,
   // for the Unanswered view; counting them would skew it).

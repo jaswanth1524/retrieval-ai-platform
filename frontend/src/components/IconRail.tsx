@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import Icon, { type IconName } from './Icon';
 import './IconRail.css';
 
 export type RailPanel =
@@ -13,21 +14,20 @@ export type RailPanel =
   | 'unanswered';
 
 interface RailItem {
-  key: RailPanel;
-  glyph: string;
+  key: RailPanel & IconName;
   label: string;
 }
 
 const RAIL_ITEMS: RailItem[] = [
-  { key: 'chat', glyph: '☰', label: 'Conversations' },
-  { key: 'saved', glyph: '☆', label: 'Saved answers' },
-  { key: 'collected', glyph: '❝', label: 'Quotes & passages' },
-  { key: 'review', glyph: '⚑', label: 'Needs review' },
-  { key: 'corpus', glyph: '▤', label: 'Corpus' },
-  { key: 'search', glyph: '⌕', label: 'Search passages' },
-  { key: 'traces', glyph: '◔', label: 'Traces' },
-  { key: 'feedback', glyph: '★', label: 'Feedback' },
-  { key: 'unanswered', glyph: '⁇', label: 'Asked questions' },
+  { key: 'chat', label: 'Conversations' },
+  { key: 'saved', label: 'Saved answers' },
+  { key: 'collected', label: 'Quotes & passages' },
+  { key: 'review', label: 'Needs review' },
+  { key: 'corpus', label: 'Corpus' },
+  { key: 'search', label: 'Search passages' },
+  { key: 'traces', label: 'Traces' },
+  { key: 'feedback', label: 'Feedback' },
+  { key: 'unanswered', label: 'Asked questions' },
 ];
 
 interface IconRailProps {
@@ -72,7 +72,7 @@ function IconRail({
           onClick={() => onSelect(item.key)}
           data-testid={`rail-${item.key}`}
         >
-          <span aria-hidden="true">{item.glyph}</span>
+          <Icon name={item.key} />
           {badges[item.key] ? (
             <span className="icon-rail__badge" aria-hidden="true" data-testid={`rail-badge-${item.key}`}>
               {Math.min(badges[item.key] ?? 0, 99)}
@@ -89,7 +89,7 @@ function IconRail({
         onClick={onToggleTheme}
         data-testid="theme-toggle"
       >
-        <span aria-hidden="true">{theme === 'dark' ? '☾' : '☀'}</span>
+        <Icon name={theme === 'dark' ? 'moon' : 'sun'} />
       </button>
       <button
         type="button"
@@ -100,7 +100,7 @@ function IconRail({
         disabled={!settingsAvailable}
         data-testid="open-settings"
       >
-        <span aria-hidden="true">⚙</span>
+        <Icon name="settings" />
       </button>
     </nav>
   );

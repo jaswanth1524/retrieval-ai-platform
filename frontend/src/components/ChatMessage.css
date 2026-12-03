@@ -1,7 +1,44 @@
 .chat-message {
   border-bottom: 1px solid var(--rule);
   padding: 24px 0;
-  animation: dr-in 0.3s ease both;
+}
+
+/* Only turns added while the conversation is open come in; an answer's turn replaces
+   the placeholder that already came in, so only its content fades (no second rise). */
+.chat-message--new {
+  animation: dr-in var(--dur-3) var(--ease-out) both;
+}
+
+.chat-message--new[data-role='assistant'] {
+  animation: none;
+}
+
+.chat-message--new[data-role='assistant'] .chat-message__answer {
+  animation: dr-fade var(--dur-2) ease-out both;
+}
+
+/* What arrives when an answer finishes (its actions, follow-ups, why-this-answer) fades
+   in rather than appearing in one jump. */
+.chat-message--new .chat-message__meta-row > *,
+.chat-message--new .chat-message__followups,
+.chat-message--new .chat-message__why,
+.chat-message__stage {
+  animation: dr-fade var(--dur-2) ease-out both;
+}
+
+/* A caret at the end of the text while it streams. */
+.chat-message--streaming .chat-message__markdown > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,
+.chat-message--streaming .chat-message__markdown > :is(ul, ol):last-child > li:last-child::after,
+.chat-message--streaming .chat-message__plain::after {
+  content: '';
+  display: inline-block;
+  width: 0.45em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: dr-blink 1s steps(1) infinite;
 }
 
 /* A long conversation (up to 100 answers) lays out and paints only the turns near the

@@ -24,6 +24,7 @@ import FilePreview from './corpus/FilePreview';
 import { MAX_TAGS_PER_DOCUMENT, parseUploadTags } from '../utils/tags';
 import type { DocCard, DocumentMeta, UploadItem } from './corpus/types';
 import './CorpusPanel.css';
+import Icon from './Icon';
 
 export type { DocumentMeta, UploadItem } from './corpus/types';
 
@@ -635,7 +636,7 @@ function CorpusPanel({
                   aria-label={`Remove ${file.name}`}
                   data-testid="upload-staged-remove"
                 >
-                  ✕
+                  <Icon name="close" size={12} />
                 </button>
               </li>
             ))}

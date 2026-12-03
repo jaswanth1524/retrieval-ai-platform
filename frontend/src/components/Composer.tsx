@@ -21,6 +21,8 @@ import { QUESTION_INPUT_ID } from '../utils/id';
 import { MAX_QUESTION_CHARS } from '../utils/limits';
 import { singleKeyShortcutsOn } from '../utils/shortcuts';
 import { isProviderAllowed, isProviderUsable } from '../utils/providers';
+import Icon from './Icon';
+import { modalDialogOpen } from '../utils/openDialog';
 
 // The most of the window the question box grows to before it scrolls.
 const COMPOSER_MAX_HEIGHT_SHARE = 0.4;
@@ -211,7 +213,7 @@ function Composer({
       const target = event.target as HTMLElement | null;
       if (
         target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') ||
-        document.querySelector('[aria-modal="true"]')
+        modalDialogOpen()
       ) {
         return;
       }
@@ -435,7 +437,7 @@ function Composer({
                   title={name}
                 >
                   <span className="composer__scope-chip-text">{name.split('/').pop()}</span>
-                  <span aria-hidden="true">×</span>
+                  <Icon name="close" size={12} />
                 </button>
               </li>
             ))
@@ -457,7 +459,7 @@ function Composer({
                   aria-label={`Stop limiting to the tag ${tag}`}
                 >
                   <span className="composer__scope-chip-text">#{tag}</span>
-                  <span aria-hidden="true">×</span>
+                  <Icon name="close" size={12} />
                 </button>
               </li>
             ))
@@ -576,7 +578,7 @@ function Composer({
                           aria-label={`Delete the template ${template.name}`}
                           data-testid="template-delete"
                         >
-                          ×
+                          <Icon name="close" size={12} />
                         </button>
                       </li>
                     ))}
