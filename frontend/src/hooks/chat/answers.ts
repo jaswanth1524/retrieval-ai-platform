@@ -47,6 +47,34 @@ export function turnCounts(turns: readonly ChatTurn[]): TurnCounts {
   return counts;
 }
 
+/** Each answer of ``conversation`` with the question before it, in one pass (looking
+ *  back from every answer for its question walked the turns again for each one). */
+function forEachAnswer(
+  conversation: Conversation,
+  visit: (turn: ChatTurn, asked: ChatTurn | null) => void,
+): void {
+  let asked: ChatTurn | null = null;
+  for (const turn of conversation.turns) {
+    if (turn.role === 'user') asked = turn;
+    else if (turn.role === 'assistant') visit(turn, asked);
+  }
+}
+
+/** One listed answer, the same for every panel: "Ask again" re-asks a summary as a
+ *  summary, and a narrowed question with its narrowing (the "cited this" list dropped
+ *  both). */
+function answerEntry(conversation: Conversation, turn: ChatTurn, asked: ChatTurn | null): SavedAnswer {
+  return {
+    conversationId: conversation.id,
+    conversationTitle: conversation.title,
+    workspace: conversation.workspace ?? '',
+    turn,
+    question: asked?.content ?? null,
+    ...(asked?.narrowing ? { narrowing: asked.narrowing } : {}),
+    ...(asked?.task ? { task: true } : {}),
+  };
+}
+
 /**
  * The answers other panels list: saved ones (kept up to date), and a workspace's or a
  * document's (read when asked). Part of ``useChat``.
@@ -61,21 +89,8 @@ export function useAnswerQueries(
     for (const conversation of conversations) {
       // The cached counts skip every conversation with nothing saved, unwalked.
       if (!turnCounts(conversation.turns).savedCount) continue;
-      conversation.turns.forEach((turn, index) => {
-        if (!turn.saved) return;
-        const asked = conversation.turns
-          .slice(0, index)
-          .reverse()
-          .find((earlier) => earlier.role === 'user');
-        found.push({
-          conversationId: conversation.id,
-          conversationTitle: conversation.title,
-          workspace: conversation.workspace ?? '',
-          turn,
-          question: asked?.content ?? null,
-          ...(asked?.narrowing ? { narrowing: asked.narrowing } : {}),
-          ...(asked?.task ? { task: true } : {}),
-        });
+      forEachAnswer(conversation, (turn, asked) => {
+        if (turn.saved) found.push(answerEntry(conversation, turn, asked));
       });
     }
     found.sort((a, b) => b.turn.timestamp - a.turn.timestamp);
@@ -101,23 +116,9 @@ export function useAnswerQueries(
     const found: SavedAnswer[] = [];
     for (const conversation of storageRef.current.conversations) {
       if ((conversation.workspace ?? '') !== workspace) continue;
-      let asked: ChatTurn | null = null;
-      for (const turn of conversation.turns) {
-        if (turn.role === 'user') asked = turn;
-        else if (turn.role === 'assistant') {
-          found.push({
-            conversationId: conversation.id,
-            conversationTitle: conversation.title,
-            workspace,
-            turn,
-            question: asked?.content ?? null,
-            // As the saved list: "Ask again" re-asks a summary as a summary, and a
-            // narrowed question with its narrowing (both were dropped here).
-            ...(asked?.narrowing ? { narrowing: asked.narrowing } : {}),
-            ...(asked?.task ? { task: true } : {}),
-          });
-        }
-      }
+      forEachAnswer(conversation, (turn, asked) => {
+        found.push(answerEntry(conversation, turn, asked));
+      });
     }
     return found.sort((a, b) => b.turn.timestamp - a.turn.timestamp);
   }, [storageRef]);
@@ -129,21 +130,10 @@ export function useAnswerQueries(
     for (const conversation of storageRef.current.conversations) {
       // Another workspace's document of the same name is a different document.
       if ((conversation.workspace ?? '') !== workspace) continue;
-      conversation.turns.forEach((turn, index) => {
-        if (turn.role !== 'assistant' || !turn.sources.some((source) => source.filename === filename)) {
-          return;
+      forEachAnswer(conversation, (turn, asked) => {
+        if (turn.sources.some((source) => source.filename === filename)) {
+          found.push(answerEntry(conversation, turn, asked));
         }
-        const asked = conversation.turns
-          .slice(0, index)
-          .reverse()
-          .find((earlier) => earlier.role === 'user');
-        found.push({
-          conversationId: conversation.id,
-          conversationTitle: conversation.title,
-          workspace: conversation.workspace ?? '',
-          turn,
-          question: asked?.content ?? null,
-        });
       });
     }
     return found.sort((a, b) => b.turn.timestamp - a.turn.timestamp);

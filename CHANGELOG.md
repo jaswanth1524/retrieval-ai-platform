@@ -656,6 +656,64 @@ re-indexed: ↻ or `docrag reindex FILE`). Nothing else changes stored passages.
 - A provider that answers 429 or 5xx is logged on one line (its traceback at DEBUG);
   other provider failures keep their traceback.
 
+Pass 27: fixes from another whole-codebase review, and a smoother interface. No change
+to defaults, retrieval or stored data (a continued answer is joined a little better).
+**Re-index: none.**
+
+### Changed (pass 27)
+- **Motion.** Dialogs (command palette, shortcuts, settings, summary), the document
+  viewer, the inspector, toasts and "Jump to latest" fade out instead of vanishing;
+  the narrow-screen drawers slide in and back out on their side; menus and the
+  selection bar pop in; hover, press and focus changes fade. Only turns asked while a
+  conversation is open animate in (opening a conversation used to fade every turn in
+  at once), an answer no longer fades in twice, and its actions, follow-ups and "Why
+  this answer?" fade in when it finishes. A caret marks the end of an answer while it
+  streams. `<details>` sections open and close smoothly where the browser supports it. Upload
+  progress moves smoothly, with a moving bar while nothing is measured yet. All of it
+  is off with the system's reduced-motion setting.
+- **Look.** The rail and close buttons use one set of drawn icons (the Unicode
+  symbols differed in size by system, and Saved and Feedback were told apart only by
+  fill). One keyboard focus ring everywhere. The open conversation is marked more
+  strongly than a hovered one. Panels and lists show placeholder rows while they load
+  instead of "Loading…". Shadows, backdrops and the rail's card and hover tints come
+  from shared tokens, as do new motion, type-size and spacing scales; the document
+  viewer uses them like the other dialogs (it had its own sizes) and the same close
+  icon.
+- **Phones.** Installed on a phone with a notch or home indicator, the composer and
+  drawers keep clear of them.
+- **Speed.** The body font is requested with the page (no reflow when it arrives). The
+  corpus panel is its own download, fetched right after the page first paints (the
+  main bundle is 28 KB smaller). Long conversation, trace and search-result lists draw
+  only the rows in view.
+  Saving the browser history no longer compares every stored conversation after each
+  change, only those that may differ.
+- The thread stays at the bottom when a toast appears or the composer grows.
+
+### Fixed (pass 27)
+- A **Continue** asked in words (hosted OpenAI) whose reply finishes the word the
+  answer was cut in ("reimburse" then "reimbursement is paid") no longer splits it
+  ("reimburse ment"). The three ways an answer is continued now join the text in one
+  place.
+- A Continue that **fails or is abandoned** part way records a trace (status error,
+  with the text so far and its own usage; still cut off, so it can be continued, unless
+  the model had finished). Before, nothing was recorded.
+- With `AUTO_CONTINUE_MAX` and a provider asked in words, a reader who leaves stops
+  the continuation as soon as the next words arrive, instead of after the whole reply;
+  the stored answer stays marked cut off.
+- **Retrying** a failed "restore this version" restores that version again, and a
+  failed "refresh from URL" fetches again; both ran a plain re-index of the current
+  original.
+- The "server busy, asking again in N s" countdown is read aloud once by screen
+  readers, not every second.
+- `POST /documents/archive-from-url` removes the downloaded zip when its restart
+  record can't be written (a full disk), as the upload route already did.
+- An import or sitemap started while the server shuts down is refused, not run on a
+  new worker that nothing stops (the process waited for it on exit).
+- MCP: `list_jobs` no longer fails on a job without a state, and a client that can't
+  be set up (a bad `DOCRAG_URL`) is reported as a tool error.
+- A rail panel whose code can't load (a tab left open across an upgrade) shows the
+  "reload" notice instead of taking the whole page down.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

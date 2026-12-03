@@ -37,6 +37,31 @@ function precompress(): Plugin {
   };
 }
 
+// The body font (Manrope, latin) is requested with the page, not once the stylesheet
+// has been read: text otherwise drew in the fallback font and reflowed when it came.
+// Build only: the file name carries a content hash, known once the bundle is written.
+const PRELOAD_FONTS = /^manrope-latin-(?!ext-)[\w-]+\.woff2$/;
+
+function preloadFonts(): Plugin {
+  return {
+    name: 'docrag-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, context) {
+        const fonts = Object.keys(context.bundle ?? {}).filter((file) =>
+          PRELOAD_FONTS.test(file.split('/').pop() ?? ''),
+        );
+        return fonts.map((file) => ({
+          tag: 'link',
+          attrs: { rel: 'preload', href: `/${file}`, as: 'font', type: 'font/woff2', crossorigin: '' },
+          injectTo: 'head' as const,
+        }));
+      },
+    },
+  };
+}
+
 // The UI's Content-Security-Policy, as api/security_headers.py sends it. `vite preview`
 // sends it too, so the e2e suite (whose fixture fails on any console error) runs the
 // build under the real policy; tests/routes_http/test_http_security_headers.py keeps the two equal.
@@ -47,7 +72,7 @@ const CONTENT_SECURITY_POLICY =
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), precompress()],
+  plugins: [react(), precompress(), preloadFonts()],
   build: {
     rollupOptions: {
       output: {

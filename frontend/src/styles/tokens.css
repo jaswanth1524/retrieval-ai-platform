@@ -24,6 +24,12 @@
   --good: oklch(72% 0.13 150);
   --warn: oklch(80% 0.12 78);
   --bad: oklch(68% 0.16 27);
+  /* Elevation: popovers/menus, then drawers and dialogs (deeper on a dark page). */
+  --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-drawer: 0 18px 48px rgba(0, 0, 0, 0.55);
+  --backdrop: rgba(12, 10, 8, 0.55);
+  --skeleton-base: var(--sunk);
+  --skeleton-hi: rgba(234, 229, 219, 0.1);
 }
 
 :root[data-theme='light'] {
@@ -52,6 +58,11 @@
   /* Also used as text (stale labels, trace warnings): 60% lightness was 3.2-3.9:1. */
   --warn: oklch(52% 0.12 75);
   --bad: oklch(52% 0.17 27);
+  --shadow-pop: 0 6px 20px rgba(20, 18, 15, 0.14), 0 1px 3px rgba(20, 18, 15, 0.1);
+  --shadow-drawer: 0 18px 48px rgba(20, 18, 15, 0.22);
+  --backdrop: rgba(12, 10, 8, 0.4);
+  --skeleton-base: var(--sunk);
+  --skeleton-hi: rgba(20, 18, 15, 0.07);
 }
 
 :root {
@@ -67,6 +78,37 @@
   --radius-xl: 12px;
   --radius-2xl: 14px;
   --radius-track: 3px;
+
+  /* The rail and its panels are dark in both themes: a resting tint for cards on them,
+     one hover and one selected tint, the selected one stronger, so the open
+     conversation stands out from a hovered one. */
+  --rail-raised: rgba(255, 255, 255, 0.035);
+  --rail-hover: rgba(255, 255, 255, 0.05);
+  --rail-active: rgba(255, 255, 255, 0.09);
+
+  /* Motion: quick feedback (hover, press), panels and popovers, drawers and dialogs. The
+     reduced-motion rule in global.css shortens all of them to nothing. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 260ms;
+
+  /* Type scale (px): captions, small labels, body small, body, lead, title. */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-base: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+
+  /* Spacing on a 4px grid. */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
 
   /* Layout */
   --w-rail: 52px;

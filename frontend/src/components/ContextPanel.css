@@ -102,6 +102,7 @@
 
   .context-panel--drawer-open {
     display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
     position: fixed;
     top: 0;
     bottom: 0;
@@ -111,8 +112,13 @@
        close target (a fixed width left only an accidental ~18px sliver at 390px, and
        filling the width left no way to tap out at all). Capped on tablets. */
     width: min(360px, calc(100vw - var(--w-rail) - 48px));
-    box-shadow: 8px 0 24px rgba(12, 10, 8, 0.35);
-    animation: dr-in 0.16s ease-out;
+    box-shadow: var(--shadow-drawer);
+    animation: dr-slide-left var(--dur-3) var(--ease-out);
+  }
+
+  .context-panel--drawer-closing {
+    pointer-events: none;
+    animation: dr-slide-left-out var(--dur-2) var(--ease-in) forwards;
   }
 }
 
@@ -121,6 +127,7 @@
 @media (max-width: 860px) {
   .app-shell:has(.context-panel--drawer-open) .icon-rail {
     position: relative;
-    z-index: 45;
+    /* Above the drawer (45) too: it slides in and out from under the rail. */
+    z-index: 46;
   }
 }

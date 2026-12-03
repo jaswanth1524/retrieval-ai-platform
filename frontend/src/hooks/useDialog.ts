@@ -58,6 +58,8 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
 
     const handleKey = (event: KeyboardEvent) => {
       if (openDialogs[openDialogs.length - 1] !== id) return;
+      // Closed and fading out (Presence): its keys are no longer its own.
+      if (containerRef.current?.closest('.presence--closing')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current();

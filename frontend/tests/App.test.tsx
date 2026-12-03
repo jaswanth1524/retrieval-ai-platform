@@ -47,6 +47,8 @@ function makeConfigPayload(overrides: Record<string, unknown> = {}): Record<stri
 
 async function openCorpusPanel(): Promise<void> {
   await userEvent.click(screen.getByTestId('rail-corpus'));
+  // The corpus panel is its own chunk (fetched after the first paint).
+  await screen.findByTestId('upload-input');
 }
 
 describe('App', () => {

@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(12, 10, 8, 0.55);
+  background: var(--backdrop);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -20,7 +20,7 @@
   border: 1px solid var(--rule-hi);
   border-radius: var(--radius-2xl);
   overflow: hidden;
-  animation: dr-in 0.14s ease both;
+  animation: dr-in var(--dur-2) var(--ease-out) both;
 }
 
 .settings__header {

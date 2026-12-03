@@ -26,6 +26,11 @@ body {
      toolbar, which pushed the composer below the fold. */
   height: 100dvh;
   overflow: hidden;
+  /* Installed (display: standalone) on a phone with a notch or home indicator: the page
+     runs edge to edge (viewport-fit=cover), so the sides keep clear of the rounded
+     corners. The composer and drawers keep clear of the bottom themselves. */
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 :root {
@@ -169,6 +174,52 @@ code,
 button {
   font-family: inherit;
   cursor: pointer;
+  /* Hover, press and selection fade instead of snapping. */
+  transition:
+    background-color var(--dur-1) ease-out,
+    border-color var(--dur-1) ease-out,
+    color var(--dur-1) ease-out,
+    opacity var(--dur-1) ease-out,
+    box-shadow var(--dur-1) ease-out;
+}
+
+input,
+textarea,
+select {
+  transition:
+    border-color var(--dur-1) ease-out,
+    box-shadow var(--dur-1) ease-out;
+}
+
+/* One focus ring for everything reached by keyboard; a component's own :focus-visible
+   rule still wins where it sets one. */
+:where(button, a, summary, [tabindex], input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* <details> opens and closes smoothly where the browser can animate to its content's
+   height (progressive: elsewhere at once, as before). A transition follows the state it
+   goes to: opening animates the height only, so the content is visible (and focusable:
+   a flagged sentence focuses its self-check line) at once; closing keeps it visible
+   until the height has gone. */
+@supports (interpolate-size: allow-keywords) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+  details::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    transition:
+      block-size var(--dur-2) var(--ease-in),
+      content-visibility var(--dur-2) allow-discrete;
+  }
+  details[open]::details-content {
+    transition: block-size var(--dur-2) var(--ease-out);
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
 }
 
 /* aria-disabled: a button that can't act right now but keeps keyboard focus (a
@@ -231,8 +282,13 @@ a {
   position: fixed;
   inset: 0;
   z-index: 44;
-  background: rgba(12, 10, 8, 0.45);
-  animation: dr-fade 0.16s ease-out;
+  background: var(--backdrop);
+  animation: dr-fade var(--dur-2) ease-out;
+}
+
+.drawer-backdrop--closing {
+  pointer-events: none;
+  animation: dr-fade-out var(--dur-2) var(--ease-in) forwards;
 }
 
 @keyframes dr-fade {
@@ -241,6 +297,69 @@ a {
   }
   to {
     opacity: 1;
+  }
+}
+
+/* Exits (usePresence keeps a closing element mounted for --dur-2 while these run). */
+@keyframes dr-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dr-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+}
+
+@keyframes dr-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Drawers slide from the side they are on. */
+@keyframes dr-slide-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes dr-slide-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes dr-slide-left-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes dr-slide-right-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* The streaming answer's caret. */
+@keyframes dr-blink {
+  50% {
+    opacity: 0;
   }
 }
 
@@ -292,11 +411,35 @@ a {
   background: var(--card);
   border: 1px solid var(--rule-hi);
   border-radius: var(--radius-md);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+  box-shadow: var(--shadow-pop);
+  animation: dr-pop var(--dur-1) var(--ease-out);
 }
 
 .selection-actions button {
   min-height: 28px;
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* Presence: a wrapper that adds no box, kept for an exit animation (usePresence). What it
+   holds fades out (a dialog with its backdrop, the docked inspector or viewer). */
+.presence {
+  display: contents;
+}
+
+.presence--closing > * {
+  pointer-events: none;
+  animation: dr-fade-out var(--dur-2) var(--ease-in) forwards;
+}
+
+/* The inspector's narrow-screen drawer slides back to its side. */
+.presence--closing > .inspector--overlay {
+  animation: dr-slide-right-out var(--dur-2) var(--ease-in) forwards;
+}
+
+/* Inline SVG icons (components/Icon.tsx): sit on the text's line like a glyph did. */
+.icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
 }

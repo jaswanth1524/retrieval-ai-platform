@@ -4,6 +4,7 @@ import type { ShareSummaryResponse } from '../../api/types';
 import { copyText } from '../../utils/clipboard';
 import { formatRelativeTimeAgo } from '../../utils/relativeTime';
 import { shareLinkUrl } from '../../utils/shares';
+import SkeletonRows from '../SkeletonRows';
 
 /** Settings → Shared links: this workspace's shares made with this key, to copy a link
  *  again or delete one (its link then opens nothing). */
@@ -38,7 +39,7 @@ export default function SharedLinks() {
           {note}
         </p>
       )}
-      {shares === null && !note && <p className="settings__hint">Loading…</p>}
+      {shares === null && !note && <SkeletonRows rows={2} />}
       {shares?.length === 0 && (
         <p className="settings__hint">Nothing shared from this workspace with this key yet.</p>
       )}

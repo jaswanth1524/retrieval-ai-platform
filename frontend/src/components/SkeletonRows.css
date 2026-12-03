@@ -1,0 +1,39 @@
+.skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 14px;
+  animation: dr-fade var(--dur-2) var(--ease-out) both;
+}
+
+.skeleton-rows__row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.skeleton-rows__bar {
+  display: block;
+  height: 9px;
+  border-radius: var(--radius-track);
+  background: linear-gradient(90deg, var(--skeleton-base) 25%, var(--skeleton-hi) 50%, var(--skeleton-base) 75%);
+  background-size: 320px 100%;
+  animation: dr-shimmer 1.2s linear infinite;
+}
+
+.skeleton-rows__bar--title {
+  width: 62%;
+}
+
+.skeleton-rows__bar--line {
+  width: 88%;
+  opacity: 0.7;
+}
+
+.skeleton-rows__row:nth-child(3n) .skeleton-rows__bar--title {
+  width: 48%;
+}
+
+.skeleton-rows__row:nth-child(3n + 1) .skeleton-rows__bar--line {
+  width: 74%;
+}

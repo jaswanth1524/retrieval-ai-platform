@@ -5,12 +5,14 @@ import { cleanFollowups } from './chatPersistence';
 
 type DoneHandler = NonNullable<QuestionStreamHandlers['onDone']>;
 
-/** Deltas coalesced into one update per animation frame. Each update re-renders the
- *  streaming message, whose markdown is re-parsed over the whole answer so far — per
- *  token that is quadratic in answer length on a fast provider. The text waiting is
- *  kept in `pending` (a ref: a pagehide snapshot reads it too). */
 /** What the stage reads while the model writes an answer. */
 export const GENERATING_LABEL = 'generating answer…';
+
+/** Deltas coalesced into one update per ``schedule`` tick (useChat: a STREAM_FLUSH_MS
+ *  timer). Each update re-renders the streaming message (its last markdown block is
+ *  parsed again, see Markdown.tsx) and App, so one per token was wasted work on a fast
+ *  provider. The text waiting is kept in `pending` (a ref: a pagehide snapshot reads it
+ *  too). */
 
 export function createDeltaBuffer(
   pending: MutableRefObject<string>,

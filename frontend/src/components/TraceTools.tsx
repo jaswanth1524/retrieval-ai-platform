@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { ScoreReportResponse, TraceDiffResponse, TraceWhatIfResponse } from '../api/types';
+import Icon from './Icon';
 
 /** One request's state: loading, the answer, or the reason it failed. */
 function useFetched<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
@@ -73,7 +74,7 @@ export function ScoreReportView({
       <div className="trace-tools__head">
         <span>Score report</span>
         <button type="button" onClick={onClose} aria-label="Close the score report">
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
       {ratingsAvailable && (
@@ -236,7 +237,7 @@ export function TraceDiffView({ a, b, onClose }: { a: string; b: string; onClose
       <div className="trace-tools__head">
         <span>Compared</span>
         <button type="button" onClick={onClose} aria-label="Close the comparison">
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
       {!fetched && <p>Loading…</p>}

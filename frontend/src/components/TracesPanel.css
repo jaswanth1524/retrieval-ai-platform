@@ -14,7 +14,7 @@
 }
 
 .traces-panel__row:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--rail-hover);
 }
 
 .traces-panel__query {
@@ -167,4 +167,13 @@
 
 .traces-panel__row--picked {
   outline: 2px solid var(--accent);
+}
+
+/* Up to TRACE_STORE_MAX_ROWS listed: rows out of view are not laid out or painted (each
+   keeps its measured height once seen). Not one with keyboard focus (its ring); hover
+   doesn't switch it (a layout change under the pointer mid-click, as conversation rows
+   showed). */
+.traces-panel__row:not(:focus-visible) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }

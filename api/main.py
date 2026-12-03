@@ -53,6 +53,7 @@ from api.embeddings import EmbeddedText
 from api.error_handlers import register_exception_handlers
 from api.http_metrics import HttpMetricsMiddleware
 from api.imports import leftover, spool_directory
+from api.imports import reopen as reopen_background_imports
 from api.imports import shutdown as shutdown_background_imports
 from api.imports import start as start_import
 from api.ingest_jobs import (
@@ -85,7 +86,7 @@ from api.routes import workspaces as workspaces_routes
 from api.scheduled_backup import ScheduledBackup
 from api.security_headers import SecurityHeadersMiddleware
 from api.settings import AppSettings
-from api.sitemap import shutdown_imports
+from api.sitemap import reopen_imports, shutdown_imports
 from api.static_files import FrontendFiles
 from api.storage import check_writable_storage, enabled_store_directories, require_free_space
 from api.url_fetch import fetch_document, fetch_slots
@@ -819,6 +820,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     check_writable_storage(settings)
     # Before anything that two processes would both do (resumed jobs, background loops).
     process_lock = acquire_process_lock(settings.process_lock_path)
+    # A previous app in this process (tests) shut these down.
+    reopen_imports()
+    reopen_background_imports()
     # Free disk per store, read whenever /metrics is scraped.
     watch_storage(
         [(name, str(directory)) for name, directory in enabled_store_directories(settings)]

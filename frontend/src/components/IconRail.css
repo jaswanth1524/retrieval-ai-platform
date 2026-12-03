@@ -54,8 +54,9 @@
   height: 15px;
   padding: 0 3px;
   border-radius: 8px;
-  background: var(--warn, #b45309);
-  color: #fff;
+  background: var(--warn);
+  /* Dark on the dark theme's light amber, white on the light theme's deep one. */
+  color: var(--accent-ink);
   font-size: 9px;
   line-height: 15px;
   text-align: center;
@@ -63,7 +64,7 @@
 
 .icon-rail__button:hover {
   color: var(--rail-text);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--rail-hover);
 }
 
 .icon-rail__button--active {

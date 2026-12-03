@@ -27,14 +27,14 @@ export interface StreamingRefs {
   bufferedDeltaRef: MutableRefObject<string>;
 }
 
-/** What to write to IndexedDB: this tab's history with the conversations another tab
- *  stored there and this one never loaded (it only hears of localStorage's 20 most
- *  recent), deletions on either side respected and the history cap applied. */
 /** Whether a stored history holds any conversation with turns. */
 function holdsConversations(stored: unknown): boolean {
   return (parseConversations(stored) ?? []).some((c) => c.turns.length > 0);
 }
 
+/** What to write to IndexedDB: this tab's history with the conversations another tab
+ *  stored there and this one never loaded (it only hears of localStorage's 20 most
+ *  recent), deletions on either side respected and the history cap applied. */
 export function withStoredConversations(
   mine: ChatStorageV2,
   stored: unknown,

@@ -4,6 +4,7 @@ import { formatRelativeTime } from '../utils/relativeTime';
 import { ANSWER_FILTER_STATUSES, type AnswerFilter } from '../utils/traceFilters';
 import { ScoreReportView, TraceDiffView } from './TraceTools';
 import './TracesPanel.css';
+import SkeletonRows from './SkeletonRows';
 
 interface TracesPanelProps {
   traces: TraceSummaryResponse[] | null;
@@ -75,7 +76,7 @@ function TracesPanel({
     );
   }
   if (traces === null) {
-    return <p className="traces-panel__message">Loading…</p>;
+    return <SkeletonRows rows={5} />;
   }
   if (traces.length === 0 && answerFilter === 'any') {
     return <p className="traces-panel__message">No traces yet.</p>;

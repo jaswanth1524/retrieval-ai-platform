@@ -150,6 +150,19 @@ function readRecords(store: IDBObjectStore, then: (records: Map<string, unknown>
     then(new Map(keys.result.map((key, i) => [String(key), values.result[i] as unknown])));
 }
 
+// Which conversation object this tab last wrote (or found stored as is) under each key,
+// and the revision its index record was written with. While the stored index still
+// carries that revision, nothing else wrote since (another tab, or an old one writing
+// the single record, changes or bypasses it), so a conversation that is the very object
+// written then is unchanged and isn't serialized twice to be compared: a save after a
+// rating compared every conversation of the history as JSON.
+let lastRevision: string | null = null;
+const lastWritten = new Map<string, unknown>();
+
+function newRevision(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /** ``value`` written over ``records``: only the conversations that differ, and the
  *  records of those no longer in it removed. */
 function put(store: IDBObjectStore, records: Map<string, unknown>, value: unknown): void {
@@ -157,22 +170,42 @@ function put(store: IDBObjectStore, records: Map<string, unknown>, value: unknow
     // Nothing this module can split: kept as it is, as the single record.
     store.clear();
     store.put(value, LEGACY_KEY);
+    lastRevision = null;
+    lastWritten.clear();
     return;
   }
+  const index = records.get(INDEX_KEY) as { revision?: string } | undefined;
+  const untouched =
+    lastRevision !== null && index?.revision === lastRevision && !records.has(LEGACY_KEY);
+  if (!untouched) lastWritten.clear();
   const { conversations, ...rest } = value;
   const wanted = new Set([INDEX_KEY]);
   for (const conversation of conversations) {
     const key = CONVERSATION_PREFIX + conversation.id;
     wanted.add(key);
+    if (untouched && lastWritten.get(key) === conversation && records.has(key)) continue;
     const held = records.get(key);
     if (held === undefined || JSON.stringify(held) !== JSON.stringify(conversation)) {
       store.put(conversation, key);
     }
+    lastWritten.set(key, conversation);
   }
-  store.put({ rest, order: conversations.map((c) => c.id) }, INDEX_KEY);
+  const revision = newRevision();
+  store.put({ rest, order: conversations.map((c) => c.id), revision }, INDEX_KEY);
   for (const key of records.keys()) {
-    if (!wanted.has(key)) store.delete(key);
+    if (!wanted.has(key)) {
+      store.delete(key);
+      lastWritten.delete(key);
+    }
   }
+  // Only once the transaction commits: an aborted one wrote nothing.
+  store.transaction.addEventListener('complete', () => {
+    lastRevision = revision;
+  });
+  store.transaction.addEventListener('abort', () => {
+    lastRevision = null;
+    lastWritten.clear();
+  });
 }
 
 // Remembered across loads: Firefox asks the user, and one who dismissed the question
@@ -261,8 +294,11 @@ export async function saveChatStore(
           }
         }
         // ``undefined``: nothing worth keeping (see clearChatStore).
-        if (merged === undefined) store.clear();
-        else put(store, records, merged);
+        if (merged === undefined) {
+          store.clear();
+          lastRevision = null;
+          lastWritten.clear();
+        } else put(store, records, merged);
       });
     });
     if (saved) askToPersist();
@@ -275,6 +311,8 @@ export async function saveChatStore(
 /** Remove the saved history (nothing worth keeping: one empty conversation). */
 export async function clearChatStore(): Promise<boolean> {
   if (!chatStoreAvailable()) return false;
+  lastRevision = null;
+  lastWritten.clear();
   try {
     return await write((store) => store.clear());
   } catch {
@@ -286,4 +324,6 @@ export async function clearChatStore(): Promise<boolean> {
 export function resetChatStoreConnection(): void {
   connection = null;
   askedToPersist = false;
+  lastRevision = null;
+  lastWritten.clear();
 }

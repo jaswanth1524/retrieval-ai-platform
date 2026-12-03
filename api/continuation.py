@@ -83,6 +83,13 @@ def drop_restart(before: str, after: str) -> str:
     again from the top has the part it repeats removed (the rest is the new text), and
     one that starts again a few words back has those words removed."""
 
+    return _drop_restart(before, after)[0]
+
+
+def _drop_restart(before: str, after: str) -> tuple[str, bool]:
+    """``drop_restart``, and whether what is left finishes the word ``before`` was cut
+    in (so the two are joined with no space between them)."""
+
     head = after.lstrip()
     probe = before.lstrip()[:40]
     if len(probe) < 20 or not head.startswith(probe):
@@ -91,7 +98,7 @@ def drop_restart(before: str, after: str) -> str:
     shared = 0
     while shared < min(len(original), len(head)) and original[shared] == head[shared]:
         shared += 1
-    return head[shared:]
+    return head[shared:], False
 
 
 # Punctuation a Chinese or Japanese clause starts after.
@@ -101,14 +108,16 @@ _CLAUSE_ENDS = "。，、；：！？（「『“"
 _REPEAT_MAX_CHARS = 400
 
 
-def _drop_repeated_tail(before: str, after: str) -> str:
+def _drop_repeated_tail(before: str, after: str) -> tuple[str, bool]:
     """``after`` without what it repeats from the end of ``before``. Measured on
     gpt-5-mini continuing by instruction (AUTO_CONTINUE_MAX): "… It also" went on "It
     also states …", "… expense policies (" on "policies (no …", a cut list item was
     written again from its "- ", a lone "- " was followed by "- Review …", and "…
     within" by "within two days". The repeat must start where a word starts and be two
     words or more, a whole line, or one word of four letters or more (its comma, colon
-    or semicolon included) — so "… of the" followed by "the policy" keeps its "the"."""
+    or semicolon included) — so "… of the" followed by "the policy" keeps its "the".
+    The flag is True when the rest finishes the word the cut was in: "… The reimburse"
+    went on "reimbursement is paid", whose rest "ment is paid" takes no space (pass 27)."""
 
     head = after.lstrip()
     end = before.rstrip()
@@ -125,7 +134,7 @@ def _drop_repeated_tail(before: str, after: str) -> str:
                 and _UNSPACED_RE.search(tail)
                 and head.startswith(tail)
             ):
-                return head[size:]
+                return head[size:], False
             continue  # not where a word starts
         whole_line = size == len(end) or end[-size - 1] == "\n"
         words = tail.split()
@@ -137,8 +146,10 @@ def _drop_repeated_tail(before: str, after: str) -> str:
         if head.startswith(tail):
             rest = head[len(tail) :]
             # The cut text keeps its own trailing space ("- "): not a second one.
-            return rest.lstrip() if before[-1:].isspace() else rest
-    return after
+            if before[-1:].isspace():
+                return rest.lstrip(), False
+            return rest, tail[-1:].isalnum() and rest[:1].isalnum()
+    return after, False
 
 
 # Markdown emphasis or code markers at a cut. One that closes ("**" then a line break,
@@ -207,6 +218,26 @@ def join_continuation(before: str, after: str, *, prefilled: bool = False) -> st
     return f"{before} {after}"
 
 
+def continue_text(
+    before: str, reply: str, *, prefilled: bool, check_restart: bool | None = None
+) -> tuple[str, str]:
+    """A cut-off answer and the model's reply to "continue" as (the joined answer, the
+    text it added). The three ways an answer is continued (a Continue, the stream's and
+    the sync route's AUTO_CONTINUE_MAX) all join here. Asked in words, a restart or a
+    repeated tail is dropped first (``drop_restart``); ``check_restart`` does that for a
+    prefill too (a Continue does: its reply is read whole). Both sides are taken with
+    their citation markers normalized by the caller."""
+
+    if check_restart is None:
+        check_restart = not prefilled
+    added, finishes_word = _drop_restart(before, reply) if check_restart else (reply, False)
+    if not added:
+        return before, added
+    if finishes_word and not prefilled:
+        return before + added, added
+    return join_continuation(before, added, prefilled=prefilled), added
+
+
 class AutoContinuing:
     """A generator whose answers cut off at the output limit are continued, as
     AUTO_CONTINUE_MAX does on the stream, up to that many times — for the sync route,
@@ -229,13 +260,14 @@ class AutoContinuing:
             if not prefilled:
                 # Marker for marker: a restart writing "【1】" for "[1]" is a restart.
                 text = normalize_citation_markers(text)
-                more = drop_restart(text, normalize_citation_markers(more))
-            if not more.strip():
+                more = normalize_citation_markers(more)
+            joined, added = continue_text(text, more, prefilled=prefilled)
+            if not added.strip():
                 # Still cut off where it was: the empty reply's "stop" would have
                 # marked it whole (and kept it in the answer cache).
                 reset_finish_reason("length")
                 break
-            text = join_continuation(text, more, prefilled=prefilled)
+            text = joined
         return text
 
     def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterable[str]:

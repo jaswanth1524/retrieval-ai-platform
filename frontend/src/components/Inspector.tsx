@@ -7,6 +7,7 @@ import RetrievalTab from './inspector/RetrievalTab';
 import SourcesTab from './inspector/SourcesTab';
 import TraceTab from './inspector/TraceTab';
 import './Inspector.css';
+import Icon from './Icon';
 
 export type InspectorTab = 'sources' | 'retrieval' | 'trace';
 
@@ -165,7 +166,7 @@ function Inspector({
             aria-label="Close inspector"
             data-testid="inspector-close"
           >
-            <span aria-hidden="true">✕</span>
+            <Icon name="close" size={14} />
           </button>
         </div>
         <div

@@ -43,8 +43,7 @@ from api.continuation import (
     ContinueRefused,
     base_prompt,
     continuation_messages,
-    drop_restart,
-    join_continuation,
+    continue_text,
 )
 from api.errors import public_error_message
 from api.generation import (
@@ -264,6 +263,9 @@ class StreamingAnswers(PipelineCore):
         if should_stop is not None and should_stop():
             slot.release()
             return
+        parts: list[str] = []
+        finished = False
+        streamed_all = False
         try:
             yield {
                 "type": "stage",
@@ -272,15 +274,20 @@ class StreamingAnswers(PipelineCore):
             }
             generate_start = time.monotonic()
             reset_finish_reason()
-            parts: list[str] = []
             for delta in self._generator.stream(messages, settings):
                 parts.append(delta)
                 yield {"type": "delta", "text": delta}
+            streamed_all = True
             generate_ms = (time.monotonic() - generate_start) * 1000
             # Nothing came: the answer is still cut off where it was, whatever the
             # empty reply's own finish reason says.
             before = normalize_citation_markers(trace.answer)
-            added = drop_restart(before, normalize_citation_markers("".join(parts)))
+            answer, added = continue_text(
+                before,
+                normalize_citation_markers("".join(parts)),
+                prefilled=messages[-1]["role"] == "assistant",
+                check_restart=True,
+            )
             # Nothing new: empty (a reasoning model's budget spent thinking) or only
             # what the answer already says (gpt-4o-mini at a small LLM_MAX_TOKENS sent
             # its cut-off words again, twice). Asking again would most likely do the
@@ -289,7 +296,6 @@ class StreamingAnswers(PipelineCore):
             # Nothing new: the answer is still cut off where it was, whatever the reply's
             # own finish reason says (a repeat that ends in "stop" finishes nothing).
             truncated = stopped_at_token_limit() or nothing_added
-            answer = join_continuation(before, added, prefilled=messages[-1]["role"] == "assistant")
             outcome, cited = finish_answer(
                 base,
                 answer,
@@ -298,8 +304,33 @@ class StreamingAnswers(PipelineCore):
                 settings,
                 weak_matches=trace.weak_matches,
             )
+            finished = True
+        except Exception as exc:
+            self._store_continue_error(
+                trace,
+                settings,
+                new_trace_id,
+                messages,
+                parts,
+                public_error_message(exc),
+                cut_off=not streamed_all or stopped_at_token_limit(),
+            )
+            finished = True
+            raise
         finally:
             slot.release()
+            if not finished:
+                # The client left mid-stream (GeneratorExit): recorded as the stream's
+                # own early end is, with what came so far.
+                self._store_continue_error(
+                    trace,
+                    settings,
+                    new_trace_id,
+                    messages,
+                    parts,
+                    "Stream closed before completion.",
+                    cut_off=not streamed_all or stopped_at_token_limit(),
+                )
         status = answer_status(outcome.answer, len(cited), len(plan.chunks))
         usage = usage_totals()
         cited_numbers = {source.source_number for source in cited}
@@ -361,6 +392,62 @@ class StreamingAnswers(PipelineCore):
             "prompt_cut": was_prompt_cut(),
             "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
+
+    def _store_continue_error(
+        self,
+        trace: QueryTrace,
+        settings: AppSettings,
+        trace_id: str,
+        messages: list[ChatMessage],
+        parts: list[str],
+        error: str,
+        *,
+        cut_off: bool,
+    ) -> None:
+        """Record a Continue that failed or was left part way, as an answer's stream
+        is: under the id its sources frame gave, with the answer as far as it got. Only
+        an answer still cut off keeps its prompt, to be continued again (one the model
+        finished, then a later step failed, has nothing to continue). Nothing of the
+        parent's outcome is carried over: its citations, checks, timings and usage are
+        its own."""
+
+        if self._trace_store is None:
+            return
+        before = normalize_citation_markers(trace.answer or "")
+        answer, _ = continue_text(
+            before,
+            normalize_citation_markers("".join(parts)),
+            prefilled=messages[-1]["role"] == "assistant",
+            check_restart=True,
+        )
+        usage = usage_totals()
+        self._trace_store.add(
+            replace(
+                trace,
+                trace_id=trace_id,
+                created_at=time.time(),
+                request_id=current_request_id(),
+                mode="stream",
+                continues=trace.trace_id,
+                candidates=[replace(c, cited=False) for c in trace.candidates],
+                prompt_messages=messages if cut_off else None,
+                answer=answer,
+                cited_source_numbers=[],
+                timings=None,
+                status="error",
+                answer_status=None,
+                truncated=cut_off,
+                citation_retry_used=False,
+                citation_backfilled=False,
+                unsupported_claims=0,
+                unsupported_numbers=0,
+                prompt_cached=False,
+                prompt_cut=False,
+                usage=usage,
+                cost_usd=answer_cost_usd(settings, usage),
+                error=error,
+            )
+        )
 
     def _answer_stream_uncached(
         self,
@@ -648,13 +735,28 @@ class StreamingAnswers(PipelineCore):
                     return
                 continue
             so_far = normalize_citation_markers(so_far)
-            more = drop_restart(
-                so_far, normalize_citation_markers("".join(generator.stream(follow, settings)))
+            reply: list[str] = []
+            stream = generator.stream(follow, settings)
+            try:
+                for delta in stream:
+                    reply.append(delta)
+                    if should_stop is not None and should_stop():
+                        # Read whole before anything is sent, so a reader who left
+                        # would otherwise hold the model for one more full reply. The
+                        # answer is still cut off where it was (the reset above
+                        # cleared that).
+                        reset_finish_reason("length")
+                        return
+            finally:
+                close = getattr(stream, "close", None)
+                if close is not None:
+                    close()
+            joined, more = continue_text(
+                so_far, normalize_citation_markers("".join(reply)), prefilled=False
             )
             if not more.strip():
                 reset_finish_reason("length")
                 return
-            joined = join_continuation(so_far, more)
             if joined.startswith(so_far):
                 addition = joined[len(so_far) :]
                 run.parts.append(addition)

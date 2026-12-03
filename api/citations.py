@@ -480,7 +480,7 @@ def cjk_bigrams(text: str) -> set[str]:
 
 
 def apart(text: str) -> str:
-    """``text`` with its runs of characters blanked, leaving what is written between
+    r"""``text`` with its runs of characters blanked, leaving what is written between
     them as words of its own: ``\w+`` reads "使用Kubernetes部署" and "28天" as one."""
 
     return CJK_RUN_RE.sub(" ", text)

@@ -96,12 +96,28 @@ _pool: ThreadPoolExecutor | None = None
 _waiting: list[tuple[BackgroundImport, Callable[[], None]]] = []
 
 
+# Set by ``shutdown``: an import started while the lifespan exits is refused, not run
+# on a new pool nothing would shut down (the process would wait for it at exit).
+_closed = False
+
+
 def _executor() -> ThreadPoolExecutor:
     global _pool
     with _lock:
+        if _closed:
+            raise RuntimeError("background imports are shut down")
         if _pool is None:
             _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docrag-import")
         return _pool
+
+
+def reopen() -> None:
+    """Take imports again (the lifespan's start; an app may be started again in one
+    process, as the tests do)."""
+
+    global _closed
+    with _lock:
+        _closed = False
 
 
 def start(
@@ -340,8 +356,9 @@ def importing_into(collection: str) -> bool:
 def shutdown() -> None:
     """Stop every running import (the lifespan's exit): they stop between documents."""
 
-    global _pool
+    global _pool, _closed
     with _lock:
+        _closed = True
         for status in _imports.values():
             if status.finished_at is None:
                 status.interrupted = True

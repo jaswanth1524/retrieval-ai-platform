@@ -223,6 +223,9 @@ export interface AnswerVersion {
 interface ChatMessageProps {
   turn: ChatTurn;
   engineerMode: boolean;
+  /** Asked or answered while this conversation is open: it animates in (a conversation
+   *  opened from the list shows at once, not every turn fading in together). */
+  entering?: boolean;
   // Set only on the single turn actively streaming; undefined means "not this one".
   streamStage?: string;
   // The streaming turn's question was asked at this time (epoch ms): the wait shown.
@@ -386,6 +389,7 @@ function canShare(): boolean {
 function ChatMessage({
   turn,
   engineerMode,
+  entering = false,
   streamStage,
   currentModelLabel,
   onRetry,
@@ -543,7 +547,9 @@ function ChatMessage({
 
   return (
     <div
-      className="chat-message"
+      className={`chat-message${entering ? ' chat-message--new' : ''}${
+        streamStage !== undefined && !showSkeleton ? ' chat-message--streaming' : ''
+      }`}
       data-testid="chat-message"
       data-role={turn.role}
       data-turn-id={turn.id}

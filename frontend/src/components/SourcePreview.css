@@ -17,7 +17,7 @@
   border: 1px solid var(--rule-hi);
   border-radius: var(--radius-sm);
   padding: 14px 16px;
-  animation: dr-in 0.14s ease both;
+  animation: dr-in var(--dur-2) var(--ease-out) both;
 }
 
 .source-preview__header {

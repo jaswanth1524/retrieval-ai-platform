@@ -27,6 +27,11 @@ export interface UploadItem {
   file?: File;
   /** A re-index of the stored original rather than an upload — retried the same way. */
   reindex?: boolean;
+  /** With reindex: an earlier original put back (this version id) — a retry restores it
+   *  again, not a plain re-index of the current original. */
+  restoreVersion?: string;
+  /** With reindex: fetched again from its source URL — a retry fetches again. */
+  refreshFromUrl?: boolean;
   /** Fetched by the server from this URL (POST /documents/from-url) — retried the same way. */
   sourceUrl?: string;
   /** The workspace it was sent to ('' or absent = the default): a retry, a cancel and

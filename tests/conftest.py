@@ -81,6 +81,18 @@ def _settings_without_dotenv(monkeypatch: pytest.MonkeyPatch) -> Generator[None]
 
 
 @pytest.fixture(autouse=True)
+def _background_imports_open() -> None:
+    """An app's lifespan exit shuts the import pools for good (until the next start):
+    a test that runs without a lifespan after one that ran it still imports."""
+
+    from api.imports import reopen
+    from api.sitemap import reopen_imports
+
+    reopen()
+    reopen_imports()
+
+
+@pytest.fixture(autouse=True)
 def _cli_cache_in_a_temp_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:

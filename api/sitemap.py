@@ -52,9 +52,16 @@ _pending_lock = threading.Lock()
 _pool: ThreadPoolExecutor | None = None
 
 
+# Set by ``shutdown_imports``: a sitemap started while the lifespan exits is refused,
+# not run on a new pool nothing would shut down.
+_closed = False
+
+
 def _executor() -> ThreadPoolExecutor:
     global _pool
     with _pending_lock:
+        if _closed:
+            raise RuntimeError("sitemap imports are shut down")
         if _pool is None:
             _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docrag-sitemap")
         return _pool
@@ -488,17 +495,26 @@ def start_page_import(pages: list[str], job: PageImport, url: str = "") -> Impor
 
 def shutdown_imports() -> None:
     """Stop the import worker at shutdown: pages not yet fetched are dropped (the
-    interpreter would otherwise wait for every one of them on exit). A later import
-    (another app in the same process) starts a new worker."""
+    interpreter would otherwise wait for every one of them on exit). Imports are refused
+    until ``reopen_imports`` (another app started in the same process)."""
 
-    global _pool
+    global _pool, _closed
     with _pending_lock:
+        _closed = True
         pool, _pool = _pool, None
         running = list(_imports.values())
     for status in running:
         status.cancel.set()
     if pool is not None:
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def reopen_imports() -> None:
+    """Take sitemap imports again (the lifespan's start)."""
+
+    global _closed
+    with _pending_lock:
+        _closed = False
 
 
 def _import_pages(

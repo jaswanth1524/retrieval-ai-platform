@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ApiStatus } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
+import { usePresence } from '../hooks/usePresence';
 import './ContextPanel.css';
 
 // A Record, not a ternary chain: adding a status now fails to compile until it has a
@@ -41,14 +42,23 @@ function ContextPanel({
 }: ContextPanelProps) {
   const showingDrawer = drawer && drawerOpen;
   const panelRef = useDialog<HTMLElement>(showingDrawer, onCloseDrawer);
+  // Closed, the drawer slides back out (and its backdrop fades) before it goes; it is no
+  // longer a dialog meanwhile, and the backdrop no longer takes clicks.
+  const { mounted: drawerShown, closing: drawerClosing } = usePresence(showingDrawer);
   return (
     <>
-      {showingDrawer && (
-        <div className="drawer-backdrop" onClick={onCloseDrawer} data-testid="context-panel-backdrop" />
+      {drawerShown && (
+        <div
+          className={`drawer-backdrop${drawerClosing ? ' drawer-backdrop--closing' : ''}`}
+          onClick={drawerClosing ? undefined : onCloseDrawer}
+          data-testid={drawerClosing ? undefined : 'context-panel-backdrop'}
+        />
       )}
       <aside
         ref={panelRef}
-        className={`context-panel${showingDrawer ? ' context-panel--drawer-open' : ''}`}
+        className={`context-panel${drawerShown ? ' context-panel--drawer-open' : ''}${
+          drawerClosing ? ' context-panel--drawer-closing' : ''
+        }`}
         data-testid="context-panel"
         {...(showingDrawer ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})}
       >

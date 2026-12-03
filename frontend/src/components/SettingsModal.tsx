@@ -15,6 +15,7 @@ import './SettingsModal.css';
 import AdminTools from './settings/AdminTools';
 import SharedLinks from './settings/SharedLinks';
 import { ANSWER_FORMATS, EMPTY_OVERRIDES, isAnswerFormat, isAnswerLanguage } from '../utils/overrides';
+import Icon from './Icon';
 
 const FORMAT_LABELS: Record<string, string> = {
   default: 'prose',
@@ -187,7 +188,7 @@ function SettingsModal({
             aria-label="Close settings"
             data-testid="settings-close"
           >
-            <span aria-hidden="true">✕</span>
+            <Icon name="close" size={14} />
           </button>
         </header>
 

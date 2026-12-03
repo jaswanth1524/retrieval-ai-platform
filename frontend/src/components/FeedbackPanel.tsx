@@ -4,6 +4,7 @@ import { formatRelativeTime } from '../utils/relativeTime';
 import { isoTime, toCsv } from '../utils/csv';
 import { downloadFile } from '../utils/exportChat';
 import './FeedbackPanel.css';
+import SkeletonRows from './SkeletonRows';
 
 interface FeedbackPanelProps {
   feedback: FeedbackItemResponse[] | null;
@@ -70,7 +71,7 @@ function FeedbackPanel({ feedback, error, onSelectTrace }: FeedbackPanelProps) {
       </p>
     );
   }
-  if (feedback === null) return <p className="feedback-panel__message">Loading…</p>;
+  if (feedback === null) return <SkeletonRows rows={4} />;
 
   const rows = feedback.filter(
     (item) => (filter === 'all' || item.rating === filter) && matchesKind(item, kind),
