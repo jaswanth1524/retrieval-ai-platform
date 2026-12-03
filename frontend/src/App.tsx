@@ -1,4 +1,4 @@
-import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useViewerTrail } from './hooks/useViewerTrail';
 import { api, apiErrorMessage, getWorkspace } from './api/client';
@@ -18,10 +18,12 @@ import { NEW_CONVERSATION_DRAFT, pruneDrafts } from './utils/drafts';
 import { QUESTION_INPUT_ID } from './utils/id';
 import ContextPanel from './components/ContextPanel';
 import ConversationList from './components/ConversationList';
-import CorpusPanel from './components/CorpusPanel';
 import WorkspaceBar from './components/corpus/WorkspaceBar';
 import IconRail from './components/IconRail';
 import LazyChunkBoundary from './components/LazyChunkBoundary';
+import Presence from './components/Presence';
+import RailPanels from './components/RailPanels';
+import { PanelLoading } from './components/SkeletonRows';
 import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
@@ -35,6 +37,7 @@ import { MAX_CONVERSATIONS, MAX_PINNED_CONVERSATIONS } from './hooks/chatPersist
 import { useChat, type SavedAnswer } from './hooks/useChat';
 import { useScopePresets } from './hooks/useScopePresets';
 import { useCollected } from './hooks/useCollected';
+import { useConversationLifecycle } from './hooks/useConversationLifecycle';
 import { useLinks, type SourceView } from './hooks/useLinks';
 import { useShares } from './hooks/useShares';
 import { turnsFromShare } from './utils/shares';
@@ -83,12 +86,11 @@ import {
   DEFAULT_MAX_UPLOAD_BYTES,
   validateUploads,
 } from './utils/uploadValidation';
-import { addManyToTrash, addToTrash, readTrash, removeFromTrash } from './utils/trash';
+import { readTrash } from './utils/trash';
 import { takeHistoryReminder } from './utils/historyBackup';
 import { otherUsableProviders } from './utils/providers';
 import RecentlyDeleted from './components/RecentlyDeleted';
 import SelectionActions from './components/SelectionActions';
-import type { Conversation } from './hooks/chat/model';
 import { sliceWhole } from './utils/text';
 import {
   ADVANCED_OPTIONS_STORAGE_KEY,
@@ -109,17 +111,14 @@ import {
 
 // Dialogs and the inspector render only on demand, so they load on demand too: the
 // first paint (thread + composer) no longer waits on their code.
+// The corpus panel is its own chunk too, but fetched right after the first paint
+// (App's effect below), not on first open: the upload shortcut clicks its file input.
+const loadCorpusPanel = () => import('./components/CorpusPanel');
+const CorpusPanel = lazy(loadCorpusPanel);
 const CommandPalette = lazy(() => import('./components/CommandPalette'));
 const DocumentViewer = lazy(() => import('./components/DocumentViewer'));
 const Inspector = lazy(() => import('./components/Inspector'));
 const SettingsModal = lazy(() => import('./components/SettingsModal'));
-const SearchPanel = lazy(() => import('./components/SearchPanel'));
-const TracesPanel = lazy(() => import('./components/TracesPanel'));
-const SavedPanel = lazy(() => import('./components/SavedPanel'));
-const CollectedPanel = lazy(() => import('./components/CollectedPanel'));
-const ReviewPanel = lazy(() => import('./components/ReviewPanel'));
-const FeedbackPanel = lazy(() => import('./components/FeedbackPanel'));
-const UnansweredPanel = lazy(() => import('./components/UnansweredPanel'));
 const SummaryDialog = lazy(() => import('./components/SummaryDialog'));
 const ShortcutsDialog = lazy(() => import('./components/ShortcutsDialog'));
 const SharedView = lazy(() => import('./components/SharedView'));
@@ -139,6 +138,11 @@ function App() {
   // were lost on every switch to another panel and back.
   const [corpusOpened, setCorpusOpened] = useState(false);
   if (rail === 'corpus' && !corpusOpened) setCorpusOpened(true);
+  // The corpus panel's code, fetched once the page has painted (see loadCorpusPanel).
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadCorpusPanel().catch(() => undefined), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [searchResetKey, setSearchResetKey] = useState(0);
   // A search started from elsewhere (a "not found" answer's "Search the passages").
   const [searchRequest, setSearchRequest] = useState<SearchRequestFromElsewhere | null>(null);
@@ -461,137 +465,34 @@ function App() {
     currentScopeLabel,
   } = useConversationScope(scope, setScope, indexedFilenames);
 
-  // A pinned trace belongs to one conversation's turns, so anything that replaces the
-  // turns array has to release it. Otherwise inspectedTurn's lookup finds nothing, the
-  // Retrieval/Trace tabs fall back to the stale pinnedTraceId and keep rendering the
-  // previous conversation's trace, while the Sources tab (which reads the live turn)
-  // correctly goes empty — one inspector showing two different questions. The hovered
-  // citation goes too: its button unmounts without a mouseleave/blur (a switch from the
-  // keyboard or palette), which left its preview on screen over the next conversation.
-  // Stable (useChat's actions are), so the memoized conversation list skips re-rendering
-  // on every streamed token.
-  const clear = useCallback(() => {
-    setPinnedTraceId(null);
-    setHoveredCitation(null);
-    clearTurns();
-  }, [clearTurns, setPinnedTraceId, setHoveredCitation]);
-  const newConversation = useCallback(() => {
-    setPinnedTraceId(null);
-    setHoveredCitation(null);
-    createConversation();
-  }, [createConversation, setPinnedTraceId, setHoveredCitation]);
-  const switchConversation = useCallback(
-    (id: string) => {
-      setPinnedTraceId(null);
-      setHoveredCitation(null);
-      // A transition: a long conversation mounts up to 100 rendered answers, and the
-      // list's highlight and the drawer closing shouldn't wait for all of them.
-      startTransition(() => selectConversation(id));
-    },
-    [selectConversation, setPinnedTraceId, setHoveredCitation],
-  );
-  const [trashVersion, setTrashVersion] = useState(0);
-  const restoreFromTrash = useCallback(
-    (conversation: Conversation) => {
-      setPinnedTraceId(null);
-      setHoveredCitation(null);
-      restoreConversation(conversation, true);
-      // As opening it from the list does: on a phone the drawer would stay over it.
-      setPanelDrawerOpen(false);
-      pushToast({ tone: 'good', title: 'Conversation restored', body: conversation.title });
-    },
-    [restoreConversation, setPinnedTraceId, setHoveredCitation, pushToast],
-  );
-  const liveConversationIds = useMemo(
-    () => new Set(conversations.map((conversation) => conversation.id)),
-    [conversations],
-  );
-  const deleteConversation = useCallback(
-    (id: string) => {
-      setPinnedTraceId(null);
-      setHoveredCitation(null);
-      const removed = removeConversation(id);
-      // A delete is easy to make by mistake and used to be final: offered back for a
-      // while, as long as the toast shows, and after that from Recently deleted.
-      if (removed && removed.turns.length > 0) {
-        addToTrash(removed);
-        setTrashVersion((version) => version + 1);
-        pushToast({
-          id: `deleted-${removed.id}`,
-          tone: 'info',
-          title: `Deleted “${removed.title}”`,
-          action: {
-            label: 'Undo',
-            run: () => {
-              // Back to it as any switch is: the inspector no longer pinned elsewhere.
-              setPinnedTraceId(null);
-              setHoveredCitation(null);
-              removeFromTrash(removed.id);
-              setTrashVersion((version) => version + 1);
-              restoreConversation(removed);
-            },
-          },
-        });
-      }
-    },
-    [removeConversation, restoreConversation, pushToast, setPinnedTraceId, setHoveredCitation],
-  );
-  // Several deleted at once (the list's Select): into Recently deleted, as any delete,
-  // with one Undo for them all instead of a toast each.
-  const deleteConversations = useCallback(
-    (ids: string[]) => {
-      setPinnedTraceId(null);
-      setHoveredCitation(null);
-      const removed = ids
-        .map((id) => removeConversation(id))
-        .filter((conversation): conversation is Conversation => !!conversation && conversation.turns.length > 0);
-      if (removed.length === 0) return;
-      // One write, as far as Recently deleted has room: one write per conversation
-      // pushed out the oldest entries (earlier deletes too) past its 20.
-      const kept = addManyToTrash(removed);
-      setTrashVersion((version) => version + 1);
-      pushToast({
-        id: `deleted-many-${removed[0].id}`,
-        tone: 'info',
-        title: `Deleted ${removed.length} conversation${removed.length === 1 ? '' : 's'}`,
-        ...(kept < removed.length
-          ? {
-              body:
-                kept === 0
-                  ? 'Recently deleted is full: Undo now is the only way back.'
-                  : `${kept} can be restored from Recently deleted; Undo now brings back all ${removed.length}.`,
-            }
-          : {}),
-        action: {
-          label: 'Undo',
-          run: () => {
-            setPinnedTraceId(null);
-            setHoveredCitation(null);
-            for (const conversation of removed) {
-              removeFromTrash(conversation.id);
-              restoreConversation(conversation);
-            }
-            setTrashVersion((version) => version + 1);
-          },
-        },
-      });
-    },
-    [removeConversation, restoreConversation, pushToast, setPinnedTraceId, setHoveredCitation],
-  );
-  // A conversation search hit names the turn it matched: the thread scrolls to it.
-  const [focusTurn, setFocusTurn] = useState<{ turnId: string } | null>(null);
+  // New, open, delete (with Undo and Recently deleted) and restore a conversation.
+  const {
+    clear,
+    newConversation,
+    switchConversation,
+    trashVersion,
+    restoreFromTrash,
+    liveConversationIds,
+    deleteConversation,
+    deleteConversations,
+    focusTurn,
+    switchConversationFromList,
+  } = useConversationLifecycle({
+    conversations,
+    clearTurns,
+    createConversation,
+    selectConversation,
+    removeConversation,
+    restoreConversation,
+    setPinnedTraceId,
+    setHoveredCitation,
+    setPanelDrawerOpen,
+    pushToast,
+  });
   // "Ask again" from Saved answers or Needs review: the conversation is opened, then
   // the question asked again in place once it is the open one (the answer it replaces
   // stays as an earlier version, with its word diff).
   const [askAgainPending, setAskAgainPending] = useState<SavedAnswer | null>(null);
-  const switchConversationFromList = useCallback(
-    (id: string, turnId?: string) => {
-      switchConversation(id);
-      setFocusTurn(turnId ? { turnId } : null);
-      setPanelDrawerOpen(false);
-    },
-    [switchConversation],
-  );
   const { copyPassageLink, copyLink } = useLinks({
     historyReady,
     serverReady: apiStatus === 'ok',
@@ -605,6 +506,9 @@ function App() {
     switchConversationFromList,
     pushToast,
   });
+  // The header's copy-link: one function per conversation, not one per render (the
+  // memoized header re-rendered on every streamed flush).
+  const copyConversationLink = useCallback(() => copyLink(), [copyLink]);
   const { openShareId, closeShare, shareAnswer, shareConversation } = useShares({
     enabled: Boolean(config?.shares_enabled),
     turns,
@@ -1070,8 +974,16 @@ function App() {
     // On a narrow screen the panel is a closed drawer: the picked files were staged
     // out of sight, still waiting on an Upload click nobody could see.
     showPanel('corpus');
-    // The panel has to render before its hidden file input can be clicked.
-    requestAnimationFrame(() => corpusBrowseInputRef.current?.click());
+    // The panel has to render before its hidden file input can be clicked: the next
+    // frame once its code is in, a few frames later if it is still arriving (the
+    // browser lets a picker open for a few seconds after the key press).
+    const asked = performance.now();
+    const clickWhenReady = () => {
+      const input = corpusBrowseInputRef.current;
+      if (input) input.click();
+      else if (performance.now() - asked < 2000) requestAnimationFrame(clickWhenReady);
+    };
+    requestAnimationFrame(clickWhenReady);
   });
   // Example questions for an empty conversation: about the newest documents, which the
   // user most likely means to ask about. A click puts one in the composer to edit.
@@ -1494,6 +1406,10 @@ function App() {
             onJobsFinished={relistAfterOtherJobs}
           />
         )}
+        {/* Its code is fetched after the first paint (loadCorpusPanel); the upload
+            shortcut waits for its file input. */}
+        <LazyChunkBoundary onDismiss={() => setRail('chat')}>
+        <Suspense fallback={<PanelLoading />}>
         {corpusOpened && (
           <div className="app-kept-panel" hidden={rail !== 'corpus'}>
             <CorpusPanel
@@ -1544,107 +1460,92 @@ function App() {
             />
           </div>
         )}
+        </Suspense>
+        </LazyChunkBoundary>
         {/* Kept once opened, hidden while another panel shows: its query and results
             used to be lost on every switch to the corpus or traces and back. */}
-        {/* The rail's panels load when first opened. The search panel, which stays
-            mounted, has a boundary of its own: another panel loading can't hide it. */}
-        <Suspense fallback={null}>
-          {searchOpened && (
-            <div className="app-kept-panel" hidden={rail !== 'search'}>
-              <SearchPanel
-                filenames={selectedFilenames}
-                tags={selectedTags}
-                narrowing={scopePages}
-                availableTags={availableTags}
-                onOpenSource={handleOpenSource}
-                resetKey={searchResetKey}
-                request={searchRequest}
-                onAuthFailure={noteAuthFailure}
-                onAskAboutPassages={askAboutPassages}
-                askDisabled={summarizeDisabled}
-                onCollect={(results) =>
-                  collectPassages(
-                    results.map((result) => ({
-                      chunkId: result.chunk_id,
-                      filename: result.filename,
-                      page: result.page,
-                      pageEnd: result.page_end ?? null,
-                      section: result.section,
-                      snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
-                    })),
-                  )
-                }
-              />
-            </div>
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
-          {rail === 'traces' && (
-            <TracesPanel
-              traces={traces}
-              error={tracesError}
-              onSelect={handleSelectTrace}
-              answerFilter={traceAnswerFilter}
-              onAnswerFilter={setTraceAnswerFilter}
-              onExport={readOnly ? undefined : exportTraces}
-              exporting={exportingTraces}
-              canApplySuggestion={!readOnly}
-              feedbackEnabled={Boolean(config?.feedback_enabled)}
-            />
-          )}
-          {rail === 'feedback' && (
-            <FeedbackPanel
-              feedback={feedbackItems}
-              error={feedbackError}
-              onSelectTrace={handleSelectTrace}
-            />
-          )}
-          {rail === 'review' && (
-            <ReviewPanel
-              answers={reviewAnswers}
-              onOpen={switchConversationFromList}
-              sourceChangeOf={sourceChangeOf}
-              // Kept in this browser: nothing a read-only key is refused.
-              onMarkReviewed={markReviewed}
-              onAskAgain={summarizeDisabled ? undefined : askSavedAgain}
-            />
-          )}
-          {rail === 'saved' && (
-            <SavedPanel
-              answers={savedAnswers}
-              onOpen={switchConversationFromList}
-              onUnsave={unsaveAnswer}
-              onSetNote={setTurnNote}
-              onAskAgain={summarizeDisabled ? undefined : askSavedAgain}
-              sourceChangeOf={sourceChangeOf}
-              workspace={workspace}
-              verdicts={savedVerdicts}
-            />
-          )}
-          {rail === 'collected' && (
-            <CollectedPanel
-              quotes={quotes}
-              basket={basket}
-              workspace={workspace}
-              onOpenPassage={openCollected}
-              onRemoveQuote={(id) => setQuotes(removeQuote(id))}
-              onRemovePassages={(ids) => setBasket(removeFromBasket(ids))}
-              onClearBasket={() => setBasket(clearBasket())}
-              onAskAbout={askAboutBasket}
-              onScopeTo={askAbout}
-              focusQuestionKey={basketFocusKey}
-            />
-          )}
-          {rail === 'unanswered' && (
-            <UnansweredPanel
-              questions={unanswered}
-              error={unansweredError}
-              onAsk={askUnansweredAgain}
-              onSearch={searchForPassages}
-              onSelectTrace={handleSelectTrace}
-            />
-          )}
-        </Suspense>
+        {/* The rail's panels load when first opened (RailPanels). */}
+        <RailPanels
+          rail={rail}
+          searchOpened={searchOpened}
+          onDismiss={() => setRail('chat')}
+          search={{
+            filenames: selectedFilenames,
+            tags: selectedTags,
+            narrowing: scopePages,
+            availableTags,
+            onOpenSource: handleOpenSource,
+            resetKey: searchResetKey,
+            request: searchRequest,
+            onAuthFailure: noteAuthFailure,
+            onAskAboutPassages: askAboutPassages,
+            askDisabled: summarizeDisabled,
+            onCollect: (results) =>
+              collectPassages(
+                results.map((result) => ({
+                  chunkId: result.chunk_id,
+                  filename: result.filename,
+                  page: result.page,
+                  pageEnd: result.page_end ?? null,
+                  section: result.section,
+                  snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
+                })),
+              ),
+          }}
+          traces={{
+            traces,
+            error: tracesError,
+            onSelect: handleSelectTrace,
+            answerFilter: traceAnswerFilter,
+            onAnswerFilter: setTraceAnswerFilter,
+            onExport: readOnly ? undefined : exportTraces,
+            exporting: exportingTraces,
+            canApplySuggestion: !readOnly,
+            feedbackEnabled: Boolean(config?.feedback_enabled),
+          }}
+          feedback={{
+            feedback: feedbackItems,
+            error: feedbackError,
+            onSelectTrace: handleSelectTrace,
+          }}
+          review={{
+            answers: reviewAnswers,
+            onOpen: switchConversationFromList,
+            sourceChangeOf,
+            // Kept in this browser: nothing a read-only key is refused.
+            onMarkReviewed: markReviewed,
+            onAskAgain: summarizeDisabled ? undefined : askSavedAgain,
+          }}
+          saved={{
+            answers: savedAnswers,
+            onOpen: switchConversationFromList,
+            onUnsave: unsaveAnswer,
+            onSetNote: setTurnNote,
+            onAskAgain: summarizeDisabled ? undefined : askSavedAgain,
+            sourceChangeOf,
+            workspace,
+            verdicts: savedVerdicts,
+          }}
+          collected={{
+            quotes,
+            basket,
+            workspace,
+            onOpenPassage: openCollected,
+            onRemoveQuote: (id) => setQuotes(removeQuote(id)),
+            onRemovePassages: (ids) => setBasket(removeFromBasket(ids)),
+            onClearBasket: () => setBasket(clearBasket()),
+            onAskAbout: askAboutBasket,
+            onScopeTo: askAbout,
+            focusQuestionKey: basketFocusKey,
+          }}
+          unanswered={{
+            questions: unanswered,
+            error: unansweredError,
+            onAsk: askUnansweredAgain,
+            onSearch: searchForPassages,
+            onSelectTrace: handleSelectTrace,
+          }}
+        />
       </ContextPanel>
       <main className="app-main">
         {apiStatus === 'error' ? (
@@ -1670,7 +1571,7 @@ function App() {
             />
             <ChatHeader
               key={activeConversationId ?? 'none'}
-              onCopyLink={activeConversationId ? () => copyLink() : undefined}
+              onCopyLink={activeConversationId ? copyConversationLink : undefined}
               usageLabel={usageLabel}
               workspace={workspace}
               workspaces={workspacesEnabled ? workspaces : undefined}
@@ -1806,7 +1707,8 @@ function App() {
         }}
       >
         <Suspense fallback={null}>
-          {inspectorOpen && apiStatus !== 'error' && !viewerDocked && (
+          <Presence when={inspectorOpen && apiStatus !== 'error' && !viewerDocked}>
+            {() => (
             <Inspector
               engineerMode={mode === 'engineer'}
               tab={inspectorTab}
@@ -1819,13 +1721,15 @@ function App() {
               overlay={tooNarrowForInspector}
               sourcesEmptyMessage={notFoundSourcesMessage(inspectedTurn)}
             />
-          )}
-          {paletteOpen && (
-            <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />
-          )}
-          {shortcutsOpen && (
-            <ShortcutsDialog commands={commands} onClose={() => setShortcutsOpen(false)} />
-          )}
+            )}
+          </Presence>
+          {/* Presence: each dialog fades out instead of vanishing. */}
+          <Presence when={paletteOpen}>
+            {() => <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
+          </Presence>
+          <Presence when={shortcutsOpen}>
+            {() => <ShortcutsDialog commands={commands} onClose={() => setShortcutsOpen(false)} />}
+          </Presence>
           {openShareId && (
             <SharedView
               shareId={openShareId}
@@ -1847,16 +1751,19 @@ function App() {
               }}
             />
           )}
-          {summaryFilenames && (
-            <SummaryDialog
-              filenames={summaryFilenames}
-              onRun={(instruction, pages) => runSummary(summaryFilenames, instruction, pages)}
-              onClose={() => setSummaryFilenames(null)}
-            />
-          )}
-          {settingsOpen && config && (
+          <Presence when={summaryFilenames}>
+            {(filenames) => (
+              <SummaryDialog
+                filenames={filenames}
+                onRun={(instruction, pages) => runSummary(filenames, instruction, pages)}
+                onClose={() => setSummaryFilenames(null)}
+              />
+            )}
+          </Presence>
+          <Presence when={settingsOpen ? config : null}>
+            {(shownConfig) => (
             <SettingsModal
-              config={config}
+              config={shownConfig}
               serverVersion={serverVersion}
               readiness={readiness}
               showAdmin={access === 'full' || access === 'open'}
@@ -1890,13 +1797,15 @@ function App() {
                 writeStored(NOTIFY_STORAGE_KEY, value ? 'true' : null);
               }}
             />
-          )}
-          {sourceView && (
+            )}
+          </Presence>
+          <Presence when={sourceView}>
+            {(shownView) => (
             <DocumentViewer
-              filename={sourceView.filename}
-              chunkId={sourceView.chunkId}
-              resume={sourceView.resume}
-              highlights={sourceView.highlights}
+              filename={shownView.filename}
+              chunkId={shownView.chunkId}
+              resume={shownView.resume}
+              highlights={shownView.highlights}
               onClose={closeSourceView}
               onAskAboutPassage={summarizeDisabled ? undefined : askAboutViewedPassage}
               onFindSimilar={findSimilarPassages}
@@ -1904,21 +1813,22 @@ function App() {
               onGoTo={goToViewedPassage}
               onCollect={collectViewedPassage}
               onDownloadOriginal={
-                config?.raw_documents_enabled && documents[sourceView.filename]?.reindexable
+                config?.raw_documents_enabled && documents[shownView.filename]?.reindexable
                   ? downloadViewedOriginal
                   : undefined
               }
               canPreviewOriginal={canPreviewOriginal(
-                sourceView.filename,
+                shownView.filename,
                 Boolean(config?.raw_documents_enabled),
-                documents[sourceView.filename],
+                documents[shownView.filename],
               )}
               docked={viewerDocked}
               onToggleDock={roomyEnoughForInspector ? toggleViewerDock : undefined}
               onBack={viewerTrail.back}
               onForward={viewerTrail.forward}
             />
-          )}
+            )}
+          </Presence>
         </Suspense>
       </LazyChunkBoundary>
       <SelectionActions
