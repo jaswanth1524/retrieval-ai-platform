@@ -683,17 +683,22 @@ async def upload_archive_from_url(
     )
     record = None
     if directory is not None:
-        record = remember(
-            directory,
-            {
-                "kind": "archive",
-                "name": fetched.filename,
-                "workspace": workspace_of(settings),
-                "tags": list(given_tags) if given_tags is not None else None,
-                "keep_paths": request.keep_paths,
-            },
-            spool,
-        )
+        try:
+            record = remember(
+                directory,
+                {
+                    "kind": "archive",
+                    "name": fetched.filename,
+                    "workspace": workspace_of(settings),
+                    "tags": list(given_tags) if given_tags is not None else None,
+                    "keep_paths": request.keep_paths,
+                },
+                spool,
+            )
+        except BaseException:
+            # As an uploaded archive: no record, nothing to resume or remove the zip.
+            spool.unlink(missing_ok=True)
+            raise
     started = await run_in_threadpool(
         functools.partial(
             start_archive_import,

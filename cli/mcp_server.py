@@ -257,24 +257,27 @@ def _make_call(client_factory: Callable[[], DocragClient]) -> ToolCall:
         cancelled = threading.Event()
 
         def run() -> str:
-            with client_factory() as client:
-                if workspace is not None:
-                    if workspace not in ("", "default") and not WORKSPACE_NAME_RE.match(workspace):
-                        raise ToolError(
-                            f"{workspace!r} is not a workspace name (lowercase letters, "
-                            "digits and hyphens; list_workspaces names them)."
-                        )
-                    client.use_workspace(workspace)
-                try:
+            if workspace is not None and (
+                workspace not in ("", "default") and not WORKSPACE_NAME_RE.match(workspace)
+            ):
+                raise ToolError(
+                    f"{workspace!r} is not a workspace name (lowercase letters, "
+                    "digits and hyphens; list_workspaces names them)."
+                )
+            try:
+                # Building the client may fail too (a bad DOCRAG_URL): an error result,
+                # not an exception the MCP library reports as an internal error.
+                with client_factory() as client:
+                    if workspace is not None:
+                        client.use_workspace(workspace)
                     return work(client, cancelled.is_set)
-                except Cancelled:
-                    return "Cancelled."
-                except DocragError as exc:
-                    # ToolError: the result is marked isError, and its text still
-                    # reaches the model to react to (a 404 names the document, a 429
-                    # says to retry).
-                    code = f" ({exc.status_code})" if exc.status_code else ""
-                    raise ToolError(f"DocRAG error{code}: {exc}") from exc
+            except Cancelled:
+                return "Cancelled."
+            except DocragError as exc:
+                # ToolError: the result is marked isError, and its text still reaches
+                # the model to react to (a 404 names the document, a 429 says to retry).
+                code = f" ({exc.status_code})" if exc.status_code else ""
+                raise ToolError(f"DocRAG error{code}: {exc}") from exc
 
         try:
             return await asyncio.to_thread(run)
@@ -617,11 +620,13 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             lines: list[str] = []
             for job in client.active_jobs():
-                lines.append(f"{job.get('job_id')}  {job.get('state'):9} {job.get('filename')}")
+                lines.append(
+                    f"{job.get('job_id')}  {job.get('state') or '?':9} {job.get('filename')}"
+                )
             for job in client.finished_jobs(failed_only=failed_only, limit=20):
                 error = f" — {job.get('error')}" if job.get("error") else ""
                 lines.append(
-                    f"{job.get('job_id')}  {job.get('state'):9} {job.get('filename')}{error}"
+                    f"{job.get('job_id')}  {job.get('state') or '?':9} {job.get('filename')}{error}"
                 )
             return "\n".join(lines) or "No indexing jobs."
 
