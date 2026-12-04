@@ -77,7 +77,7 @@ import { copyText } from './utils/clipboard';
 import { usageTotal } from './utils/deepLink';
 import { formatCost } from './utils/cost';
 import { withCitationFootnotes } from './utils/exportChat';
-import { folderPickNote, pickFolderFiles } from './utils/folderFiles';
+import { folderPickNote, pickFolderFiles, unchangedNote, withoutUnchanged } from './utils/folderFiles';
 import { initialProvider } from './utils/providers';
 import { readStored, writeStored } from './utils/safeStorage';
 import {
@@ -91,6 +91,8 @@ import { takeHistoryReminder } from './utils/historyBackup';
 import { otherUsableProviders } from './utils/providers';
 import RecentlyDeleted from './components/RecentlyDeleted';
 import SelectionActions from './components/SelectionActions';
+import VerifyDialog from './components/VerifyDialog';
+import BatchDialog from './components/BatchDialog';
 import { sliceWhole } from './utils/text';
 import {
   ADVANCED_OPTIONS_STORAGE_KEY,
@@ -304,6 +306,7 @@ function App() {
     handleRestoreVersion,
     handleUploadFromUrl,
     handleAddSitemap,
+    handleAddArchiveUrl,
     handleReindexMany,
     handleReindexAllStale,
     handleDeleteDocument,
@@ -360,6 +363,7 @@ function App() {
   const {
     workspace,
     workspaces,
+    workspacesLoaded,
     dropRememberedIfGone,
     reloadWorkspaces,
     chooseWorkspace,
@@ -463,7 +467,21 @@ function App() {
     scopePages,
     scopeFilenames,
     currentScopeLabel,
+    scopeWorkspaces,
+    setScopeWorkspaces,
   } = useConversationScope(scope, setScope, indexedFilenames);
+  // "Also search" naming a workspace that is gone (deleted, or this key lost it) made
+  // every question in the conversation a 404: it is dropped once the list is known.
+  useEffect(() => {
+    // Once the list is known — an empty one too: the last other workspace gone leaves
+    // "Also search" with no section to untick it in.
+    // Workspaces turned off on the server: none to span (every question would be a 400).
+    const off = config !== null && config !== undefined && !config.workspaces_enabled;
+    if (!scopeWorkspaces || !(workspacesLoaded || off)) return;
+    const known = new Set(['default', ...(off ? [] : workspaces)]);
+    const kept = scopeWorkspaces.filter((name) => known.has(name));
+    if (kept.length !== scopeWorkspaces.length) setScopeWorkspaces(kept.length > 1 ? kept : []);
+  }, [scopeWorkspaces, workspaces, workspacesLoaded, config, setScopeWorkspaces]);
 
   // New, open, delete (with Undo and Recently deleted) and restore a conversation.
   const {
@@ -618,9 +636,11 @@ function App() {
   // (that dropzone stages them for review instead).
   // A dropped folder: its documents only (one per name, at most MAX_FOLDER_FILES),
   // with a note of what was left out rather than one rejection per stray file.
-  const uploadFolder = useStableHandler((files: File[]) => {
+  const uploadFolder = useStableHandler(async (files: File[]) => {
     const pick = pickFolderFiles(files, acceptedExtensions(config?.supported_extensions));
-    const note = folderPickNote(pick);
+    const changed = await withoutUnchanged(pick.files, api.missingDocuments, uploadTags);
+    pick.files = changed.files;
+    const note = [folderPickNote(pick), unchangedNote(changed.unchanged)].filter(Boolean).join(' ') || null;
     const maxBytes = config?.max_upload_bytes ?? DEFAULT_MAX_UPLOAD_BYTES;
     const { accepted, rejected } = validateUploads(
       pick.files,
@@ -792,6 +812,7 @@ function App() {
       scopeFilenames,
       selectedTags,
       scopePages,
+      scopeWorkspaces,
       modelLabel: currentModelLabel,
     },
     {
@@ -809,14 +830,22 @@ function App() {
 
   // Same reasoning as askQuestion above — passed to both ChatThread and Inspector.
   const handleOpenSource = useCallback(
-    (filename: string, chunkId: string, highlights?: string[]) =>
-      setSourceView({ filename, chunkId, highlights }),
+    (filename: string, chunkId: string, highlights?: string[], workspace?: string | null) =>
+      setSourceView({
+        filename,
+        chunkId,
+        highlights,
+        // Only another workspace than the one in use is kept: the viewer reads there.
+        ...(typeof workspace === 'string' && workspace !== getWorkspace() ? { workspace } : {}),
+      }),
     [],
   );
   // The viewer's contents and "go to page": the same document, at another passage.
   const goToViewedPassage = useCallback(
     (chunkId: string) =>
-      setSourceView((current) => (current ? { filename: current.filename, chunkId } : current)),
+      setSourceView((current) =>
+        current ? { filename: current.filename, chunkId, workspace: current.workspace } : current,
+      ),
     [],
   );
   const handleReadDocument = useCallback((filename: string) => {
@@ -941,7 +970,7 @@ function App() {
     // markers dangled), and on plain HTTP too.
     void copyText(withCitationFootnotes(answer.content, answer.sources)).then(done);
   });
-  const { noteListedOrder, cycleConversation, openAnswerSource, moveBetweenAnswers } =
+  const { noteListedOrder, cycleConversation, openAnswerSource, moveBetweenAnswers, pressAnswerAction } =
     useConversationNavigation({
       rail,
       conversations,
@@ -951,6 +980,9 @@ function App() {
       handleOpenSource,
     });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // "Check text against the documents": the text it opens with (null: closed).
+  const [verifyText, setVerifyText] = useState<string | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
   const unsaveAnswer = useCallback(
     (conversationId: string, turnId: string) => setTurnSaved(turnId, false, conversationId),
     [setTurnSaved],
@@ -1115,6 +1147,19 @@ function App() {
       shareConversation,
       cycleConversation,
       moveBetweenAnswers,
+      pressAnswerAction,
+      askBatch: () => {
+        setPaletteOpen(false);
+        setBatchOpen(true);
+      },
+      checkText: () => {
+        setPaletteOpen(false);
+        setVerifyText('');
+      },
+      showCollected: () => {
+        setRail('collected');
+        if (panelCollapsed) setPanelDrawerOpen(true);
+      },
       exportCitedSources,
       openAnswerSource,
       showShortcuts: () => {
@@ -1129,50 +1174,22 @@ function App() {
         settingsOpen ||
         (sourceView !== null && !viewerDocked) ||
         shortcutsOpen ||
+        verifyText !== null ||
+        batchOpen ||
         summaryFilenames !== null,
       togglePalette: () => setPaletteOpen((prev) => !prev),
       closePalette: () => setPaletteOpen(false),
     },
   );
 
-  const handleImportFile = async (file: File) => {
-    // Read whole and parsed on the main thread: a huge file froze the tab first.
-    if (file.size > MAX_IMPORT_FILE_BYTES) {
-      pushToast({
-        tone: 'warn',
-        title: 'That file is too large to import',
-        body: `Conversation exports up to ${Math.round(MAX_IMPORT_FILE_BYTES / 1_000_000)} MB can be imported.`,
-      });
-      return;
-    }
-    const parsed = parseConversationFile(await file.text());
-    let count = 0;
-    let skipped = 0;
-    let removed = 0;
-    if (parsed.kind === 'many') {
-      const items = parsed.items;
-      // Asked first: making room removes conversations (to Recently deleted).
-      const { valid, room, recoverable } = importPreview(items);
-      const toRemove = valid - room;
-      const kept =
-        recoverable >= toRemove
-          ? 'they go to Recently deleted'
-          : recoverable > 0
-            ? `${recoverable} of them go to Recently deleted, the rest are deleted for good`
-            : 'Recently deleted is full: they are deleted for good';
-      const makeRoom =
-        valid > room &&
-        window.confirm(
-          `This file has ${valid} conversations and the history has room for ${room} ` +
-            `(it keeps ${MAX_CONVERSATIONS}).\n\nOK: remove up to ${toRemove} of the ` +
-            'least recently used conversations (never pinned ones, nor ones with saved answers; ' +
-            `${kept}) to import them all.\n` +
-            `Cancel: import only the ${room} that fit.`,
-        );
-      ({ imported: count, skipped, removed } = importConversations(items, { makeRoom }));
-    } else if (parsed.kind === 'one' && importConversation(parsed.raw)) {
-      count = 1;
-    }
+  // Imports ``items`` from ``file`` and says how it went; ``makeRoom`` removes older
+  // conversations (to Recently deleted) so that every one fits.
+  const finishImport = (items: Parameters<typeof importConversations>[0], fileName: string, makeRoom: boolean) => {
+    const { imported: count, skipped, removed } = importConversations(items, { makeRoom });
+    announceImport(count, skipped, removed, fileName);
+  };
+
+  const announceImport = (count: number, skipped: number, removed: number, fileName: string) => {
     const imported = count > 0;
     pushToast(
       skipped > 0
@@ -1194,7 +1211,7 @@ function App() {
           ? {
               tone: 'good',
               title: count === 1 ? 'Conversation imported' : `${count} conversations imported`,
-              body: file.name,
+              body: fileName,
             }
           : {
               tone: 'bad',
@@ -1206,6 +1223,53 @@ function App() {
       setPinnedTraceId(null);
       setRail('chat');
     }
+  };
+
+  const handleImportFile = async (file: File) => {
+    // Read whole and parsed on the main thread: a huge file froze the tab first.
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      pushToast({
+        tone: 'warn',
+        title: 'That file is too large to import',
+        body: `Conversation exports up to ${Math.round(MAX_IMPORT_FILE_BYTES / 1_000_000)} MB can be imported.`,
+      });
+      return;
+    }
+    const parsed = parseConversationFile(await file.text());
+    if (parsed.kind === 'many') {
+      const items = parsed.items;
+      // Asked first: making room removes conversations (to Recently deleted). A toast
+      // with both answers, not the browser's own confirm (unthemed, blocking, and its
+      // OK/Cancel said nothing about which was which).
+      const { valid, room, recoverable } = importPreview(items);
+      if (valid > room) {
+        const toRemove = valid - room;
+        const kept =
+          recoverable >= toRemove
+            ? 'they go to Recently deleted'
+            : recoverable > 0
+              ? `${recoverable} of them go to Recently deleted, the rest are deleted for good`
+              : 'Recently deleted is full: they are deleted for good';
+        pushToast({
+          tone: 'warn',
+          sticky: true,
+          title: `${valid} conversations, room for ${room}`,
+          body:
+            `History keeps ${MAX_CONVERSATIONS}. Make room removes up to ${toRemove} of the ` +
+            'least recently used (never pinned ones, nor ones with saved answers; ' +
+            `${kept}).`,
+          action: { label: 'Make room', run: () => finishImport(items, file.name, true) },
+          ...(room > 0
+            ? { secondary: { label: `Import only ${room}`, run: () => finishImport(items, file.name, false) } }
+            : {}),
+        });
+        return;
+      }
+      finishImport(items, file.name, false);
+      return;
+    }
+    const one = parsed.kind === 'one' && importConversation(parsed.raw);
+    announceImport(one ? 1 : 0, 0, 0, file.name);
   };
 
   // Stable, so the memoized viewer isn't re-rendered (every passage of a long document)
@@ -1443,6 +1507,7 @@ function App() {
               onRead={handleReadDocument}
               onUploadFromUrl={config?.url_ingest_enabled && !readOnly ? handleUploadFromUrl : undefined}
               onAddSitemap={config?.url_ingest_enabled && !readOnly ? handleAddSitemap : undefined}
+              onAddArchiveUrl={config?.url_ingest_enabled && !readOnly ? handleAddArchiveUrl : undefined}
               canPreview={!readOnly}
               onSummarize={summarizeDocuments}
               onAskAbout={askAbout}
@@ -1495,6 +1560,7 @@ function App() {
           traces={{
             traces,
             error: tracesError,
+            onRetry: loadTraces,
             onSelect: handleSelectTrace,
             answerFilter: traceAnswerFilter,
             onAnswerFilter: setTraceAnswerFilter,
@@ -1506,6 +1572,7 @@ function App() {
           feedback={{
             feedback: feedbackItems,
             error: feedbackError,
+            onRetry: loadFeedback,
             onSelectTrace: handleSelectTrace,
           }}
           review={{
@@ -1541,6 +1608,7 @@ function App() {
           unanswered={{
             questions: unanswered,
             error: unansweredError,
+            onRetry: loadUnanswered,
             onAsk: askUnansweredAgain,
             onSearch: searchForPassages,
             onSelectTrace: handleSelectTrace,
@@ -1683,6 +1751,10 @@ function App() {
             onUploadedAfterChange={setUploadedAfter}
             uploadedBefore={scope.uploadedBefore}
             onUploadedBeforeChange={setUploadedBefore}
+            workspaceNames={config?.workspaces_enabled && workspaces.length > 0 ? ['', ...workspaces.filter(Boolean)] : undefined}
+            currentWorkspace={workspace}
+            spannedWorkspaces={scopeWorkspaces}
+            onSpannedWorkspacesChange={setScopeWorkspaces}
             scopePresets={scopePresets}
             onApplyScopePreset={applyScopePreset}
             onSaveScopePreset={saveCurrentScope}
@@ -1729,6 +1801,22 @@ function App() {
           </Presence>
           <Presence when={shortcutsOpen}>
             {() => <ShortcutsDialog commands={commands} onClose={() => setShortcutsOpen(false)} />}
+          </Presence>
+          <Presence when={batchOpen}>
+            {() => <BatchDialog filenames={selectedFilenames} onClose={() => setBatchOpen(false)} />}
+          </Presence>
+          <Presence when={verifyText !== null}>
+            {() => (
+              <VerifyDialog
+                initialText={verifyText ?? ''}
+                filenames={selectedFilenames}
+                onClose={() => setVerifyText(null)}
+                onOpenSource={(filename, chunkId, quotes) => {
+                  setVerifyText(null);
+                  handleOpenSource(filename, chunkId, quotes);
+                }}
+              />
+            )}
           </Presence>
           {openShareId && (
             <SharedView
@@ -1800,34 +1888,43 @@ function App() {
             )}
           </Presence>
           <Presence when={sourceView}>
-            {(shownView) => (
+            {(shownView) => {
+              const elsewhere = shownView.workspace !== undefined;
+              return (
             <DocumentViewer
               filename={shownView.filename}
               chunkId={shownView.chunkId}
               resume={shownView.resume}
               highlights={shownView.highlights}
+              workspace={shownView.workspace}
               onClose={closeSourceView}
-              onAskAboutPassage={summarizeDisabled ? undefined : askAboutViewedPassage}
-              onFindSimilar={findSimilarPassages}
-              onCopyLink={copyPassageLink}
+              // A passage read in another workspace (an answer across workspaces): the
+              // actions that act in the workspace in use would act on the wrong document.
+              onAskAboutPassage={summarizeDisabled || elsewhere ? undefined : askAboutViewedPassage}
+              onFindSimilar={elsewhere ? undefined : findSimilarPassages}
+              onCopyLink={elsewhere ? undefined : copyPassageLink}
               onGoTo={goToViewedPassage}
-              onCollect={collectViewedPassage}
+              onCollect={elsewhere ? undefined : collectViewedPassage}
               onDownloadOriginal={
-                config?.raw_documents_enabled && documents[shownView.filename]?.reindexable
+                !elsewhere && config?.raw_documents_enabled && documents[shownView.filename]?.reindexable
                   ? downloadViewedOriginal
                   : undefined
               }
-              canPreviewOriginal={canPreviewOriginal(
-                shownView.filename,
-                Boolean(config?.raw_documents_enabled),
-                documents[shownView.filename],
-              )}
+              canPreviewOriginal={
+                !elsewhere &&
+                canPreviewOriginal(
+                  shownView.filename,
+                  Boolean(config?.raw_documents_enabled),
+                  documents[shownView.filename],
+                )
+              }
               docked={viewerDocked}
               onToggleDock={roomyEnoughForInspector ? toggleViewerDock : undefined}
               onBack={viewerTrail.back}
               onForward={viewerTrail.forward}
             />
-            )}
+              );
+            }}
           </Presence>
         </Suspense>
       </LazyChunkBoundary>
@@ -1835,6 +1932,7 @@ function App() {
         onAsk={askAboutSelection}
         onSearch={searchForSelection}
         onSave={keepQuote}
+        onCheck={setVerifyText}
       />
     </div>
   );

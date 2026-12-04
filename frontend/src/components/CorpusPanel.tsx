@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, RefObject } from 'react';
+import { api } from '../api/client';
 import type { SavedAnswer } from '../hooks/useChat';
 import { useStableHandler } from '../hooks/useStableHandler';
 import { formatRelativeTime } from '../utils/relativeTime';
@@ -18,7 +19,15 @@ import BulkBar from './corpus/BulkBar';
 import { progressPercent } from './corpus/cardHelpers';
 import DocumentCard from './corpus/DocumentCard';
 import { corpusTotals } from './corpus/cardHelpers';
-import { droppedEntries, filesUnder, folderPickNote, hasFolder, pickFolderFiles } from '../utils/folderFiles';
+import {
+  droppedEntries,
+  filesUnder,
+  folderPickNote,
+  hasFolder,
+  pickFolderFiles,
+  unchangedNote,
+  withoutUnchanged,
+} from '../utils/folderFiles';
 import UrlIngestForm from './corpus/UrlIngestForm';
 import FilePreview from './corpus/FilePreview';
 import { MAX_TAGS_PER_DOCUMENT, parseUploadTags } from '../utils/tags';
@@ -88,6 +97,8 @@ interface CorpusPanelProps {
   onUploadFromUrl?: (url: string) => void;
   /** A sitemap or feed's pages, added in the background. */
   onAddSitemap?: (url: string) => void;
+  /** A zip of documents at a URL, imported in the background. */
+  onAddArchiveUrl?: (url: string) => void;
   /** Offer "Preview a file…" (POST /documents/preview, full key). */
   canPreview?: boolean;
 }
@@ -219,6 +230,7 @@ function CorpusPanel({
   summarizeDisabled = false,
   onUploadFromUrl,
   onAddSitemap,
+  onAddArchiveUrl,
   canPreview = false,
   uploadTags,
   onUploadTagsChange,
@@ -260,10 +272,14 @@ function CorpusPanel({
 
   // A folder's documents (picked, or dropped): one per name, other types left out,
   // with one line saying so instead of a rejection per stray file.
-  const handleFolderFiles = (files: File[]) => {
+  const handleFolderFiles = async (files: File[]) => {
     const pick = pickFolderFiles(files, acceptedExtensions(supportedExtensions));
+    const changed = await withoutUnchanged(pick.files, api.missingDocuments, uploadTags);
+    pick.files = changed.files;
     handleFilesChange(pick.files);
-    setFolderNote(folderPickNote(pick));
+    setFolderNote(
+      [folderPickNote(pick), unchangedNote(changed.unchanged)].filter(Boolean).join(' ') || null,
+    );
   };
 
   const removeStagedFile = (index: number) => {
@@ -620,6 +636,7 @@ function CorpusPanel({
           disabled={disabled}
           onSubmit={onUploadFromUrl}
           onSubmitSitemap={onAddSitemap}
+          onSubmitArchive={onAddArchiveUrl}
         />
       )}
 

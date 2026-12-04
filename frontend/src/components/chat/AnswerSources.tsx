@@ -7,7 +7,12 @@ import { quotesOf } from './quotes';
 interface AnswerSourcesProps {
   turn: ChatTurn;
   busy: boolean;
-  onOpenSource?: (filename: string, chunkId: string, quotes?: string[]) => void;
+  onOpenSource?: (
+    filename: string,
+    chunkId: string,
+    quotes?: string[],
+    workspace?: string | null,
+  ) => void;
   onCitationHover?: (citation: CitationResponse) => void;
   onCitationLeave?: () => void;
   sourceChangeOf?: (filename: string, answeredAtMs: number) => SourceChange | null;
@@ -44,7 +49,11 @@ export default function AnswerSources({
                 page={source.page}
                 pageEnd={source.page_end}
                 section={source.section}
-                onOpen={onOpenSource ? () => onOpenSource(source.filename, source.chunk_id) : undefined}
+                onOpen={
+                  onOpenSource
+                    ? () => onOpenSource(source.filename, source.chunk_id, undefined, source.workspace)
+                    : undefined
+                }
               />
             ))}
           </div>
@@ -62,7 +71,7 @@ export default function AnswerSources({
               section={source.section}
               onOpen={
                 onOpenSource
-                  ? () => onOpenSource(source.filename, source.chunk_id, quotesOf(source))
+                  ? () => onOpenSource(source.filename, source.chunk_id, quotesOf(source), source.workspace)
                   : undefined
               }
               onHoverStart={onCitationHover ? () => onCitationHover(source) : undefined}
@@ -70,7 +79,12 @@ export default function AnswerSources({
               onNotRelevant={onNotRelevant ? () => onNotRelevant(source) : undefined}
               markedNotRelevant={turn.irrelevantSources?.includes(source.source_number)}
               score={source.rerank_score}
-              change={sourceChangeOf?.(source.filename, turn.timestamp)}
+              // A passage of another workspace isn't in this one's listing: not "deleted".
+              change={
+                typeof source.workspace === 'string'
+                  ? undefined
+                  : sourceChangeOf?.(source.filename, turn.timestamp)
+              }
               onAskWithout={onAskWithout ? () => onAskWithout(source) : undefined}
               askDisabled={busy}
             />

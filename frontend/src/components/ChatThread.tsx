@@ -39,7 +39,12 @@ interface ChatThreadProps {
   weakSupportBelow?: number;
   feedbackEnabled?: boolean;
   onFeedback?: (payload: FeedbackPayload) => void;
-  onOpenSource?: (filename: string, chunkId: string, highlights?: string[]) => void;
+  onOpenSource?: (
+    filename: string,
+    chunkId: string,
+    highlights?: string[],
+    workspace?: string | null,
+  ) => void;
   onCitationHover?: (citation: CitationResponse) => void;
   onCitationLeave?: () => void;
   /** Indexed documents available to ask about. The empty state told users to upload

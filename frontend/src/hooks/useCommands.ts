@@ -76,6 +76,14 @@ export interface CommandActions {
   moveBetweenAnswers?: (step: 1 | -1) => void;
   /** Every source the conversation's answers cite, as CSV. */
   exportCitedSources?: () => void;
+  /** Ask a list of questions in the background. */
+  askBatch?: () => void;
+  /** Check a text's sentences against the documents. */
+  checkText?: () => void;
+  /** The collected quotes and passages panel. */
+  showCollected?: () => void;
+  /** Regenerate, continue or rate the focused answer, else the latest one. */
+  pressAnswerAction?: (action: 'regenerate' | 'continue' | 'up' | 'down') => void;
   /** Open source ``number`` (1-9) of the focused answer, else the latest one. */
   openAnswerSource?: (number: number) => void;
 }
@@ -166,6 +174,19 @@ export function useCommands(
         label: 'Keyboard shortcuts',
         shortcut: '?',
         run: () => run.current.showShortcuts?.(),
+      },
+      {
+        id: 'ask-batch',
+        glyph: '☰',
+        label: 'Ask a batch of questions',
+        disabled: summarizeDisabled,
+        run: () => run.current.askBatch?.(),
+      },
+      {
+        id: 'check-text',
+        glyph: '✓',
+        label: 'Check text against the documents',
+        run: () => run.current.checkText?.(),
       },
       {
         id: 'toggle-mode',
@@ -418,6 +439,14 @@ export function useCommands(
       } else if ((event.key === 'j' || event.key === 'k') && !event.shiftKey) {
         event.preventDefault();
         actions.moveBetweenAnswers?.(event.key === 'j' ? 1 : -1);
+      } else if (PANEL_KEYS[event.key] && !event.shiftKey) {
+        event.preventDefault();
+        if (event.key === 't') actions.browseTraces();
+        else if (event.key === 's') actions.showSavedAnswers();
+        else actions.showCollected?.();
+      } else if (ANSWER_KEYS[event.key] && actions.pressAnswerAction) {
+        event.preventDefault();
+        actions.pressAnswerAction(ANSWER_KEYS[event.key]);
       } else if (/^[1-9]$/.test(event.key) && actions.openAnswerSource) {
         event.preventDefault();
         actions.openAnswerSource(Number(event.key));
@@ -441,11 +470,24 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 /** Keys that work with no modifier (outside text fields), for the shortcut list. */
+const PANEL_KEYS: Record<string, true> = { t: true, s: true, b: true };
+const ANSWER_KEYS: Record<string, 'regenerate' | 'continue' | 'up' | 'down'> = {
+  r: 'regenerate',
+  c: 'continue',
+  '+': 'up',
+  '=': 'up',
+  '-': 'down',
+};
+
 export const PLAIN_KEYS: Array<[keys: string, what: string]> = [
   ['/', 'Type a question'],
   ['?', 'This list'],
   [']  [', 'Next / previous conversation'],
   ['j  k', 'Next / previous answer'],
   ['1 – 9', "Open that source of the focused (or latest) answer"],
+  ['r', 'Regenerate the focused (or latest) answer'],
+  ['c', 'Continue an answer that was cut off'],
+  ['+  -', 'Rate the focused (or latest) answer up / down'],
+  ['t  s  b', 'Traces / Saved answers / Collected'],
   ['Esc', 'Stop the answer, or close a dialog'],
 ];

@@ -55,14 +55,24 @@ export function useConnectionMonitor(
       schedule();
     };
     const backOnline = () => void check();
+    // Checks are skipped while the tab is hidden: back in view (a laptop woken, a tab
+    // switched to), what the footer says was up to 30 s old. Checked at once instead.
+    const backInView = () => {
+      if (document.visibilityState === 'visible') {
+        clearTimeout(timer);
+        void check();
+      }
+    };
     window.addEventListener('offline', goneOffline);
     window.addEventListener('online', backOnline);
+    document.addEventListener('visibilitychange', backInView);
     schedule();
     return () => {
       cancelled = true;
       clearTimeout(timer);
       window.removeEventListener('offline', goneOffline);
       window.removeEventListener('online', backOnline);
+      document.removeEventListener('visibilitychange', backInView);
     };
   }, [booted]);
   return connectionLost;

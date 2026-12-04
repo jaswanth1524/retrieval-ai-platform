@@ -4,6 +4,7 @@ import { formatRelativeTime } from '../utils/relativeTime';
 import { ANSWER_FILTER_STATUSES, type AnswerFilter } from '../utils/traceFilters';
 import { ScoreReportView, TraceDiffView } from './TraceTools';
 import './TracesPanel.css';
+import PanelError from './PanelError';
 import SkeletonRows from './SkeletonRows';
 
 interface TracesPanelProps {
@@ -20,6 +21,8 @@ interface TracesPanelProps {
   canApplySuggestion?: boolean;
   /** FEEDBACK_ENABLED: the score report can take its sides from ratings. */
   feedbackEnabled?: boolean;
+  /** Load the list again after an error. */
+  onRetry?: () => void;
 }
 
 function latencyClass(totalMs: number | null): string {
@@ -39,6 +42,7 @@ type StatusFilter = 'all' | 'problems';
 function TracesPanel({
   traces,
   error,
+  onRetry,
   onSelect,
   onExport,
   exporting = false,
@@ -69,10 +73,11 @@ function TracesPanel({
     </label>
   );
   if (error) {
+    // The filter stays: another choice may load where this one failed.
     return (
-      <p className="traces-panel__message" role="alert">
-        {error}
-      </p>
+      <PanelError message={error} onRetry={onRetry} className="traces-panel__message">
+        {filterControl}
+      </PanelError>
     );
   }
   if (traces === null) {

@@ -1,7 +1,14 @@
 import { SITEMAP_STARTED_EVENT } from '../components/corpus/SitemapImports';
 import { BACKGROUND_IMPORT_STARTED_EVENT, readZipOptions } from '../utils/zipOptions';
 import { useMemo, useRef, useState } from 'react';
-import { ApiClientError, api, apiErrorMessage, getWorkspace } from '../api/client';
+import {
+  ApiClientError,
+  api,
+  apiErrorMessage,
+  forgetListing,
+  getWorkspace,
+  rememberListing,
+} from '../api/client';
 import type { DocumentJobAcceptedResponse, DocumentListResponse } from '../api/types';
 import type { DocumentMeta, UploadItem } from '../components/CorpusPanel';
 import { newId } from '../utils/id';
@@ -140,6 +147,12 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       const response = await api.listDocuments(signal, workspace);
       // Another workspace's listing, from before a switch.
       if (sequence !== listingSequence || !isCurrent(workspace)) return;
+      // Unchanged since the last one applied (a 304): nothing to prune or redraw — but the
+      // key worked, which clears a rejected key's banner as a full listing would.
+      if (response === null) {
+        deps.current.onAuthRestored();
+        return;
+      }
       // An unchanged listing keeps its objects: the auto refresh re-lists every minute
       // (a watched folder) or on coming back to the tab, and new objects re-rendered
       // every answer and every card (their props compare by identity).
@@ -154,6 +167,8 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         response.tags ? Object.values(response.tags).flat() : undefined,
       );
       setDocuments((prev) => keepUnchanged(prev, documentsFrom(response)));
+      // Applied: the next listing may be a 304 to it.
+      rememberListing(workspace, response);
       // A key that used to be rejected now works — clear the banner.
       deps.current.onAuthRestored();
     };
@@ -163,6 +178,8 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     // in-flight uploads stay, shown only in their own workspace (App filters them).
     const resetForWorkspace = () => {
       listingSequence += 1;
+      // What is held now is no listing: the next one comes in full.
+      forgetListing();
       setIndexedFilenames([]);
       setDocuments({});
       // Tags typed for the previous workspace's uploads would tag this one's.
@@ -310,6 +327,8 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         }
         // Indexed in a workspace no longer in use: the list here is another one's.
         if (indexedName && isCurrent(workspace)) {
+          // What is held is the last listing changed by hand: the next comes in full.
+          forgetListing(workspace);
           // Dedupe by name — re-uploading the same filename replaces its chunks
           // server-side, so the corpus list should not grow a second entry for it.
           setIndexedFilenames((prev) => (prev.includes(indexedName) ? prev : [...prev, indexedName]));
@@ -472,6 +491,28 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         deps.current.pushToast({
           tone: 'bad',
           title: 'The sitemap could not be read',
+          body: apiErrorMessage(err, 'Check the address.'),
+        });
+      }
+    };
+
+    // A zip at a URL: fetched and imported by the server in the background, followed
+    // under Imports like a zip uploaded with "in the background".
+    const handleAddArchiveUrl = async (url: string) => {
+      const workspace = getWorkspace();
+      try {
+        await api.addArchiveFromUrl(url, currentUploadTags(), workspace);
+        window.dispatchEvent(new Event(BACKGROUND_IMPORT_STARTED_EVENT));
+        deps.current.pushToast({
+          tone: 'good',
+          title: 'Importing the zip',
+          body: 'The server fetches it, then indexes each document in it; follow it under Imports.',
+        });
+      } catch (err) {
+        if (deps.current.onAuthFailure(err)) return;
+        deps.current.pushToast({
+          tone: 'bad',
+          title: 'The zip could not be fetched',
           body: apiErrorMessage(err, 'Check the address.'),
         });
       }
@@ -799,6 +840,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       if (!isCurrent(workspace)) return;
       // Any listing already on its way predates the delete.
       listingSequence += 1;
+      forgetListing(workspace);
       setIndexedFilenames((prev) => prev.filter((name) => name !== filename));
       setDocuments((prev) => {
         if (!(filename in prev)) return prev;
@@ -821,6 +863,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       // Deleted while the request was out: don't bring back a record for it, whose
       // tags would linger in the scope popover. Nor one into another workspace's list.
       if (!isCurrent(workspace) || !indexedRef.current.includes(filename)) return;
+      forgetListing(workspace);
       setDocuments((prev) => ({
         ...prev,
         // Indexed moments ago and not refreshed yet: the rest arrives with the next
@@ -841,6 +884,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       handleCancelUpload,
       handleUploadFromUrl,
       handleAddSitemap,
+      handleAddArchiveUrl,
       handleReindex,
       handleRestoreVersion,
       handleRefreshFromUrl,

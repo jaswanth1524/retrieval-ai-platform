@@ -47,6 +47,19 @@ function ToastRow({ toasts, onDismiss, onHold, onRelease }: ToastRowProps) {
           {toast.action.label}
         </button>
       )}
+      {toast.secondary && (
+        <button
+          type="button"
+          className="toast__action"
+          onClick={() => {
+            toast.secondary?.run();
+            onDismiss(toast.id);
+          }}
+          data-testid="toast-secondary"
+        >
+          {toast.secondary.label}
+        </button>
+      )}
       <button
         type="button"
         className="toast__dismiss"

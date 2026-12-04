@@ -204,6 +204,8 @@ export function useWorkspaces({
   return {
     workspace,
     workspaces,
+    // The list came from the server (an empty one too: no other workspace).
+    workspacesLoaded: loaded,
     dropRememberedIfGone,
     reloadWorkspaces: loadWorkspaces,
     chooseWorkspace,

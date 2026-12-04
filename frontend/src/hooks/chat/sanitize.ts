@@ -443,8 +443,17 @@ export function sanitizeScope(value: unknown): ConversationScope | undefined {
   const before = stamp(raw.uploadedBefore);
   if (after !== undefined) scope.uploadedAfter = after;
   if (before !== undefined) scope.uploadedBefore = before;
+  // At most what a question may carry (SEARCH_WORKSPACES_MAX), names as the server
+  // allows them; one alone is just the workspace in use.
+  const workspaces = strings(raw.workspaces, MAX_SCOPE_WORKSPACES).filter((name) =>
+    /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(name),
+  );
+  if (workspaces.length > 1) scope.workspaces = workspaces;
   return scope;
 }
+
+// A question spans at most this many workspaces (api/schemas.py SEARCH_WORKSPACES_MAX).
+export const MAX_SCOPE_WORKSPACES = 10;
 
 /** An answer's Reformat style, within what Settings → Answers offers; undefined for
  *  none (or nothing usable). */

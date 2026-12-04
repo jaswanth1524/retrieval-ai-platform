@@ -201,6 +201,9 @@ export class MockApi {
   /** POST /questions/recheck's answer (a saved answer against the documents now). */
   answerRecheck: object = { sources: [], sentences: [], still_holds: true };
   readonly answerRecheckBodies: Record<string, unknown>[] = [];
+  verifyResult: object = { sentences: [], more: false, empty_scope: false };
+  readonly verifyBodies: Record<string, unknown>[] = [];
+  batchQuestions: string[] = [];
   /** GET /backups (null answers 404: BACKUP_DIR unset); POST /backups/run count. */
   backups: object | null = null;
   backupRuns = 0;
@@ -666,6 +669,70 @@ export class MockApi {
       if (action === 'original' && method === 'GET') {
         return route.fulfill({ status: 200, contentType: 'text/markdown', body: `# ${filename}` });
       }
+    }
+
+    // Pass 28: a folder sent again, a text checked, a batch, a zip at a URL, a backup
+    // drilled, a server bundle written in the background.
+    if (path === '/documents/missing' && method === 'POST') {
+      const body = JSON.parse(request.postData() ?? '{}') as { documents?: { name: string }[] };
+      const indexed = new Set(this.documents);
+      return this.json(route, 200, {
+        missing: (body.documents ?? []).map((document) => document.name).filter((name) => !indexed.has(name)),
+      });
+    }
+    if (path === '/questions/verify' && method === 'POST') {
+      this.verifyBodies.push(JSON.parse(request.postData() ?? '{}'));
+      return this.json(route, 200, this.verifyResult);
+    }
+    if (path === '/questions/batch/jobs' && method === 'POST') {
+      const body = JSON.parse(request.postData() ?? '{}') as { questions?: string[] };
+      this.batchQuestions = body.questions ?? [];
+      return this.json(route, 202, { batch_id: 'batch-1', total: this.batchQuestions.length });
+    }
+    const batchJob = /^\/questions\/batch\/jobs\/([^/]+)(\/cancel)?$/.exec(path);
+    if (batchJob) {
+      return this.json(route, 200, {
+        batch_id: batchJob[1],
+        state: batchJob[2] ? 'cancelled' : 'done',
+        total: this.batchQuestions.length,
+        done: this.batchQuestions.length,
+        created_at: 1,
+        finished_at: 2,
+        answers: this.batchQuestions.map((question) => ({
+          question,
+          answer: { answer: `Answer to ${question}`, answer_status: 'answered', sources: [] },
+        })),
+      });
+    }
+    if (path === '/documents/archive-from-url' && method === 'POST') {
+      return this.json(route, 202, { jobs: [], skipped: [], deferred: [], import_id: 'zip-url-1' });
+    }
+    const drill = /^\/backups\/([^/]+)\/drill$/.exec(path);
+    if (drill && method === 'POST') {
+      return this.json(route, 200, {
+        name: decodeURIComponent(drill[1]),
+        ok: true,
+        listed: 1,
+        checked: 1,
+        failed: 0,
+        documents: [{ filename: 'a.md', ok: true, chunks: 2 }],
+        problems: [],
+      });
+    }
+    if (path === '/admin/migrate/export' && method === 'POST') {
+      return this.json(route, 202, { import_id: 'migrate-1' });
+    }
+    if (path === '/documents/imports/migrate-1' && method === 'GET') {
+      return this.json(route, 200, { id: 'migrate-1', kind: 'migrate-export', name: 'server bundle', state: 'done', started_at: 1 });
+    }
+    if (path === '/admin/migrate/export/migrate-1') {
+      if (method === 'DELETE') return route.fulfill({ status: 204, body: '' });
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/zip',
+        headers: { 'Content-Disposition': 'attachment; filename="docrag-migrate-1.zip"' },
+        body: 'PK',
+      });
     }
 
     if (path === '/questions/recheck' && method === 'POST') {

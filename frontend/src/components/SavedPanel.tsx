@@ -8,6 +8,7 @@ import {
   recheckSummary,
   savedCheckRequest,
   savedKey,
+  spansWorkspaces,
   type SavedCheck,
 } from '../utils/savedCheck';
 import type { SavedAnswer } from '../hooks/useChat';
@@ -45,7 +46,9 @@ function changedSources(
   if (!sourceChangeOf || item.workspace !== workspace) return null;
   const deleted: string[] = [];
   const changed: string[] = [];
-  for (const filename of new Set(item.turn.sources.map((source) => source.filename))) {
+  // Only this workspace's own passages: another's ("Also search") aren't listed here.
+  const own = item.turn.sources.filter((source) => typeof source.workspace !== 'string');
+  for (const filename of new Set(own.map((source) => source.filename))) {
     const change = sourceChangeOf(filename, item.turn.timestamp);
     if (change === 'deleted') deleted.push(filename);
     else if (change === 'changed') changed.push(filename);
@@ -115,6 +118,10 @@ function SavedPanel({
     const controller = new AbortController();
     recheckRefs.current.set(key, controller);
     const show = (text: string) => setRechecks((prev) => ({ ...prev, [key]: { answer, text } }));
+    if (spansWorkspaces(item.turn.sources)) {
+      show('This answer came from several workspaces; a recheck reads one, so ask it again instead.');
+      return;
+    }
     show('Rechecking…');
     try {
       const response = await api.recheckAnswer(recheckRequest(item), controller.signal, workspace);

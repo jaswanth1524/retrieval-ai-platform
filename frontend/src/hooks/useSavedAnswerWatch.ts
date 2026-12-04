@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ApiClientError, api } from '../api/client';
 import type { RecheckResponse } from '../api/types';
 import type { DocumentMeta } from '../components/corpus/types';
-import { noLongerHolds, recheckRequest } from '../utils/savedCheck';
+import { noLongerHolds, recheckRequest, spansWorkspaces } from '../utils/savedCheck';
 import type { SavedAnswer } from './useChat';
 
 // Saved answers rechecked after one change (each recheck takes a question slot).
@@ -92,7 +92,10 @@ export function useSavedAnswerWatch({
       done();
       return;
     }
-    const affected = citing.slice(0, SAVED_WATCH_MAX);
+    // An answer from several workspaces is left out: a recheck reads one (savedCheck).
+    const affected = citing
+      .filter((item) => !spansWorkspaces(item.turn.sources))
+      .slice(0, SAVED_WATCH_MAX);
     running?.controller.abort();
     const controller = new AbortController();
     const run = { controller, names: changed };

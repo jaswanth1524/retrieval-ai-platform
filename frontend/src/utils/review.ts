@@ -18,7 +18,9 @@ export function reviewReasons(
   if (turn.incomplete) reasons.push('interrupted');
   if (sourceChangeOf) {
     const changes = new Set<SourceChange>();
-    for (const filename of new Set(turn.sources.map((source) => source.filename))) {
+    // This workspace's own passages: another's ("Also search") aren't in its listing.
+    const own = turn.sources.filter((source) => typeof source.workspace !== 'string');
+    for (const filename of new Set(own.map((source) => source.filename))) {
       const change = sourceChangeOf(filename, turn.timestamp);
       if (change) changes.add(change);
     }

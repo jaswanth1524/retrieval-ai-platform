@@ -11,16 +11,24 @@ import SkeletonRows from '../SkeletonRows';
 export default function SharedLinks() {
   const [shares, setShares] = useState<ShareSummaryResponse[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // The list couldn't be read: offered again here (before, only reopening Settings did).
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     api.listShares(true, controller.signal).then(
-      (answer) => setShares(answer.shares),
+      (answer) => {
+        setFailed(false);
+        setShares(answer.shares);
+      },
       (err: unknown) => {
-        if (!controller.signal.aborted) setNote(apiErrorMessage(err, 'Could not list shares.'));
+        if (controller.signal.aborted) return;
+        setFailed(true);
+        setNote(apiErrorMessage(err, 'Could not list shares.'));
       },
     );
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
   const remove = (id: string) => {
     api.deleteShare(id).then(
       () => setShares((current) => (current ?? []).filter((share) => share.id !== id)),
@@ -38,6 +46,18 @@ export default function SharedLinks() {
         <p className="settings__hint" role="status">
           {note}
         </p>
+      )}
+      {failed && shares === null && (
+        <button
+          type="button"
+          onClick={() => {
+            setNote(null);
+            setAttempt((n) => n + 1);
+          }}
+          data-testid="panel-retry"
+        >
+          Try again
+        </button>
       )}
       {shares === null && !note && <SkeletonRows rows={2} />}
       {shares?.length === 0 && (

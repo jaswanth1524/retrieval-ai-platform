@@ -11,6 +11,8 @@ export interface Toast {
   tone: ToastTone;
   /** One button on the toast ("Undo"); pressing it also dismisses the toast. */
   action?: { label: string; run: () => void };
+  /** A second choice beside ``action`` (a question with two answers); it dismisses too. */
+  secondary?: { label: string; run: () => void };
   /** Dismissed, fading out (gone after its exit animation). */
   leaving?: boolean;
 }
@@ -115,6 +117,7 @@ export function useToasts(): UseToastsResult {
           body: toast.body,
           tone: toast.tone,
           ...(toast.action ? { action: toast.action } : {}),
+          ...(toast.secondary ? { secondary: toast.secondary } : {}),
         },
       ]);
       if (toast.sticky) return id;

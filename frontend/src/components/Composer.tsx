@@ -63,6 +63,11 @@ interface ComposerProps {
   /** Only documents uploaded up to the end of a day (Unix seconds). */
   uploadedBefore?: number;
   onUploadedBeforeChange?: (value: number | undefined) => void;
+  /** "Also search" (ScopePopover): workspaces, the one in use, and those spanned. */
+  workspaceNames?: string[];
+  currentWorkspace?: string;
+  spannedWorkspaces?: string[];
+  onSpannedWorkspacesChange?: (workspaces: string[]) => void;
   /** Saved scopes of this workspace: picked to set the scope again. */
   scopePresets?: ScopePreset[];
   onApplyScopePreset?: (preset: ScopePreset) => void;
@@ -113,6 +118,10 @@ function Composer({
   onUploadedAfterChange,
   uploadedBefore,
   onUploadedBeforeChange,
+  workspaceNames,
+  currentWorkspace,
+  spannedWorkspaces,
+  onSpannedWorkspacesChange,
   scopePresets = [],
   onApplyScopePreset,
   onSaveScopePreset,
@@ -520,6 +529,10 @@ function Composer({
                 onUploadedAfterChange={onUploadedAfterChange}
                 uploadedBefore={uploadedBefore}
                 onUploadedBeforeChange={onUploadedBeforeChange}
+                workspaceNames={workspaceNames}
+                currentWorkspace={currentWorkspace}
+                spannedWorkspaces={spannedWorkspaces}
+                onSpannedWorkspacesChange={onSpannedWorkspacesChange}
                 scopePresets={scopePresets}
                 onApplyScopePreset={onApplyScopePreset}
                 onSaveScopePreset={onSaveScopePreset}

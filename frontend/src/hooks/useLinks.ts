@@ -12,6 +12,8 @@ export interface SourceView {
   highlights?: string[];
   /** ``chunkId`` is where the reader left off (Read), not a cited passage. */
   resume?: boolean;
+  /** A passage cited from another workspace (an answer across workspaces): read there. */
+  workspace?: string;
 }
 
 interface LinksOptions {

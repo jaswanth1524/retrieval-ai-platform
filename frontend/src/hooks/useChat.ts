@@ -980,7 +980,7 @@ export function useChat(): UseChatResult {
         changed = true;
         // The page range and upload date stay; a page range only while its one
         // document does.
-        const { pageMin, pageMax, uploadedAfter, uploadedBefore } =
+        const { pageMin, pageMax, uploadedAfter, uploadedBefore, workspaces } =
           conversation.scope ?? EMPTY_SCOPE;
         const pagesStay = kept.length === filenames.length;
         return {
@@ -992,6 +992,8 @@ export function useChat(): UseChatResult {
             ...(pagesStay && pageMax !== undefined ? { pageMax } : {}),
             ...(uploadedAfter !== undefined ? { uploadedAfter } : {}),
             ...(uploadedBefore !== undefined ? { uploadedBefore } : {}),
+            // "Also search" isn't about these documents: it stays.
+            ...(workspaces?.length ? { workspaces } : {}),
           },
           editedAt: Date.now(),
         };

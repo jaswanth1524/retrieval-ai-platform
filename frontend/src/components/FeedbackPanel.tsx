@@ -4,6 +4,7 @@ import { formatRelativeTime } from '../utils/relativeTime';
 import { isoTime, toCsv } from '../utils/csv';
 import { downloadFile } from '../utils/exportChat';
 import './FeedbackPanel.css';
+import PanelError from './PanelError';
 import SkeletonRows from './SkeletonRows';
 
 interface FeedbackPanelProps {
@@ -11,6 +12,8 @@ interface FeedbackPanelProps {
   error: string | null;
   /** Open the trace of a rated answer, when it is still on the server. */
   onSelectTrace: (traceId: string) => void;
+  /** Load the list again after an error. */
+  onRetry?: () => void;
 }
 
 type Filter = 'all' | FeedbackRating;
@@ -61,15 +64,11 @@ function exportFeedback(rows: FeedbackItemResponse[]) {
 
 /** Recorded answer ratings (GET /feedback), newest first — thumbs-down rows are the
  *  questions the corpus or the prompt is failing. */
-function FeedbackPanel({ feedback, error, onSelectTrace }: FeedbackPanelProps) {
+function FeedbackPanel({ feedback, error, onSelectTrace, onRetry }: FeedbackPanelProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [kind, setKind] = useState<KindFilter>('all');
   if (error) {
-    return (
-      <p className="feedback-panel__message" role="alert">
-        {error}
-      </p>
-    );
+    return <PanelError message={error} onRetry={onRetry} className="feedback-panel__message" />;
   }
   if (feedback === null) return <SkeletonRows rows={4} />;
 

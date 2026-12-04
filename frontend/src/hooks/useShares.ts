@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { spansWorkspaces } from '../utils/savedCheck';
 import { api, apiErrorMessage } from '../api/client';
 import type { SharedTurn } from '../api/types';
 import type { ChatTurn } from '../components/ChatMessage';
@@ -36,6 +37,15 @@ export function useShares({ enabled, turns, conversationTitle, pushToast }: Shar
     async (shared: SharedTurn[], title: string) => {
       if (shared.length === 0) {
         pushToast({ tone: 'warn', title: 'Nothing to share yet', body: 'Ask a question first.' });
+        return;
+      }
+      // A share is read in one workspace: answers drawn from several can't be shared.
+      if (shared.some((turn) => spansWorkspaces(turn.sources))) {
+        pushToast({
+          tone: 'warn',
+          title: 'Can’t share this conversation',
+          body: 'It has answers drawn from several workspaces; a shared link opens in one.',
+        });
         return;
       }
       try {

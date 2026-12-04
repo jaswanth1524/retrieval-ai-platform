@@ -12,7 +12,7 @@ interface AnswerVersionsProps {
   versions: AnswerVersion[];
   /** How the answer's markdown is rendered (the answer's own, without citation links). */
   components: Components;
-  onOpenSource?: (filename: string, chunkId: string) => void;
+  onOpenSource?: (filename: string, chunkId: string, workspace?: string | null) => void;
   /** The answer shown now: what a version is compared with. */
   current?: string;
   /** Make version ``index`` the answer again (the current one becomes a version). */
@@ -182,7 +182,7 @@ export default function AnswerVersions({
               page={source.page}
               pageEnd={source.page_end}
               section={source.section}
-              onOpen={onOpenSource ? () => onOpenSource(source.filename, source.chunk_id) : undefined}
+              onOpen={onOpenSource ? () => onOpenSource(source.filename, source.chunk_id, source.workspace) : undefined}
             />
           ))}
         </div>

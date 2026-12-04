@@ -41,6 +41,8 @@ export interface AskSettings {
   selectedTags: string[];
   /** The scope's page range and upload dates, as a narrowing. */
   scopePages: PassageNarrowing | undefined;
+  /** "Also search": the workspaces a question spans (more than one), else undefined. */
+  scopeWorkspaces?: string[];
   modelLabel: string | undefined;
 }
 
@@ -62,7 +64,8 @@ export interface AskActionsDeps {
 /** Every way a question is asked in the open conversation: the composer, Retry and
  *  Regenerate, "ask across all documents", picked passages, an edit, a summary. */
 export function useAskActions(settings: AskSettings, deps: AskActionsDeps) {
-  const { provider, overrides, scopeFilenames, selectedTags, scopePages, modelLabel } = settings;
+  const { provider, overrides, scopeFilenames, selectedTags, scopePages, modelLabel, scopeWorkspaces } =
+    settings;
   const { ask, editAndResend, setScope, pushToast, panelCollapsed, setPanelDrawerOpen } = deps;
 
   // Shared by the input box and a Retry click on a failed turn — retry always uses the
@@ -96,10 +99,12 @@ export function useAskActions(settings: AskSettings, deps: AskActionsDeps) {
         modelLabel: otherModel ?? modelLabel,
         ...(task ? { task } : {}),
         ...(looking && !task ? { narrowing: looking } : {}),
+        // Not for picked passages (they name one workspace's chunks) or a summary.
+        ...(scopeWorkspaces && !picked && !task ? { workspaces: scopeWorkspaces } : {}),
         ...options,
       });
     },
-    [ask, provider, overrides, scopeFilenames, selectedTags, modelLabel, scopePages],
+    [ask, provider, overrides, scopeFilenames, selectedTags, modelLabel, scopePages, scopeWorkspaces],
   );
   const askQuestion = useCallback(
     (question: string, task?: DocumentTask, narrowing?: PassageNarrowing) =>
