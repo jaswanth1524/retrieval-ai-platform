@@ -34,7 +34,7 @@ from api.keys import RESERVED_NAMES, KeyGrant, note_used
 from api.metrics import auth_failures_total, rate_limited_total
 from api.rate_limit import RateLimiter, client_bucket, retry_after_seconds
 from api.settings import AppSettings
-from api.storage import free_bytes
+from api.storage import receiving_room
 
 logger = logging.getLogger(__name__)
 
@@ -347,13 +347,13 @@ def _spool_room(declared: int) -> str | None:
     if declared <= _SPOOLED_PAST_BYTES:
         return None
     directory = tempfile.gettempdir()
-    free = free_bytes(directory)
+    free = receiving_room(directory)
     if free is None or declared < free:
         return None
     return (
         f"The upload is {declared // (1024 * 1024)} MB and only {free // (1024 * 1024)} MB "
         f"are free in {directory}, where uploads are received. Point TMPDIR at a larger "
-        "disk (in Docker: raise API_TMP_SIZE and API_MEM_LIMIT), then try again."
+        "disk (in Docker: API_TMPDIR, by default on the data volume), then try again."
     )
 
 

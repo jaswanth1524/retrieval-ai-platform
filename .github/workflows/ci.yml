@@ -471,12 +471,15 @@ jobs:
           docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml exec -T api \
             /app/.venv/bin/python -c 'from api.dependencies import get_embedding_provider, get_reranker; vectors = get_embedding_provider().embed_texts(["leave policy"]); scores = get_reranker().score("leave policy", ["Employees get 28 days of leave."]); assert len(vectors[0].dense) == 384 and len(scores) == 1, (vectors, scores); print("models ok", scores)'
 
-      # A document through the whole hardened path: the upload spooled to the tmpfs /tmp,
-      # parsed in a forkserver child (PARSE_TIMEOUT_SECONDS), embedded and written to
+      # A document through the whole hardened path: the upload spooled to TMPDIR on the
+      # data volume (/app/data/tmp, made by docker/entrypoint.sh), parsed in a forkserver
+      # child (PARSE_TIMEOUT_SECONDS) whose socket lives there, embedded and written to
       # Qdrant, then found by POST /search. The models are loaded by the step above.
       - name: Upload a document and search it
         timeout-minutes: 10
         run: |
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml exec -T api \
+            /app/.venv/bin/python -c 'import tempfile, os; t = tempfile.gettempdir(); assert t == "/app/data/tmp" and os.environ["IMPORT_SPOOL_DIR"] == "/app/data/imports", t; print("tmp ok", t)'
           printf 'Leave policy\n\nEmployees get twenty-eight days of paid leave a year.\n' > /tmp/leave.txt
           job=$(curl -fsS -F "file=@/tmp/leave.txt" http://127.0.0.1:8000/documents | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
           for attempt in $(seq 1 120); do
@@ -568,6 +571,45 @@ jobs:
         run: >-
           docker run --rm --read-only --entrypoint /app/.venv/bin/python docrag:ci-ocr
           -c "import rapidocr_onnxruntime; from api.parsers.pdf import parse_pdf_document; print('ocr ok')"
+
+      # A scanned PDF (a page that is only a picture of text) through the compose stack
+      # the way a user runs the OCR image: read-only root, the data-volume TMPDIR, the
+      # forkserver parser. The import above proved the libraries load; this proves a
+      # page is read.
+      - name: OCR a scanned PDF in the compose stack
+        timeout-minutes: 15
+        env:
+          DOCRAG_CI_IMAGE: docrag:ci-ocr
+        run: |
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d --no-build --wait --wait-timeout 180
+          docker run --rm --entrypoint /app/.venv/bin/python docrag:ci-ocr -c '
+          import io, sys
+          from PIL import Image, ImageDraw, ImageFont
+          page = Image.new("RGB", (1240, 1754), "white")
+          draw = ImageDraw.Draw(page)
+          font = ImageFont.load_default(size=56)
+          draw.text((120, 200), "Parking permits cost", fill="black", font=font)
+          draw.text((120, 300), "forty euros a month.", fill="black", font=font)
+          # Through memory: Pillow's PDF writer maps its output file, which a pipe can't be.
+          out = io.BytesIO()
+          page.save(out, format="PDF", resolution=150)
+          sys.stdout.buffer.write(out.getvalue())
+          ' > /tmp/scanned.pdf
+          job=$(curl -fsS -F "file=@/tmp/scanned.pdf" http://127.0.0.1:8000/documents | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
+          for attempt in $(seq 1 240); do
+            state=$(curl -fsS "http://127.0.0.1:8000/documents/jobs/$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')
+            case "$state" in done) break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
+            sleep 2
+          done
+          test "$state" = done || { echo "the scanned PDF never finished: $state"; exit 1; }
+          curl -fsS http://127.0.0.1:8000/documents/scanned.pdf/content \
+            | python3 -c 'import json,sys; text=json.dumps(json.load(sys.stdin)).lower(); assert "parking" in text and "forty" in text, text[:500]; print("ocr page read")'
+
+      - name: Show logs on failure
+        if: failure()
+        env:
+          DOCRAG_CI_IMAGE: docrag:ci-ocr
+        run: docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml logs --no-color
 
       - name: Scan the image (fixable CRITICAL fails)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0

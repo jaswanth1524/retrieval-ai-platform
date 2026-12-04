@@ -23,6 +23,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from api.keys import KeyGrant
+from api.parsers.image import ocr_available
+from api.parsers.ocr_text import ocr_install_hint
 from api.repository import IndexSize
 from api.settings import AppSettings
 from api.storage import enabled_store_directories
@@ -106,6 +108,7 @@ def diagnose(
     cpu_count: int | None = None,
     ollama_models: Callable[[AppSettings], list[str] | None] | None = None,
     index: IndexSize | None = None,
+    ocr_installed: Callable[[], bool] | None = None,
 ) -> list[Finding]:
     """Every finding for ``settings`` on this machine; ``chunk_counts`` (document ->
     passages) adds the index's."""
@@ -148,7 +151,8 @@ def diagnose(
                 f"an import or migration bundle up to {biggest // 1024**2} MB is allowed"
                 + ("" if settings.import_spool_dir else ", and needs room for two copies")
                 + ". A bigger one is refused (507): point TMPDIR at the data volume, or "
-                "raise API_TMP_SIZE and API_MEM_LIMIT, and set IMPORT_SPOOL_DIR.",
+                "raise API_TMP_SIZE and API_MEM_LIMIT, and set IMPORT_SPOOL_DIR "
+                "(docker-compose.yml puts both on the data volume).",
             )
         )
 
@@ -253,6 +257,21 @@ def diagnose(
                 "queue are per process, so they wouldn't see each other's work. Run one.",
             )
         )
+    # UV_EXTRAS is a build argument: compose passes it to the container too (env_file),
+    # so a pulled release — built without the extra — runs with it set and no OCR, and
+    # scanned PDFs and pictures failed with nothing saying why.
+    if "ocr" in env.get("UV_EXTRAS", "").split():
+        installed = ocr_installed() if ocr_installed is not None else ocr_available()
+        if not installed:
+            found.append(
+                Finding(
+                    "warning",
+                    "UV_EXTRAS",
+                    "UV_EXTRAS asks for OCR but this server has none (a pulled image is "
+                    "built without it), so scanned PDFs and pictures can't be read: "
+                    f"{ocr_install_hint()}.",
+                )
+            )
     cpus = cpu_count if cpu_count is not None else (os.cpu_count() or 1)
     if int(settings.ingest_workers) > cpus:
         found.append(

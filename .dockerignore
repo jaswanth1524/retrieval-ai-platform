@@ -21,3 +21,12 @@ tests
 eval
 docs
 *.md
+
+# Never part of the image (the Dockerfile copies api/, frontend/ and pyproject.toml by
+# name), but sent to the builder on every `docker compose up` (pull_policy: build): a
+# host-run server's data/ (originals, SQLite stores) made each up slow.
+data
+cli
+.claude
+.coverage
+*.db

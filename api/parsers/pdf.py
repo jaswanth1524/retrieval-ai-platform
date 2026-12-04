@@ -23,7 +23,7 @@ from api.parsers.common import (
     note_parse_warning,
     render_row,
 )
-from api.parsers.ocr_text import ocr_lines
+from api.parsers.ocr_text import ocr_install_hint, ocr_lines
 from api.settings import AppSettings
 
 logger = logging.getLogger(__name__)
@@ -176,9 +176,10 @@ def _with_ocr(
                 raise
             logger.warning(
                 "PDF %s: pages %s have no text layer and OCR is not installed "
-                "(uv sync --extra ocr); indexing the remaining pages only.",
+                "(%s); indexing the remaining pages only.",
                 filename,
                 empty_pages,
+                ocr_install_hint(),
             )
             note_parse_warning(
                 f"{len(empty_pages)} page(s) have no text layer and OCR isn't installed: "
@@ -870,8 +871,7 @@ def _ocr_pdf_pages(
     except ImportError as exc:
         raise EmptyDocumentError(
             f"PDF '{filename}' has no extractable text — it may be scanned images. "
-            "Install OCR support with: uv sync --extra ocr "
-            "(or pip install 'docrag[ocr]')."
+            f"Install OCR support with: {ocr_install_hint()}."
         ) from exc
 
     engine = _get_ocr_engine(RapidOCR)

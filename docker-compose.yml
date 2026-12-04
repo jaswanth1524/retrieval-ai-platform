@@ -48,6 +48,8 @@ services:
     # built here otherwise: DOCRAG_PULL_POLICY=always with DOCRAG_VERSION=<a tagged
     # release> runs it without building. The default builds from source, as before. A fork
     # publishing its own images sets DOCRAG_IMAGE (ghcr.io/<owner>/<repo>).
+    # DOCRAG_VERSION=latest follows the newest release. Pulling without a version fails
+    # ("manifest unknown"): :local is only ever built here, never published.
     image: ${DOCRAG_IMAGE:-ghcr.io/jaswanth1524/retrieval-ai-platform}:${DOCRAG_VERSION:-local}
     pull_policy: ${DOCRAG_PULL_POLICY:-build}
     build:
@@ -55,8 +57,9 @@ services:
       dockerfile: Dockerfile
       args:
         # Optional uv extras baked into the image, e.g. UV_EXTRAS=ocr for scanned PDFs.
-        # Build-time only: a pulled release (DOCRAG_PULL_POLICY=always) has no OCR, and
-        # this setting does nothing there — build instead to get it.
+        # Build-time only: a pulled release ignores it — pull the OCR image instead
+        # (DOCRAG_VERSION=<version>-ocr). `docrag doctor` warns when UV_EXTRAS asks for
+        # OCR and the running image has none.
         UV_EXTRAS: ${UV_EXTRAS:-}
     restart: unless-stopped
     # A real init as process 1: it reaps what the parser processes leave behind and
@@ -67,14 +70,15 @@ services:
     stop_grace_period: 60s
     logging: *default-logging
     # Hardened: the image is immutable at runtime. Writable places are only the model
-    # cache volume, the /app/data volume, and a tmpfs /tmp (upload
-    # spooling). No Linux capabilities and no privilege gain: the process needs neither.
-    # tmpfs is RAM, counted against mem_limit: a large POST /import upload spools there,
-    # so raise API_MEM_LIMIT by the backup's size to restore a big one. (/export streams
-    # its zip as it writes it and needs no room here.)
-    # Sized, so an upload bigger than the room is refused with a 507 before it is read
-    # (unsized, one large enough took the container's memory instead): raise
-    # API_TMP_SIZE, and API_MEM_LIMIT with it, to import a bigger backup or bundle.
+    # cache volume, the /app/data volume, and a small tmpfs /tmp for anything that
+    # writes to /tmp by name. No Linux capabilities and no privilege gain: the process
+    # needs neither.
+    # Uploads (a backup, a zip, a migration bundle) are received into TMPDIR before any
+    # route runs, and background imports and bundles are kept in IMPORT_SPOOL_DIR: both
+    # are on the docrag_data volume below (environment), so their size is bounded by the
+    # disk, not by memory. A tmpfs /tmp is RAM counted against mem_limit, and with it the
+    # 8 GiB MAX_MIGRATE_BYTES was really ~1 GB. API_TMPDIR=/tmp in .env restores the old
+    # layout (then raise API_TMP_SIZE and API_MEM_LIMIT for a big upload).
     read_only: true
     tmpfs:
       - /tmp:size=${API_TMP_SIZE:-2g}
@@ -107,6 +111,12 @@ services:
       # model download would fail.
       FASTEMBED_CACHE_PATH: /home/app/.cache/fastembed
       HF_HOME: /home/app/.cache/huggingface
+      # On the data volume (see read_only above). Named API_TMPDIR, not TMPDIR: compose
+      # also reads the shell's environment, and a macOS shell's TMPDIR (/var/folders/...)
+      # does not exist in the container. docker/entrypoint.sh creates this directory and
+      # clears what a killed upload left in it.
+      TMPDIR: ${API_TMPDIR:-/app/data/tmp}
+      IMPORT_SPOOL_DIR: ${IMPORT_SPOOL_DIR:-/app/data/imports}
     # /app/data holds whatever is turned on in .env: the sqlite job store
     # (JOB_STORE_BACKEND=sqlite), kept originals (RAW_DOCUMENT_DIR=./data/originals,
     # which also enables re-index and a complete GET /export) and ratings
@@ -122,7 +132,9 @@ services:
       - model_cache:/home/app/.cache
       - docrag_data:/app/data
       # Keep the index in step with a host folder: mount it read-only and set
-      # WATCH_DIR=/app/watched in .env (README "Watched folder").
+      # WATCH_DIR=/app/watched in .env (README "Watched folder"). The API runs as uid 1000:
+      # files only their owner can read must be owned by uid 1000 on the host (or be
+      # world-readable), or the watcher skips them.
       # - ./my-documents:/app/watched:ro
     extra_hosts:
       # Lets OLLAMA_BASE_URL=http://host.docker.internal:... resolve on native Linux
@@ -149,6 +161,11 @@ services:
     depends_on:
       qdrant:
         condition: service_healthy
+      # With --profile ollama, the API starts once the model is downloaded (questions
+      # failed until it was); without the profile this is skipped.
+      ollama-pull:
+        condition: service_completed_successfully
+        required: false
 
   # Optional: Ollama inside compose instead of on the host.
   #   docker compose --profile ollama up
