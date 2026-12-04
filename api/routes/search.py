@@ -11,12 +11,15 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from api.citations import query_spans
-from api.dependencies import require_api_key
+from api.dependencies import (
+    require_api_key,
+)
 from api.explain import explain
 from api.parsers.common import clean_text
-from api.pipeline import AnswerOverrides
+from api.pipeline import AnswerOverrides, RagPipeline
+from api.qdrant_schema import EmbeddingModelMismatchError
 from api.reranking import RerankedChunk
-from api.routes.deps import QuestionSlotsDep, RagPipelineDep
+from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep
 from api.routes.questions import (
     _watch_disconnect,
     check_question_text,
@@ -37,6 +40,7 @@ from api.schemas import (
     VerifyResponse,
     VerifySentenceResponse,
 )
+from api.settings import AppSettings
 from api.verify import SentenceCheck, VerifyAbandoned, recheck, verify_text
 
 # Changed documents a recheck searches one by one; past this many, one search over all
@@ -88,6 +92,70 @@ def _sentence_response(check: SentenceCheck) -> VerifySentenceResponse:
         quote=check.quote,
         rerank_score=chunk.rerank_score if chunk else None,
         missing_numbers=list(check.missing_numbers),
+    )
+
+
+def _search_across(
+    request: SearchRequest, pipeline: RagPipeline, spanned: list[tuple[str, AppSettings]]
+) -> SearchResponse:
+    """One query searched in each workspace, the passages merged by rerank score (the
+    same cross-encoder scored them all, so the scores compare; no fusion across
+    collections is needed) and cut to the asked number."""
+
+    overrides = AnswerOverrides(rerank_top_k=request.rerank_top_k)
+    found: list[tuple[str, RerankedChunk, bool]] = []
+    embed_ms = search_ms = rerank_ms = 0.0
+    top_k = 0
+    weak = True
+    for name, settings in spanned:
+        scoped = pipeline.for_settings(settings)
+        try:
+            phase = scoped.retrieve(
+                request.query,
+                overrides,
+                filenames=request.filenames,
+                tags=request.tags,
+                for_generation=False,
+                narrow=passage_narrowing(request),
+            )
+        except EmbeddingModelMismatchError as exc:
+            raise HTTPException(
+                status_code=409, detail=f"Workspace '{name or 'default'}': {exc}"
+            ) from exc
+        top_k = max(top_k, int(scoped.effective_settings(overrides).rerank_top_k))
+        embed_ms += phase.embed_ms or 0.0
+        search_ms += phase.search_ms or 0.0
+        rerank_ms += phase.rerank_ms or 0.0
+        weak = weak and bool(phase.below_min_score)
+        found.extend((name, chunk, bool(phase.below_min_score)) for chunk in phase.context_chunks)
+    # As an answer across workspaces chooses: a workspace that found only its closest
+    # (below its bar) gives none while another's clear theirs.
+    kept = [(name, chunk) for name, chunk, below in found if weak or not below]
+    kept.sort(key=lambda item: item[1].rerank_score, reverse=True)
+    query_text = clean_text(request.query)
+    return SearchResponse(
+        results=[
+            SearchResultResponse(
+                rank=rank,
+                filename=chunk.filename,
+                page=chunk.page,
+                section=chunk.section,
+                chunk_id=chunk.chunk_id,
+                chunk_ordinal=chunk.chunk_ordinal,
+                text=chunk.text,
+                retrieval_score=chunk.retrieval_score,
+                rerank_score=chunk.rerank_score,
+                page_end=chunk.page_end,
+                workspace=name,
+                spans=[
+                    CitationSpanResponse(start=span.start, end=span.end, quote=span.quote)
+                    for span in query_spans(query_text, chunk.text, chunk.section)
+                ],
+            )
+            for rank, (name, chunk) in enumerate(kept[: request.rerank_top_k or top_k], start=1)
+        ],
+        timings=SearchTimingsResponse(embed_ms=embed_ms, search_ms=search_ms, rerank_ms=rerank_ms),
+        weak_matches=weak,
     )
 
 
@@ -148,20 +216,7 @@ def register(app: FastAPI) -> None:
             watcher.cancel()
             release()
         return VerifyResponse(
-            sentences=[
-                VerifySentenceResponse(
-                    sentence=check.sentence,
-                    status=check.status,
-                    filename=check.chunk.filename if check.chunk else None,
-                    page=check.chunk.page if check.chunk else None,
-                    section=check.chunk.section if check.chunk else None,
-                    chunk_id=check.chunk.chunk_id if check.chunk else None,
-                    quote=check.quote,
-                    rerank_score=check.chunk.rerank_score if check.chunk else None,
-                    missing_numbers=list(check.missing_numbers),
-                )
-                for check in checks
-            ],
+            sentences=[_sentence_response(check) for check in checks],
             more=more,
         )
 
@@ -254,8 +309,19 @@ def register(app: FastAPI) -> None:
         responses={404: {"description": "No passage has the like_chunk_id given."}},
     )
     def search(
-        request: SearchRequest, pipeline: RagPipelineDep, slots: QuestionSlotsDep
+        request: SearchRequest,
+        pipeline: RagPipelineDep,
+        slots: QuestionSlotsDep,
+        spanner: WorkspaceSpannerDep,
     ) -> SearchResponse:
+        if request.workspaces:
+            # Checked before the slot is taken: a refused name costs no search.
+            spanned = spanner(request.workspaces)
+            release = question_slot(slots, count_metric=False)
+            try:
+                return _search_across(request, pipeline, spanned)
+            finally:
+                release()
         release = question_slot(slots, count_metric=False)
         try:
             overrides = AnswerOverrides(rerank_top_k=request.rerank_top_k)

@@ -27,6 +27,7 @@ from api.ingest_jobs import (
 )
 from api.ingestion import (
     IngestionError,
+    IngestRefusedError,
     filename_write_lock,
     ingest_sequencer,
 )
@@ -61,11 +62,11 @@ def original_still_stored(
     def check() -> None:
         current = store.identity(filename)
         if current is None:
-            raise IngestionError(
+            raise IngestRefusedError(
                 f"'{filename}' was deleted before its re-index ran; nothing was re-indexed."
             )
         if identity is not None and current != identity:
-            raise IngestionError(
+            raise IngestRefusedError(
                 f"'{filename}' was replaced by a newer upload before its re-index ran; "
                 "the newer version was kept."
             )
@@ -98,7 +99,7 @@ def unchanged_since_fetch(
         if same and expected.content_sha256 is not None:
             same = identity is not None and identity[0] == expected.content_sha256
         if not same:
-            raise IngestionError(
+            raise IngestRefusedError(
                 f"'{name}' was changed or deleted while its refresh was being fetched; "
                 "nothing was refreshed."
             )
@@ -149,6 +150,9 @@ def enqueue_refreshed(
             else still_absent(repository, settings, name)
         ),
         kind="url",
+        # A scheduled refresh's failure is reported as url_refresh_failed; a manual one
+        # (a refresh, a Retry) is asked for and watched.
+        report_failure=False,
     )
 
 

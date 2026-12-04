@@ -31,6 +31,9 @@ dependencies = [
   # and Pillow dependencies are already here through python-docx and pdfplumber).
   "openpyxl>=3.1.5",
   "python-pptx>=1.0.2",
+  # Outlook .msg files are OLE compound documents (api/parsers/msg.py reads the
+  # subject, people, date and body streams). Pure Python, BSD; extract-msg is GPL.
+  "olefile>=0.47",
   "python-multipart>=0.0.32",
   "qdrant-client>=1.18",
   # Already present transitively via fastembed; declared explicitly because the chunker
@@ -120,6 +123,6 @@ warn_unused_configs = true
 # reason: it ships none, and it's only touched to classify Qdrant gRPC transport
 # failures (api/main.py's vector_store_transport_handler).
 [[tool.mypy.overrides]]
-module = ["docx.*", "bs4.*", "pdfplumber.*", "rapidocr_onnxruntime.*", "grpc.*", "openpyxl.*"]
+module = ["docx.*", "bs4.*", "pdfplumber.*", "rapidocr_onnxruntime.*", "grpc.*", "openpyxl.*", "olefile"]
 ignore_missing_imports = true
 

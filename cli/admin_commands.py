@@ -151,6 +151,11 @@ _INIT_SETTINGS = (
     ("REQUEUE_INTERRUPTED_JOBS", "true", "A re-index or URL fetch a restart cut off runs again."),
     ("BACKUP_DIR", "./data/backups", "A backup a day (BACKUP_INTERVAL_HOURS), the last 7 kept."),
     ("AUDIT_LOG_PATH", "./data/audit.db", "Who changed what (GET /admin/audit, `docrag audit`)."),
+    (
+        "IMPORT_SPOOL_DIR",
+        "./data/imports",
+        "A background import or migration bundle a restart cut off runs again.",
+    ),
 )
 
 

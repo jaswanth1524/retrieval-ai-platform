@@ -271,7 +271,14 @@ class QueryLogSink:
     def add(self, trace: QueryTrace) -> None:
         if trace.continues is not None:
             return  # the rest of an answer already logged
-        self.add_logged(logged_query(trace))
+        query = logged_query(trace)
+        if trace.spans:
+            # An answer across workspaces: logged in the request's workspace, where a key
+            # kept out of the others reads the log — so without the documents it cited.
+            from dataclasses import replace
+
+            query = replace(query, filenames=(), top_filename=None)
+        self.add_logged(query)
 
     def add_logged(self, query: LoggedQuery) -> None:
         if not query.key_name:

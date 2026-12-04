@@ -124,8 +124,9 @@ router = APIRouter()
     responses={
         409: {
             "description": "With stored originals, the name differs from an existing "
-            "document's only by letter case or accents; or the collection was built "
-            "for another embedding setup and still holds documents."
+            "document's only by letter case or accents; with if_absent, a document of "
+            "that name is indexed already; or the collection was built for another "
+            "embedding setup and still holds documents."
         }
     },
 )
@@ -151,6 +152,14 @@ async def upload_document(
             "file's base name is used, as always.",
         ),
     ] = None,
+    if_absent: Annotated[
+        bool,
+        Form(
+            description="Refuse (409) instead of replacing when a document of this name "
+            "is indexed already: checking first and then uploading left a window in "
+            "which another upload of the name was replaced.",
+        ),
+    ] = False,
 ) -> DocumentJobAcceptedResponse:
     # Rejected here, not in the background job: an unusable name or type used to
     # be accepted with a 202 and only fail once the client polled the job.
@@ -162,12 +171,18 @@ async def upload_document(
     # only fail on a collection built for another embedding setup.
     await run_in_threadpool(repository.ensure_writable, settings)
     require_free_space(settings, settings.raw_document_dir)
-    if raw_store is not None:
+    if raw_store is not None or if_absent:
         known = await run_in_threadpool(known_filenames, repository, settings)
-        try:
-            refuse_near_duplicate_name(filename, known)
-        except FilenameConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if if_absent and filename in known:
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{filename}' is already indexed; nothing was changed.",
+            )
+        if raw_store is not None:
+            try:
+                refuse_near_duplicate_name(filename, known)
+            except FilenameConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
     # The multipart parser has already spooled the part and knows its size: a full
     # backlog refuses it before it is read into memory, not after (enqueue_ingest
     # still makes the real reservation).
@@ -185,6 +200,11 @@ async def upload_document(
         # The same bytes again (a re-upload, a file sent twice): left as indexed —
         # unless tags were given, which the ingest has to write.
         dedupe=True,
+        # if_absent: checked again where the job is admitted (the check above came
+        # before the body was read, and another upload of the name could land between).
+        absent=(
+            (lambda: filename not in repository.filename_metadata(settings)) if if_absent else None
+        ),
     )
     audit(
         "document.upload",

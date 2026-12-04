@@ -4,7 +4,8 @@
 # Qdrant service and its healthcheck — is the file users run.
 services:
   api:
-    image: docrag:ci
+    # docker-ocr boots its own image (DOCRAG_CI_IMAGE=docrag:ci-ocr) the same way.
+    image: ${DOCRAG_CI_IMAGE:-docrag:ci}
     pull_policy: never
     environment:
       WARMUP_MODELS: "false"

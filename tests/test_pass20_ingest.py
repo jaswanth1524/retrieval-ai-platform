@@ -189,10 +189,10 @@ def test_an_upload_bigger_than_the_room_where_it_is_received_is_refused_first(
     from tests.routes_http.support import make_settings as route_settings
 
     clear_dependency_caches()
-    monkeypatch.setattr(guard, "free_bytes", lambda directory: 2 * 1024 * 1024)
+    monkeypatch.setattr(guard, "receiving_room", lambda directory: 2 * 1024 * 1024)
     with TestClient(hermetic_app(route_settings(), QdrantClient(":memory:"))) as client:
         big = client.post("/import", files={"file": ("b.zip", b"x" * (3 * 1024 * 1024))})
-        assert big.status_code == 507 and "API_TMP_SIZE" in big.json()["detail"]
+        assert big.status_code == 507 and "API_TMPDIR" in big.json()["detail"]
         small = client.post("/documents", files={"file": ("a.txt", b"Intro\nalpha")})
         assert small.status_code == 202
     clear_dependency_caches()

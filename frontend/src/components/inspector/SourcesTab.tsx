@@ -5,7 +5,12 @@ interface SourcesTabProps {
   sources: CitationResponse[];
   /** Trace candidates, when loaded — supplies each source's rerank score for the track. */
   candidates?: TraceCandidateResponse[];
-  onOpenSource?: (filename: string, chunkId: string, highlights?: string[]) => void;
+  onOpenSource?: (
+    filename: string,
+    chunkId: string,
+    highlights?: string[],
+    workspace?: string | null,
+  ) => void;
   /** What to say when the turn has no sources: why a finished answer cited none. */
   emptyMessage?: string;
 }
@@ -49,6 +54,7 @@ function SourcesTab({ sources, candidates, onOpenSource, emptyMessage }: Sources
                       source.filename,
                       source.chunk_id,
                       source.spans?.map((span) => span.quote),
+                      source.workspace,
                     )
                 : undefined
             }

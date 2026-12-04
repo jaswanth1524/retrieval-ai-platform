@@ -57,6 +57,19 @@ export function useConversationScope(
       }),
     [setScope],
   );
+  // "Also search": the workspaces a question spans (more than one, or none).
+  const scopeWorkspaces = useMemo(
+    () => (scope.workspaces && scope.workspaces.length > 1 ? scope.workspaces : undefined),
+    [scope.workspaces],
+  );
+  const setScopeWorkspaces = useCallback(
+    (workspaces: string[]) =>
+      setScope((prev) => {
+        const { workspaces: _spanned, ...rest } = prev;
+        return workspaces.length > 1 ? { ...rest, workspaces } : rest;
+      }),
+    [setScope],
+  );
   // The scope's page range (while exactly one document is scoped) and upload date.
   const scopePages = useMemo(() => scopeNarrowing(scope), [scope]);
   // No selection = search the whole corpus (undefined).
@@ -71,9 +84,12 @@ export function useConversationScope(
       : '') +
     (scope.uploadedBefore !== undefined
       ? ` · up to ${DATE_FORMATTER.format(scope.uploadedBefore * 1000)}`
-      : '');
+      : '') +
+    (scopeWorkspaces ? ` · ${scopeWorkspaces.length} workspaces` : '');
 
   return {
+    scopeWorkspaces,
+    setScopeWorkspaces,
     selectedFilenames,
     selectedTags,
     setSelectedFilenames,

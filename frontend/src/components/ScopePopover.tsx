@@ -31,7 +31,16 @@ interface ScopePopoverProps {
   onApplyScopePreset?: (preset: ScopePreset) => void;
   onSaveScopePreset?: (name: string) => void;
   onDeleteScopePreset?: (name: string) => void;
+  /** Every workspace ("" the default), when there are others to search too. */
+  workspaceNames?: string[];
+  /** The workspace in use ("" the default): always searched. */
+  currentWorkspace?: string;
+  /** "Also search": the workspaces a question spans ("default" for the default one). */
+  spannedWorkspaces?: string[];
+  onSpannedWorkspacesChange?: (workspaces: string[]) => void;
 }
+
+const wire = (name: string) => name || 'default';
 
 /** The composer's scope popover: which documents, tags, pages and upload dates the
  *  conversation's questions search, and the saved scopes. Mounted while open, so its
@@ -49,6 +58,10 @@ export default function ScopePopover({
   onUploadedAfterChange,
   uploadedBefore,
   onUploadedBeforeChange,
+  workspaceNames,
+  currentWorkspace = '',
+  spannedWorkspaces,
+  onSpannedWorkspacesChange,
   scopePresets,
   onApplyScopePreset,
   onSaveScopePreset,
@@ -260,6 +273,34 @@ export default function ScopePopover({
               </span>
             )}
         </div>
+      )}
+      {onSpannedWorkspacesChange && workspaceNames && workspaceNames.length > 1 && (
+        <fieldset className="composer__popover-workspaces" data-testid="scope-workspaces">
+          <legend>Also search</legend>
+          {workspaceNames
+            .filter((name) => name !== currentWorkspace)
+            .map((name) => {
+              const spanned = new Set(spannedWorkspaces ?? []);
+              return (
+                <label key={wire(name)} className="composer__popover-item">
+                  <input
+                    type="checkbox"
+                    checked={spanned.has(wire(name))}
+                    onChange={() => {
+                      const others = [...spanned].filter((item) => item !== wire(currentWorkspace));
+                      const next = others.includes(wire(name))
+                        ? others.filter((item) => item !== wire(name))
+                        : [...others, wire(name)].slice(0, 9);
+                      // The workspace in use first: it sets the answer's model and format.
+                      onSpannedWorkspacesChange(next.length ? [wire(currentWorkspace), ...next] : []);
+                    }}
+                    data-testid="scope-workspace"
+                  />
+                  <span className="mono">{wire(name)}</span>
+                </label>
+              );
+            })}
+        </fieldset>
       )}
       {onUploadedAfterChange && (
         <label className="composer__popover-pages" data-testid="scope-uploaded">

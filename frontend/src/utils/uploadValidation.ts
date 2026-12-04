@@ -61,6 +61,10 @@ export const ACCEPTED_EXTENSIONS = [
   '.jsonl',
   '.xml',
   '.org',
+  '.docm',
+  '.xlsm',
+  '.pptm',
+  '.msg',
 ];
 
 /** A zip of documents: sent to POST /documents/archive, each member its own document. */

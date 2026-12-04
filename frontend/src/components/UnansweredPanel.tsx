@@ -13,12 +13,15 @@ import {
   stillUnanswered,
 } from '../utils/questions';
 import './UnansweredPanel.css';
+import PanelError from './PanelError';
 import SkeletonRows from './SkeletonRows';
 
 interface UnansweredPanelProps {
   /** Every logged question and summary, newest first (GET /query-log). */
   questions: QueryLogEntryResponse[] | null;
   error: string | null;
+  /** Load the list again after an error. */
+  onRetry?: () => void;
   /** Put the question in the composer, to ask it again (after adding a document). */
   onAsk: (question: string) => void;
   /** Look for its passages in the Search panel. */
@@ -32,7 +35,14 @@ type View = 'unanswered' | 'all' | 'repeated';
 /** What was asked (GET /query-log): the questions the documents didn't answer — what
  *  the corpus is missing — every question, or the most asked ones, each asked again,
  *  searched or traced from here. Needs QUERY_LOG_ENABLED and the full key. */
-function UnansweredPanel({ questions, error, onAsk, onSearch, onSelectTrace }: UnansweredPanelProps) {
+function UnansweredPanel({
+  questions,
+  error,
+  onAsk,
+  onSearch,
+  onSelectTrace,
+  onRetry,
+}: UnansweredPanelProps) {
   const [view, setView] = useState<View>('unanswered');
   // POST /query-log/recheck: the unanswered ones searched again (after an upload).
   const [recheck, setRecheck] = useState<
@@ -62,11 +72,7 @@ function UnansweredPanel({ questions, error, onAsk, onSearch, onSelectTrace }: U
   }, [grouped, view, needle]);
 
   if (error) {
-    return (
-      <p className="unanswered-panel__message" role="alert">
-        {error}
-      </p>
-    );
+    return <PanelError message={error} onRetry={onRetry} className="unanswered-panel__message" />;
   }
   if (questions === null) return <SkeletonRows rows={4} />;
 

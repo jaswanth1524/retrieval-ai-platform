@@ -6,7 +6,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 
 - **Hybrid retrieval**: dense semantic search (`BAAI/bge-small-en-v1.5`) and sparse BM25 search (`Qdrant/BM25`, scored with Qdrant's IDF modifier so rare terms outweigh common ones), fused with Reciprocal Rank Fusion (`k=60`), then reranked with a cross-encoder (`jinaai/jina-reranker-v2-base-multilingual`). Queries are embedded symmetrically to the corpus (bge query instruction on the dense side, BM25's query-side encoding on the sparse side), and a post-rerank diversity filter drops near-duplicate chunks so context slots go to distinct passages.
 - **Token-aware chunking**: chunks are sized by the dense model's real subword tokens (not word counts) and split on sentence boundaries — table rows are never split, and a table chunk names the rows it holds — so an embedded chunk never silently overflows the model's 512-token limit. A passage that runs onto the next page is cited with both pages (`p.3–4`), and chunk ids depend on the content, not the position, so citations survive a re-index of an edited document. Each upload is parsed in its own process, stopped after `PARSE_TIMEOUT_SECONDS`.
-- **Broad format support**: PDF (with table extraction, optional OCR for scanned pages, and running headers, footers and page numbers left out), DOCX, HTML (only the page's content — its `<main>` or article, without navigation, header, footer and sidebars; tables as `column: value` rows; the charset its `<meta>` or the server declares; text the page hides — `hidden`, `aria-hidden`, inline `display:none` — is not indexed), CSV, TXT, Markdown, EPUB (chapters in reading order; the chapter number is the cited page), email `.eml` files (headers and body; attachments are not indexed), Excel `.xlsx` (each sheet is a page, its rows cited by spreadsheet row number; cells hold their last computed values), PowerPoint `.pptx` (each slide is a page titled by its slide title, with tables and speaker notes), OpenDocument `.odt`, `.ods` (each sheet a page, rows like a CSV's) and `.odp` (each slide a page), mailbox `.mbox` exports (each message a page), RTF, subtitles `.srt`/`.vtt` (each minute of the recording a page), reStructuredText, AsciiDoc and LaTeX (as plain text), Jupyter `.ipynb` notebooks (markdown cells and code, outputs left out), a `.zip` of any of these (each document indexed as its own, `POST /documents/archive`), JSON (a section per top-level key, one `path › key: value` line per value), source code and config files (`.py .js .ts .go .java .rs .rb .c .cpp .h .sh .sql .yaml .yml .toml`) and — with the OCR extra — images (`.png .jpg .tif`, each TIFF frame a page). OCR is an optional extra (`uv sync --extra ocr`). `GET /config` lists the accepted types (`supported_extensions`), and the UI follows it.
+- **Broad format support**: PDF (with table extraction, optional OCR for scanned pages, and running headers, footers and page numbers left out), DOCX, HTML (only the page's content — its `<main>` or article, without navigation, header, footer and sidebars; tables as `column: value` rows; the charset its `<meta>` or the server declares; text the page hides — `hidden`, `aria-hidden`, inline `display:none` — is not indexed), CSV, TXT, Markdown, EPUB (chapters in reading order; the chapter number is the cited page), email `.eml` and Outlook `.msg` files (headers and body; attachments are not indexed), Excel `.xlsx` (each sheet is a page, its rows cited by spreadsheet row number; cells hold their last computed values), PowerPoint `.pptx` (each slide is a page titled by its slide title, with tables and speaker notes; the macro-enabled `.docm`, `.xlsm` and `.pptm` are read the same way, macros never run), OpenDocument `.odt`, `.ods` (each sheet a page, rows like a CSV's) and `.odp` (each slide a page), mailbox `.mbox` exports (each message a page), RTF, subtitles `.srt`/`.vtt` (each minute of the recording a page), reStructuredText, AsciiDoc and LaTeX (as plain text), Jupyter `.ipynb` notebooks (markdown cells and code, outputs left out), a `.zip` of any of these (each document indexed as its own, `POST /documents/archive`), JSON (a section per top-level key, one `path › key: value` line per value), source code and config files (`.py .js .ts .go .java .rs .rb .c .cpp .h .sh .sql .yaml .yml .toml`) and — with the OCR extra — images (`.png .jpg .tif`, each TIFF frame a page). OCR is an optional extra (`uv sync --extra ocr`). `GET /config` lists the accepted types (`supported_extensions`), and the UI follows it.
 - **Grounded, cited answers**: every answer is generated only from retrieved context and cites filename, page, section, and chunk ID — streamed token-by-token over SSE or returned in full. An answer that comes back without citations is retried once with a stricter reminder. Each answer also reports `answer_status` — `answered`, `uncited` (it answered but cited none of its sources, even after the retry), `insufficient_context` (the model said the documents don't cover it and cited nothing) or `no_context` (nothing cleared the rerank bar) — the best `top_rerank_score`, and `truncated` when the model stopped at its token limit; the UI marks those answers ("not in your documents", "no sources cited", "cut off"). Citation markers (`[2]`, `[1, 2]`, `[1-3]`) in the answer text are buttons that open the cited passage. Each cited source also says which part of its chunk the answer rests on (`spans`: the quoted sentence or two, matched from the answer without any model call), and the viewer marks it.
 - **Whole-document summaries and comparisons**: a question sees the top few retrieved passages, so "summarize this document" got whatever ranked highest. `POST /questions/summary` (and `/stream`) reads every passage of one document (`"mode": "summarize"`) or two (`"mode": "compare"`), or writes one brief across three to `SUMMARY_MAX_DOCUMENTS` (5) of them, organised by theme (`"mode": "brief"`), in order, optionally with a focus (`"instruction": "deadlines"`; the UI asks for one before it starts): a document that fits one prompt is answered in one call, a longer one is turned into cited notes part by part — side by side with a hosted provider (`SUMMARY_PARALLEL_PARTS`), one at a time with Ollama — and the notes combined. Citations are the usual filename/page/section/chunk_id, checked and retried like an answer's. At most `SUMMARY_MAX_BATCHES` parts are read (each is one LLM call); a longer document is read at evenly spaced passages and the answer says how many it read (`chunks_read` of `chunks_total`). In the UI: ∑ on a document's card, Compare when two are selected, Brief for three or more, or the ⌘K palette for a scoped document; Retry and Regenerate repeat the summary.
 - **Suggested follow-ups** (opt-in): with `FOLLOWUPS_ENABLED`, an answer that cited its sources gets up to `FOLLOWUP_COUNT` short questions those passages can answer, shown as one-click questions under the latest answer (`followups` on `/questions`, a `followups` frame after `done` on the stream). One extra LLM call per answer, so off by default.
@@ -135,7 +135,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 docker compose up
 ```
 
-Needs Docker Compose v2.24+ (Docker Engine 25+): the file uses an optional `env_file` entry and `start_interval` healthchecks. Once a release is tagged, `DOCRAG_VERSION=<version> DOCRAG_PULL_POLICY=always docker compose up` runs it instead of building (`ghcr.io/jaswanth1524/retrieval-ai-platform:<version>`, linux/amd64 and linux/arm64); until then, `docker compose up --build` builds the image from the checkout.
+Needs Docker Compose v2.24+ (Docker Engine 25+): the file uses an optional `env_file` entry and `start_interval` healthchecks. Once a release is tagged, `DOCRAG_VERSION=<version> DOCRAG_PULL_POLICY=always docker compose up` runs it instead of building (`ghcr.io/jaswanth1524/retrieval-ai-platform:<version>`, linux/amd64 and linux/arm64; `latest` follows the newest release, and `<version>-ocr` / `latest-ocr` are the same image with OCR for scanned PDFs and pictures). A version is required when pulling: the default `local` tag is only ever built, never published. Until a release exists, `docker compose up --build` builds the image from the checkout.
 
 **A durable setup in one step:** `docrag init` (the CLI, see below) writes a `.env` with
 a generated `API_KEY`, originals kept (`RAW_DOCUMENT_DIR`), the sqlite job store with
@@ -147,7 +147,7 @@ The UI and API are published on `127.0.0.1:8000` only. To open DocRAG from anoth
 
 The Compose file runs two services: Qdrant, and the API. The API's Docker image builds the `frontend/` React app and serves the built static files itself, so the browser UI and the JSON API share a single origin/port — there is no separate UI container. It loads non-secret defaults from `.env.example`; copy it to `.env` (`cp .env.example .env`) to set real secrets such as `OPENAI_API_KEY` — values in `.env` override `.env.example` and the file is git-ignored. The hosts in `.env.example` are the compose-network ones (`QDRANT_URL=http://qdrant:6333`, Ollama at `host.docker.internal`); when running the API on the host with `uv run uvicorn`, set them to `localhost` in your `.env`.
 
-The default `OLLAMA_BASE_URL` targets `host.docker.internal`, which Docker Desktop (macOS/Windows) resolves automatically. On native Linux, Compose maps this via `extra_hosts: host-gateway`, so no extra setup is required there either. Ollama itself must be running on the host (`ollama serve`) with the configured model pulled (default `llama3.1:8b`).
+The default `OLLAMA_BASE_URL` targets `host.docker.internal`, which Docker Desktop (macOS/Windows) resolves automatically. On native Linux, Compose maps this via `extra_hosts: host-gateway` — but Ollama there listens on `127.0.0.1` only by default, which the container can't reach ("Cannot reach Ollama"). Either make it listen on the Docker bridge too (`sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, restart it, and let the bridge through any host firewall — keep port 11434 closed to the outside), or run Ollama inside Compose (`docker compose --profile ollama up` with `OLLAMA_BASE_URL=http://ollama:11434`). Ollama itself must be running with the configured model pulled (default `llama3.1:8b`); with the profile, the API starts once `ollama-pull` has fetched it.
 
 For local iteration without a full container rebuild:
 
@@ -169,7 +169,9 @@ npm --prefix frontend run dev             # Vite dev server, proxies API calls t
 >
 > Qdrant's ports are published on `127.0.0.1` only. Set `QDRANT_API_KEY` (and uncomment
 > `QDRANT__SERVICE__API_KEY` in `docker-compose.yml`) if anything else can reach them.
-> For scanned PDFs, build the image with OCR: `UV_EXTRAS=ocr docker compose up --build`.
+> For scanned PDFs, build the image with OCR: `UV_EXTRAS=ocr docker compose up --build`
+> (or pull `DOCRAG_VERSION=<version>-ocr`). `docrag doctor` warns when `UV_EXTRAS` asks
+> for OCR and the running image has none.
 >
 > The API container runs with a read-only root filesystem, no Linux capabilities and
 > `no-new-privileges`. It writes only to the model cache volume, a tmpfs `/tmp` and the
@@ -377,15 +379,19 @@ no limit); anything still indexing then is reported and goes on on the server.
 
 The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
 `read_document`, `document_outline`, `document_versions`, `verify_text`, `index_status`,
-`list_jobs` and `list_workspaces` to an
+`list_jobs`, `list_workspaces`, `continue_answer` (finish an answer cut off at the output
+limit) and `explain_answer` (how an answer was found; both take the trace id `ask`
+prints) to an
 MCP client, all read-only (the read-only key is
 enough). Answers keep their citations and list the exact sentences each one rests on, so
 the client can quote them with filename, page and section; `ask` and `search_passages`
 take `tags`, `ask` takes the conversation so far as `history` for a follow-up, and
 `read_document` reads around a cited chunk (`around_chunk_id`). Started with
 `--allow-writes` (or `DOCRAG_MCP_ALLOW_WRITES=1`) and the full key, it also offers
-`add_url`, `add_note`, `tag_document`, `reindex`, `retry_job` and `job_status`, so an
-agent can add to the corpus and re-tag it, never delete. Only `--allow-deletes` (or
+`add_url`, `add_note`, `add_file` (a local file; `DOCRAG_MCP_FILE_ROOT` limits which),
+`rate_answer` (thumbs up or down, with FEEDBACK_ENABLED), `tag_document`, `reindex`,
+`retry_job` and `job_status`, so an agent can add to the corpus and re-tag it, never
+delete. Only `--allow-deletes` (or
 `DOCRAG_MCP_ALLOW_DELETES=1`) adds `delete_document`: it removes a document and its
 stored originals, and an agent can repeat the name it asks for, so give it only to an
 agent you would let delete. `DOCRAG_WORKSPACE` in its environment points it at a workspace. For Claude Desktop,
@@ -764,11 +770,11 @@ sources, settings and ratings, plus a Qdrant snapshot of each index; `docrag mig
 unpack server.zip` on the new server puts it back. With the same embedding settings and
 empty workspaces the snapshots are used as they are — nothing is embedded again;
 otherwise documents are indexed from their originals. The upload is spooled to disk
-twice (by the web server, in `TMPDIR`, then into `IMPORT_SPOOL_DIR`): in Compose `/tmp`
-is memory counted against `API_MEM_LIMIT` and sized by `API_TMP_SIZE` (2g; an upload
-bigger than the room left is refused with a 507 before it is read), so for a large
-bundle set `TMPDIR` and `IMPORT_SPOOL_DIR` to folders under `/app/data`, or raise
-`API_TMP_SIZE` and `API_MEM_LIMIT` together.
+twice (by the web server, in `TMPDIR`, then into `IMPORT_SPOOL_DIR`). Compose puts both
+on the `docrag_data` volume (`/app/data/tmp`, `/app/data/imports`), so a bundle is
+bounded by that disk, not by memory; an upload bigger than the room left is refused with
+a 507 before it is read. `API_TMPDIR=/tmp` in `.env` keeps uploads on the memory-backed
+`/tmp` instead (then raise `API_TMP_SIZE` and `API_MEM_LIMIT` together for a big one).
 
 **A lost index:** at startup, and every 15 minutes after, a workspace whose index holds
 no document while its originals are kept (a wiped Qdrant volume) is logged and reported

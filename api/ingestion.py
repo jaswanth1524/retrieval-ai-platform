@@ -40,6 +40,12 @@ class IngestionError(RuntimeError):
     """
 
 
+class IngestRefusedError(IngestionError):
+    """Not a fault: the job was right not to write (a newer upload or a delete came
+    first, the document changed while it was fetched). Still a failed job, but no
+    one is notified of it (``ingest_failed``)."""
+
+
 class EmbeddingProvider(Protocol):
     """Embedding provider surface used by ingestion."""
 
@@ -201,6 +207,21 @@ class IngestSequencer:
             self._in_flight[filename] = self._in_flight.get(filename, 0) + 1
             return self._next
 
+    def admit_if_idle(self, filename: str) -> int | None:
+        """``admit``, in the same step as a check that nothing else of ``filename`` is in
+        flight; None if something is (an upload that must not replace one: two sent at
+        once both found the name free before either was admitted)."""
+
+        with self._lock:
+            if self._in_flight.get(filename):
+                return None
+            for group, belongs in self._closed.items():
+                if belongs(filename):
+                    raise ClosedForWorkError(group)
+            self._next += 1
+            self._in_flight[filename] = 1
+            return self._next
+
     def superseded_by(self, filename: str, sequence: int) -> Literal["upload", "delete"] | None:
         """What newer operation on ``filename`` was applied after ``sequence`` was
         admitted, if any. Call under its lock."""
@@ -219,10 +240,10 @@ class IngestSequencer:
         if superseded is None:
             return
         if superseded == "delete":
-            raise IngestionError(
+            raise IngestRefusedError(
                 f"'{filename}' was deleted after this upload was queued; it was not indexed."
             )
-        raise IngestionError(
+        raise IngestRefusedError(
             f"A newer version of '{filename}' was indexed while this one was "
             "waiting; kept the newer version."
         )

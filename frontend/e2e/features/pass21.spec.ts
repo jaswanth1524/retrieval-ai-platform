@@ -147,11 +147,6 @@ test('making room for an import keeps what Recently deleted already holds', asyn
     );
   });
   await open(page);
-  let asked = '';
-  page.once('dialog', (dialog) => {
-    asked = dialog.message();
-    void dialog.accept();
-  });
   const imported = Array.from({ length: 5 }, (_, i) => ({
     title: `Imported ${i}`,
     turns: [
@@ -164,7 +159,11 @@ test('making room for an import keeps what Recently deleted already holds', asyn
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({ docrag_conversations: imported })),
   });
-  await expect.poll(() => asked).toContain('2 of them go to Recently deleted, the rest are deleted for good');
+  // Asked on a toast (not the browser's confirm), with what making room would do.
+  const asking = page.getByTestId('toast').filter({ hasText: 'room for 0' });
+  await expect(asking).toContainText('2 of them go to Recently deleted, the rest are deleted for good');
+  await asking.getByTestId('toast-action').click();
+  await expect(page.getByText('5 conversations imported')).toBeVisible();
   const trash = await page.evaluate(() => JSON.parse(localStorage.getItem('docrag-trash') ?? '[]'));
   const ids: string[] = trash.map((entry: { conversation: { id: string } }) => entry.conversation.id);
   expect(ids).toHaveLength(20);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -78,6 +79,92 @@ def free_bytes(directory: str | Path) -> int | None:
         except OSError:
             return None
     return None
+
+
+_MOUNTS = Path("/proc/self/mounts")
+# (limit, usage, stat, the stat line counting reclaimable file cache): cgroup v2, v1.
+_CGROUP_MEMORY = (
+    (
+        Path("/sys/fs/cgroup/memory.max"),
+        Path("/sys/fs/cgroup/memory.current"),
+        Path("/sys/fs/cgroup/memory.stat"),
+        "inactive_file",
+    ),
+    (
+        Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+        Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+        Path("/sys/fs/cgroup/memory/memory.stat"),
+        "total_inactive_file",
+    ),
+)
+
+
+def _is_tmpfs(directory: str | Path, mounts: Path = _MOUNTS) -> bool:
+    """Whether ``directory`` is on a tmpfs (Linux; False wherever mounts can't be read)."""
+
+    try:
+        lines = mounts.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    target = os.path.abspath(directory)
+    best, best_type = "", ""
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        point = fields[1].replace("\\040", " ")
+        inside = target == point or target.startswith(point.rstrip("/") + "/")
+        if inside and len(point) >= len(best):
+            best, best_type = point, fields[2]
+    return best_type == "tmpfs"
+
+
+def _reclaimable(stat_path: Path, line: str) -> int:
+    """The cgroup's inactive file cache (the kernel drops it before an OOM kill), or 0
+    when it can't be read."""
+
+    try:
+        for row in stat_path.read_text(encoding="utf-8").splitlines():
+            name, _, value = row.partition(" ")
+            if name == line and value.strip().isdigit():
+                return int(value)
+    except OSError:
+        pass
+    return 0
+
+
+def _memory_room(
+    cgroup: tuple[tuple[Path, Path, Path, str], ...] = _CGROUP_MEMORY,
+) -> int | None:
+    """What the container's memory limit has left, or None without a limit. Usage
+    counts the page cache (read documents, mapped model files): its reclaimable part
+    is room too, or an upload that fits was refused once indexing had filled the cache."""
+
+    for limit_path, usage_path, stat_path, line in cgroup:
+        try:
+            limit = limit_path.read_text(encoding="utf-8").strip()
+            usage = usage_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if limit.isdigit() and usage.isdigit() and int(limit) < 1 << 60:
+            used = max(0, int(usage) - _reclaimable(stat_path, line))
+            return max(0, int(limit) - used)
+    return None
+
+
+def receiving_room(directory: str | Path) -> int | None:
+    """How much can be written to ``directory``: its free space, and — on a tmpfs,
+    which is memory counted against the container's limit — no more than that limit has
+    left (a tmpfs sized past the limit got the container killed, exit 137, instead of a
+    507). None when neither can be read."""
+
+    free = free_bytes(directory)
+    if not _is_tmpfs(directory):
+        return free
+    room = _memory_room()
+    if room is None:
+        return free
+    return room if free is None else min(free, room)
 
 
 def low_on_space(settings: AppSettings, directory: str | Path | None) -> str | None:

@@ -37,7 +37,11 @@ export function useCitationPreview() {
     clearTimeout(prefetchTimerRef.current);
     prefetchTimerRef.current = setTimeout(() => {
       void import('../components/DocumentViewer');
-      prefetchCitationContent(citation.filename, citation.chunk_id);
+      // A passage of another workspace ("Also search") is read there by the viewer; a
+      // prefetch here would ask the workspace in use for it (a 404).
+      if (typeof citation.workspace !== 'string') {
+        prefetchCitationContent(citation.filename, citation.chunk_id);
+      }
     }, CITATION_PREFETCH_DWELL_MS);
   }, []);
 

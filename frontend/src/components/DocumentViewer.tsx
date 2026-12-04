@@ -47,6 +47,8 @@ interface DocumentViewerProps {
   /** The passage opened before this one, and the one gone back from (absent: none). */
   onBack?: () => void;
   onForward?: () => void;
+  /** Read in this workspace (a passage cited from another); the one in use when absent. */
+  workspace?: string;
 }
 
 type ViewerMode = 'passages' | 'original';
@@ -101,6 +103,7 @@ function DocumentViewer({
   onToggleDock,
   onBack,
   onForward,
+  workspace,
 }: DocumentViewerProps) {
   // The passage whose question box is open, and what is typed in it.
   const [asking, setAsking] = useState<{ chunkId: string; question: string } | null>(null);
@@ -157,7 +160,9 @@ function DocumentViewer({
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    return (prefetched ?? api.getDocumentContent(filename, controller.signal, options))
+    // A prefetch was made in the workspace in use: not for a passage read elsewhere.
+    const ready = workspace === undefined ? prefetched : undefined;
+    return (ready ?? api.getDocumentContent(filename, controller.signal, { ...options, workspace }))
       .then((content) => {
         if (controller.signal.aborted) return false;
         // A load that worked clears an earlier load's error (a failed "Load later"

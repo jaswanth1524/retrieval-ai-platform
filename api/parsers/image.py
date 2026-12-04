@@ -16,7 +16,7 @@ from api.parsers.common import (
     normalize_text,
     note_parse_warning,
 )
-from api.parsers.ocr_text import ocr_lines
+from api.parsers.ocr_text import ocr_install_hint, ocr_lines
 from api.parsers.pdf import OCR_MAX_PAGE_PIXELS, _get_ocr_engine
 from api.settings import AppSettings
 
@@ -52,8 +52,7 @@ def parse_image_document(
         from rapidocr_onnxruntime import RapidOCR
     except ImportError as exc:
         raise EmptyDocumentError(
-            f"Image '{filename}' can only be read with OCR. Install it with: "
-            "uv sync --extra ocr (or pip install 'docrag[ocr]')."
+            f"Image '{filename}' can only be read with OCR. Install it with: {ocr_install_hint()}."
         ) from exc
 
     limits = settings if settings is not None else AppSettings.model_construct()

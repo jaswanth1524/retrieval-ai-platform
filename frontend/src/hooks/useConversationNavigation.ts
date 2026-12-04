@@ -17,6 +17,15 @@ interface ConversationNavigationOptions {
  * Keyboard movement through the chat: `]`/`[` between conversations, `j`/`k` between
  * answers, and 1-9 to open a source of the answer in focus.
  */
+export type AnswerAction = 'regenerate' | 'continue' | 'up' | 'down';
+
+const ANSWER_ACTION_TEST_IDS: Record<AnswerAction, string> = {
+  regenerate: 'chat-message-regenerate',
+  continue: 'chat-message-continue',
+  up: 'chat-message-feedback-up',
+  down: 'chat-message-feedback-down',
+};
+
 export function useConversationNavigation({
   rail,
   conversations,
@@ -88,5 +97,26 @@ export function useConversationNavigation({
     target.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
   });
 
-  return { noteListedOrder, cycleConversation, openAnswerSource, moveBetweenAnswers };
+  // r, c, + and -: that button of the answer that has focus, else of the latest one —
+  // pressed, so it does just what a click would (and nothing when it isn't offered).
+  const pressAnswerAction = useStableHandler((action: AnswerAction) => {
+    const answers = [
+      ...document.querySelectorAll<HTMLElement>('[role="article"][data-role="assistant"]'),
+    ];
+    const answer =
+      answers.find((candidate) => candidate.contains(document.activeElement)) ??
+      answers[answers.length - 1];
+    const button = answer?.querySelector<HTMLButtonElement>(
+      `[data-testid="${ANSWER_ACTION_TEST_IDS[action]}"]`,
+    );
+    if (button && !button.disabled) button.click();
+  });
+
+  return {
+    noteListedOrder,
+    cycleConversation,
+    openAnswerSource,
+    moveBetweenAnswers,
+    pressAnswerAction,
+  };
 }

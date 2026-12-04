@@ -16,6 +16,9 @@ export interface ConversationScope {
   uploadedAfter?: number;
   /** Only documents uploaded up to this time (Unix seconds; the end of a chosen day). */
   uploadedBefore?: number;
+  /** "Also search": answer from these workspaces together (the one in use among them;
+   *  "default" is the default one). Absent or empty: the workspace in use alone. */
+  workspaces?: string[];
 }
 export const EMPTY_SCOPE: ConversationScope = { filenames: [], tags: [] };
 /** A scope that narrows nothing: no files, tags, pages or dates. */
@@ -26,7 +29,8 @@ export function isEmptyScope(scope: ConversationScope): boolean {
     scope.pageMin === undefined &&
     scope.pageMax === undefined &&
     scope.uploadedAfter === undefined &&
-    scope.uploadedBefore === undefined
+    scope.uploadedBefore === undefined &&
+    !scope.workspaces?.length
   );
 }
 export interface Conversation {

@@ -144,3 +144,60 @@ export function folderPickNote(pick: FolderPick): string | null {
   if (pick.truncated) parts.push(`everything past the first ${MAX_FOLDER_FILES}`);
   return parts.length > 0 ? `Left out ${parts.join(', ')}.` : null;
 }
+
+/** A file's bytes (``Blob.arrayBuffer``, or a FileReader where a Blob lacks it). */
+async function bytesOf(file: File): Promise<Uint8Array<ArrayBuffer>> {
+  if (typeof file.arrayBuffer === 'function') return new Uint8Array(await file.arrayBuffer());
+  const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
+  return Uint8Array.from(new Uint8Array(buffer));
+}
+
+/** A file's SHA-256 as hex, or null where the browser has no WebCrypto: ``crypto.subtle``
+ *  exists only in a secure context (https, or localhost), and a server opened over plain
+ *  http from another device has none. */
+async function sha256Hex(file: File): Promise<string | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+  const digest = await subtle.digest('SHA-256', await bytesOf(file));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** A folder's files split into those to send and those indexed already with exactly
+ *  these bytes (POST /documents/missing): uploading a folder again sent every byte of
+ *  it, and re-indexed nothing new. Anything that can't be checked (no WebCrypto, the
+ *  server didn't answer) is sent, as before. */
+export async function withoutUnchanged(
+  files: File[],
+  missing: (documents: { name: string; sha256: string }[]) => Promise<string[]>,
+  tags?: readonly string[],
+): Promise<{ files: File[]; unchanged: number }> {
+  // With tags, sending the same bytes is how they are given: nothing is left out.
+  if (files.length === 0 || (tags && tags.length > 0)) return { files, unchanged: 0 };
+  try {
+    // One file at a time: a folder of 500 read at once held all of them in memory.
+    const hashes: (string | null)[] = [];
+    for (const file of files) {
+      const hash = await sha256Hex(file);
+      if (hash === null) return { files, unchanged: 0 };
+      hashes.push(hash);
+    }
+    const documents = files.map((file, index) => ({ name: file.name, sha256: hashes[index] as string }));
+    const wanted = new Set(await missing(documents));
+    const send = files.filter((file) => wanted.has(file.name));
+    return { files: send, unchanged: files.length - send.length };
+  } catch {
+    return { files, unchanged: 0 };
+  }
+}
+
+/** "N unchanged, not sent again", or null. */
+export function unchangedNote(unchanged: number): string | null {
+  return unchanged > 0
+    ? `${unchanged} file${unchanged === 1 ? ' is' : 's are'} indexed already with the same content and ${unchanged === 1 ? 'was' : 'were'} not sent again.`
+    : null;
+}

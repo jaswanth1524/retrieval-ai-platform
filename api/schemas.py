@@ -642,6 +642,8 @@ class TraceCandidateResponse(BaseModel):
     # leg, or not recorded — TRACE_LEG_RANKS when Qdrant fuses).
     dense_rank: int | None = None
     sparse_rank: int | None = None
+    # On an answer across workspaces: the workspace it was found in ("" the default).
+    workspace: str | None = None
 
 
 class TraceSummaryResponse(BaseModel):
@@ -924,6 +926,9 @@ class TraceDetailResponse(BaseModel):
     kind: str = "question"
     # The LLM_FALLBACK_PROVIDER model, when it answered one of this trace's LLM calls.
     fallback_model: str | None = None
+    # An answer across workspaces: every one it searched ("" the default); empty for
+    # one workspace. It can't be continued or rerun.
+    spans: list[str] = []
 
 
 class HistoryMessageRequest(BaseModel):
@@ -931,6 +936,10 @@ class HistoryMessageRequest(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=REQUEST_HISTORY_MESSAGE_MAX_CHARS)
+
+
+# Workspaces one search or answer may span (each is a full search and rerank).
+SEARCH_WORKSPACES_MAX = 10
 
 
 class QuestionRequest(PassageNarrowing):
@@ -972,6 +981,17 @@ class QuestionRequest(PassageNarrowing):
     # cleared the relevance bar: "not found", rather than the closest passages).
     passages_only: bool = False
     strong_matches_only: bool = False
+    workspaces: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=SEARCH_WORKSPACES_MAX,
+        description="Answer from these workspaces together (WORKSPACES_ENABLED; "
+        '"default" is the default one) instead of the request\'s alone: each is '
+        "searched with its own settings, the passages merged by rerank score, and each "
+        "citation names its workspace. The request's workspace (X-Workspace) sets the "
+        "model and answer settings. The key must be allowed every one. Not cached; an "
+        "answer across workspaces can't be continued or rerun.",
+    )
 
     @field_validator("answer_language", mode="after")
     @classmethod
@@ -1007,6 +1027,8 @@ class BatchQuestionRequest(QuestionRequest):
     question: str = Field(default="", max_length=0)
     questions: list[BatchQuestion] = Field(min_length=1, max_length=BATCH_MAX_QUESTIONS)
     history: list[HistoryMessageRequest] | None = Field(default=None, max_length=0)
+    # One workspace per batch (its X-Workspace).
+    workspaces: list[str] | None = Field(default=None, max_length=0)
 
 
 class CitationSpanResponse(BaseModel):
@@ -1036,6 +1058,9 @@ class CitationResponse(BaseModel):
     # The cross-encoder's score for this passage, in [0, 1] (absent on answers cached
     # before it was recorded).
     rerank_score: float | None = None
+    # On an answer across workspaces (`workspaces`): the workspace the passage is in
+    # ("" the default); open it there.
+    workspace: str | None = None
 
 
 class BatchAnswerResponse(BaseModel):
@@ -1466,11 +1491,22 @@ class SearchRequest(PassageNarrowing):
     )
     # How many reranked passages to return; capped by the server's fused_top_n (400).
     rerank_top_k: int | None = Field(default=None, ge=1, le=REQUEST_RERANK_TOP_K_MAX)
+    workspaces: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=SEARCH_WORKSPACES_MAX,
+        description='Search these workspaces together (WORKSPACES_ENABLED; "default" is the '
+        "default one) instead of the request's: each is searched with its own settings and "
+        "the passages merged by rerank score, each naming its workspace. The key must be "
+        "allowed every one. Not with like_chunk_id or explain.",
+    )
 
     @model_validator(mode="after")
     def _query_or_passage(self) -> SearchRequest:
         if not self.query.strip() and self.like_chunk_id is None:
             raise ValueError("Give a query, or like_chunk_id to search from a passage.")
+        if self.workspaces and (self.like_chunk_id is not None or self.explain):
+            raise ValueError("workspaces can't be combined with like_chunk_id or explain.")
         return self
 
 
@@ -1580,6 +1616,8 @@ class SearchResultResponse(BaseModel):
     # search didn't return it).
     dense_rank: int | None = None
     sparse_rank: int | None = None
+    # With `workspaces`: the workspace the passage is in ("" is the default one).
+    workspace: str | None = None
 
 
 class SearchExplanationResponse(BaseModel):

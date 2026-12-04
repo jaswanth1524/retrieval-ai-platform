@@ -4,6 +4,7 @@ import type {
   RecheckResponse,
   AccessResponse,
   AuditResponse,
+  MigrateExportStartedResponse,
   MigrateImportResponse,
   NotifyTestResponse,
   RebuildResponse,
@@ -38,6 +39,10 @@ import type {
   ScoreReportResponse,
   AnswerCacheResponse,
   ArchiveUploadResponse,
+  BackupDrillResponse,
+  VerifyResponse,
+  BatchJobResponse,
+  BatchJobStartedResponse,
   BackupCheckResponse,
   BackupListResponse,
   ConsistencyRepairRequest,
@@ -108,6 +113,9 @@ export function getApiKey(): string {
 
 export function setApiKey(key: string): void {
   writeStored(API_KEY_STORAGE_KEY, key || null);
+  // Another key may see other documents (or a key that failed saw none): every next
+  // listing comes in full.
+  forgetListing();
 }
 
 // The workspace this browser works in (WORKSPACES_ENABLED); '' is the default one,
@@ -165,6 +173,8 @@ interface RequestOptions extends Omit<RequestInit, 'headers'> {
   headers?: Record<string, string>;
   /** Sent instead of the workspace in use (see authHeaders). */
   workspace?: string;
+  /** Called with the response once it arrived and was ok (its headers, e.g. ETag). */
+  onResponse?: (response: Response) => void;
 }
 
 /** An AbortSignal that fires ``timeoutMs`` after the last ``reset`` (or creation), or
@@ -200,6 +210,7 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
     signal: callerSignal,
     headers,
     workspace = getWorkspace(),
+    onResponse,
     ...init
   } = options ?? {};
   // The caller's own signal (e.g. aborted on unmount) cancels the request too, without
@@ -228,6 +239,7 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
       noteWorkspaceMissing(workspace, response.status, detail);
       throw new ApiClientError(detail, response.status, retryAfterSeconds(response));
     }
+    onResponse?.(response);
     // No content (DELETE /shares/{id}): nothing to parse.
     if (response.status === 204) return undefined as T;
     try {
@@ -241,6 +253,27 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
   } finally {
     limit.dispose();
   }
+}
+
+// The ETag of the last corpus listing per workspace (GET /documents answers an unchanged
+// one with a 304). Forgotten whenever what the client holds stops being that listing.
+const listingTags = new Map<string, string>();
+
+// The ETag each listing came with, until the caller applies it.
+const receivedTags = new WeakMap<DocumentListResponse, string>();
+
+/** ``listing`` (``listDocuments``'s, for ``workspace``) is what the client holds now:
+ *  the next listing may be answered with a 304. */
+export function rememberListing(workspace: string, listing: DocumentListResponse): void {
+  const tag = receivedTags.get(listing);
+  if (tag) listingTags.set(workspace, tag);
+  else listingTags.delete(workspace);
+}
+
+/** Ask for the next listing in full (``workspace``'s, or every one's). */
+export function forgetListing(workspace?: string): void {
+  if (workspace === undefined) listingTags.clear();
+  else listingTags.delete(workspace);
 }
 
 /** A file this large goes up with its progress shown. */
@@ -359,8 +392,8 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 async function downloadBlob(
   path: string,
   signal?: AbortSignal,
+  workspace: string = getWorkspace(),
 ): Promise<{ response: Response; blob: Blob }> {
-  const workspace = getWorkspace();
   const limit = deadline(DOWNLOAD_TIMEOUT_MS, signal);
   try {
     let response: Response;
@@ -433,6 +466,7 @@ export function questionRequestBody(
   if (filenames && filenames.length > 0) body.filenames = filenames;
   if (history && history.length > 0) body.history = history;
   if (options?.tags && options.tags.length > 0) body.tags = options.tags;
+  if (options?.workspaces && options.workspaces.length > 1) body.workspaces = options.workspaces;
   if (options?.bypassCache) body.use_cache = false;
   Object.assign(body, narrowingBody(options?.narrowing));
   const answerFormat = options?.answerFormat ?? overrides?.answerFormat;
@@ -482,6 +516,8 @@ function summaryRequestBody(
 
 /** A page of GET /documents/{filename}/content. */
 export interface ContentPage {
+  /** Read in this workspace (a passage cited from another); the one in use when absent. */
+  workspace?: string;
   around?: string;
   radius?: number;
   start?: number;
@@ -633,13 +669,34 @@ export const api = {
 
   // The exact uploaded bytes (RAW_DOCUMENT_DIR on). Fetched, not linked: a plain link
   // can't carry the X-API-Key header.
-  getDocumentOriginal: async (filename: string, signal?: AbortSignal): Promise<Blob> =>
-    (await downloadBlob(`/documents/${documentPath(filename)}/original`, signal)).blob,
+  getDocumentOriginal: async (filename: string, signal?: AbortSignal, workspace?: string): Promise<Blob> =>
+    (await downloadBlob(`/documents/${documentPath(filename)}/original`, signal, workspace)).blob,
 
   // `workspace` on the corpus calls below: the workspace the operation was started in
   // (see authHeaders); the one in use when absent.
-  listDocuments: (signal?: AbortSignal, workspace?: string) =>
-    request<DocumentListResponse>('/documents', { signal, workspace }),
+  // null: the listing is the one last returned for this workspace (a 304 to its ETag).
+  // The listing's ETag is remembered only once the caller applied it (rememberListing):
+  // one whose body never arrived, or that was dropped, must not turn the next into a 304.
+  listDocuments: async (signal?: AbortSignal, workspace?: string): Promise<DocumentListResponse | null> => {
+    const space = workspace ?? getWorkspace();
+    const known = listingTags.get(space);
+    let tag: string | null = null;
+    try {
+      const listing = await request<DocumentListResponse>('/documents', {
+        signal,
+        workspace: space,
+        ...(known ? { headers: { 'If-None-Match': known } } : {}),
+        onResponse: (response) => {
+          tag = response.headers?.get?.('ETag') ?? null;
+        },
+      });
+      if (tag) receivedTags.set(listing, tag);
+      return listing;
+    } catch (err) {
+      if (err instanceof ApiClientError && err.statusCode === 304) return null;
+      throw err;
+    }
+  },
 
   // `tags` (optional) replace the document's tags; giving any re-indexes the same bytes.
   // ``onSent``: told the bytes sent as a large file goes up.
@@ -837,7 +894,7 @@ export const api = {
     const suffix = encoded ? `?${encoded}` : '';
     return request<DocumentContentResponse>(
       `/documents/${documentPath(filename)}/content${suffix}`,
-      { signal },
+      { signal, workspace: page.workspace },
     );
   },
 
@@ -1039,8 +1096,26 @@ export const api = {
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
     }),
 
-  restoreStoredBackup: (name: string, background = false) =>
-    request<ImportResponse>(`/backups/${encodeURIComponent(name)}/restore${background ? '?background=true' : ''}`, {
+  // ``only``: just these documents; ``dryRun``: what it would restore, nothing changed.
+  restoreStoredBackup: (
+    name: string,
+    background = false,
+    options: { only?: string[]; dryRun?: boolean } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (background) params.set('background', 'true');
+    if (options.dryRun) params.set('dry_run', 'true');
+    for (const filename of options.only ?? []) params.append('only', filename);
+    const query = params.toString();
+    return request<ImportResponse>(`/backups/${encodeURIComponent(name)}/restore${query ? `?${query}` : ''}`, {
+      method: 'POST',
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
+    });
+  },
+
+  // A restore rehearsed: ``sample`` of its documents parsed and chunked, nothing indexed.
+  drillBackup: (name: string, sample = 20) =>
+    request<BackupDrillResponse>(`/backups/${encodeURIComponent(name)}/drill?sample=${sample}`, {
       method: 'POST',
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
     }),
@@ -1064,13 +1139,40 @@ export const api = {
   notifyTest: () =>
     request<NotifyTestResponse>('/admin/notify-test', { method: 'POST', timeoutMs: LONG_RUNNING_TIMEOUT_MS }),
 
-  // The whole server (every workspace, with index snapshots) as one file.
-  migrateExport: async (signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> => {
-    const { response, blob } = await downloadBlob('/admin/migrate/export', signal);
+  // The whole server (every workspace, with index snapshots) as one file, written in
+  // the background: the plain GET held the request open for the whole pack and a
+  // proxy's timeout cut big servers off. Followed with backgroundImport, downloaded
+  // with migrateExportDownload, then removed with migrateExportForget.
+  migrateExportStart: (options: { includeShares?: boolean; includeAudit?: boolean } = {}) => {
+    const params = new URLSearchParams();
+    if (options.includeShares) params.set('include_shares', 'true');
+    if (options.includeAudit) params.set('include_audit', 'true');
+    const query = params.toString();
+    return request<MigrateExportStartedResponse>(`/admin/migrate/export${query ? `?${query}` : ''}`, {
+      method: 'POST',
+      workspace: '',
+    });
+  },
+
+  migrateExportDownload: async (
+    importId: string,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const { response, blob } = await downloadBlob(
+      `/admin/migrate/export/${encodeURIComponent(importId)}`,
+      signal,
+      '',
+    );
     const disposition = response.headers.get('Content-Disposition') ?? '';
     const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'docrag-migrate.zip';
     return { blob, filename };
   },
+
+  migrateExportForget: (importId: string) =>
+    request<void>(`/admin/migrate/export/${encodeURIComponent(importId)}`, {
+      method: 'DELETE',
+      workspace: '',
+    }),
 
   migrateImport: (file: File, signal?: AbortSignal) => {
     const form = new FormData();
@@ -1112,6 +1214,12 @@ export const api = {
   },
 
   // Zips and backups imported in the background, newest first, and one stopped.
+  backgroundImport: (id: string, signal?: AbortSignal, workspace?: string) =>
+    request<BackgroundImportResponse>(`/documents/imports/${encodeURIComponent(id)}`, {
+      signal,
+      workspace,
+    }),
+
   listBackgroundImports: (signal?: AbortSignal, workspace?: string) =>
     request<BackgroundImportListResponse>('/documents/imports', { signal, workspace }),
 
@@ -1128,6 +1236,51 @@ export const api = {
   cancelSitemapImport: (id: string, workspace?: string) =>
     request<SitemapImportResponse>(`/documents/sitemap-imports/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      workspace,
+    }),
+
+  // A batch of questions answered in the background, read as it goes, and stopped.
+  startBatch: (questions: string[], filenames?: string[]) =>
+    request<BatchJobStartedResponse>('/questions/batch/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(filenames && filenames.length > 0 ? { questions, filenames } : { questions }),
+    }),
+  batch: (batchId: string, signal?: AbortSignal) =>
+    request<BatchJobResponse>(`/questions/batch/jobs/${encodeURIComponent(batchId)}`, { signal }),
+  cancelBatch: (batchId: string) =>
+    request<BatchJobResponse>(`/questions/batch/jobs/${encodeURIComponent(batchId)}/cancel`, {
+      method: 'POST',
+    }),
+
+  // Which of these files aren't indexed with exactly those bytes (a folder sent again).
+  missingDocuments: async (documents: { name: string; sha256: string }[]) =>
+    (
+      await request<{ missing: string[] }>('/documents/missing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documents }),
+      })
+    ).missing,
+
+  // Each sentence of ``text`` against the documents (no model call).
+  verifyText: (text: string, filenames?: string[], signal?: AbortSignal) =>
+    request<VerifyResponse>('/questions/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(filenames && filenames.length > 0 ? { text, filenames } : { text }),
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
+      signal,
+    }),
+
+  // A zip of documents the server fetches, imported in the background (each member its
+  // own document); followed under Imports.
+  addArchiveFromUrl: (url: string, tags?: string[], workspace?: string) =>
+    request<ArchiveUploadResponse>('/documents/archive-from-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tags && tags.length > 0 ? { url, tags } : { url }),
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       workspace,
     }),
 

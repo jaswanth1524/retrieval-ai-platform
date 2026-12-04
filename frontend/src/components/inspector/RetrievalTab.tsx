@@ -3,7 +3,12 @@ import type { TimingsResponse, TraceCandidateResponse, TraceDetailResponse } fro
 interface RetrievalTabProps {
   trace: TraceDetailResponse;
   /** Open a candidate in the viewer — dropped ones too, to see why they lost. */
-  onOpenSource?: (filename: string, chunkId: string) => void;
+  onOpenSource?: (
+    filename: string,
+    chunkId: string,
+    highlights?: string[],
+    workspace?: string | null,
+  ) => void;
 }
 
 // Reasons whose raw name reads poorly; any other (including one a newer server adds)
@@ -150,7 +155,7 @@ function RetrievalTab({ trace, onOpenSource }: RetrievalTabProps) {
                 <button
                   type="button"
                   className="retrieval-tab__candidate-doc retrieval-tab__candidate-open"
-                  onClick={() => onOpenSource(candidate.filename, candidate.chunk_id)}
+                  onClick={() => onOpenSource(candidate.filename, candidate.chunk_id, undefined, candidate.workspace)}
                   title="Open this passage"
                   data-testid="retrieval-candidate-open"
                 >

@@ -12,7 +12,7 @@ from api.dependencies import (
     require_full_key,
 )
 from api.metrics import feedback_total
-from api.routes.deps import FeedbackStoreDep, SettingsDep
+from api.routes.deps import FeedbackStoreDep, SettingsDep, TraceStoreDep
 from api.schemas import (
     FEEDBACK_LIST_MAX_LIMIT,
     FeedbackItemResponse,
@@ -36,10 +36,23 @@ def register(app: FastAPI) -> None:
         dependencies=[Depends(require_api_key)],
     )
     def submit_feedback(
-        request: FeedbackRequest, feedback_store: FeedbackStoreDep, settings: SettingsDep
+        request: FeedbackRequest,
+        feedback_store: FeedbackStoreDep,
+        settings: SettingsDep,
+        trace_store: TraceStoreDep,
     ) -> FeedbackResponse:
         if feedback_store is None:
             raise HTTPException(status_code=404, detail="Feedback capture is not enabled.")
+        # A rating keeps the answer's text and cited files in the request's workspace,
+        # readable there by keys kept out of the others an answer across workspaces drew
+        # on: not taken for one.
+        rated = trace_store.get(request.trace_id) if request.trace_id else None
+        if rated is not None and rated.spans:
+            raise HTTPException(
+                status_code=409,
+                detail="An answer across workspaces can't be rated (its text would be kept "
+                "in one workspace).",
+            )
         feedback = feedback_store.add(
             trace_id=request.trace_id,
             question=request.question,

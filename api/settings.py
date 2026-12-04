@@ -474,7 +474,8 @@ class AppSettings(BaseSettings):
     # A webhook told when unattended work fails (api/notify.py); empty = off.
     notify_url: str = ""
     # Which events (comma-separated; empty = all): backup_failed, watch_gave_up,
-    # reindex_failed, url_refresh_failed, config_warning.
+    # reindex_failed, url_refresh_failed, config_warning, import_failed,
+    # import_finished, index_lost, ingest_failed, batch_finished.
     notify_events: str = ""
     # "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
     notify_format: Literal["json", "text"] = "json"

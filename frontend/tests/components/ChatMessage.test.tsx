@@ -513,7 +513,7 @@ describe('ChatMessage', () => {
     chip.focus();
     expect(onCitationHover).toHaveBeenCalledWith(source);
     await userEvent.click(chip);
-    expect(onOpenSource).toHaveBeenCalledWith('guide.pdf', 'c-2', undefined);
+    expect(onOpenSource).toHaveBeenCalledWith('guide.pdf', 'c-2', undefined, undefined);
     expect(screen.getAllByTestId('inline-citation')).toHaveLength(1);
     expect(screen.getByText('arr[2]')).toBeInTheDocument();
   });
@@ -577,7 +577,7 @@ describe('ChatMessage', () => {
 
     await userEvent.click(screen.getByTestId('citation-card'));
 
-    expect(onOpenSource).toHaveBeenCalledWith('policy.md', 'c1', ['Twenty days of leave.']);
+    expect(onOpenSource).toHaveBeenCalledWith('policy.md', 'c1', ['Twenty days of leave.'], undefined);
   });
 
   it('renders no Regenerate button on a user or error turn', () => {

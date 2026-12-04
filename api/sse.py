@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import queue
 import threading
 from collections.abc import Callable, Generator, Iterator
 
 from api.admission import Release
 
+logger = logging.getLogger(__name__)
+
 # Comment frames sent while the pipeline is quiet (retrieval and a cold model can take
 # a minute before the first token): a reverse proxy's read timeout (nginx: 60s) would
 # otherwise cut the stream, and the frontend's idle timer resets on any bytes.
 SSE_KEEPALIVE_SECONDS = 15.0
-
 
 SSE_KEEPALIVE_FRAME = ": ping\n\n"
 
@@ -57,14 +59,20 @@ def with_keepalive[T](
         except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             items.put(exc)
         finally:
+            # The end marker in the outermost finally: a close() or on_finish that raised
+            # used to skip it, and a reader still waiting would have waited for good.
             try:
-                close = getattr(source, "close", None)
-                if close is not None:
-                    close()
+                try:
+                    close = getattr(source, "close", None)
+                    if close is not None:
+                        close()
+                except Exception:  # noqa: BLE001 - logged; the stream still ends
+                    logger.warning("Closing an event stream's source failed.", exc_info=True)
+                finally:
+                    if on_finish is not None:
+                        on_finish()
             finally:
-                if on_finish is not None:
-                    on_finish()
-            items.put(_END_OF_STREAM)
+                items.put(_END_OF_STREAM)
 
     context = contextvars.copy_context()
     thread = threading.Thread(target=context.run, args=(produce,), name="docrag-sse", daemon=True)

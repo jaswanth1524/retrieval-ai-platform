@@ -6,13 +6,23 @@ interface UrlIngestFormProps {
   onSubmit: (url: string) => void;
   /** The URL is a sitemap or feed: its pages are added in the background. */
   onSubmitSitemap?: (url: string) => void;
+  /** The URL is a zip of documents: imported in the background. */
+  onSubmitArchive?: (url: string) => void;
 }
+
+type Kind = 'document' | 'sitemap' | 'archive';
 
 /** "From URL": the server fetches the document (URL_INGEST_ENABLED). Only http(s)
  *  is accepted here; the server applies the real checks (public addresses, size). */
-export default function UrlIngestForm({ disabled, onSubmit, onSubmitSitemap }: UrlIngestFormProps) {
+export default function UrlIngestForm({
+  disabled,
+  onSubmit,
+  onSubmitSitemap,
+  onSubmitArchive,
+}: UrlIngestFormProps) {
   const [url, setUrl] = useState('');
-  const [sitemap, setSitemap] = useState(false);
+  const [kind, setKind] = useState<Kind>('document');
+  const sitemap = kind === 'sitemap';
   const [error, setError] = useState<string | null>(null);
 
   return (
@@ -28,6 +38,7 @@ export default function UrlIngestForm({ disabled, onSubmit, onSubmitSitemap }: U
         setError(null);
         setUrl('');
         if (sitemap && onSubmitSitemap) onSubmitSitemap(trimmed);
+        else if (kind === 'archive' && onSubmitArchive) onSubmitArchive(trimmed);
         else onSubmit(trimmed);
       }}
       data-testid="url-ingest-form"
@@ -51,18 +62,30 @@ export default function UrlIngestForm({ disabled, onSubmit, onSubmitSitemap }: U
         disabled={disabled || !url.trim()}
         data-testid="url-ingest-submit"
       >
-        {sitemap ? 'Add its pages' : 'Add URL'}
+        {sitemap ? 'Add its pages' : kind === 'archive' ? 'Import the zip' : 'Add URL'}
       </button>
       {onSubmitSitemap && (
         <label className="corpus-panel__url-sitemap" title="A sitemap, sitemap index, RSS or Atom feed: every page it lists on that site">
           <input
             type="checkbox"
             checked={sitemap}
-            onChange={(event) => setSitemap(event.target.checked)}
+            onChange={(event) => setKind(event.target.checked ? 'sitemap' : 'document')}
             disabled={disabled}
             data-testid="url-ingest-sitemap"
           />
           sitemap or feed
+        </label>
+      )}
+      {onSubmitArchive && (
+        <label className="corpus-panel__url-sitemap" title="A .zip of documents: each one in it is indexed as its own, in the background">
+          <input
+            type="checkbox"
+            checked={kind === 'archive'}
+            onChange={(event) => setKind(event.target.checked ? 'archive' : 'document')}
+            disabled={disabled}
+            data-testid="url-ingest-archive"
+          />
+          zip of documents
         </label>
       )}
       {error && (

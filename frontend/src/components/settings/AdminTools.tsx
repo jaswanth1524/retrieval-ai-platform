@@ -14,6 +14,7 @@ import type {
 } from '../../api/types';
 import { formatRelativeTime } from '../../utils/relativeTime';
 import ConfirmInline from '../ConfirmInline';
+import SkeletonRows from '../SkeletonRows';
 import { useRequestSignal } from '../../hooks/useRequestSignal';
 import { BACKGROUND_IMPORT_STARTED_EVENT, readZipOptions } from '../../utils/zipOptions';
 import { downloadFile } from '../../utils/exportChat';
@@ -52,9 +53,13 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: string; onSaved?
   const [draft, setDraft] = useState<WorkspaceSettingsRequest | null>(null);
   const [effective, setEffective] = useState<WorkspaceSettingsRequest | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  // A save in flight: a double click sent two PUTs.
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+    // Another workspace's "Saved." (or error) no longer applies.
+    setStatus(null);
     api
       .workspaceSettings(workspace, controller.signal)
       .then((response) => {
@@ -71,6 +76,7 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: string; onSaved?
     return <p className="settings__hint">{status ?? 'Loading this workspace’s settings…'}</p>;
   }
   const save = async () => {
+    setSaving(true);
     try {
       const response = await api.putWorkspaceSettings(workspace, draft);
       setDraft(response.settings);
@@ -79,6 +85,8 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: string; onSaved?
       onSaved?.();
     } catch (err) {
       setStatus(apiErrorMessage(err, 'Could not save them.'));
+    } finally {
+      setSaving(false);
     }
   };
   const number = (value: string) => {
@@ -204,8 +212,13 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: string; onSaved?
           </select>
         </label>
       </div>
-      <button type="button" onClick={() => void save()} data-testid="workspace-settings-save">
-        Save workspace settings
+      <button
+        type="button"
+        onClick={() => void save()}
+        disabled={saving}
+        data-testid="workspace-settings-save"
+      >
+        {saving ? 'Saving…' : 'Save workspace settings'}
       </button>
       {status && (
         <p className="settings__hint" role="status">
@@ -217,6 +230,8 @@ function WorkspaceSettings({ workspace, onSaved }: { workspace: string; onSaved?
 }
 
 const BACKUP_POLL_MS = 5000;
+// How often a server bundle being written in the background is checked on.
+const MIGRATE_POLL_MS = 2000;
 const BACKUP_POLL_TRIES = 12;
 
 // Backup names carry their time (docrag-YYYYmmdd-HHMMSS.zip): the newest sorts last.
@@ -248,7 +263,7 @@ function AnswerCache({ version = 0 }: { version?: number }) {
   }, []);
   useEffect(load, [load, version]);
   if (error) return <p className="settings__hint">{error}</p>;
-  if (cache === null) return null;
+  if (cache === null) return <SkeletonRows rows={2} label="Loading cached answers" />;
   if (!cache.enabled) {
     return <p className="settings__hint">Answers aren’t cached (ANSWER_CACHE_SIZE is 0).</p>;
   }
@@ -307,6 +322,11 @@ function Backups({
   const [message, setMessage] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  // "Restore only…": the backup whose document names are being typed, and the names.
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const [onlyNames, setOnlyNames] = useState('');
+  // A preview or drill running (one at a time, like a check).
+  const [rehearsing, setRehearsing] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, BackupCheckResponse>>({});
   // The stored backup being checked (one at a time: the server checks one at a time).
   const [checking, setChecking] = useState<string | null>(null);
@@ -334,7 +354,11 @@ function Backups({
   useEffect(load, [load]);
   // After "Back up now": the list is read again until the new backup shows (or a minute
   // passes), instead of asking the reader to refresh it.
+  // "Back up now" is starting one: pressed twice, two backups were asked for and the
+  // first poll's timer was lost (the unmount cleared only the last).
+  const [starting, setStarting] = useState(false);
   const followNewBackup = useCallback((known: string | null, triesLeft: number) => {
+    if (pollTimer.current !== null) clearTimeout(pollTimer.current);
     pollTimer.current = setTimeout(() => {
       void api
         .listBackups()
@@ -355,7 +379,9 @@ function Backups({
       <p className="settings__hint" data-testid="backups-off">
         {message}
       </p>
-    ) : null;
+    ) : (
+      <SkeletonRows rows={2} label="Loading backups" />
+    );
   }
   return (
     <section aria-label="Scheduled backups" data-testid="backups">
@@ -365,7 +391,9 @@ function Backups({
       </p>
       <button
         type="button"
-        onClick={() =>
+        disabled={starting}
+        onClick={() => {
+          setStarting(true);
           void api
             .runBackup()
             .then(() => {
@@ -373,10 +401,11 @@ function Backups({
               followNewBackup(newest(listing), BACKUP_POLL_TRIES);
             })
             .catch((err) => setMessage(apiErrorMessage(err, 'Could not start a backup.')))
-        }
+            .finally(() => alive.current && setStarting(false));
+        }}
         data-testid="backups-run"
       >
-        Back up now
+        {starting ? 'Starting…' : 'Back up now'}
       </button>{' '}
       <button type="button" onClick={load} data-testid="backups-refresh">
         Refresh
@@ -516,6 +545,104 @@ function Backups({
               ) : (
                 <button type="button" onClick={() => setConfirming(backup.name)} data-testid="backup-restore">
                   Restore
+                </button>
+              )}{' '}
+              <button
+                type="button"
+                disabled={rehearsing !== null}
+                onClick={() => {
+                  setRehearsing(backup.name);
+                  void api
+                    .restoreStoredBackup(backup.name, false, { dryRun: true })
+                    .then((outcome) =>
+                      alive.current &&
+                      setMessage(
+                        `Preview of ${backup.name}: ${outcome.would_restore?.length ?? 0} would be restored, ` +
+                          `${outcome.skipped.length} already here, ${outcome.rejected.length} refused` +
+                          (outcome.missing_originals.length
+                            ? `, ${outcome.missing_originals.length} with no original`
+                            : '') +
+                          '. Nothing was changed.',
+                      ),
+                    )
+                    .catch((err) => setMessage(apiErrorMessage(err, 'Could not preview it.')))
+                    .finally(() => alive.current && setRehearsing(null));
+                }}
+                data-testid="backup-preview"
+              >
+                {rehearsing === backup.name ? 'Working…' : 'Preview'}
+              </button>{' '}
+              <button
+                type="button"
+                disabled={rehearsing !== null}
+                title="Parse a sample of its documents as a restore would, indexing nothing"
+                onClick={() => {
+                  setRehearsing(backup.name);
+                  void api
+                    .drillBackup(backup.name)
+                    .then((drill) => {
+                      if (!alive.current) return;
+                      const failed = drill.documents.filter((document) => !document.ok);
+                      setMessage(
+                        `Drill of ${backup.name}: ${drill.ok ? 'passed' : 'failed'} — ${drill.checked} of ${drill.listed} documents read, ${drill.failed} failed` +
+                          (failed.length
+                            ? ` (${failed
+                                .slice(0, 3)
+                                .map((document) => `${document.filename}: ${document.error ?? 'failed'}`)
+                                .join('; ')})`
+                            : '') +
+                          (drill.problems.length ? `. ${drill.problems.join(' ')}` : '.'),
+                      );
+                    })
+                    .catch((err) => setMessage(apiErrorMessage(err, 'Could not drill it.')))
+                    .finally(() => alive.current && setRehearsing(null));
+                }}
+                data-testid="backup-drill"
+              >
+                Drill
+              </button>{' '}
+              {choosing === backup.name ? (
+                <span className="settings__row">
+                  <input
+                    type="text"
+                    value={onlyNames}
+                    onChange={(event) => setOnlyNames(event.target.value)}
+                    placeholder="a.pdf, notes/b.md"
+                    aria-label="Documents to restore, separated by commas"
+                    data-testid="backup-only-names"
+                  />
+                  <button
+                    type="button"
+                    disabled={!onlyNames.trim()}
+                    onClick={() => {
+                      const only = onlyNames
+                        .split(',')
+                        .map((name) => name.trim())
+                        .filter(Boolean);
+                      setChoosing(null);
+                      setOnlyNames('');
+                      void api
+                        .restoreStoredBackup(backup.name, false, { only })
+                        .then((outcome) => {
+                          setMessage(
+                            `${outcome.jobs.length} of ${only.length} document(s) queued, ${outcome.skipped.length} already here` +
+                              (outcome.rejected.length ? `, ${outcome.rejected.length} refused.` : '.'),
+                          );
+                          onRestored?.(outcome.jobs);
+                        })
+                        .catch((err) => setMessage(apiErrorMessage(err, 'Could not restore them.')));
+                    }}
+                    data-testid="backup-only-confirm"
+                  >
+                    Restore these
+                  </button>
+                  <button type="button" onClick={() => setChoosing(null)}>
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button type="button" onClick={() => setChoosing(backup.name)} data-testid="backup-only">
+                  Restore only…
                 </button>
               )}
               {check && checkProblems(check) && (
@@ -942,28 +1069,88 @@ function NotifyTest() {
 function MoveServer() {
   const [busy, setBusy] = useState<'pack' | 'unpack' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [includeShares, setIncludeShares] = useState(false);
+  const [includeAudit, setIncludeAudit] = useState(false);
+  // The bundle picked to unpack, waiting for its confirm: unpacking replaces what a
+  // workspace holds when its snapshot fits.
+  const [pending, setPending] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const alive = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      alive.current = false;
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const say = (text: string) => alive.current && setMessage(text);
+  const finish = () => alive.current && setBusy(null);
+
+  // Written in the background and followed: the old GET held the request (and a
+  // proxy's timeout) for the whole pack, which cut big servers off.
+  const download = (importId: string) =>
+    api
+      .migrateExportDownload(importId)
+      .then(({ blob, filename }) => {
+        downloadFile(filename, 'application/zip', blob);
+        say('The bundle is downloaded.');
+        // Arrived whole: the server's copy is removed (it would be kept for a day).
+        return api.migrateExportForget(importId).catch(() => undefined);
+      })
+      .catch((err) => say(apiErrorMessage(err, 'Could not download the bundle.')))
+      .finally(finish);
+
+  const follow = (importId: string) => {
+    timer.current = setTimeout(() => {
+      api
+        .backgroundImport(importId, undefined, '')
+        .then((status) => {
+          if (!alive.current) return;
+          if (status.state === 'done') {
+            say('The bundle is written; downloading…');
+            void download(importId);
+          } else if (status.state === 'failed' || status.state === 'cancelled') {
+            say(status.problems?.[0] ?? 'The bundle could not be written.');
+            finish();
+          } else {
+            follow(importId);
+          }
+        })
+        .catch((err) => {
+          say(apiErrorMessage(err, 'Lost track of the bundle being written.'));
+          finish();
+        });
+    }, MIGRATE_POLL_MS);
+  };
+
   const pack = () => {
     setBusy('pack');
     setMessage(null);
     api
-      .migrateExport()
-      .then(({ blob, filename }) => downloadFile(filename, 'application/zip', blob))
-      .catch((err) => setMessage(apiErrorMessage(err, 'Could not write the bundle.')))
-      .finally(() => setBusy(null));
+      .migrateExportStart({ includeShares, includeAudit })
+      .then(({ import_id }) => {
+        say('Writing the bundle… (a big server takes a while; you can keep working)');
+        follow(import_id);
+      })
+      .catch((err) => {
+        say(apiErrorMessage(err, 'Could not write the bundle.'));
+        finish();
+      });
   };
   const unpack = (file: File) => {
+    setPending(null);
     setBusy('unpack');
     setMessage(null);
     api
       .migrateImport(file)
       .then((started) =>
-        setMessage(
+        say(
           `Unpacking ${started.workspaces.join(', ') || 'nothing'} — the default workspace’s background imports follow it.`,
         ),
       )
-      .catch((err) => setMessage(apiErrorMessage(err, 'Could not unpack the bundle.')))
-      .finally(() => setBusy(null));
+      .catch((err) => say(apiErrorMessage(err, 'Could not unpack the bundle.')))
+      .finally(finish);
   };
   return (
     <section aria-label="Move this server" data-testid="move-server">
@@ -973,17 +1160,48 @@ function MoveServer() {
         a server with the same embedding setup, nothing is embedded again.
       </p>
       <div className="settings__row">
+        <label>
+          <input
+            type="checkbox"
+            checked={includeShares}
+            onChange={(change) => setIncludeShares(change.target.checked)}
+            data-testid="migrate-include-shares"
+          />{' '}
+          Shared links
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeAudit}
+            onChange={(change) => setIncludeAudit(change.target.checked)}
+            data-testid="migrate-include-audit"
+          />{' '}
+          Audit log
+        </label>
+      </div>
+      <div className="settings__row">
         <button type="button" onClick={pack} disabled={busy !== null} data-testid="migrate-pack">
           {busy === 'pack' ? 'Writing…' : 'Download bundle'}
         </button>
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          disabled={busy !== null}
-          data-testid="migrate-unpack"
-        >
-          {busy === 'unpack' ? 'Uploading…' : 'Unpack a bundle…'}
-        </button>
+        {pending ? (
+          <ConfirmInline
+            tone="main"
+            prompt={`Unpack ${pending.name}? Workspaces whose snapshot fits get their index back as it was in the bundle.`}
+            confirmLabel="Unpack"
+            onCancel={() => setPending(null)}
+            onConfirm={() => unpack(pending)}
+            confirmTestId="migrate-unpack-confirm"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={busy !== null}
+            data-testid="migrate-unpack"
+          >
+            {busy === 'unpack' ? 'Uploading…' : 'Unpack a bundle…'}
+          </button>
+        )}
         <input
           ref={fileRef}
           type="file"
@@ -992,7 +1210,7 @@ function MoveServer() {
           onChange={(change) => {
             const file = change.target.files?.[0];
             change.target.value = '';
-            if (file) unpack(file);
+            if (file) setPending(file);
           }}
           data-testid="migrate-file"
         />

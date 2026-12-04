@@ -1098,6 +1098,21 @@
       "default": true,
       "title": "Use Cache",
       "type": "boolean"
+     },
+     "workspaces": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 0,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspaces"
      }
     },
     "required": [
@@ -1217,6 +1232,12 @@
       "contentMediaType": "application/octet-stream",
       "title": "File",
       "type": "string"
+     },
+     "if_absent": {
+      "default": false,
+      "description": "Refuse (409) instead of replacing when a document of this name is indexed already: checking first and then uploading left a window in which another upload of the name was replaced.",
+      "title": "If Absent",
+      "type": "boolean"
      },
      "name": {
       "anyOf": [
@@ -1362,6 +1383,17 @@
      "text": {
       "title": "Text",
       "type": "string"
+     },
+     "workspace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspace"
      }
     },
     "required": [
@@ -3738,6 +3770,23 @@
       "default": true,
       "title": "Use Cache",
       "type": "boolean"
+     },
+     "workspaces": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 10,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Answer from these workspaces together (WORKSPACES_ENABLED; \"default\" is the default one) instead of the request's alone: each is searched with its own settings, the passages merged by rerank score, and each citation names its workspace. The request's workspace (X-Workspace) sets the model and answer settings. The key must be allowed every one. Not cached; an answer across workspaces can't be continued or rerun.",
+      "title": "Workspaces"
      }
     },
     "required": [
@@ -4578,6 +4627,23 @@
        }
       ],
       "title": "Uploaded Before"
+     },
+     "workspaces": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 10,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Search these workspaces together (WORKSPACES_ENABLED; \"default\" is the default one) instead of the request's: each is searched with its own settings and the passages merged by rerank score, each naming its workspace. The key must be allowed every one. Not with like_chunk_id or explain.",
+      "title": "Workspaces"
      }
     },
     "title": "SearchRequest",
@@ -4704,6 +4770,17 @@
      "text": {
       "title": "Text",
       "type": "string"
+     },
+     "workspace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspace"
      }
     },
     "required": [
@@ -5809,6 +5886,17 @@
        }
       ],
       "title": "Sparse Rank"
+     },
+     "workspace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspace"
      }
     },
     "required": [
@@ -6257,6 +6345,14 @@
        }
       ],
       "title": "Request Id"
+     },
+     "spans": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Spans",
+      "type": "array"
      },
      "status": {
       "enum": [
@@ -9218,6 +9314,25 @@
       }
      },
      {
+      "description": "Only documents whose name contains this, ignoring case (a search by name, without reading the whole listing).",
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 1024,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Only documents whose name contains this, ignoring case (a search by name, without reading the whole listing).",
+       "title": "Q"
+      }
+     },
+     {
       "in": "header",
       "name": "X-API-Key",
       "required": false,
@@ -9260,6 +9375,9 @@
        }
       },
       "description": "Successful Response"
+     },
+     "304": {
+      "description": "The listing is the one the client holds (If-None-Match names its ETag): nothing is sent again."
      },
      "422": {
       "content": {
@@ -9332,7 +9450,7 @@
       "description": "Successful Response"
      },
      "409": {
-      "description": "With stored originals, the name differs from an existing document's only by letter case or accents; or the collection was built for another embedding setup and still holds documents."
+      "description": "With stored originals, the name differs from an existing document's only by letter case or accents; with if_absent, a document of that name is indexed already; or the collection was built for another embedding setup and still holds documents."
      },
      "422": {
       "content": {

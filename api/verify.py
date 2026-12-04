@@ -289,8 +289,9 @@ MAX_RECHECK_PASSAGES = 20
 
 def _as_chunk(source: SourceCitation, stored: RerankedChunk | None = None) -> RerankedChunk:
     if stored is not None:
-        return replace(stored, rerank_score=source.rerank_score or 0.0)
+        return replace(stored, rerank_score=source.rerank_score or 0.0, workspace=source.workspace)
     return RerankedChunk(
+        workspace=source.workspace,
         point_id=source.chunk_id,
         filename=source.filename,
         page=source.page,

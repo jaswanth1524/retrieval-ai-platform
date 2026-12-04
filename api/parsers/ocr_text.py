@@ -4,6 +4,7 @@ OCR_READING_ORDER, both off by default: either changes the indexed text)."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from api.settings import AppSettings
@@ -38,3 +39,16 @@ def _reading_order(lines: list[Sequence[Any]]) -> list[Sequence[Any]]:
         else:
             rows.append([item])
     return [item[3] for row in rows for item in sorted(row, key=lambda item: item[1])]
+
+
+def ocr_install_hint() -> str:
+    """How to get OCR where this server runs. In a container ``uv sync`` is no answer
+    (there is no uv in the image, and the filesystem is read-only): the image is rebuilt
+    with the extra, or the OCR image pulled."""
+
+    if Path("/.dockerenv").exists():
+        return (
+            "rebuild the image with OCR (UV_EXTRAS=ocr in .env, then "
+            "docker compose up --build) or pull the OCR image (DOCRAG_VERSION=<version>-ocr)"
+        )
+    return "uv sync --extra ocr (or pip install 'docrag[ocr]')"

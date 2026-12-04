@@ -79,6 +79,9 @@ class RerankedChunk:
     # month (SOURCE_DATES_IN_PROMPT).
     context_pages: tuple[int, int] | None = None
     prompt_date: str | None = None
+    # Set only on an answer that spans workspaces (QuestionRequest.workspaces): the one
+    # this passage is in ("" the default). None: the request's own.
+    workspace: str | None = None
 
 
 _custom_model_lock = threading.Lock()

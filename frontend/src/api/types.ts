@@ -149,12 +149,36 @@ export interface ImportResponse {
   versions_restored?: number;
   /** Restored in the background (background=true): follow it in the import list. */
   import_id?: string | null;
+  /** A dry run (dry_run=true): nothing changed; ``would_restore`` lists what would be. */
+  dry_run?: boolean;
+  would_restore?: string[];
+}
+
+/** POST /backups/{name}/drill: a sample of the backup's documents parsed for real. */
+export interface DrillDocumentResponse {
+  filename: string;
+  ok: boolean;
+  chunks: number;
+  chunks_then?: number | null;
+  error?: string | null;
+}
+
+export interface BackupDrillResponse {
+  name: string;
+  ok: boolean;
+  listed: number;
+  checked: number;
+  failed: number;
+  documents: DrillDocumentResponse[];
+  problems: string[];
 }
 
 /** POST /search: the passages a question would be answered from, with no LLM involved. */
 export interface SearchRequest {
   /** The query; may be empty when `like_chunk_id` is given. */
   query: string;
+  /** Search these workspaces together ("default" is the default one). */
+  workspaces?: string[];
   /** Search from this passage ("more like this") instead of the query. */
   like_chunk_id?: string;
   filenames?: string[];
@@ -214,6 +238,8 @@ export interface SearchResultResponse {
   /** With `explain`: its rank on the dense and the BM25 search (null: not returned). */
   dense_rank?: number | null;
   sparse_rank?: number | null;
+  /** With `workspaces` on the request: the workspace it is in ("" the default). */
+  workspace?: string | null;
 }
 
 export interface SearchResponse {
@@ -457,6 +483,8 @@ export interface CitationResponse {
   /** The cross-encoder's score in [0, 1]; null for a summary's passages (read in order,
    *  never ranked) and absent from older servers. */
   rerank_score?: number | null;
+  /** On an answer across workspaces: the workspace the passage is in ("" the default). */
+  workspace?: string | null;
 }
 
 export interface TimingsResponse {
@@ -553,6 +581,8 @@ export interface PassageNarrowing {
 export interface QuestionOptions {
   /** Ask this whole-document task instead of a retrieval question. */
   task?: DocumentTask;
+  /** Answer from these workspaces together (QuestionRequest.workspaces). */
+  workspaces?: string[];
   /** Narrow where the question looks. */
   narrowing?: PassageNarrowing;
   answerFormat?: AnswerFormat;
@@ -670,6 +700,8 @@ export interface TraceCandidateResponse {
   /** Its rank on the dense and BM25 legs before fusion (null: not returned / not kept). */
   dense_rank?: number | null;
   sparse_rank?: number | null;
+  /** On an answer across workspaces: the workspace it was found in ("" the default). */
+  workspace?: string | null;
 }
 
 export interface TraceSummaryResponse {
@@ -717,6 +749,8 @@ export interface TraceDetailResponse {
   citation_backfilled?: boolean;
   /** The LLM_FALLBACK_PROVIDER model, when it answered one of the LLM calls. */
   fallback_model?: string | null;
+  /** An answer across workspaces: each one it searched ("" the default). */
+  spans?: string[];
   /** The X-Request-ID of the request that produced it, for finding its log lines. */
   request_id?: string | null;
   usage?: UsageResponse | null;
@@ -960,6 +994,12 @@ export interface NotifyTestResponse {
 }
 
 /** POST /admin/migrate/import: a bundle being unpacked in the background. */
+/** POST /admin/migrate/export: the bundle is written in the background; follow it with
+ *  GET /documents/imports/{import_id}. */
+export interface MigrateExportStartedResponse {
+  import_id: string;
+}
+
 export interface MigrateImportResponse {
   import_id: string;
   workspaces: string[];
@@ -1087,6 +1127,15 @@ export interface VerifySentenceResponse {
   missing_numbers?: string[];
 }
 
+/** POST /questions/verify: a text's sentences, each with what supports it. */
+export interface VerifyResponse {
+  sentences: VerifySentenceResponse[];
+  /** More sentences than are checked at once: only the first were. */
+  more?: boolean;
+  /** The scope names nothing indexed. */
+  empty_scope?: boolean;
+}
+
 /** POST /questions/recheck: a saved answer against the documents as they are now. */
 export interface RecheckRequest {
   answer: string;
@@ -1148,4 +1197,36 @@ export interface ShareListResponse {
 
 export interface SharedConversationResponse extends ShareSummaryResponse {
   conversation: SharedTurn[];
+}
+
+/** POST /questions/batch/jobs: up to 20 questions answered in the background. */
+export interface BatchJobStartedResponse {
+  batch_id: string;
+  total: number;
+}
+
+/** What a batch keeps of one answer (the full QuestionResponse has more). */
+export interface BatchAnswerText {
+  answer: string;
+  answer_status?: string;
+  sources?: { source_number: number; filename: string; page?: number | null; chunk_id: string }[];
+}
+
+export interface BatchAnswerResponse {
+  question: string;
+  answer?: BatchAnswerText | null;
+  error?: string | null;
+}
+
+/** GET /questions/batch/jobs/{id}: the answers so far. */
+export interface BatchJobResponse {
+  batch_id: string;
+  /** queued / running / done / cancelled / failed (extensible). */
+  state: string;
+  total: number;
+  done: number;
+  answers: BatchAnswerResponse[];
+  created_at: number;
+  finished_at?: number | null;
+  error?: string | null;
 }

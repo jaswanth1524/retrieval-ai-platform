@@ -714,6 +714,90 @@ to defaults, retrieval or stored data (a continued answer is joined a little bet
 - A rail panel whose code can't load (a tab left open across an upgrade) shows the
   "reload" notice instead of taking the whole page down.
 
+Pass 28: Docker deploy fixes, more bug fixes from a whole-codebase review, and new
+features (MCP tools, notifications, file types, batch questions, checking a text,
+cross-workspace search). No change to defaults that shape answers, retrieval or stored
+data. **Re-index: none** (`.docm`, `.xlsm`, `.pptm` and `.msg` files can now be uploaded).
+
+**Before upgrading, check these:**
+- **Docker:** compose now receives uploads on the data volume (`TMPDIR=/app/data/tmp`)
+  and sets `IMPORT_SPOOL_DIR=/app/data/imports`, so a migration bundle or backup is
+  bounded by the disk, not by memory, and a background import a restart cut off runs
+  again. `API_TMPDIR=/tmp` in `.env` keeps the old layout. The image has an
+  `ENTRYPOINT` (`docker/entrypoint.sh`) that creates that directory on an existing
+  volume and clears what a killed upload left there; a `docker run --entrypoint …`
+  override still works.
+- **Notifications:** with `NOTIFY_URL` set and `NOTIFY_EVENTS` empty (all events), two
+  new events are sent: `ingest_failed` (one document's job: an upload, URL fetch,
+  restore or import) and `batch_finished`. List the events you want in `NOTIFY_EVENTS`
+  to keep the old set.
+- **New dependency:** `olefile` (BSD) for Outlook `.msg` files.
+
+### Added (pass 28)
+- **Formats:** Outlook messages (`.msg`: subject, from, to, cc, date, then the body or
+  its HTML) and macro-enabled Office files (`.docm`, `.xlsm`, `.pptm`, read like
+  `.docx`/`.xlsx`/`.pptx`; macros are never read or run).
+- **Cross-workspace search:** `POST /search` takes `workspaces` (up to 10; `"default"`
+  is the default one). Each is searched with its own settings and the passages merged
+  by rerank score, each naming its `workspace`; the key must be allowed every one.
+- **Answers across workspaces:** `/questions` and `/questions/stream` take `workspaces`
+  too (the request's workspace sets the model and answer settings). Each citation names
+  its `workspace`, and the UI opens it there. In the composer's scope, **Also search**
+  picks the workspaces (kept with the conversation). Such an answer is never cached,
+  can't be continued, rerun, rated or shared, isn't held by the saved-answer watch or
+  Recheck, and its trace is shown only to a key allowed every workspace it drew on; the
+  query log keeps its question without the documents it cited.
+- `GET /documents?q=` keeps names containing the text, ignoring case; MCP
+  `list_documents` takes `contains`.
+- `GET /documents` sends an `ETag`; asked with `If-None-Match` for a listing that hasn't
+  changed, it answers 304 with no body. The UI's minute-by-minute corpus refresh uses it,
+  so a large corpus is no longer downloaded in full each time.
+- `POST /documents` takes `if_absent`: refused (409) instead of replacing a document of
+  that name, with no window between a check and the upload.
+- **MCP:** `continue_answer` (finish an answer cut off at the output limit),
+  `explain_answer` (what was searched, which passages were cited, dropped and why) —
+  every answer now names its trace id — and, with `--allow-writes`, `rate_answer`
+  (thumbs up/down, FEEDBACK_ENABLED) and `add_file` (a local file; `DOCRAG_MCP_FILE_ROOT`
+  limits which).
+- **UI:** "Ask a batch of questions" (palette): up to 20 questions answered in the
+  background, read as they come, stopped, saved as CSV or Markdown. "Check text against
+  the documents" (palette, or **Check** on selected text): each sentence with the passage
+  that supports it. A zip of documents at a URL (From URL → "zip of documents").
+  Backups: **Preview** (what a restore would do), **Drill** (a sample parsed as a
+  restore would) and **Restore only…** (named documents). A folder uploaded again sends
+  only files whose content changed (not with upload tags, nor without WebCrypto, i.e.
+  plain http from another device). Keys `r` regenerate, `c` continue, `+`/`-` rate the
+  focused (or latest) answer; `t`, `s`, `b` open Traces, Saved, Collected.
+- Release: a `latest` image tag, and `<version>-ocr` / `latest-ocr` images with OCR.
+
+### Changed (pass 28)
+- "Download bundle" (Move this server) writes the bundle in the background and
+  downloads it when ready (the plain GET held the request for the whole pack, past a
+  proxy's timeout on a big server), with Shared links and Audit log options, and removes
+  the server's copy once downloaded. "Unpack a bundle…" asks first.
+- Importing more conversations than the history has room for asks on a toast with both
+  choices, not the browser's confirm.
+- `docrag init` also sets `IMPORT_SPOOL_DIR=./data/imports`.
+- `docrag doctor` warns when `UV_EXTRAS` asks for OCR and the running image has none;
+  OCR install advice inside a container names the image, not `uv sync`.
+- The compose API waits for `ollama-pull` with `--profile ollama`.
+
+### Fixed (pass 28)
+- `POST /documents/missing` (and so `docrag sync` and the UI's folder upload) listed a
+  partly indexed document as present when its hash matched, so it was never sent again.
+- A resumable background import refused at shutdown lost its spooled file.
+- A read key could read and cancel another key's batch by its id; batches now belong to
+  the key that started them, as traces do.
+- MCP refusals (an empty note, a name taken, a wrong delete confirmation, summarize with
+  no document) came back as successful results; they are errors now.
+- An upload larger than a tmpfs `/tmp`'s room left under the memory limit got the
+  container killed instead of a 507.
+- "Back up now" and "Save workspace settings" could be pressed twice; a workspace's old
+  "Saved." stayed after switching. Traces, Feedback, Unanswered and Shared links offer
+  **Try again** after a failed load (Traces keeps its filter). The connection state is
+  checked as soon as a tab comes back into view.
+- An event stream whose source failed to close never ended for its reader.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

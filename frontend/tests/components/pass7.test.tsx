@@ -401,7 +401,18 @@ describe('inspector', () => {
     const onOpenSource = vi.fn();
     render(<RetrievalTab trace={detail} onOpenSource={onOpenSource} />);
     await userEvent.click(screen.getByTestId('retrieval-candidate-open'));
-    expect(onOpenSource).toHaveBeenCalledWith('a.md', 'c1');
+    expect(onOpenSource).toHaveBeenCalledWith('a.md', 'c1', undefined, undefined);
+  });
+
+  it('opens a candidate found in another workspace there', async () => {
+    const onOpenSource = vi.fn();
+    const spanning = {
+      ...detail,
+      candidates: detail.candidates.map((candidate) => ({ ...candidate, workspace: 'legal' })),
+    };
+    render(<RetrievalTab trace={spanning} onOpenSource={onOpenSource} />);
+    await userEvent.click(screen.getByTestId('retrieval-candidate-open'));
+    expect(onOpenSource).toHaveBeenCalledWith('a.md', 'c1', undefined, 'legal');
   });
 });
 

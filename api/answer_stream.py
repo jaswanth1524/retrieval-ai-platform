@@ -182,6 +182,10 @@ class StreamingAnswers(PipelineCore):
             raise ContinueRefused(409, "Only a question's answer can be continued.")
         # Cut off at the output limit, or stopped (or broken off) part-way: either way an
         # answer begun from a prompt the trace kept.
+        if trace.spans:
+            raise ContinueRefused(
+                409, "An answer across workspaces can't be continued; ask it again."
+            )
         cut_short = trace.truncated or trace.status == "error"
         if not cut_short or not trace.answer or not trace.prompt_messages:
             raise ContinueRefused(409, "That answer wasn't cut off; there is nothing to continue.")
@@ -574,9 +578,10 @@ class StreamingAnswers(PipelineCore):
                 expansion_slot.release()
         if not searching_announced:
             yield {"type": "stage", "stage": "searching"}
-        phase = self._retrieve_and_rerank(
+        phase = self._retrieve_for_answer(
             retrieval_query,
             effective_settings,
+            run.overrides,
             run.filenames,
             run.tags,
             should_stop,

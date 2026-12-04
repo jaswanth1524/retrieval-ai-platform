@@ -279,7 +279,7 @@ What the server records about its own work and its users' questions.
 A webhook told when unattended work fails.
 
 - **`NOTIFY_URL`** (text; default empty) — A webhook told when unattended work fails (api/notify.py); empty = off.
-- **`NOTIFY_EVENTS`** (text; default empty) — Which events (comma-separated; empty = all): backup_failed, watch_gave_up, reindex_failed, url_refresh_failed, config_warning.
+- **`NOTIFY_EVENTS`** (text; default empty) — Which events (comma-separated; empty = all): backup_failed, watch_gave_up, reindex_failed, url_refresh_failed, config_warning, import_failed, import_finished, index_lost, ingest_failed, batch_finished.
 - **`NOTIFY_FORMAT`** ("json" or "text"; default `json`) — "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
 - **`NOTIFY_ALLOW_PRIVATE`** (true/false; default false) — Allow a NOTIFY_URL on a private address (a service on your LAN).
 - **`NOTIFY_MIN_INTERVAL_SECONDS`** (integer; default `3600`; ≥ 0) — At most one notification per event in this many seconds (repeats are counted).

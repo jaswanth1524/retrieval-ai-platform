@@ -77,7 +77,11 @@ RUN mkdir -p /home/app/.cache/fastembed /home/app/.cache/huggingface \
 # Docker seeds a new named volume from the image directory — including its
 # ownership — so a root-owned or absent /app/data yields a volume the process
 # cannot write either.
-RUN mkdir -p /app/data && chown app:app /app/data
+# /app/data/tmp is compose's TMPDIR and /app/data/imports its IMPORT_SPOOL_DIR (both on
+# the volume, so a big upload is not held in memory); docker/entrypoint.sh creates them on
+# a volume that predates them.
+RUN mkdir -p /app/data/tmp /app/data/imports && chown -R app:app /app/data
+COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/docrag-entrypoint
 # By number, so a platform that requires a non-root user (Kubernetes runAsNonRoot) can
 # tell it is one: a name can't be checked.
 USER 1000:1000
@@ -93,4 +97,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --start-interval=5s 
 # Run the venv's uvicorn directly (there is no uv in this image). One worker, and it
 # must stay one: the filename locks, the ingest sequencer, question slots, the answer
 # and metadata caches and the job registry are all per process.
+ENTRYPOINT ["/usr/local/bin/docrag-entrypoint"]
 CMD ["/app/.venv/bin/uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

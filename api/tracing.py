@@ -70,6 +70,8 @@ class TraceCandidate:
     # it, or ranks weren't recorded — TRACE_LEG_RANKS with Qdrant's own fusion).
     dense_rank: int | None = None
     sparse_rank: int | None = None
+    # An answer across workspaces: the workspace it was found in ("" the default).
+    workspace: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,9 @@ class QueryTrace:
     # is shown only its own traces. "" on traces from before it was kept, which only a
     # full key sees.
     key_name: str = ""
+    # An answer across workspaces: every one it searched ("" the default). Its passages
+    # quote them all, so only a key allowed each one sees it; it can't be rerun.
+    spans: list[str] = field(default_factory=list)
     # LLM_FALLBACK_PROVIDER's model, when it answered one of the trace's LLM calls
     # (``config.llm_model`` is the configured one).
     fallback_model: str | None = None
@@ -206,6 +211,8 @@ class TraceSummary:
     # The relevance bar it was answered under (None on traces from before it was kept).
     rerank_min_score: float | None = None
     key_name: str = ""
+    # QueryTrace.spans, comma-separated ("" for an answer from one workspace).
+    spans: str = ""
 
 
 def _picked_passages(trace: QueryTrace) -> bool:
@@ -232,6 +239,8 @@ def summarize_trace(trace: QueryTrace) -> TraceSummary:
         kind=trace.kind,
         rerank_min_score=trace.config.rerank_min_score if trace.config is not None else None,
         key_name=trace.key_name,
+        # "default" for the default workspace: "" would read as no span at all.
+        spans=",".join(name or "default" for name in trace.spans),
     )
 
 
@@ -474,6 +483,7 @@ def build_trace_candidates(
         result.append(
             TraceCandidate(
                 point_id=candidate.point_id,
+                workspace=candidate.workspace,
                 filename=candidate.filename,
                 page=candidate.page,
                 section=candidate.section,

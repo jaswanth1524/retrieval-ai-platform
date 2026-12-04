@@ -10,7 +10,7 @@ const MIN_SELECTION_CHARS = 3;
 const MAX_SELECTION_CHARS = 2000;
 
 // The bar's size, for keeping it on screen (three buttons, or wrapped on a phone).
-const BAR_WIDTH = 400;
+const BAR_WIDTH = 460;
 const BAR_HEIGHT = 36;
 
 /** The range's text without the citation buttons' digits ("retrieval 1 …"), spacing
@@ -46,9 +46,12 @@ export default function SelectionActions({
   onAsk,
   onSearch,
   onSave,
+  onCheck,
 }: {
   onAsk: (text: string) => void;
   onSearch: (text: string) => void;
+  /** Check the selection's sentences against the documents. */
+  onCheck?: (text: string) => void;
   /** Keep the selection as a quote (the Quotes & passages panel). */
   onSave?: (quote: SelectedQuote) => void;
 }) {
@@ -157,6 +160,19 @@ export default function SelectionActions({
       >
         Similar passages
       </button>
+      {onCheck && (
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onCheck(selected.text.slice(0, MAX_QUESTION_CHARS));
+            setSelected(null);
+          }}
+          data-testid="selection-check"
+        >
+          Check
+        </button>
+      )}
       <button
         type="button"
         onMouseDown={(event) => event.preventDefault()}

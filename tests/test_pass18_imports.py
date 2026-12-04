@@ -49,6 +49,8 @@ def test_an_import_stopped_by_shutdown_keeps_its_file_and_one_cancelled_does_not
     imports.shutdown()
     wait_until(lambda: first.finished_at is not None)
     assert first.interrupted and kept.exists()
+    # The next start (pass 27: a shut-down pool refuses new imports until reopened).
+    imports.reopen()
 
     second = imports.start(
         "archive", "removed.zip", "", "c", until_stopped, cleanup=removed.unlink, resumable=True

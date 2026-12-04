@@ -29,7 +29,12 @@ interface InspectorProps {
    *  why fetching before this flips true reliably 404s. Defaults true: a trace pinned
    *  from the trace browser is always for an already-completed turn. */
   traceReady?: boolean;
-  onOpenSource?: (filename: string, chunkId: string, highlights?: string[]) => void;
+  onOpenSource?: (
+    filename: string,
+    chunkId: string,
+    highlights?: string[],
+    workspace?: string | null,
+  ) => void;
   /** Too narrow for a fourth column: show as a drawer over the chat instead. */
   overlay?: boolean;
   /** Why the inspected answer has no sources, when it is finished and has none. */
