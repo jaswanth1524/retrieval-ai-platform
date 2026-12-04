@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Self
 
 from api.answer_cache import (
     AnswerCache,
@@ -181,6 +181,47 @@ class PipelineCore(TraceRecording):
         # call below is skipped rather than merely producing an empty trace, so
         # tracing costs nothing when the operator has turned it off.
         self._trace_store = trace_store
+
+    # An answer across workspaces (``span_workspaces``): each one searched, with the
+    # settings it is searched with. Empty: this pipeline's own collection only. A class
+    # default (never mutated: ``span_workspaces`` assigns its own).
+    _spanned: Sequence[tuple[str, AppSettings]] = ()
+
+    def span_workspaces(self, spanned: Sequence[tuple[str, AppSettings]]) -> None:
+        """Answer from these workspaces together (names, "" the default, each with its
+        settings: its own relevance bar and limits). This pipeline's settings stay the
+        answer's (model, format, prompt); its own workspace is searched only if listed."""
+
+        self._spanned = list(spanned)
+
+    @property
+    def spans_workspaces(self) -> bool:
+        return bool(self._spanned)
+
+    def spanned_workspaces(self) -> list[str]:
+        return [name for name, _ in self._spanned]
+
+    def _spanned_names(self) -> list[str]:
+        # Read by TraceRecording, which sits under this class (the trace's ``spans``).
+        return self.spanned_workspaces()
+
+    def _settings_in(self, workspace: str | None) -> AppSettings:
+        """The settings a passage of ``workspace`` is read with (its own collection on
+        an answer across workspaces), else this pipeline's."""
+
+        if workspace is not None:
+            for name, settings in self._spanned:
+                if name == workspace:
+                    return settings
+        return self._settings
+
+    def for_settings(self, settings: AppSettings) -> Self:
+        """The same collaborators over other settings (another workspace's), with no
+        trace or answer cache: a search across workspaces records nothing."""
+
+        return type(self)(
+            self._repository, self._embedding_provider, self._reranker, self._generator, settings
+        )
 
     def effective_settings(self, overrides: AnswerOverrides) -> AppSettings:
         """The settings a question with ``overrides`` runs under (a search's explanation
@@ -425,14 +466,14 @@ class PipelineCore(TraceRecording):
         held answers against that, so a claim backed past its first lines read as
         unsupported. A passage that can't be read is left out (its excerpt stands in)."""
 
-        wanted: dict[str, list[str]] = {}
+        wanted: dict[tuple[str | None, str], list[str]] = {}
         for source in sources:
-            wanted.setdefault(source.filename, []).append(source.chunk_id)
+            wanted.setdefault((source.workspace, source.filename), []).append(source.chunk_id)
         found: dict[str, RerankedChunk] = {}
-        for filename, chunk_ids in wanted.items():
+        for (workspace, filename), chunk_ids in wanted.items():
             try:
                 payloads = self._repository.chunks_for_filename(
-                    self._settings,
+                    self._settings_in(workspace),
                     filename,
                     PassageFilter(chunk_ids=tuple(dict.fromkeys(chunk_ids))),
                 )
@@ -442,7 +483,7 @@ class PipelineCore(TraceRecording):
             for payload in payloads:
                 chunk = _stored_chunk(payload, filename)
                 if chunk is not None:
-                    found[chunk.chunk_id] = chunk
+                    found[chunk.chunk_id] = replace(chunk, workspace=workspace)
         return found
 
     def meaning_scores(self, claim: str, passages: Sequence[str]) -> list[float]:
@@ -463,19 +504,18 @@ class PipelineCore(TraceRecording):
         """``chunk``'s text with its neighbours (as a question's prompt would have it),
         or its own text when they can't be read."""
 
+        settings = self._settings_in(chunk.workspace)
         try:
             if chunk.chunk_ordinal is None:
                 # From an answer's sources (no position): read it off the passage.
                 found = self._repository.chunks_for_filename(
-                    self._settings, chunk.filename, PassageFilter(chunk_ids=(chunk.chunk_id,))
+                    settings, chunk.filename, PassageFilter(chunk_ids=(chunk.chunk_id,))
                 )
                 ordinal = found[0].get("chunk_ordinal") if found else None
                 if not isinstance(ordinal, int):
                     return chunk.text
                 chunk = replace(chunk, chunk_ordinal=ordinal)
-            widened = expand_with_neighbors(
-                [chunk], self._repository, self._settings, narrow=narrow
-            )
+            widened = expand_with_neighbors([chunk], self._repository, settings, narrow=narrow)
         except Exception:  # noqa: BLE001 - the passage alone is still a fair reading
             return chunk.text
         return (widened[0].expanded_text if widened else None) or chunk.text
@@ -847,6 +887,72 @@ class PipelineCore(TraceRecording):
             leg_ranks=leg_ranks,
         )
 
+    def _retrieve_for_answer(
+        self,
+        question: str,
+        effective_settings: AppSettings,
+        overrides: AnswerOverrides,
+        filenames: Sequence[str] | None,
+        tags: Sequence[str] | None,
+        should_stop: Callable[[], bool] | None,
+        **options: Any,
+    ) -> RetrievalPhase:
+        """An answer's retrieval: ``_retrieve_and_rerank`` — or, across workspaces
+        (``span_workspaces``), that in each workspace with its own settings (bar,
+        limits, neighbours from its own collection), merged.
+
+        The merge, as ``_retrieve_parts``'s: each workspace's passages are tagged with
+        it, and those of a workspace past the first get their point ids prefixed (the
+        same file in two workspaces has the same ids), so drop sets, leg ranks and the
+        trace keep them apart. A workspace whose passages only clear a weak fallback
+        gives none when another's clear its bar; best rerank score first (one cross-
+        encoder scored them all), cut at this answer's ``rerank_top_k``."""
+
+        if not self._spanned:
+            return self._retrieve_and_rerank(
+                question, effective_settings, filenames, tags, should_stop, **options
+            )
+        first = self._spanned[0][0]
+        phases: list[RetrievalPhase] = []
+        for name, settings in self._spanned:
+            scoped = self.for_settings(settings)
+            phase = scoped._retrieve_and_rerank(
+                question,
+                scoped._effective_settings(overrides),
+                filenames,
+                tags,
+                should_stop,
+                **options,
+            )
+            phases.append(_in_workspace(phase, name, prefixed=name != first))
+        strong = [phase for phase in phases if not phase.below_min_score]
+        chosen = strong or phases
+        merged = sorted(
+            (chunk for phase in chosen for chunk in phase.context_chunks),
+            key=lambda chunk: -chunk.rerank_score,
+        )[: int(effective_settings.rerank_top_k)]
+        leg_ranks: dict[str, list[int | None]] = {}
+        for phase in phases:
+            leg_ranks.update(phase.leg_ranks)
+        return RetrievalPhase(
+            context_chunks=merged,
+            fused_candidates=[c for phase in phases for c in phase.fused_candidates],
+            scored_chunks=sorted(
+                (c for phase in phases for c in phase.scored_chunks), key=lambda c: -c.rerank_score
+            ),
+            embed_ms=sum(phase.embed_ms for phase in phases),
+            search_ms=sum(phase.search_ms for phase in phases),
+            rerank_ms=sum(phase.rerank_ms for phase in phases),
+            rerank_wait_ms=sum(phase.rerank_wait_ms for phase in phases),
+            query_expansion_ms=max((phase.query_expansion_ms for phase in phases), default=0.0),
+            context_expansion_ms=sum(phase.context_expansion_ms for phase in phases),
+            diversity_dropped_ids=frozenset().union(*(p.diversity_dropped_ids for p in phases)),
+            relative_cut_ids=frozenset().union(*(p.relative_cut_ids for p in phases)),
+            query_variants=phases[0].query_variants if phases else [],
+            below_min_score=not strong,
+            leg_ranks=leg_ranks,
+        )
+
     def retrieve(
         self,
         question: str,
@@ -1012,7 +1118,10 @@ class PipelineCore(TraceRecording):
     ) -> CacheKey | None:
         """The answer-cache key for this request, or None when it must not be cached."""
 
-        if self._answer_cache is None or history or not question.strip():
+        # Across workspaces: never cached. The cache is emptied per collection, so an
+        # upload to another spanned workspace would leave the answer stale, and a key
+        # without every grant could be served it.
+        if self._answer_cache is None or history or not question.strip() or self._spanned:
             return None
         try:
             overrides = overrides or AnswerOverrides()
@@ -1245,9 +1354,10 @@ class PipelineCore(TraceRecording):
                     expansion = self._expand_query(retrieval_query, effective_settings)
                 finally:
                     expansion_slot.release()
-            phase = self._retrieve_and_rerank(
+            phase = self._retrieve_for_answer(
                 retrieval_query,
                 effective_settings,
+                run.overrides,
                 filenames,
                 tags,
                 should_stop,
@@ -1488,4 +1598,28 @@ def _stored_chunk(payload: Mapping[str, object], filename: str) -> RerankedChunk
         rerank_score=0.0,
         chunk_ordinal=number("chunk_ordinal"),
         page_end=number("page_end"),
+    )
+
+
+def _in_workspace(phase: RetrievalPhase, workspace: str, *, prefixed: bool) -> RetrievalPhase:
+    """``phase``'s passages tagged with ``workspace``; with ``prefixed``, their point
+    ids (and the drop sets and leg ranks keyed by them) carry it too."""
+
+    def pid(point_id: str) -> str:
+        return f"{workspace}:{point_id}" if prefixed else point_id
+
+    def tag(chunk: RerankedChunk) -> RerankedChunk:
+        return replace(chunk, workspace=workspace, point_id=pid(chunk.point_id))
+
+    return replace(
+        phase,
+        context_chunks=[tag(c) for c in phase.context_chunks],
+        scored_chunks=[tag(c) for c in phase.scored_chunks],
+        fused_candidates=[
+            replace(c, point_id=pid(c.point_id), workspace=workspace)
+            for c in phase.fused_candidates
+        ],
+        diversity_dropped_ids=frozenset(pid(i) for i in phase.diversity_dropped_ids),
+        relative_cut_ids=frozenset(pid(i) for i in phase.relative_cut_ids),
+        leg_ranks={pid(k): v for k, v in phase.leg_ranks.items()},
     )

@@ -564,11 +564,41 @@ class DocragClient:
         trace_id: str,
         on_delta: Callable[[str], None] | None = None,
         on_stage: Callable[[dict[str, Any]], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> StreamResult:
         """``POST /questions/continue``: the rest of an answer cut off at the output
         limit; ``done`` carries the whole answer."""
 
-        return self._stream("/questions/continue", {"trace_id": trace_id}, on_delta, on_stage)
+        return self._stream(
+            "/questions/continue", {"trace_id": trace_id}, on_delta, on_stage, should_stop
+        )
+
+    def rate(
+        self,
+        question: str,
+        answer: str,
+        rating: str,
+        *,
+        trace_id: str | None = None,
+        cited_filenames: Sequence[str] = (),
+        citation_source_number: int | None = None,
+        kind: str = "question",
+    ) -> dict[str, Any]:
+        """``POST /feedback``: a thumbs up or down for an answer (FEEDBACK_ENABLED)."""
+
+        body: dict[str, Any] = {
+            "question": question[:4000],
+            "answer_excerpt": answer[:2000] or "(empty)",
+            "rating": rating,
+            "kind": kind,
+            "cited_filenames": list(cited_filenames)[:50],
+        }
+        if trace_id:
+            body["trace_id"] = trace_id
+        if citation_source_number is not None:
+            body["citation_source_number"] = citation_source_number
+        result: dict[str, Any] = self._json("POST", "/feedback", json=body)
+        return result
 
     def _stream(
         self,
@@ -637,10 +667,11 @@ class DocragClient:
         deadline: float | None = None,
         tags: Sequence[str] = (),
         name: str | None = None,
+        if_absent: bool = False,
     ) -> dict[str, Any]:
         """Upload one file (with ``tags``); waits out a full indexing queue (503) or a
         rate limit (429), each with its Retry-After — but not past ``deadline`` (this
-        client's clock)."""
+        client's clock). ``if_absent``: refused (409) when the name is indexed."""
 
         try:
             content = path.read_bytes()
@@ -655,6 +686,7 @@ class DocragClient:
                         **({"tags": list(tags)} if tags else {}),
                         # A stored name with folders (--keep-paths).
                         **({"name": name} if name else {}),
+                        **({"if_absent": "true"} if if_absent else {}),
                     }
                     or None,
                     headers=self._headers,
@@ -676,8 +708,11 @@ class DocragClient:
             return result
         raise DocragError("The indexing queue stayed full.")  # pragma: no cover
 
-    def upload_text(self, name: str, text: str, *, tags: Sequence[str] = ()) -> dict[str, Any]:
-        """Index ``text`` as a document named ``name`` (a note), as an upload would."""
+    def upload_text(
+        self, name: str, text: str, *, tags: Sequence[str] = (), if_absent: bool = False
+    ) -> dict[str, Any]:
+        """Index ``text`` as a document named ``name`` (a note), as an upload would.
+        ``if_absent``: the server refuses (409) when the name is indexed already."""
 
         for attempt in range(UPLOAD_MAX_ATTEMPTS):
             try:
@@ -686,7 +721,11 @@ class DocragClient:
                     files={
                         "file": (name.rsplit("/", 1)[-1], text.encode("utf-8"), "text/markdown")
                     },
-                    data={**({"tags": list(tags)} if tags else {}), "name": name},
+                    data={
+                        **({"tags": list(tags)} if tags else {}),
+                        **({"if_absent": "true"} if if_absent else {}),
+                        "name": name,
+                    },
                     headers=self._headers,
                 )
             except httpx.HTTPError as exc:

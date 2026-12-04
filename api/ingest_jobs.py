@@ -21,6 +21,7 @@ from api.embeddings import EmbeddingError
 from api.ingestion import (
     ClosedForWorkError,
     IngestionError,
+    IngestRefusedError,
     filename_write_lock,
     ingest_sequencer,
 )
@@ -32,6 +33,7 @@ from api.metrics import (
     ingest_job_seconds,
     ingest_jobs_total,
 )
+from api.notify import notify
 from api.original_details import record_details
 from api.parse_isolation import (
     ParseEnvironmentError,
@@ -44,6 +46,7 @@ from api.raw_documents import RawDocumentStore
 from api.schemas import (
     DocumentJobAcceptedResponse,
 )
+from api.settings import AppSettings
 from api.workspaces import WorkspaceClosingError, document_key, workspace_of
 
 logger = logging.getLogger(__name__)
@@ -193,11 +196,39 @@ class IngestRequest:
     # The watched folder that owns the document (a restore carries it; None keeps the
     # stored one, or the ingest service's own when it is the watcher's).
     watched_from: str | None = None
+    # Set (POST /documents if_absent): admitted only while nothing else of the name is in
+    # flight, and refused (409) if this says the name is taken — checked once admitted,
+    # so no other upload of it can land between the check and the job.
+    absent: Callable[[], bool] | None = None
+    # False: a failure is reported some other way (a URL refresh's own event).
+    report_failure: bool = True
     # False for a re-index of the stored original: it never counts as the newest
     # version of the document, so an upload admitted before it but applied after isn't
     # refused as superseded (the re-index's own precondition refuses it instead, when
     # the original it read has been replaced meanwhile).
     ordered: bool = True
+
+
+# Their failures are reported under their own events (watch_gave_up after its retries,
+# reindex_failed for the scheduled re-index), not once more here.
+_REPORTED_ELSEWHERE = frozenset({"watch", "reindex"})
+
+
+def _report_failure(request: IngestRequest, settings: AppSettings, error: str) -> None:
+    """``ingest_failed`` to NOTIFY_URL: the operator hears of an upload, fetch, restore
+    or import that failed without anyone watching its job (a sync, a script)."""
+
+    if request.kind in _REPORTED_ELSEWHERE or not request.report_failure:
+        return
+    try:
+        workspace = workspace_of(settings) or "default"
+        notify(
+            "ingest_failed",
+            f"Indexing '{request.filename}' ({request.kind}, workspace '{workspace}') "
+            f"failed: {error}",
+        )
+    except Exception:  # noqa: BLE001 - a notification never fails the job it reports
+        logger.warning("Could not report the failed job for %r.", request.filename, exc_info=True)
 
 
 def run_ingest_job(
@@ -297,6 +328,8 @@ def run_ingest_job(
         job_store.update(
             job_id, state="failed", error=job_error_message(exc), error_type=error_type
         )
+        if not isinstance(exc, IngestRefusedError):
+            _report_failure(request, ingest_service.settings, job_error_message(exc))
         return
 
     if raw_store is not None:
@@ -338,6 +371,9 @@ def backlog_full_error() -> HTTPException:
     return HTTPException(status_code=503, detail=BACKLOG_FULL_ERROR, headers={"Retry-After": "15"})
 
 
+_TAKEN = "'{}' is already indexed; nothing was changed."
+
+
 def admit_or_refuse(key: str) -> int:
     """``ingest_sequencer.admit(key)``, or a 409 while its workspace is being deleted."""
 
@@ -370,6 +406,8 @@ class IngestQueue:
         dedupe: bool = False,
         kind: str = "upload",
         watched_from: str | None = None,
+        absent: Callable[[], bool] | None = None,
+        report_failure: bool = True,
     ) -> DocumentJobAcceptedResponse:
         """``enqueue_ingest`` with this queue's collaborators (``IngestRequest``'s fields
         as keywords)."""
@@ -390,6 +428,8 @@ class IngestQueue:
                 dedupe=dedupe,
                 kind=kind,
                 watched_from=watched_from,
+                absent=absent,
+                report_failure=report_failure,
                 # A re-index puts back what is already stored: never the newest version.
                 ordered=kind != "reindex",
             ),
@@ -417,7 +457,16 @@ def enqueue_ingest(
         raise backlog_full_error()
     key = document_key(ingest_service.settings, filename)
     try:
-        sequence = admit_or_refuse(key)
+        if request.absent is None:
+            sequence = admit_or_refuse(key)
+        else:
+            try:
+                admitted = ingest_sequencer.admit_if_idle(key)
+            except ClosedForWorkError as exc:
+                raise WorkspaceClosingError(exc.group) from None
+            if admitted is None:
+                raise HTTPException(status_code=409, detail=_TAKEN.format(filename))
+            sequence = admitted
     except HTTPException:
         backlog.release(size)
         raise
@@ -425,6 +474,16 @@ def enqueue_ingest(
     def release() -> None:
         backlog.release(size)
         ingest_sequencer.release(key)
+
+    if request.absent is not None:
+        try:
+            free = request.absent()
+        except BaseException:
+            release()
+            raise
+        if not free:
+            release()
+            raise HTTPException(status_code=409, detail=_TAKEN.format(filename))
 
     try:
         job = job_store.create(

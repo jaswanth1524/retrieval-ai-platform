@@ -53,6 +53,8 @@ class RetrievedChunk:
     uploaded_at: float | None = None
     # The document's own date (``DocumentChunk.doc_date``).
     doc_date: float | None = None
+    # An answer across workspaces: the one it was found in ("" the default).
+    workspace: str | None = None
 
 
 def points_to_chunks(points: Sequence[models.ScoredPoint]) -> list[RetrievedChunk]:

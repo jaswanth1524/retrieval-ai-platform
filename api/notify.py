@@ -42,6 +42,12 @@ EVENTS = (
     "import_finished",
     # The index is empty while originals are kept (a wiped Qdrant volume).
     "index_lost",
+    # One document's indexing job failed (an upload, URL fetch, restore or import; the
+    # watcher and scheduled re-index have their own events above).
+    "ingest_failed",
+    # A background batch of questions ended (done, cancelled or failed), with how many
+    # questions it couldn't answer.
+    "batch_finished",
 )
 TEST_EVENT = "test"
 _TIMEOUT_SECONDS = 10.0

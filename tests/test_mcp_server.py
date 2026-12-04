@@ -62,6 +62,8 @@ async def test_every_tool_is_listed_as_read_only(server: MCPServer) -> None:
         "index_status",
         "document_outline",
         "document_versions",
+        "continue_answer",
+        "explain_answer",
     }
     assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools.values())
 
@@ -101,7 +103,7 @@ async def test_tools_answer_from_the_indexed_documents_with_citations(server: MC
 async def test_server_refusals_come_back_as_readable_text(server: MCPServer) -> None:
     missing = await error_of(server, "summarize", {"filenames": ["missing.txt"]})
     assert missing == "DocRAG error (404): No indexed document named 'missing.txt'."
-    none = text_of(await server.call_tool("summarize", {"filenames": []}))
+    none = await error_of(server, "summarize", {"filenames": []})
     assert "at least one document" in none
     brief = await error_of(server, "summarize", {"filenames": ["a", "b", "c"]})
     assert brief.startswith("DocRAG error (404)")
@@ -437,10 +439,12 @@ async def test_write_tools_only_with_allow_writes_and_the_full_key(
             )
         )
         assert noted.startswith("Queued notes/alpha.md as job ")
-        empty = text_of(await writer.call_tool("add_note", {"name": "x", "text": "  "}))
+        # Refusals are error results (isError), not answers a client takes as success.
+        empty = await error_of(writer, "add_note", {"name": "x", "text": "  "})
         assert empty == "The note is empty; nothing was indexed."
-        # A note never silently replaces a document: only with replace=true.
-        clash = text_of(await writer.call_tool("add_note", {"name": "guide.txt", "text": "Mine."}))
+        # A note never silently replaces a document: only with replace=true. The server
+        # checks the name as it accepts the note (if_absent), with no window between.
+        clash = await error_of(writer, "add_note", {"name": "guide.txt", "text": "Mine."})
         assert clash.startswith("'guide.txt' is already indexed; nothing was changed.")
         assert tools["add_note"].annotations is not None
         assert tools["add_note"].annotations.destructive_hint is True
@@ -457,10 +461,8 @@ async def test_write_tools_only_with_allow_writes_and_the_full_key(
         # An upload holds the name: kept, unless the agent asks to replace it.
         # A name given here is checked first (the server treats it as consent); a name
         # the server derives from the URL is the server's own 409.
-        kept = text_of(
-            await writer.call_tool(
-                "add_url", {"url": "https://example.com/guide.txt", "filename": "guide.txt"}
-            )
+        kept = await error_of(
+            writer, "add_url", {"url": "https://example.com/guide.txt", "filename": "guide.txt"}
         )
         assert "already indexed from another source" in kept
         assert tools["add_url"].annotations is not None

@@ -117,6 +117,7 @@ def trace_detail_response(trace: QueryTrace) -> TraceDetailResponse:
         dropped_history_messages=trace.dropped_history_messages,
         fallback_model=trace.fallback_model,
         kind=trace.kind,
+        spans=list(trace.spans),
     )
 
 

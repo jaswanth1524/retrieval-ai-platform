@@ -13,6 +13,7 @@ answer cache and the traces as any question's are).
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -20,6 +21,10 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
+from api.notify import notify
+
+logger = logging.getLogger(__name__)
 
 BatchState = Literal["queued", "running", "done", "cancelled", "failed"]
 
@@ -48,6 +53,9 @@ class BatchJob:
     created_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     error: str | None = None
+    # The name of the key that started it: a read key sees and cancels only its own
+    # batches, as with traces (a batch's answers carry what was asked and the passages).
+    owner: str | None = None
     # Stop before the next question (a client's cancel).
     cancel: threading.Event = field(default_factory=threading.Event)
     # Stop the question being answered too: its workspace or the server is going.
@@ -70,7 +78,9 @@ class BatchJobStore:
         self._lock = threading.Lock()
         self._clock = clock
 
-    def add(self, collection: str, questions: list[str]) -> BatchJob | None:
+    def add(
+        self, collection: str, questions: list[str], owner: str | None = None
+    ) -> BatchJob | None:
         """A new job, or None when as many as may run are going already: in this
         workspace (MAX_RUNNING_BATCH_JOBS) or in all (MAX_RUNNING_BATCH_JOBS_TOTAL)."""
 
@@ -82,7 +92,7 @@ class BatchJobStore:
                 or running.count(collection) >= MAX_RUNNING_BATCH_JOBS
             ):
                 return None
-            job = BatchJob(uuid.uuid4().hex, collection, list(questions))
+            job = BatchJob(uuid.uuid4().hex, collection, list(questions), owner=owner)
             self._jobs[job.id] = job
             while len(self._jobs) > MAX_BATCH_JOBS:
                 oldest = next((j for j in self._jobs.values() if j.finished), None)
@@ -91,11 +101,18 @@ class BatchJobStore:
                 del self._jobs[oldest.id]
             return job
 
-    def get(self, job_id: str, collection: str) -> BatchJob | None:
+    def get(self, job_id: str, collection: str, owner: str | None = None) -> BatchJob | None:
+        """The job, when it is in ``collection`` and — with ``owner`` (a read key's
+        name) — was started by that key; None otherwise, like an unknown id."""
+
         with self._lock:
             self._forget_old()
             job = self._jobs.get(job_id)
-        return job if job is not None and job.collection == collection else None
+        if job is None or job.collection != collection:
+            return None
+        if owner is not None and job.owner != owner:
+            return None
+        return job
 
     def abort(self, collection: str | None = None) -> None:
         """Stop every unfinished job (of ``collection``, when given), the question it
@@ -164,6 +181,21 @@ def run_batch_job(
         job.error = str(exc)[:300]
     finally:
         job.finished_at = time.time()
+        _report(job)
+
+
+def _report(job: BatchJob) -> None:
+    """``batch_finished`` to NOTIFY_URL: a batch runs for minutes, its reader gone."""
+
+    try:
+        unanswered = sum(1 for answer in job.answers if getattr(answer, "error", None))
+        text = (
+            f"A batch of {len(job.questions)} questions {job.state}: "
+            f"{len(job.answers)} asked, {unanswered} failed"
+        )
+        notify("batch_finished", text + (f" ({job.error})." if job.error else "."))
+    except Exception:  # noqa: BLE001 - a notification never fails the batch it reports
+        logger.warning("Could not report the end of batch %s.", job.id, exc_info=True)
 
 
 __all__ = [

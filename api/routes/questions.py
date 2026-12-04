@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict
-from typing import Any, NamedTuple, get_args
+from typing import Annotated, Any, NamedTuple, get_args
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from starlette.background import BackgroundTask
@@ -21,11 +21,13 @@ from api.answer_cache import CachedAnswer
 from api.batch_jobs import BATCH_YIELD_SECONDS, BatchJob, batch_job_store, run_batch_job
 from api.citations import SourceCitation, citation_from_dict
 from api.dependencies import (
+    request_grant,
     require_api_key,
 )
 from api.document_names import stored_filename
 from api.errors import public_error_message, question_error_type
 from api.generation import GenerationConfigError, GroundedAnswer
+from api.keys import KeyGrant
 from api.llm import ServerGenerationConfigError, completion_model_and_kwargs
 from api.metrics import (
     NO_ERROR_TYPE,
@@ -53,7 +55,9 @@ from api.routes.deps import (
     QuestionSlotsDep,
     RagPipelineDep,
     SettingsDep,
+    TraceOwnerDep,
     TraceStoreDep,
+    WorkspaceSpannerDep,
 )
 from api.routes.responses import (
     history_messages,
@@ -556,10 +560,14 @@ async def answer_question(
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
     settings: SettingsDep,
+    spanner: WorkspaceSpannerDep,
 ) -> QuestionResponse:
     check_request_provider(request.llm_provider, settings, request.llm_temperature)
     check_rerank_top_k(request.rerank_top_k, settings)
     check_question_text(request.question)
+    if request.workspaces:
+        # Before the cache lookup: an answer across workspaces is never cached.
+        pipeline.span_workspaces(spanner(request.workspaces))
     lookup = (
         request.question,
         question_overrides(request),
@@ -747,13 +755,16 @@ def start_batch_job(
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
     settings: SettingsDep,
+    grant: Annotated[KeyGrant, Depends(request_grant)],
 ) -> BatchJobStartedResponse:
     check_request_provider(request.llm_provider, settings, request.llm_temperature)
     check_rerank_top_k(request.rerank_top_k, settings)
     for question in request.questions:
         check_question_text(question)
     overrides = question_overrides(request)
-    job = batch_job_store().add(str(settings.qdrant_collection), list(request.questions))
+    job = batch_job_store().add(
+        str(settings.qdrant_collection), list(request.questions), owner=grant.name
+    )
     if job is None:
         raise HTTPException(
             status_code=409,
@@ -803,8 +814,9 @@ def _start_batch_thread(job: BatchJob, *args: Any) -> None:
     ).start()
 
 
-def _batch_job(batch_id: str, settings: AppSettings) -> BatchJob:
-    job = batch_job_store().get(batch_id, str(settings.qdrant_collection))
+def _batch_job(batch_id: str, settings: AppSettings, owner: str | None) -> BatchJob:
+    # Another key's batch is "not found", the same as an unknown id (traces likewise).
+    job = batch_job_store().get(batch_id, str(settings.qdrant_collection), owner)
     if job is None:
         raise HTTPException(status_code=404, detail="No such batch here (or it was forgotten).")
     return job
@@ -833,8 +845,10 @@ def _batch_job_response(job: BatchJob) -> BatchJobResponse:
     dependencies=[Depends(require_api_key)],
     responses={404: {"description": "No such batch in this workspace."}},
 )
-def batch_job_status(batch_id: str, settings: SettingsDep) -> BatchJobResponse:
-    return _batch_job_response(_batch_job(batch_id, settings))
+def batch_job_status(
+    batch_id: str, settings: SettingsDep, owner: TraceOwnerDep
+) -> BatchJobResponse:
+    return _batch_job_response(_batch_job(batch_id, settings, owner))
 
 
 @router.post(
@@ -843,10 +857,12 @@ def batch_job_status(batch_id: str, settings: SettingsDep) -> BatchJobResponse:
     dependencies=[Depends(require_api_key)],
     responses={404: {"description": "No such batch in this workspace."}},
 )
-def cancel_batch_job(batch_id: str, settings: SettingsDep) -> BatchJobResponse:
+def cancel_batch_job(
+    batch_id: str, settings: SettingsDep, owner: TraceOwnerDep
+) -> BatchJobResponse:
     """Stop before the next question (the one being answered finishes)."""
 
-    job = _batch_job(batch_id, settings)
+    job = _batch_job(batch_id, settings, owner)
     job.cancel.set()
     return _batch_job_response(job)
 
@@ -915,10 +931,14 @@ def answer_question_stream(
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
     settings: SettingsDep,
+    spanner: WorkspaceSpannerDep,
 ) -> ClosingStreamingResponse:
     check_request_provider(request.llm_provider, settings, request.llm_temperature)
     check_rerank_top_k(request.rerank_top_k, settings)
     check_question_text(request.question)
+    if request.workspaces:
+        # Before the cache lookup: an answer across workspaces is never cached.
+        pipeline.span_workspaces(spanner(request.workspaces))
     # Taken here, before the 200 is committed, so a full server can still say 429.
     overrides = question_overrides(request)
     lookup = (

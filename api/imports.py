@@ -187,11 +187,18 @@ def start(
         _executor().submit(context.run, task)
     except RuntimeError:  # shutting down
         with _lock:
-            if entry in _waiting:
+            still_waiting = entry in _waiting
+            if still_waiting:
                 _waiting.remove(entry)
-        status.cancel.set()
-        status.finished_at = time.time()
-        cleanup()
+        # shutdown() took the entry first: it already ended it and ran its cleanup.
+        if still_waiting:
+            status.cancel.set()
+            status.finished_at = time.time()
+            # A resumable import keeps its spooled file for the next start, as one the
+            # shutdown found waiting does (its cleanup is the no-op in ``entry``).
+            if resumable:
+                status.interrupted = True
+            entry[1]()
     return status
 
 

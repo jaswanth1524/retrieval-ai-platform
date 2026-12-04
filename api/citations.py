@@ -228,6 +228,8 @@ class SourceCitation:
     page_end: int | None = None
     # The cross-encoder's score for the passage (normalized to [0, 1]).
     rerank_score: float | None = None
+    # An answer across workspaces: the one the passage is in ("" the default).
+    workspace: str | None = None
 
 
 def citation_from_dict(data: dict[str, Any]) -> SourceCitation:
@@ -254,6 +256,7 @@ def source_citations(
             text=_truncate_excerpt(chunk.text),
             page_end=chunk.page_end,
             rerank_score=chunk.rerank_score if scored else None,
+            workspace=chunk.workspace,
         )
         for index, chunk in enumerate(chunks, start=1)
     ]

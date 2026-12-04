@@ -50,13 +50,14 @@ _SUMMARY_COLUMNS = (
     ("kind", "TEXT NOT NULL DEFAULT 'question'"),
     ("rerank_min_score", "REAL"),
     ("key_name", "TEXT NOT NULL DEFAULT ''"),
+    ("spans", "TEXT NOT NULL DEFAULT ''"),
     # Which set of these columns a row has filled (_SUMMARY_LEVEL); 0 on rows written
     # before any existed, until they are filled in.
     ("summarized", "INTEGER NOT NULL DEFAULT 0"),
 )
 _SUMMARY_FIELDS = tuple(name for name, _ in _SUMMARY_COLUMNS if name != "summarized")
 # Raised when columns are added, so rows filled before are filled again.
-_SUMMARY_LEVEL = 4
+_SUMMARY_LEVEL = 5
 # Rows backfilled per transaction when an older archive is opened.
 _BACKFILL_ROWS = 500
 

@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
@@ -20,7 +20,6 @@ from api.corpus import bump_corpus_generation
 from api.dependencies import (
     get_answer_cache,
     get_workspace_settings_store,
-    request_grant,
     require_api_key,
     require_full_key,
 )
@@ -36,6 +35,8 @@ from api.routes.deps import (
     QuestionSlotsDep,
     RagPipelineDep,
     SettingsDep,
+    TraceGrantDep,
+    TraceOwnerDep,
     TraceStoreDep,
 )
 from api.routes.questions import question_slot
@@ -79,26 +80,33 @@ RECHECK_MAX = 100
 _recheck_running = threading.Lock()
 
 
-def trace_owner(grant: Annotated[KeyGrant, Depends(request_grant)]) -> str | None:
-    """Whose traces this request may see: None for all of the workspace's (a full key,
-    or an open server), else only those its own key asked for. A trace holds what was
-    asked, the prompt and the answer."""
+def _may_read(spans: str | list[str], grant: KeyGrant | None) -> bool:
+    """Whether ``grant`` may see a trace that spans ``spans`` (an answer across
+    workspaces quotes each one's passages): every one must be allowed it."""
 
-    return None if grant.level == "full" else grant.name
-
-
-TraceOwnerDep = Annotated[str | None, Depends(trace_owner)]
+    # A summary's column names the default "default" (an empty string would read as
+    # "spans nothing"); a trace's list keeps it as "".
+    names = [name for name in spans.split(",") if name] if isinstance(spans, str) else spans
+    if grant is None or not names:
+        return True
+    return all(grant.can_use(name) for name in names)
 
 
 def _own_trace(
-    trace_store: TraceStore, settings: AppSettings, trace_id: str, owner: str | None = None
+    trace_store: TraceStore,
+    settings: AppSettings,
+    trace_id: str,
+    owner: str | None = None,
+    grant: KeyGrant | None = None,
 ) -> QueryTrace:
     trace = trace_store.get(trace_id)
-    # Another workspace's or key's trace is "not found" here, the same as an unknown id.
+    # Another workspace's or key's trace is "not found" here, the same as an unknown id;
+    # so is one across workspaces this key isn't allowed every one of.
     if (
         trace is None
         or trace.workspace != workspace_of(settings)
         or (owner is not None and trace.key_name != owner)
+        or not _may_read(trace.spans, grant)
     ):
         raise TraceNotFoundError(f"No trace found with id '{trace_id}'.")
     return trace
@@ -411,10 +419,19 @@ def _score_report(
     response_class=StreamingResponse,
     responses={200: {"content": {"application/x-ndjson": {}}}},
 )
-def export_traces(trace_store: TraceStoreDep, settings: SettingsDep) -> StreamingResponse:
+def export_traces(
+    trace_store: TraceStoreDep, settings: SettingsDep, grant: TraceGrantDep
+) -> StreamingResponse:
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+
+    def readable() -> Iterator[str]:
+        for line in trace_store.export_lines(workspace_of(settings)):
+            # Answers across workspaces only for a key allowed every one of them.
+            if '"spans": []' in line or _may_read(json.loads(line).get("spans") or [], grant):
+                yield line
+
     return ClosingStreamingResponse(
-        trace_store.export_lines(workspace_of(settings)),
+        readable(),
         media_type="application/x-ndjson",
         headers={
             "Content-Disposition": f'attachment; filename="docrag-traces-{stamp}.jsonl"',
@@ -426,6 +443,7 @@ def export_traces(trace_store: TraceStoreDep, settings: SettingsDep) -> Streamin
 @router.get("/traces", response_model=TraceListResponse, dependencies=[Depends(require_api_key)])
 def list_traces(
     owner: TraceOwnerDep,
+    grant: TraceGrantDep,
     trace_store: TraceStoreDep,
     settings: SettingsDep,
     answer_status: Annotated[
@@ -446,6 +464,7 @@ def list_traces(
                 frozenset(answer_status) if answer_status else None,
                 key_name=owner,
             )
+            if _may_read(summary.spans, grant)
         ]
     )
 
@@ -456,9 +475,13 @@ def list_traces(
     dependencies=[Depends(require_api_key)],
 )
 def get_trace(
-    trace_id: str, trace_store: TraceStoreDep, settings: SettingsDep, owner: TraceOwnerDep
+    trace_id: str,
+    trace_store: TraceStoreDep,
+    settings: SettingsDep,
+    owner: TraceOwnerDep,
+    grant: TraceGrantDep,
 ) -> TraceDetailResponse:
-    return trace_detail_response(_own_trace(trace_store, settings, trace_id, owner))
+    return trace_detail_response(_own_trace(trace_store, settings, trace_id, owner, grant))
 
 
 # This workspace's cached answers (ANSWER_CACHE_SIZE): what was asked and how old the
@@ -526,10 +549,16 @@ def rerun_trace(
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
     owner: TraceOwnerDep,
+    grant: TraceGrantDep,
 ) -> TraceRerunResponse:
-    original = _own_trace(trace_store, settings, trace_id, owner)
+    original = _own_trace(trace_store, settings, trace_id, owner, grant)
     if original.kind != "question" or original.config is None:
         raise HTTPException(status_code=400, detail="Only a question's trace can be run again.")
+    if original.spans:
+        raise HTTPException(
+            status_code=409,
+            detail="An answer across workspaces can't be run again (a rerun searches one).",
+        )
     update = request.model_dump(exclude_none=True)
     if int(update.get("rerank_top_k", settings.rerank_top_k)) > int(settings.fused_top_n):
         raise HTTPException(status_code=400, detail="rerank_top_k can't exceed FUSED_TOP_N.")
@@ -571,6 +600,7 @@ def what_if(
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
     owner: TraceOwnerDep,
+    grant: TraceGrantDep,
 ) -> TraceWhatIfResponse:
     update = request.model_dump(exclude_none=True, exclude={"limit", "only_unanswered"})
     statuses = UNANSWERED_STATUSES if request.only_unanswered else None
@@ -582,7 +612,11 @@ def what_if(
             limit=int(settings.trace_store_max_rows),
             key_name=owner,
         )
-        if summary.kind == "question" and summary.gated and summary.answer_status
+        # One across workspaces would be searched again in this one only.
+        if summary.kind == "question"
+        and summary.gated
+        and summary.answer_status
+        and not summary.spans
     ][: request.limit]
     if not _recheck_running.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A re-check is already running.")
@@ -627,11 +661,12 @@ def diff_traces(
     trace_store: TraceStoreDep,
     settings: SettingsDep,
     owner: TraceOwnerDep,
+    grant: TraceGrantDep,
 ) -> TraceDiffResponse:
     return _diff_response(
         trace_diff(
-            _own_trace(trace_store, settings, trace_id, owner),
-            _own_trace(trace_store, settings, other_id, owner),
+            _own_trace(trace_store, settings, trace_id, owner, grant),
+            _own_trace(trace_store, settings, other_id, owner, grant),
         )
     )
 

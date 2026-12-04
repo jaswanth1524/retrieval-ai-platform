@@ -12,7 +12,7 @@ from api.dependencies import clear_dependency_caches
 from cli.client import DocragClient
 from cli.mcp_server import build_server
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
-from tests.test_mcp_server import text_of
+from tests.test_mcp_server import error_of, text_of
 
 
 @pytest.mark.asyncio
@@ -44,10 +44,8 @@ async def test_index_status_and_the_tag_and_delete_tools() -> None:
             await writer.call_tool("tag_document", {"filename": "a.txt", "tags": ["hr"]})
         )
         assert tagged == "a.txt: hr"
-        refused = text_of(
-            await writer.call_tool(
-                "delete_document", {"filename": "a.txt", "confirm_filename": "b.txt"}
-            )
+        refused = await error_of(
+            writer, "delete_document", {"filename": "a.txt", "confirm_filename": "b.txt"}
         )
         assert refused.startswith("Nothing was deleted")
         deleted = text_of(

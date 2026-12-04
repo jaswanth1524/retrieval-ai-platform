@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import mimetypes
 import os
@@ -9,7 +10,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from api.audit import audit
@@ -109,8 +110,16 @@ def list_duplicates(
     "/documents",
     response_model=DocumentListResponse,
     dependencies=[Depends(require_api_key)],
+    responses={
+        304: {
+            "description": "The listing is the one the client holds (If-None-Match names "
+            "its ETag): nothing is sent again."
+        }
+    },
 )
 def list_documents(
+    http_request: Request,
+    http_response: Response,
     repository: VectorRepositoryDep,
     settings: SettingsDep,
     raw_store: RawDocumentStoreDep,
@@ -119,6 +128,14 @@ def list_documents(
     cursor: Annotated[str | None, Query(max_length=REQUEST_FILENAME_MAX_CHARS)] = None,
     prefix: Annotated[str | None, Query(max_length=REQUEST_FILENAME_MAX_CHARS)] = None,
     tag: Annotated[str | None, Query(max_length=REQUEST_TAG_MAX_CHARS)] = None,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=REQUEST_FILENAME_MAX_CHARS,
+            description="Only documents whose name contains this, ignoring case "
+            "(a search by name, without reading the whole listing).",
+        ),
+    ] = None,
 ) -> DocumentListResponse:
     metadata = repository.filename_metadata(settings)
     corpus_documents.labels(workspace=workspace_of(settings) or "default").set(len(metadata))
@@ -129,12 +146,12 @@ def list_documents(
     total: int | None = None
     next_cursor: str | None = None
     stale_total: int | None = None
-    if limit is not None or cursor is not None or prefix is not None or tag is not None:
+    if any(value is not None for value in (limit, cursor, prefix, tag, q)):
         # Over every document, not this page: a client asking for one page (a status
         # line) read len(stale_filenames) and never saw more than the page held.
         stale_total = sum(1 for meta in metadata.values() if is_stale(meta))
-        metadata, total, next_cursor = _page(metadata, limit, cursor, prefix, tag)
-    return DocumentListResponse(
+        metadata, total, next_cursor = _page(metadata, limit, cursor, prefix, tag, q)
+    listing = DocumentListResponse(
         total=total,
         stale_total=stale_total,
         next_cursor=next_cursor,
@@ -166,6 +183,15 @@ def list_documents(
             name: meta.content_sha256 for name, meta in metadata.items() if meta.content_sha256
         },
     )
+    # The UI lists the corpus every minute (and on every tab focus): a listing it already
+    # holds is answered with a 304 instead of every document's details again. The tag is
+    # the body's own hash, so any change (a URL refresh's status too) gives a new one.
+    etag = '"' + hashlib.sha256(listing.model_dump_json().encode()).hexdigest()[:32] + '"'
+    headers = {"ETag": etag, "Vary": "X-Workspace, X-API-Key", "Cache-Control": "no-cache"}
+    if etag in [tag.strip() for tag in http_request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers=headers)  # type: ignore[return-value]
+    http_response.headers.update(headers)
+    return listing
 
 
 def _page(
@@ -174,6 +200,7 @@ def _page(
     cursor: str | None,
     prefix: str | None,
     tag: str | None,
+    q: str | None = None,
 ) -> tuple[dict[str, DocumentMetadata], int, str | None]:
     """One page of the listing, in name order: the documents whose name starts with
     ``prefix`` and that carry ``tag`` (compared without case), after ``cursor`` (the
@@ -181,11 +208,13 @@ def _page(
     page's cursor."""
 
     wanted = tag.casefold() if tag else None
+    needle = q.strip().casefold() if q else ""
     names = sorted(
         name
         for name, meta in metadata.items()
         if (not prefix or name.startswith(prefix))
         and (wanted is None or any(held.casefold() == wanted for held in meta.tags))
+        and (not needle or needle in name.casefold())
     )
     after = [name for name in names if cursor is None or name > cursor]
     page = after if limit is None else after[:limit]
@@ -209,7 +238,10 @@ def missing_documents(
     missing = []
     for document in request.documents:
         meta = metadata.get(document.name)
-        if meta is None or meta.content_sha256 != document.sha256:
+        # Incomplete: a write cut off part way leaves points that all carry the new hash
+        # but fewer than the document has, and a sync that trusted the hash never sent it
+        # again (without kept originals nothing else would re-index it).
+        if meta is None or meta.content_sha256 != document.sha256 or meta.incomplete:
             missing.append(document.name)
     return MissingDocumentsResponse(missing=missing)
 
