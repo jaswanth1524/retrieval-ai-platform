@@ -46,6 +46,7 @@ from api.parsers.html import parse_html_document
 from api.parsers.image import IMAGE_EXTENSIONS, ocr_available, parse_image_document
 from api.parsers.ipynb import parse_ipynb_document
 from api.parsers.mbox import parse_mbox_document
+from api.parsers.msg import parse_msg_document
 from api.parsers.odp import parse_odp_document
 from api.parsers.ods import parse_ods_document
 from api.parsers.odt import parse_odt_document
@@ -154,6 +155,12 @@ def _parse_docx(
     return parse_docx_document(filename, content, hidden=_hidden(settings))
 
 
+def _parse_msg(
+    filename: str, content: bytes, settings: AppSettings | None
+) -> list[DocumentSection]:
+    return parse_msg_document(filename, content)
+
+
 def _parse_epub(
     filename: str, content: bytes, settings: AppSettings | None
 ) -> list[DocumentSection]:
@@ -256,10 +263,15 @@ MARKUP_TEXT_EXTENSIONS = frozenset({".rst", ".adoc", ".asciidoc", ".tex", ".org"
 PARSERS: dict[str, Parser] = {
     ".pdf": parse_pdf_document,
     ".docx": _parse_docx,
+    # Macro-enabled Office files: the same formats (the macros are never read or run).
+    ".docm": _parse_docx,
     ".epub": _parse_epub,
     ".eml": _parse_eml,
+    ".msg": _parse_msg,
     ".xlsx": parse_xlsx_document,
+    ".xlsm": parse_xlsx_document,
     ".pptx": _parse_pptx,
+    ".pptm": _parse_pptx,
     ".md": _parse_markdown,
     ".markdown": _parse_markdown,
     ".html": _parse_html,
@@ -548,7 +560,7 @@ def parse_document_bytes(
     return kept if dated is None else [replace(s, doc_date=dated) for s in kept]
 
 
-_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx", ".docm", ".pptm", ".xlsm"})
 _CORE_DATE_RE = {
     tag: re.compile(rf"<dcterms:{tag}\b[^>]*>\s*([0-9T:.+Z-]{{10,35}})\s*</dcterms:{tag}>")
     for tag in ("modified", "created")

@@ -31,6 +31,34 @@ def _check_docx_expanded_size(filename: str, content: bytes) -> None:
     check_zip_expanded_size(filename, content, "DOCX", DOCX_MAX_EXPANDED_BYTES)
 
 
+# A macro-enabled document (.docm) is a DOCX whose main part says so; its macros live in
+# a part of their own, never read here. python-docx's Document() refuses that type.
+_WORD_MAIN_TYPES = frozenset(
+    {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+        "application/vnd.ms-word.document.macroEnabled.main+xml",
+    }
+)
+
+
+def _open_document(content: bytes) -> Any:
+    """The python-docx document of a .docx or .docm (what ``docx.Document`` does, with
+    the macro-enabled main part allowed too)."""
+
+    from docx.opc.part import PartFactory
+    from docx.package import Package
+    from docx.parts.document import DocumentPart
+
+    # python-docx builds its document part by content type, and knows only the plain
+    # one: the macro-enabled main part is read by the same class (idempotent).
+    for content_type in _WORD_MAIN_TYPES:
+        PartFactory.part_type_for.setdefault(content_type, DocumentPart)
+    part = Package.open(BytesIO(content)).main_document_part
+    if part.content_type not in _WORD_MAIN_TYPES:
+        raise ValueError(f"not a Word document (content type {part.content_type})")
+    return part.document
+
+
 def parse_docx_document(
     filename: str, content: bytes, *, hidden: bool = False
 ) -> list[DocumentSection]:
@@ -43,12 +71,11 @@ def parse_docx_document(
     them, and the headers' and footers' text is a last section of its own.
     """
 
-    from docx import Document
     from docx.text.paragraph import Paragraph
 
     _check_docx_expanded_size(filename, content)
     try:
-        document = Document(BytesIO(content))
+        document = _open_document(content)
     except Exception as exc:
         raise DocumentParseError(f"Could not parse DOCX '{filename}'.") from exc
 
