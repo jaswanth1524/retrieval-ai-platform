@@ -48,7 +48,11 @@ def _chunk(**change: Any) -> RerankedChunk:
 def test_every_option_is_off_by_default() -> None:
     settings = make_test_settings()
     for name in OPTIONS:
+        if name == "rerank_max_passage_chars":
+            continue  # on since pass 29 (owner-approved, measured)
         assert not getattr(settings, name), name
+    assert settings.rerank_max_passage_chars == 800
+    assert settings.rerank_candidates == 40
 
 
 def test_only_the_options_that_change_indexed_text_stale_a_document() -> None:

@@ -146,6 +146,8 @@ def dense_vectors_config(settings: AppSettings) -> dict[str, models.VectorParams
         settings.qdrant_dense_vector_name: models.VectorParams(
             size=int(settings.qdrant_dense_vector_size),
             distance=models.Distance.COSINE,
+            # Only sent when asked for: Qdrant's own default (in RAM) otherwise.
+            on_disk=True if settings.qdrant_vectors_on_disk else None,
         )
     }
 
@@ -196,6 +198,33 @@ def ensure_quantization(
         "%s scalar quantization on collection %r.",
         "Enabled" if wanted is not None else "Disabled",
         settings.qdrant_collection,
+    )
+
+
+def ensure_vectors_on_disk(
+    client: QdrantClient,
+    settings: AppSettings,
+    collection_info: models.CollectionInfo,
+) -> None:
+    """Bring an existing collection's dense vector storage in line with
+    QDRANT_VECTORS_ON_DISK, in place (Qdrant moves the stored vectors; nothing is
+    re-embedded)."""
+
+    vectors = collection_info.config.params.vectors
+    params = vectors.get(settings.qdrant_dense_vector_name) if isinstance(vectors, dict) else None
+    if params is None:
+        return
+    wanted = bool(settings.qdrant_vectors_on_disk)
+    if bool(params.on_disk) == wanted:
+        return
+    client.update_collection(
+        collection_name=settings.qdrant_collection,
+        vectors_config={settings.qdrant_dense_vector_name: models.VectorParamsDiff(on_disk=wanted)},
+    )
+    logger.info(
+        "Dense vectors of collection %r now kept %s.",
+        settings.qdrant_collection,
+        "on disk" if wanted else "in memory",
     )
 
 
@@ -478,6 +507,7 @@ def _ensure_collection_against_qdrant(
     ensure_payload_indexes(client, collection_name, collection_info)
     ensure_sparse_idf(client, settings, collection_info)
     ensure_quantization(client, settings, collection_info)
+    ensure_vectors_on_disk(client, settings, collection_info)
     return CollectionReady(
         collection_name=collection_name,
         created=False,

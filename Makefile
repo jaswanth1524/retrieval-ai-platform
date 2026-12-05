@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-answer eval-record eval-replay eval-ragas eval-diff eval-report
+.PHONY: check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -129,6 +129,17 @@ eval-ragas:
 # make eval-diff BEFORE=old-answers.json AFTER=eval-answers.json
 eval-diff:
 	uv run python -m eval.harness diff $(BEFORE) $(AFTER)
+
+# Latency (and, with BENCH_ARGS="--pid N" or "--container NAME", memory) of a running
+# server: p50/p95 per stage over the first BENCH_LIMIT questions, answer cache bypassed
+# (start the server with RERANK_CACHE_SIZE=0 to repeat questions: the rerank cache stays on).
+# e.g. make bench BENCH_SERVER=http://127.0.0.1:8000 BENCH_ARGS="--container docrag-api-1"
+BENCH_DATASET ?= eval/datasets/handbook_eval.jsonl
+BENCH_SERVER ?= http://127.0.0.1:8000
+BENCH_LIMIT ?= 10
+BENCH_ARGS ?=
+bench:
+	uv run python -m eval.bench $(BENCH_DATASET) --server $(BENCH_SERVER) --limit $(BENCH_LIMIT) $(BENCH_ARGS)
 
 # One run as an HTML page (with eval-ragas's scores when present).
 eval-report:

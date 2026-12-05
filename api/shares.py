@@ -43,6 +43,16 @@ class ShareLimitError(Exception):
     """The workspace already holds SHARE_MAX_PER_WORKSPACE shares."""
 
 
+def new_share_id() -> str:
+    """A random share id that doesn't start with "-": the CLI (`docrag shares show <id>`)
+    and other argument parsers read such an id as an option."""
+
+    while True:
+        share_id = secrets.token_urlsafe(16)
+        if not share_id.startswith("-"):
+            return share_id
+
+
 @dataclass(frozen=True)
 class Share:
     id: str
@@ -95,7 +105,7 @@ class ShareStore:
     ) -> Share:
         now = self._clock()
         share = Share(
-            id=secrets.token_urlsafe(16),
+            id=new_share_id(),
             workspace=workspace or "default",
             created_at=now,
             expires_at=now + self._ttl if self._ttl > 0 else None,

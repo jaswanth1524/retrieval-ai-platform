@@ -39,6 +39,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "qdrant_api_key",
             "qdrant_quantization",
             "qdrant_quantization_oversampling",
+            "qdrant_vectors_on_disk",
         ),
     ),
     (
@@ -57,7 +58,9 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "embedding_threads",
             "reranker_threads",
             "rerank_cache_size",
+            "reranker_idle_unload_seconds",
             "warmup_models",
+            "warmup_llm",
             "source_page_ranges",
             "source_dates_in_prompt",
             "rerank_max_passage_chars",

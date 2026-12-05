@@ -52,14 +52,16 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "fused_top_n": 50,
     "min_section_words": 0,
+    "platform_machine": "arm64",
     "qdrant_quantization": "none",
-    "query_expansion_count": 3,
-    "query_expansion_enabled": false,
     "query_decomposition_enabled": false,
     "query_decomposition_max_parts": 3,
+    "query_expansion_count": 3,
+    "query_expansion_enabled": false,
     "recency_boost_weight": 0.0,
-    "rerank_candidates": 50,
+    "rerank_candidates": 40,
     "rerank_fallback_count": 3,
+    "rerank_max_passage_chars": 800,
     "rerank_min_score": 0.15,
     "rerank_relative_floor": 0.0,
     "rerank_top_k": 8,
@@ -78,6 +80,11 @@
     6,
     8
   ],
+  "latency_ms": {
+    "mean": 348.5,
+    "p50": 322.1,
+    "p95": 860.5
+  },
   "per_question": [
     {
       "chunk": {
@@ -115,6 +122,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 64.8,
+        "rerank_ms": 782.9,
+        "search_ms": 4.0,
+        "total_ms": 860.5
       },
       "question": "How far ahead does company policy say employees must book flights?"
     },
@@ -155,6 +171,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 17.4,
+        "rerank_ms": 327.8,
+        "search_ms": 4.7,
+        "total_ms": 354.0
+      },
       "question": "What daily meal allowance do employees get abroad under the policy?"
     },
     {
@@ -193,6 +218,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.9,
+        "rerank_ms": 310.9,
+        "search_ms": 3.1,
+        "total_ms": 322.7
       },
       "question": "How long do employees have to submit receipts under company policy?"
     },
@@ -233,6 +267,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.4,
+        "rerank_ms": 352.0,
+        "search_ms": 3.5,
+        "total_ms": 361.4
+      },
       "question": "What mileage rate does the company pay employees for a private car?"
     },
     {
@@ -271,6 +314,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.6,
+        "rerank_ms": 298.3,
+        "search_ms": 3.1,
+        "total_ms": 307.6
       },
       "question": "How long must admin console passwords be according to company policy?"
     },
@@ -311,6 +363,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.6,
+        "rerank_ms": 291.5,
+        "search_ms": 3.2,
+        "total_ms": 300.7
+      },
       "question": "Where should employees report a phishing email under the policy?"
     },
     {
@@ -349,6 +410,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.6,
+        "rerank_ms": 344.2,
+        "search_ms": 3.4,
+        "total_ms": 354.9
       },
       "question": "How many days a week does company policy let employees work remotely?"
     },
@@ -389,6 +459,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.6,
+        "rerank_ms": 332.1,
+        "search_ms": 3.1,
+        "total_ms": 340.7
+      },
       "question": "How big is the home office stipend the company gives employees?"
     },
     {
@@ -427,6 +506,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.7,
+        "rerank_ms": 339.6,
+        "search_ms": 2.9,
+        "total_ms": 349.4
       },
       "question": "How many vacation days does the company give full-time employees?"
     },
@@ -467,6 +555,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.4,
+        "rerank_ms": 313.5,
+        "search_ms": 3.6,
+        "total_ms": 323.0
+      },
       "question": "How long is paid parental leave for employees under company policy?"
     },
     {
@@ -505,6 +602,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.5,
+        "rerank_ms": 286.5,
+        "search_ms": 3.6,
+        "total_ms": 299.4
       },
       "question": "When must new employees finish compliance training under company policy?"
     },
@@ -545,6 +651,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 2.8,
+        "rerank_ms": 289.7,
+        "search_ms": 3.3,
+        "total_ms": 298.1
+      },
       "question": "How many quotes does company policy require for large purchases?"
     },
     {
@@ -583,6 +698,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.5,
+        "rerank_ms": 292.2,
+        "search_ms": 2.8,
+        "total_ms": 300.7
       },
       "question": "Does company policy require a sanctions screening for new vendors?"
     },
@@ -623,6 +747,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.7,
+        "rerank_ms": 320.4,
+        "search_ms": 2.8,
+        "total_ms": 329.6
+      },
       "question": "How long does the company archive customer invoices under the policy?"
     },
     {
@@ -661,6 +794,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.1,
+        "rerank_ms": 285.6,
+        "search_ms": 3.8,
+        "total_ms": 294.6
       },
       "question": "How long does company policy keep backups?"
     },
@@ -701,6 +843,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.5,
+        "rerank_ms": 291.9,
+        "search_ms": 2.6,
+        "total_ms": 300.8
+      },
       "question": "Which supplier gifts must employees declare under company policy?"
     },
     {
@@ -739,6 +890,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.7,
+        "rerank_ms": 313.6,
+        "search_ms": 2.8,
+        "total_ms": 322.1
       },
       "question": "Who handles harassment complaints from employees under the policy?"
     },
@@ -779,6 +939,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.7,
+        "rerank_ms": 308.1,
+        "search_ms": 3.0,
+        "total_ms": 316.8
+      },
       "question": "How often does the company replace employee laptops?"
     },
     {
@@ -817,6 +986,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.4,
+        "rerank_ms": 275.5,
+        "search_ms": 3.2,
+        "total_ms": 285.3
       },
       "question": "Where can employees install software from under company policy?"
     }
