@@ -59,8 +59,9 @@
     "query_expansion_count": 3,
     "query_expansion_enabled": false,
     "recency_boost_weight": 0.0,
-    "rerank_candidates": 50,
+    "rerank_candidates": 40,
     "rerank_fallback_count": 3,
+    "rerank_max_passage_chars": 800,
     "rerank_min_score": 0.15,
     "rerank_relative_floor": 0.0,
     "rerank_top_k": 8,
@@ -79,6 +80,11 @@
     6,
     8
   ],
+  "latency_ms": {
+    "mean": 299.4,
+    "p50": 291.8,
+    "p95": 322.0
+  },
   "per_question": [
     {
       "chunk": {
@@ -121,10 +127,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 63.1,
-        "rerank_ms": 725.9,
-        "search_ms": 6.2,
-        "total_ms": 799.0
+        "embed_ms": 61.8,
+        "rerank_ms": 602.6,
+        "search_ms": 3.8,
+        "total_ms": 670.5
       },
       "question": "How old do you have to be to join?"
     },
@@ -169,10 +175,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 4.7,
-        "rerank_ms": 383.7,
-        "search_ms": 4.3,
-        "total_ms": 396.0
+        "embed_ms": 3.7,
+        "rerank_ms": 313.2,
+        "search_ms": 2.8,
+        "total_ms": 322.0
       },
       "question": "What do I need to do before I get a door fob?"
     },
@@ -217,10 +223,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 333.2,
-        "search_ms": 3.1,
-        "total_ms": 343.7
+        "embed_ms": 3.4,
+        "rerank_ms": 268.6,
+        "search_ms": 2.7,
+        "total_ms": 277.8
       },
       "question": "When can day members use the workshop?"
     },
@@ -265,10 +271,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.5,
-        "rerank_ms": 344.0,
-        "search_ms": 3.7,
-        "total_ms": 354.3
+        "embed_ms": 3.7,
+        "rerank_ms": 266.7,
+        "search_ms": 2.8,
+        "total_ms": 276.9
       },
       "question": "Who can get into the building at night?"
     },
@@ -313,10 +319,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.6,
-        "rerank_ms": 351.3,
-        "search_ms": 4.6,
-        "total_ms": 362.0
+        "embed_ms": 3.5,
+        "rerank_ms": 279.8,
+        "search_ms": 2.8,
+        "total_ms": 288.1
       },
       "question": "How much notice do I give to end my membership?"
     },
@@ -361,10 +367,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.9,
-        "rerank_ms": 362.9,
-        "search_ms": 5.4,
-        "total_ms": 375.7
+        "embed_ms": 3.7,
+        "rerank_ms": 292.0,
+        "search_ms": 2.9,
+        "total_ms": 300.8
       },
       "question": "How much deposit comes back when I hand in my fob?"
     },
@@ -409,10 +415,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 338.3,
-        "search_ms": 4.0,
-        "total_ms": 349.3
+        "embed_ms": 3.3,
+        "rerank_ms": 279.0,
+        "search_ms": 2.9,
+        "total_ms": 287.6
       },
       "question": "How many visitors can I take in with me?"
     },
@@ -457,10 +463,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 359.0,
-        "search_ms": 4.1,
-        "total_ms": 369.7
+        "embed_ms": 3.4,
+        "rerank_ms": 285.5,
+        "search_ms": 2.8,
+        "total_ms": 294.2
       },
       "question": "Can a visitor use the powered tools?"
     },
@@ -505,10 +511,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 350.8,
-        "search_ms": 3.5,
-        "total_ms": 360.9
+        "embed_ms": 3.6,
+        "rerank_ms": 280.7,
+        "search_ms": 3.0,
+        "total_ms": 290.2
       },
       "question": "What is the current monthly price of full membership?"
     },
@@ -553,10 +559,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 343.6,
-        "search_ms": 3.0,
-        "total_ms": 354.2
+        "embed_ms": 3.5,
+        "rerank_ms": 270.0,
+        "search_ms": 2.7,
+        "total_ms": 278.9
       },
       "question": "What does day membership cost per month now?"
     },
@@ -601,10 +607,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.1,
-        "rerank_ms": 318.9,
-        "search_ms": 2.6,
-        "total_ms": 328.0
+        "embed_ms": 4.9,
+        "rerank_ms": 245.1,
+        "search_ms": 2.8,
+        "total_ms": 255.2
       },
       "question": "Is there a discount for students?"
     },
@@ -649,10 +655,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 363.1,
-        "search_ms": 3.3,
-        "total_ms": 373.6
+        "embed_ms": 3.6,
+        "rerank_ms": 289.2,
+        "search_ms": 2.7,
+        "total_ms": 297.9
       },
       "question": "What is the current charge per minute of laser time?"
     },
@@ -697,10 +703,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 352.8,
-        "search_ms": 2.7,
-        "total_ms": 361.8
+        "embed_ms": 3.4,
+        "rerank_ms": 283.7,
+        "search_ms": 2.6,
+        "total_ms": 291.8
       },
       "question": "How is 3D printing priced?"
     },
@@ -745,10 +751,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 349.0,
-        "search_ms": 3.1,
-        "total_ms": 358.6
+        "embed_ms": 3.5,
+        "rerank_ms": 273.1,
+        "search_ms": 2.7,
+        "total_ms": 281.2
       },
       "question": "What happens if I don't pay my fee?"
     },
@@ -793,10 +799,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 334.0,
-        "search_ms": 3.2,
-        "total_ms": 344.4
+        "embed_ms": 3.2,
+        "rerank_ms": 266.4,
+        "search_ms": 3.4,
+        "total_ms": 276.0
       },
       "question": "What did full membership cost back in 2019?"
     },
@@ -841,10 +847,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 354.6,
-        "search_ms": 3.2,
-        "total_ms": 364.5
+        "embed_ms": 3.5,
+        "rerank_ms": 295.9,
+        "search_ms": 2.6,
+        "total_ms": 304.1
       },
       "question": "Who is allowed to start a laser job?"
     },
@@ -890,9 +896,9 @@
       ],
       "latency_ms": {
         "embed_ms": 3.4,
-        "rerank_ms": 348.7,
-        "search_ms": 3.9,
-        "total_ms": 358.9
+        "rerank_ms": 280.6,
+        "search_ms": 2.7,
+        "total_ms": 289.0
       },
       "question": "Am I allowed to laser cut vinyl?"
     },
@@ -938,9 +944,9 @@
       ],
       "latency_ms": {
         "embed_ms": 3.6,
-        "rerank_ms": 383.0,
-        "search_ms": 5.6,
-        "total_ms": 396.3
+        "rerank_ms": 315.8,
+        "search_ms": 2.7,
+        "total_ms": 324.1
       },
       "question": "What is the thickest plywood the laser can cut?"
     },
@@ -985,10 +991,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 366.0,
-        "search_ms": 3.8,
-        "total_ms": 376.3
+        "embed_ms": 3.4,
+        "rerank_ms": 295.9,
+        "search_ms": 3.0,
+        "total_ms": 304.9
       },
       "question": "Can I leave the room while the laser is working?"
     },
@@ -1033,10 +1039,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.8,
-        "rerank_ms": 379.3,
-        "search_ms": 3.4,
-        "total_ms": 389.4
+        "embed_ms": 3.7,
+        "rerank_ms": 303.1,
+        "search_ms": 2.7,
+        "total_ms": 311.7
       },
       "question": "What should I do if something catches fire in the laser?"
     },
@@ -1081,10 +1087,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.0,
-        "rerank_ms": 379.0,
-        "search_ms": 3.3,
-        "total_ms": 387.9
+        "embed_ms": 3.5,
+        "rerank_ms": 305.5,
+        "search_ms": 2.9,
+        "total_ms": 314.1
       },
       "question": "What has to be emptied after using the laser?"
     },
@@ -1129,10 +1135,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 362.2,
-        "search_ms": 3.4,
-        "total_ms": 371.3
+        "embed_ms": 3.5,
+        "rerank_ms": 275.2,
+        "search_ms": 2.8,
+        "total_ms": 283.5
       },
       "question": "Do I need eye protection in the wood shop?"
     },
@@ -1177,10 +1183,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.5,
-        "rerank_ms": 374.0,
+        "embed_ms": 3.7,
+        "rerank_ms": 307.5,
         "search_ms": 2.6,
-        "total_ms": 383.6
+        "total_ms": 316.1
       },
       "question": "Should I wear gloves on the lathe in the wood shop?"
     },
@@ -1225,10 +1231,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 343.4,
-        "search_ms": 2.9,
-        "total_ms": 351.7
+        "embed_ms": 3.3,
+        "rerank_ms": 276.8,
+        "search_ms": 2.6,
+        "total_ms": 284.6
       },
       "question": "When do I need a push stick?"
     },
@@ -1273,10 +1279,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 4.1,
-        "rerank_ms": 378.5,
-        "search_ms": 3.1,
-        "total_ms": 389.0
+        "embed_ms": 3.6,
+        "rerank_ms": 301.5,
+        "search_ms": 2.7,
+        "total_ms": 309.9
       },
       "question": "What must be running before I start a woodworking machine?"
     },
@@ -1322,9 +1328,9 @@
       ],
       "latency_ms": {
         "embed_ms": 3.4,
-        "rerank_ms": 362.5,
-        "search_ms": 3.4,
-        "total_ms": 372.6
+        "rerank_ms": 296.5,
+        "search_ms": 2.7,
+        "total_ms": 304.4
       },
       "question": "How do I check salvaged wood before cutting it?"
     },
@@ -1369,10 +1375,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 351.0,
-        "search_ms": 4.3,
-        "total_ms": 361.5
+        "embed_ms": 3.1,
+        "rerank_ms": 276.1,
+        "search_ms": 2.5,
+        "total_ms": 283.8
       },
       "question": "Where is welding permitted?"
     },
@@ -1417,10 +1423,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 4.0,
-        "rerank_ms": 381.1,
-        "search_ms": 3.3,
-        "total_ms": 392.3
+        "embed_ms": 3.6,
+        "rerank_ms": 297.4,
+        "search_ms": 2.7,
+        "total_ms": 306.3
       },
       "question": "Can I weld when nobody else is around?"
     },
@@ -1465,10 +1471,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 360.9,
-        "search_ms": 3.1,
-        "total_ms": 371.0
+        "embed_ms": 3.3,
+        "rerank_ms": 294.2,
+        "search_ms": 2.6,
+        "total_ms": 302.5
       },
       "question": "How long is the fire watch after welding?"
     },
@@ -1513,10 +1519,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 345.9,
+        "embed_ms": 3.6,
+        "rerank_ms": 276.2,
         "search_ms": 2.9,
-        "total_ms": 355.5
+        "total_ms": 285.1
       },
       "question": "Where does metal swarf go?"
     },
@@ -1561,10 +1567,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.7,
-        "rerank_ms": 340.7,
-        "search_ms": 3.7,
-        "total_ms": 351.2
+        "embed_ms": 3.2,
+        "rerank_ms": 252.9,
+        "search_ms": 2.8,
+        "total_ms": 260.9
       },
       "question": "How do I reserve a machine?"
     },
@@ -1609,10 +1615,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.8,
-        "rerank_ms": 364.3,
-        "search_ms": 3.7,
-        "total_ms": 375.4
+        "embed_ms": 3.5,
+        "rerank_ms": 294.1,
+        "search_ms": 2.8,
+        "total_ms": 302.8
       },
       "question": "What is the longest I can book a machine for?"
     },
@@ -1657,10 +1663,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.1,
-        "rerank_ms": 341.8,
-        "search_ms": 3.4,
-        "total_ms": 352.7
+        "embed_ms": 3.5,
+        "rerank_ms": 284.4,
+        "search_ms": 2.7,
+        "total_ms": 293.5
       },
       "question": "How many bookings can I have lined up?"
     },
@@ -1705,10 +1711,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 351.8,
-        "search_ms": 4.5,
-        "total_ms": 363.1
+        "embed_ms": 3.3,
+        "rerank_ms": 271.7,
+        "search_ms": 3.0,
+        "total_ms": 280.2
       },
       "question": "What if I turn up late for my slot?"
     },
@@ -1753,10 +1759,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 323.8,
-        "search_ms": 3.0,
-        "total_ms": 333.9
+        "embed_ms": 3.5,
+        "rerank_ms": 288.7,
+        "search_ms": 2.7,
+        "total_ms": 297.3
       },
       "question": "How early should I cancel a booking?"
     },
@@ -1801,10 +1807,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 336.8,
-        "search_ms": 2.5,
-        "total_ms": 346.1
+        "embed_ms": 3.3,
+        "rerank_ms": 269.1,
+        "search_ms": 2.7,
+        "total_ms": 277.2
       },
       "question": "Where can I find a plaster?"
     },
@@ -1849,10 +1855,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.5,
-        "rerank_ms": 341.5,
-        "search_ms": 2.8,
-        "total_ms": 351.0
+        "embed_ms": 3.3,
+        "rerank_ms": 289.6,
+        "search_ms": 2.6,
+        "total_ms": 297.9
       },
       "question": "How soon must a near miss be written up?"
     },
@@ -1897,10 +1903,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 370.0,
-        "search_ms": 2.8,
-        "total_ms": 379.3
+        "embed_ms": 3.4,
+        "rerank_ms": 289.9,
+        "search_ms": 2.5,
+        "total_ms": 298.4
       },
       "question": "Where do we gather if the building is evacuated?"
     },
@@ -1945,10 +1951,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 377.6,
+        "embed_ms": 3.5,
+        "rerank_ms": 286.1,
         "search_ms": 3.2,
-        "total_ms": 386.7
+        "total_ms": 296.2
       },
       "question": "Which machines can't I use on my own?"
     },
@@ -1993,10 +1999,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.8,
-        "rerank_ms": 351.9,
-        "search_ms": 3.9,
-        "total_ms": 362.6
+        "embed_ms": 3.2,
+        "rerank_ms": 281.2,
+        "search_ms": 2.8,
+        "total_ms": 289.3
       },
       "question": "A machine is broken, what do I do?"
     },
@@ -2041,10 +2047,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.7,
-        "rerank_ms": 356.7,
+        "embed_ms": 3.5,
+        "rerank_ms": 277.3,
         "search_ms": 3.3,
-        "total_ms": 365.8
+        "total_ms": 286.8
       },
       "question": "How big is a member's shelf?"
     },
@@ -2089,10 +2095,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.6,
-        "rerank_ms": 362.0,
-        "search_ms": 2.9,
-        "total_ms": 372.6
+        "embed_ms": 3.2,
+        "rerank_ms": 271.6,
+        "search_ms": 3.1,
+        "total_ms": 280.4
       },
       "question": "What has to be written on things I leave there?"
     },
@@ -2137,10 +2143,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.5,
-        "rerank_ms": 333.3,
-        "search_ms": 3.2,
-        "total_ms": 343.9
+        "embed_ms": 3.3,
+        "rerank_ms": 261.9,
+        "search_ms": 2.6,
+        "total_ms": 269.8
       },
       "question": "What happens to unmarked items?"
     },
@@ -2185,10 +2191,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.1,
-        "rerank_ms": 379.1,
-        "search_ms": 2.6,
-        "total_ms": 388.4
+        "embed_ms": 3.4,
+        "rerank_ms": 298.8,
+        "search_ms": 2.7,
+        "total_ms": 306.9
       },
       "question": "Can I keep a gas bottle at the workshop?"
     },
@@ -2233,10 +2239,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 4.6,
-        "rerank_ms": 334.2,
-        "search_ms": 5.4,
-        "total_ms": 347.9
+        "embed_ms": 3.5,
+        "rerank_ms": 257.6,
+        "search_ms": 2.8,
+        "total_ms": 266.4
       },
       "question": "Can volunteering get me free membership?"
     },
@@ -2281,10 +2287,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.0,
-        "rerank_ms": 339.2,
-        "search_ms": 3.6,
-        "total_ms": 349.6
+        "embed_ms": 3.7,
+        "rerank_ms": 262.6,
+        "search_ms": 2.9,
+        "total_ms": 272.4
       },
       "question": "Who can sign off my induction?"
     },
@@ -2329,10 +2335,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.0,
-        "rerank_ms": 353.6,
-        "search_ms": 3.4,
-        "total_ms": 363.5
+        "embed_ms": 3.3,
+        "rerank_ms": 269.5,
+        "search_ms": 2.5,
+        "total_ms": 277.9
       },
       "question": "When is the monthly members' meeting?"
     },
@@ -2377,10 +2383,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 384.8,
-        "search_ms": 3.4,
-        "total_ms": 395.4
+        "embed_ms": 3.5,
+        "rerank_ms": 291.0,
+        "search_ms": 3.2,
+        "total_ms": 299.7
       },
       "question": "Do I need training for the industrial sewing machine?"
     },
@@ -2425,10 +2431,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 373.8,
-        "search_ms": 4.2,
-        "total_ms": 384.0
+        "embed_ms": 3.4,
+        "rerank_ms": 297.9,
+        "search_ms": 2.8,
+        "total_ms": 306.3
       },
       "question": "What should I switch on while soldering?"
     },
@@ -2473,10 +2479,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.8,
-        "rerank_ms": 382.3,
-        "search_ms": 4.6,
-        "total_ms": 393.7
+        "embed_ms": 3.6,
+        "rerank_ms": 289.5,
+        "search_ms": 2.8,
+        "total_ms": 298.2
       },
       "question": "Where do I put a swollen lithium battery?"
     }

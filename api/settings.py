@@ -114,6 +114,12 @@ class AppSettings(BaseSettings):
     # With QDRANT_QUANTIZATION=scalar: how many times more candidates are re-scored
     # against the full vectors.
     qdrant_quantization_oversampling: float = Field(default=2.0, ge=1.0, le=8.0)
+    # Keep the full dense vectors on disk (memory-mapped) rather than in Qdrant's RAM. The
+    # same vectors are searched, so answers don't change; searches read from disk once the
+    # OS page cache can't hold them. With QDRANT_QUANTIZATION=scalar the int8 copy stays in
+    # RAM and only the re-scoring reads the originals — about a quarter of the memory for
+    # a large corpus. Applied to an existing collection in place at startup.
+    qdrant_vectors_on_disk: bool = False
     # Reciprocal Rank Fusion constant for combining the dense and sparse lists (fixed at
     # 60 by design; never overridden per request).
     rrf_k: PositiveInt = 60
@@ -128,7 +134,11 @@ class AppSettings(BaseSettings):
     # so this lets an operator trade candidate coverage for latency without touching
     # fused_top_n (which stays "the fusion spec's own top-N" per CLAUDE.md). Clamped to
     # fused_top_n at the call site — it can never rerank more than fusion produced.
-    rerank_candidates: PositiveInt = 50
+    # 40 (owner-approved, pass 29; was 50): with RERANK_MAX_PASSAGE_CHARS=800 every
+    # retrieval and answer eval stayed the same at both 448- and 48-token chunks. 30 was
+    # as good at 448 but declined a multi-passage follow-up ("List all the steps") at 48,
+    # where one answer spans many small passages; 20 lost hits at fused ranks 21-30.
+    rerank_candidates: PositiveInt = 40
     # Passages kept after reranking (before the context cap below).
     rerank_top_k: PositiveInt = 8
     # Caps how many query-document pairs the cross-encoder scores per forward pass, which
@@ -168,6 +178,11 @@ class AppSettings(BaseSettings):
     # Rerank scores memoized per (query, passage text). Regenerate/Retry re-ask the
     # identical query, so a hit skips the most expensive stage entirely. 0 disables.
     rerank_cache_size: int = Field(default=4096, ge=0)
+    # Drop the reranker from memory after this many seconds without a question (it is
+    # the largest model: about 0.4-0.9 GB resident with the int8 export); the next
+    # question loads it again from disk first (a few seconds). 0 (default) = keep it
+    # loaded. Doesn't change answers.
+    reranker_idle_unload_seconds: float = Field(default=0.0, ge=0.0)
     # Most passages put into the answering prompt.
     max_context_chunks: PositiveInt = 6
     # Lowest rerank score (0 to 1) a passage needs to be used for an answer.
@@ -620,11 +635,16 @@ class AppSettings(BaseSettings):
     # for fp32) — enabling warmup or asking the first question after a config change
     # pays that download cost once.
     warmup_models: bool = False
+    # With WARMUP_MODELS and LLM_PROVIDER=ollama: also have Ollama load LLM_MODEL at boot,
+    # in the background (startup doesn't wait for it), so the first question doesn't
+    # pay the model load. Doesn't change answers.
+    warmup_llm: bool = True
 
     # The cross-encoder reads at most this many characters of each passage (its
     # filename and section prefix included); 0 = all of it. Faster, and it can change
-    # which passages are kept.
-    rerank_max_passage_chars: int = Field(default=0, ge=0, le=100_000)
+    # which passages are kept. 800 (owner-approved, pass 29; was 0): measured with
+    # RERANK_CANDIDATES=40, see there; the generation prompt still gets whole passages.
+    rerank_max_passage_chars: int = Field(default=800, ge=0, le=100_000)
     # PDF tables indexed with each row naming its columns ("| City: Paris; Meal: 60 |"),
     # so a table split across passages keeps them. Off. Changes indexed text: turning it
     # on lists every document as chunked under older settings, to re-index.

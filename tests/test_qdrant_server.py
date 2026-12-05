@@ -320,6 +320,40 @@ def test_scalar_quantization_is_applied_in_place_and_searches_rescore(
     assert client.get_collection(settings.qdrant_collection).config.quantization_config is None
 
 
+def test_dense_vectors_move_to_disk_in_place_and_search_the_same(
+    server: tuple[QdrantClient, AppSettings],
+) -> None:
+    client, settings = server
+    repository = seed(client, settings)
+    query = embedding([1.0, 0.0, 0.0], [10], [1.0])
+    before = [
+        point.payload["chunk_id"]
+        for point in repository.hybrid_search(settings, query)
+        if point.payload
+    ]
+
+    def on_disk() -> bool | None:
+        vectors = client.get_collection(settings.qdrant_collection).config.params.vectors
+        assert isinstance(vectors, dict)
+        return vectors[settings.qdrant_dense_vector_name].on_disk
+
+    assert not on_disk()
+    moved = settings.model_copy(update={"qdrant_vectors_on_disk": True})
+    clear_readiness_cache()
+    repository.ensure_ready(moved)
+    assert on_disk() is True
+    after = [
+        point.payload["chunk_id"]
+        for point in repository.hybrid_search(moved, query)
+        if point.payload
+    ]
+    assert after == before
+
+    clear_readiness_cache()
+    repository.ensure_ready(settings)  # back in memory, in place
+    assert not on_disk()
+
+
 def test_a_reingest_reuses_the_original_vectors_even_from_a_quantized_collection(
     server: tuple[QdrantClient, AppSettings],
 ) -> None:

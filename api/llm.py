@@ -480,6 +480,38 @@ def is_local_provider(settings: AppSettings) -> bool:
     return _provider(settings) in _LOCAL_PROVIDERS
 
 
+# Loading a model from disk took seconds on the first question after a boot (measured:
+# 3.4 s of a 3.6 s first token for qwen2.5 on an Apple-silicon laptop, pass 29). Loading
+# is reading a few GB, so the timeout is generous; a slow load only delays the log line,
+# never startup.
+OLLAMA_PRELOAD_TIMEOUT_SECONDS = 300.0
+
+
+def preload_ollama_model(
+    settings: AppSettings,
+    *,
+    post: Callable[..., httpx.Response] | None = None,
+) -> None:
+    """Have Ollama load ``LLM_MODEL`` now, kept for ``OLLAMA_KEEP_ALIVE``.
+
+    Ollama's ``/api/generate`` with no prompt loads the model and returns without
+    generating. ``num_ctx`` goes with it when set: a load at another context size is
+    unloaded and loaded again by the first real question. Raises on any failure (the
+    caller logs it; the first question then loads the model as before).
+    """
+
+    body: dict[str, object] = {
+        "model": settings.llm_model,
+        "keep_alive": settings.ollama_keep_alive,
+    }
+    if settings.ollama_num_ctx:
+        body["options"] = {"num_ctx": int(settings.ollama_num_ctx)}
+    url = settings.ollama_base_url.rstrip("/") + "/api/generate"
+    send = post or httpx.post
+    response = send(url, json=body, timeout=OLLAMA_PRELOAD_TIMEOUT_SECONDS)
+    response.raise_for_status()
+
+
 def _rate_key(settings: AppSettings) -> tuple[str, str]:
     provider = _provider(settings)
     model = (

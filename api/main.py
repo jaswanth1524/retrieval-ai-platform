@@ -61,7 +61,7 @@ from api.ingest_jobs import (
     IngestQueue,
 )
 from api.ingest_service import IngestService
-from api.llm import GenerationConfigError, completion_model_and_kwargs
+from api.llm import GenerationConfigError, completion_model_and_kwargs, preload_ollama_model
 from api.logging_config import configure_logging
 from api.metrics import backup_enabled, build_info, watch_index, watch_storage
 from api.model_health import ModelHealth, ModelState
@@ -272,6 +272,40 @@ def warm_models(
     if wanted("reranker") and reranker is None:
         states["reranker"] = "failed"
     return states
+
+
+def start_llm_preload(
+    settings: AppSettings, health: ModelHealth | None = None
+) -> threading.Thread | None:
+    """With LLM_PROVIDER=ollama, load the model in Ollama on a background thread; the
+    thread started, if any. Startup never waits for it, and a failure (Ollama still
+    starting, the model still being pulled) is only logged — the first question loads
+    it then; a success shows as ``llm: ok`` in readiness."""
+
+    if settings.llm_provider.lower().strip() != "ollama":
+        return None
+
+    def preload() -> None:
+        start = time.monotonic()
+        try:
+            preload_ollama_model(settings)
+        except Exception:  # noqa: BLE001 - logged; the first question loads it instead
+            logger.warning(
+                "Could not have Ollama load %s at startup; the first question will load it.",
+                settings.llm_model,
+                exc_info=True,
+            )
+            # Not recorded as "failed": nothing retries a preload, so readiness (and the
+            # UI's banner) would say so long after questions load the model themselves.
+            # Readiness's generation_provider already says whether Ollama answers.
+            return
+        logger.info("Ollama loaded %s in %.1fs.", settings.llm_model, time.monotonic() - start)
+        if health is not None:
+            health.record({"llm": "ok"})
+
+    thread = threading.Thread(target=preload, name="docrag-llm-preload", daemon=True)
+    thread.start()
+    return thread
 
 
 def _build_for_warmup[T](name: str, factory: Callable[[], T]) -> T | None:
@@ -836,6 +870,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         health.record(await run_in_threadpool(warm_models, settings))
         # For /health/ready: a model that never loaded makes the app "degraded".
         app.state.model_health = health
+        if settings.warmup_llm:
+            start_llm_preload(settings, health)
     watchers: list[FolderWatcher] = []
     lost_index_stop = threading.Event()
     reindexer = None

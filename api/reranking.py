@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import hashlib
 import logging
 import math
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -132,15 +136,25 @@ class LocalCrossEncoderReranker:
     ) -> None:
         self.settings = settings
         model_name, cache_dir = _resolve_model(settings.reranker_model, settings.reranker_onnx_file)
-        if model is None:
-            model = TextCrossEncoder(
+
+        def build() -> CrossEncoderModel:
+            built = TextCrossEncoder(
                 model_name=model_name,
                 cache_dir=cache_dir,
                 lazy_load=True,
                 threads=settings.reranker_threads or None,
             )
-            colocate(model)  # see api/model_files.py
-        self.model = model
+            colocate(built)  # see api/model_files.py
+            return built
+
+        # Only a model built here can be dropped and built again (RERANKER_IDLE_UNLOAD_SECONDS).
+        self._build = build if model is None else None
+        self.model = model if model is not None else build()
+        # Whether the ONNX session behind self.model has been loaded (lazy_load: by the
+        # first score) and not dropped since; when it was last used.
+        self._loaded = False
+        self._last_used = time.monotonic()
+        self._idle_stop = threading.Event()
         # One forward pass at a time. Two concurrent questions each allocating their
         # own activations is how the container got OOM-killed before; serialized, the
         # peak stays at one batch's worth and each pass gets every core.
@@ -151,6 +165,53 @@ class LocalCrossEncoderReranker:
         # Per thread: each question runs score() on its own thread, and reads back how
         # long *its* call queued behind another question's forward pass.
         self._local = threading.local()
+        idle = float(settings.reranker_idle_unload_seconds)
+        if idle > 0 and self._build is not None:
+            threading.Thread(
+                target=_unload_when_idle,
+                args=(weakref.ref(self), idle, self._idle_stop),
+                name="docrag-reranker-idle",
+                daemon=True,
+            ).start()
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the model is in memory (loaded by a score, not dropped since)."""
+
+        return self._loaded
+
+    def unload_if_idle(self, idle_seconds: float) -> bool:
+        """Drop the loaded model when unused for ``idle_seconds``; whether it was dropped.
+
+        Never mid-score: it takes the same lock as a forward pass. The next score loads
+        the model again (a few seconds, from the files already on disk). A model handed
+        in rather than built here is never dropped.
+        """
+
+        if self._build is None:
+            return False
+        if not self._loaded or time.monotonic() - self._last_used < idle_seconds:
+            return False
+        # Built before taking the lock: constructing the model checks its files (fastembed's
+        # download_model, which can reach the Hugging Face Hub), and a question must not
+        # wait on that.
+        fresh = self._build()
+        with self._model_lock:
+            if not self._loaded or time.monotonic() - self._last_used < idle_seconds:
+                return False  # asked again meanwhile: keep the loaded one
+            # The fresh lazy instance in its place: the old ONNX session (and its arena)
+            # is freed once nothing references it.
+            self.model = fresh
+            self._loaded = False
+        gc.collect()
+        release_free_memory()
+        logger.info("Reranker unloaded after %.0fs unused.", idle_seconds)
+        return True
+
+    def close(self) -> None:
+        """Stop the idle-unload thread (tests; the app's lives as long as the process)."""
+
+        self._idle_stop.set()
 
     @property
     def last_wait_ms(self) -> float:
@@ -218,6 +279,8 @@ class LocalCrossEncoderReranker:
                         batch_size=int(self.settings.reranker_batch_size),
                     )
                 )
+                self._loaded = True
+                self._last_used = time.monotonic()
         except Exception as exc:
             # The cause (often a path or an ONNX runtime message) stays in the log.
             logger.warning("Reranker model failed.", exc_info=True)
@@ -231,6 +294,50 @@ class LocalCrossEncoderReranker:
         for position, index in enumerate(order):
             scores[index] = float(sorted_scores[position])
         return scores
+
+
+def release_free_memory() -> bool:
+    """Hand freed heap back to the OS (glibc's ``malloc_trim``); whether it could.
+
+    Dropping the reranker's session frees its memory to the allocator, which kept most of
+    it: measured in the Linux image, resident memory fell only 880 -> 548 MB after the
+    unload, and to 159 MB (where it started) after a trim. A no-op off glibc.
+    """
+
+    # Read as a plain string: mypy treats sys.platform as fixed to the checking host.
+    current: str = sys.platform
+    if not current.startswith("linux"):
+        return False
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.malloc_trim(0)
+    except (OSError, AttributeError):
+        return False
+    return True
+
+
+# The idle-unload thread checks at most once a second.
+IDLE_CHECK_MIN_SECONDS = 1.0
+
+
+def _unload_when_idle(
+    reranker: weakref.ReferenceType[LocalCrossEncoderReranker],
+    idle_seconds: float,
+    stop: threading.Event,
+) -> None:
+    """RERANKER_IDLE_UNLOAD_SECONDS: check a few times per idle period until stopped or
+    the reranker is gone."""
+
+    interval = max(IDLE_CHECK_MIN_SECONDS, min(idle_seconds / 4, 60.0))
+    while not stop.wait(interval):
+        target = reranker()
+        if target is None:
+            return
+        try:
+            target.unload_if_idle(idle_seconds)
+        except Exception:  # noqa: BLE001 - a failed rebuild must not end the thread
+            logger.warning("Could not unload the idle reranker.", exc_info=True)
+        del target
 
 
 class Reranker(Protocol):

@@ -495,7 +495,16 @@ def _embed_all(
     reused = reused or {}
     batch_size = int(settings.ingest_batch_size)
     total = len(chunks)
-    pending = [position for position in range(total) if position not in reused]
+    texts = {
+        position: _contextual_embedding_text(chunks[position])
+        for position in range(total)
+        if position not in reused
+    }
+    # Embedded shortest first, like the reranker scores: the model pads each batch to its
+    # longest text, so a batch mixing a short tail chunk with full ones paid for the full
+    # length on every row. Measured on 537 chunks at CHUNK_SIZE_TOKENS=448: 18.9 s -> 16.0 s,
+    # every vector the same (cosine >= 0.9999995, sparse identical).
+    pending = sorted(texts, key=lambda position: len(texts[position]))
     embeddings: list[_StoredEmbedding | None] = [reused.get(position) for position in range(total)]
     if precondition is not None and not pending:
         precondition()
@@ -503,9 +512,7 @@ def _embed_all(
         if precondition is not None:
             precondition()
         positions = pending[start : start + batch_size]
-        embedded = embedding_provider.embed_texts(
-            [_contextual_embedding_text(chunks[position]) for position in positions]
-        )
+        embedded = embedding_provider.embed_texts([texts[position] for position in positions])
         if len(embedded) != len(positions):
             raise EmbeddingError(
                 f"Embedding count mismatch: got {len(embedded)}, expected {len(positions)}."
