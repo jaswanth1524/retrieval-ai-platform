@@ -798,6 +798,39 @@ data. **Re-index: none** (`.docm`, `.xlsm`, `.pptm` and `.msg` files can now be 
   checked as soon as a tab comes back into view.
 - An event stream whose source failed to close never ended for its reader.
 
+Pass 29: latency and memory, measured first; two reranking defaults moved with the owner's
+approval. **Re-index: none.**
+
+### Added
+- `WARMUP_LLM` (default on, used with `WARMUP_MODELS`): with Ollama, the API has Ollama load
+  `LLM_MODEL` at boot, in the background, so the first question no longer waits for the
+  model to load (3.4 s of a 3.6 s first answer before, qwen2.5 on an Apple-silicon laptop). Readiness shows
+  `models.llm: ok` once loaded; a failure is only logged (the first question loads it).
+- `RERANKER_IDLE_UNLOAD_SECONDS` (default 0 = off): drops the reranker from memory after
+  that long without a question and hands the freed memory back to the OS; the next
+  question loads it again first. Measured in the Linux image: 880 MB resident back to
+  159 MB.
+- `QDRANT_VECTORS_ON_DISK` (default off): Qdrant keeps the full dense vectors memory-mapped
+  on disk instead of in RAM, applied to an existing collection in place; same results.
+  With `QDRANT_QUANTIZATION=scalar` only the small int8 copy stays in RAM.
+- `make bench` / `python -m eval.bench`: p50/p95 of every answer stage (server timings and
+  the client's wait for the first token) over a dataset against a running server, with
+  the API's memory (idle, peak, after) from `--pid` or `--container`.
+
+### Changed
+- `RERANK_CANDIDATES` defaults to 40 (was 50) and `RERANK_MAX_PASSAGE_CHARS` to 800 (was 0):
+  the cross-encoder scores fewer, shorter candidates. Measured at the default chunk size
+  on ~540 chunks: first token 2.9 s → 1.35 s with qwen2.5 and 4.4 s → 2.8 s with gpt-5-mini,
+  the same retrieval scores and answer sets on both models (and at 48-token chunks). This can change which passages
+  an answer uses; `RERANK_CANDIDATES=50` and `RERANK_MAX_PASSAGE_CHARS=0` restore the old
+  behaviour. Answers cached before the upgrade aren't reused.
+- Ingest embeds each document's chunks shortest first, so a batch isn't padded to one long
+  chunk: 18.9 s → 16.0 s for 537 chunks at the default chunk size, the same vectors.
+
+### Fixed
+- A shared-answer id could start with "-", which `docrag shares show <id>` read as an
+  option. New ids never do.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
