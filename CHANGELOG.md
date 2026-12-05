@@ -831,6 +831,57 @@ approval. **Re-index: none.**
 - A shared-answer id could start with "-", which `docrag shares show <id>` read as an
   option. New ids never do.
 
+Pass 30: a harder retrieval eval at the default chunk size, two passage-ordering options
+it measured — on by default with the owner's approval — background model warmup, and
+fixes. **Re-index: none.**
+
+### Added
+- `make eval-retrieval-prod`: retrieval at the default chunk size (448 tokens) with the
+  handbook, the makerspace and pinned distractor documents (`eval/distractors.py`, the
+  project's own docs read from git at a fixed commit; ~675 passages) in one collection,
+  against new baselines (`eval/baselines/*_reranked_448.json`). The 48-token CI sets were
+  saturated (handbook recall@3 1.0).
+- `eval/datasets/hard_eval.jsonl` (26 questions): colloquial wording ("Where's the
+  band-aid box?"), questions an archived version would answer wrongly, and questions about
+  the past. Today: hit@1 0.50, recall@3 0.73. `python -m eval.harness ingest` takes several
+  directories.
+- `ARCHIVED_DOCUMENT_PENALTY` (default 0.3; 0 = off): passages from a document whose file or
+  folder name says it was replaced ("archived", "superseded", "deprecated", "obsolete",
+  "outdated", "legacy", "old", "retired") go after the others; left out for a question
+  about the past. At 0.3: hard set archive-trap questions hit@1 0.40 → 1.0, handbook
+  hit@1 0.895 → 1.0, makerspace 0.82 → 0.86, past questions unchanged.
+- `RERANK_DENSE_BLEND` (default 0.5; 0 = off) and `RERANK_DENSE_BLEND_BELOW` (0.3): when the
+  cross-encoder's best score is under the bar, its order is blended with the dense
+  search's. At 0.5: hard-set paraphrases recall@3 0.59 → 0.76, makerspace hit@1
+  0.82 → 0.88; handbook unchanged; one more Qdrant query per question while on.
+- `WARMUP_IN_BACKGROUND` (default off, with `WARMUP_MODELS`): the server answers at once
+  and warms the models on a thread; `/health/ready` reports `status: "warming"` (503) and
+  each model `"warming"` until loaded, and the UI says the models are still loading.
+- `python -m eval.bench --concurrency N`: N questions at once, to see the reranker's
+  queue (`rerank_wait_ms`).
+- The MCP server's `index_status` lists the models still loading.
+
+### Changed
+- Answers use `ARCHIVED_DOCUMENT_PENALTY=0.3` and `RERANK_DENSE_BLEND=0.5` by default:
+  this can change which passages an answer is given and in what order. Measured with
+  both on: hard-set facts 0.769 → 0.846 with gpt-5-mini (5 better, none worse) and
+  0.615 → 0.769 with qwen2.5 (4 better; 2 more questions declined), makerspace facts
+  0.86 → 0.88 (qwen2.5), handbook answers unchanged; one more Qdrant query per question.
+  Setting both to 0 restores the old behaviour. Answers cached before the upgrade aren't
+  reused.
+- Readiness shows `models.llm: "warming"` while `WARMUP_LLM`'s preload runs (it was absent
+  until loaded), and the UI says the language model is still loading meanwhile.
+- A conversation's last answer reads "answering in another tab" instead of "stopped" while
+  another tab of the browser is still writing it.
+- Traces record `archived_document_penalty`, `rerank_dense_blend` and
+  `rerank_dense_blend_below`; a rerun uses them.
+
+### Fixed
+- `filelock` 4.2.4 → 4.3.3 in the lockfile (advisories fixed in 4.3.0; pulled in by
+  huggingface-hub and fastembed).
+- Two requests building a model at the same moment (a question during the warmup) could
+  each load their own copy of the reranker or embedding model.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
