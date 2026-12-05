@@ -505,7 +505,13 @@ function SettingsModal({
                   <>
                     <tr data-testid="settings-ready">
                       <td>Server status</td>
-                      <td className="mono">{readiness.status === 'ok' ? 'ready' : 'degraded'}</td>
+                      <td className="mono">
+                        {readiness.status === 'ok'
+                          ? 'ready'
+                          : readiness.status === 'warming'
+                            ? 'warming up'
+                            : 'degraded'}
+                      </td>
                     </tr>
                     <tr>
                       <td>Vector store (Qdrant)</td>

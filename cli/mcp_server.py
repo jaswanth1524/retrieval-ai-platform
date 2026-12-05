@@ -742,6 +742,14 @@ def index_status_text(client: DocragClient) -> str:
     ]
     if failed_models:
         lines.append("Models not loaded: " + ", ".join(failed_models))
+    # WARMUP_IN_BACKGROUND (or the LLM's preload): a question asked now waits for them.
+    loading = sorted(
+        name
+        for name, state in (ready.get("models") or {}).items()
+        if state == "warming" and name != "tokenizer"
+    )
+    if loading:
+        lines.append("Models still loading: " + ", ".join(loading))
     listing = client.documents(limit=1)
     total = listing.get("total", len(listing.get("filenames", [])))
     # The whole listing's count (a server before pass 22 gives only this page's).

@@ -20,6 +20,9 @@ export interface ServerHealth {
   /** Models that failed to load at startup ("embedding", "reranker"): questions fail
    *  until the server's background retry loads them. */
   failedModels: string[];
+  /** Models still loading (WARMUP_IN_BACKGROUND, the LLM's preload): a question asked
+   *  now waits for them. */
+  warmingModels: string[];
   /** What the server can't reach now: "qdrant" (nothing works) and/or "llm" (answers
    *  fail; search still works). */
   servicesDown: ServiceDown[];
@@ -33,6 +36,8 @@ export type ServiceDown = 'qdrant' | 'llm';
  *  recover, and otherwise, to notice one going down mid-session. */
 export const FAILED_MODEL_RECHECK_MS = 60_000;
 export const READINESS_RECHECK_MS = 5 * 60_000;
+/** How often readiness is asked while models are still loading, to see them ready. */
+export const WARMING_RECHECK_MS = 3_000;
 
 /**
  * The connection monitor plus what /health and /health/ready say beyond "up": the
@@ -96,6 +101,15 @@ export function useServerHealth(booted: boolean): ServerHealth {
         .sort(),
     [models],
   );
+  const warmingModels = useMemo(
+    () =>
+      Object.entries(models ?? {})
+        .filter(([, state]) => state === 'warming')
+        .map(([name]) => name)
+        .sort(),
+    [models],
+  );
+  const warming = warmingModels.length > 0;
   const qdrantDown = readiness !== null && !readiness.qdrant;
   const llmDown = readiness !== null && !readiness.generation_provider;
   const servicesDown = useMemo<ServiceDown[]>(
@@ -111,10 +125,10 @@ export function useServerHealth(booted: boolean): ServerHealth {
       () => {
         if (document.visibilityState === 'visible') void checkReadiness();
       },
-      anyFailed ? FAILED_MODEL_RECHECK_MS : READINESS_RECHECK_MS,
+      warming ? WARMING_RECHECK_MS : anyFailed ? FAILED_MODEL_RECHECK_MS : READINESS_RECHECK_MS,
     );
     return () => clearInterval(timer);
-  }, [booted, anyFailed, checkReadiness]);
+  }, [booted, anyFailed, warming, checkReadiness]);
 
   const indexProblem =
     readiness && readiness.index_compatible === false
@@ -123,5 +137,14 @@ export function useServerHealth(booted: boolean): ServerHealth {
           originalsKept: Boolean(readiness.originals_kept),
         }
       : null;
-  return { connectionLost, version, updatedTo, indexProblem, failedModels, servicesDown, readiness };
+  return {
+    connectionLost,
+    version,
+    updatedTo,
+    indexProblem,
+    failedModels,
+    warmingModels,
+    servicesDown,
+    readiness,
+  };
 }

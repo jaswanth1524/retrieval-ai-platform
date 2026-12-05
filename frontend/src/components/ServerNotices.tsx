@@ -6,6 +6,8 @@ interface ServerNoticesProps {
   indexProblem: IndexProblem | null;
   /** Models that failed to load ("embedding", "reranker", "tokenizer"). */
   failedModels?: string[];
+  /** Models still loading ("embedding", "reranker", "llm"). */
+  warmingModels?: string[];
   /** Services the server can't reach now. */
   servicesDown?: ServiceDown[];
   /** The generation provider's name ("ollama"), for the notice. */
@@ -21,21 +23,32 @@ const MODEL_NAMES: Record<string, string> = {
   embedding: 'embedding models',
   reranker: 'reranker',
   tokenizer: 'tokenizer',
+  llm: 'language model',
 };
 
 function ServerNotices({
   indexProblem,
   failedModels = [],
+  warmingModels = [],
   servicesDown = [],
   llmProvider,
   updatedTo,
   workspacesEnabled,
   onReload,
 }: ServerNoticesProps) {
-  if (!indexProblem && !updatedTo && failedModels.length === 0 && servicesDown.length === 0) {
+  // The tokenizer loading is never worth a notice (chunking falls back meanwhile).
+  const loading = warmingModels.filter((name) => name !== 'tokenizer');
+  if (
+    !indexProblem &&
+    !updatedTo &&
+    failedModels.length === 0 &&
+    loading.length === 0 &&
+    servicesDown.length === 0
+  ) {
     return null;
   }
   const models = failedModels.map((name) => MODEL_NAMES[name] ?? name).join(' and ');
+  const loadingNames = loading.map((name) => MODEL_NAMES[name] ?? name).join(' and ');
   return (
     <div className="server-notices">
       {servicesDown.includes('qdrant') && (
@@ -62,6 +75,14 @@ function ServerNotices({
           <p className="server-notice__body">
             It keeps retrying in the background. If this stays, check the model settings and the
             server log.
+          </p>
+        </div>
+      )}
+      {loading.length > 0 && (
+        <div className="server-notice" role="status" data-testid="models-warming">
+          <p className="server-notice__title">
+            The server is still loading its {loadingNames}: a question asked now waits for{' '}
+            {loading.length > 1 ? 'them' : 'it'}.
           </p>
         </div>
       )}

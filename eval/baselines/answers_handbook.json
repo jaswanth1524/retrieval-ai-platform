@@ -5,6 +5,9 @@
     "conversation_condense_enabled": true,
     "condense_max_tokens": 128,
     "rerank_max_passage_chars": 800,
+    "archived_document_penalty": 0.3,
+    "rerank_dense_blend": 0.5,
+    "rerank_dense_blend_below": 0.3,
     "arm": "reranked",
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "sparse_embedding_model": "Qdrant/BM25",
@@ -52,14 +55,14 @@
   "metrics": {
     "cited_relevant_rate": 1.0,
     "answered_rate": 1.0,
-    "fact_hit_rate": 0.9474,
-    "excluded_rate": 1.0,
+    "fact_hit_rate": 1.0,
+    "excluded_rate": 0.0,
     "uncited_rate": 0.0,
     "error_rate": 0.0,
     "unsupported_claims_mean": 0.0,
     "unsupported_numbers_mean": 0.0,
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0,
-    "cited_chunk_precision": 0.9474
+    "cited_chunk_precision": 0.9737
   }
 }

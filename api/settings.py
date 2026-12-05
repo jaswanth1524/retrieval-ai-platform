@@ -195,6 +195,19 @@ class AppSettings(BaseSettings):
     # content existed. 0.15 still blocks clearly off-topic chunks (scored <0.05 in
     # the same real-world trace) while letting paraphrase-level matches through.
     rerank_min_score: float = Field(default=0.15, ge=0.0, le=1.0)
+    # When the cross-encoder is unsure — its best score under RERANK_DENSE_BLEND_BELOW —
+    # order the candidates it scored by a blend of its ranking and the dense search's:
+    # (1 - this) / (rrf_k + rerank position) + this / (rrf_k + dense position). Measured
+    # on colloquial paraphrases ("Where's the band-aid box?") the cross-encoder scores
+    # every passage near 0 and the dense search ranks the right one higher. Costs one
+    # more Qdrant query per question (each leg's ranks) while on. 0 = off. 0.5 since
+    # pass 30 (owner-approved, measured: hard-set paraphrase recall@3 0.59 -> 0.76,
+    # gpt-5-mini facts 0.769 -> 0.846 with the archived penalty, handbook unchanged).
+    rerank_dense_blend: float = Field(default=0.5, ge=0.0, le=1.0)
+    # The best rerank score under which RERANK_DENSE_BLEND applies (sigmoid scale, as
+    # RERANK_MIN_SCORE). Measured: paraphrases that missed scored their best passage
+    # 0.03-0.23; questions the reranker got right, 0.38 or more on the handbook.
+    rerank_dense_blend_below: float = Field(default=0.3, ge=0.0, le=1.0)
     # When no candidate clears rerank_min_score, this many of the best-ranked ones go
     # to the model anyway, marked as weak matches, and it decides whether they answer
     # the question (the answer then carries weak_matches). 0: refuse at once, as
@@ -213,6 +226,14 @@ class AppSettings(BaseSettings):
     # 0 for one a year or more older). Nothing is added or dropped, and RRF is
     # untouched; the order decides which passages reach the prompt first. 0 = off.
     recency_boost_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Put passages from a document whose file name says it was replaced ("archived",
+    # "superseded", "deprecated", "obsolete", "outdated", "legacy", "old", "retired", as
+    # a word: travel_policy_2019_archived.md) after the others: each is ordered by its
+    # rerank score minus this. Skipped for a question about the past ("in 2019", "the old
+    # policy"), as the recency boost is. Nothing is added or dropped. 0 = off. 0.3 since
+    # pass 30 (owner-approved, measured: archive-trap questions hit@1 0.40 -> 1.0,
+    # handbook 0.895 -> 1.0, questions about the past unchanged).
+    archived_document_penalty: float = Field(default=0.3, ge=0.0, le=1.0)
 
     # Which provider writes answers: ollama (local, default), openai, openai_compatible or
     # anthropic.
@@ -639,6 +660,11 @@ class AppSettings(BaseSettings):
     # in the background (startup doesn't wait for it), so the first question doesn't
     # pay the model load. Doesn't change answers.
     warmup_llm: bool = True
+    # With WARMUP_MODELS: warm the models on a thread instead of before the server starts
+    # answering. /health and the UI answer at once (a first boot downloads ~0.5 GB of
+    # models first); /health/ready says "warming" (503) until they are loaded, and a
+    # question asked meanwhile waits for the model it needs. Doesn't change answers.
+    warmup_in_background: bool = False
 
     # The cross-encoder reads at most this many characters of each passage (its
     # filename and section prefix included); 0 = all of it. Faster, and it can change

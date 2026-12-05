@@ -1,23 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { FlaggedSentence } from '../api/client';
 import type { Components } from 'react-markdown';
 import type {
   LlmProvider,
-  AnswerFormat,
   CitationResponse,
   DocumentTask,
-  FeedbackKind,
   FeedbackRating,
   PassageNarrowing,
-  SummaryCoverage,
-  TimingsResponse,
 } from '../api/types';
 import type { SourceChange } from '../utils/citationFreshness';
 import { copyText } from '../utils/clipboard';
 import { formatTurnTime, withCitationFootnotes } from '../utils/exportChat';
 import { UNBACKED_HREF, citationNumberFromHref, linkCitations, markUnbacked } from '../utils/citations';
-import { usePreviewTrigger } from '../hooks/usePreviewTrigger';
-import { pageLabel } from '../utils/pages';
 import { useMarkdownRenderer } from './markdownLoader';
 import ExternalLink from './chat/ExternalLink';
 import { MARKDOWN_COMPONENTS } from './chat/markdownComponents';
@@ -28,6 +21,9 @@ import AnswerVersions from './chat/AnswerVersions';
 import ReformatMenu, { type ReformatStyle } from './chat/ReformatMenu';
 import AnswerSources from './chat/AnswerSources';
 import QuestionTurn from './chat/QuestionTurn';
+import InlineCitation from './chat/InlineCitation';
+import { groundingNotes } from './chat/groundingNotes';
+import type { ChatTurn, FeedbackPayload } from './chat/types';
 import { type AskAgain, askAgain } from './chat/askAgain';
 import { quotesOf } from './chat/quotes';
 import { STREAMING_STAGE_LABELS } from '../utils/stages';
@@ -42,34 +38,6 @@ import { spansWorkspaces } from '../utils/savedCheck';
 // Headings move down to h3-h6: an answer's "# Summary" sat as a second <h1> under the
 // conversation title's, and screen-reader heading navigation treated each answer's
 // headings as top-level sections of the page.
-/** An inline [n] marker: previews its source on hover or focus, opens it on click. */
-function InlineCitation({
-  number,
-  source,
-  onOpen,
-  onHoverStart,
-  onHoverEnd,
-}: {
-  number: number;
-  source: CitationResponse;
-  onOpen: () => void;
-  onHoverStart: () => void;
-  onHoverEnd?: () => void;
-}) {
-  const trigger = usePreviewTrigger({ onOpen, onHoverStart, onHoverEnd });
-  return (
-    <button
-      type="button"
-      className="chat-message__cite"
-      {...trigger}
-      aria-label={`Source ${number}: ${source.filename}, ${pageLabel(source.page, source.page_end).replace('p.', 'page ')}`}
-      data-testid="inline-citation"
-    >
-      {number}
-    </button>
-  );
-}
-
 // Error turns created before this page load are history, not news: announcing each one
 // as an alert on every conversation switch or reload read out stale failures.
 const SESSION_STARTED_AT = Date.now();
@@ -85,142 +53,6 @@ function announceOnce(turn: ChatTurn): boolean {
   return true;
 }
 
-export interface FeedbackPayload {
-  turnId: string;
-  rating: FeedbackRating;
-  question: string;
-  answerExcerpt: string;
-  citedFilenames: string[];
-  traceId: string | null;
-  kind: FeedbackKind;
-  /** A rating of one cited source (its number) rather than of the whole answer. */
-  citationSourceNumber?: number;
-}
-
-export interface ChatTurn {
-  id: string;
-  role: 'user' | 'assistant' | 'error';
-  content: string;
-  // An answer the reader saved (☆), listed under "Saved" in the conversation list.
-  saved?: boolean;
-  sources: CitationResponse[];
-  timestamp: number;
-  timings: TimingsResponse | null;
-  traceId: string | null;
-  // The question that produced this turn — set on error turns only, so a failed
-  // question's text isn't lost and can be resubmitted via the Retry button.
-  question?: string;
-  // The rating given to this answer, kept on the turn so it survives a reload.
-  feedback?: FeedbackRating;
-  // Stopped by the user partway: the content is a fragment, not the whole answer.
-  stopped?: boolean;
-  // Cut off by a failed connection partway: also a fragment (the error turn after it
-  // carries the Retry).
-  incomplete?: boolean;
-  // Served from the server's answer cache rather than generated for this question.
-  cached?: boolean;
-  // The model that was asked (absent on answers saved before this was recorded).
-  model?: string;
-  // The server said the documents don't answer it (answer_status insufficient_context
-  // or no_context): still an answer, shown with a "not found" flag.
-  notFound?: boolean;
-  /** Not found because its documents or tags match nothing indexed (a typo'd name). */
-  emptyScope?: boolean;
-  // The answer cites none of its sources (answer_status uncited): worth checking.
-  uncited?: boolean;
-  // The provider stopped at the token limit, so the answer ends mid-way.
-  truncated?: boolean;
-  // The provider read far less of the prompt than was sent: cut to fit its window.
-  promptCut?: boolean;
-  // A cut-off answer whose trace the server no longer has: Continue isn't offered again.
-  cannotContinue?: boolean;
-  // Why the last Continue didn't work (this session only); the answer is as it was.
-  continueFailed?: string;
-  // The last Continue added nothing (the model wrote nothing new): another would most
-  // likely do the same, so it isn't offered again.
-  continueAddedNothing?: boolean;
-  /** Regenerating this answer failed (why); it stays the answer. Not kept on reload. */
-  regenerateFailed?: string;
-  // A whole-document task (summary, comparison) rather than a question: on the user
-  // turn that asked it, and on its error turn, so Retry and Regenerate repeat the task.
-  task?: DocumentTask;
-  // Where the question looked (picked passages, pages, a section): on the user turn and
-  // its error turn, so Retry and Regenerate look there again.
-  narrowing?: PassageNarrowing;
-  // A summary that read only part of a long document (evenly spaced passages).
-  coverage?: SummaryCoverage;
-  // Questions the server suggests asking next (FOLLOWUPS_ENABLED).
-  followups?: string[];
-  // An answer to a question asked with the conversation as history (rated as a
-  // "follow_up"; see FeedbackKind).
-  followUp?: boolean;
-  // Sources marked "not relevant" (their numbers), so each is rated once.
-  irrelevantSources?: number[];
-  // Best cross-encoder score among the candidates (0-1), for the weak-support badge.
-  topRerankScore?: number;
-  // The shape or language it was asked for (Reformat); Regenerate asks the same way.
-  style?: AnswerStyle;
-  // When someone marked it reviewed in the Needs review panel (epoch ms); an answer
-  // written since (Regenerate, a restored version) is unreviewed again.
-  reviewedAt?: number;
-  // Ids of the answers this one replaced (Regenerate, Reformat): a link or a pinned
-  // trace naming one of them finds this answer.
-  previousIds?: string[];
-  // The relevance bar it was answered under (the workspace's when it has one); the
-  // weak-support badge is judged against it, else against the server's.
-  rerankMinScore?: number;
-  // No passage cleared the server's bar: answered from the closest ones, which the
-  // model was told match only weakly.
-  weakMatch?: boolean;
-  // Tokens the provider reported for this answer.
-  usage?: { prompt: number; completion: number; costUsd?: number };
-  // A "not found" answer's passages: what the model read and found no answer in (text
-  // left out; opened by chunk id).
-  contextSources?: CitationResponse[];
-  // The model cited nothing; its citations were added by matching its sentences to the
-  // sources (the server's CITATION_RETRY_MODE).
-  autoCited?: boolean;
-  // Picked passages ("Ask about these") the answer went without: more than the
-  // prompt had room for.
-  passagesLeftOut?: number;
-  /** Citing sentences no cited passage supports (no matching sentence in them). */
-  unsupportedClaims?: number;
-  /** Citing sentences stating a number none of their cited passages contains. */
-  unsupportedNumbers?: number;
-  /** A follow-up's rewrite into a standalone question: what was searched for. */
-  searchedAs?: string;
-  /** Sentences the passages it cites don't back (the server's self-check). */
-  flaggedSentences?: FlaggedSentence[];
-  /** The self-check ran: its list (with neighbour text, as the prompt had it) stands in
-   *  for the older per-passage counts, which read only the cited passage itself. */
-  selfChecked?: boolean;
-  /** The reader's own note on a saved answer (Saved answers panel). */
-  note?: string;
-  // Asked within some documents or tags, not the whole corpus.
-  scoped?: boolean;
-  // Earlier answers to the same question, oldest first (Regenerate, Reformat keep them).
-  versions?: AnswerVersion[];
-}
-
-/** An earlier answer kept on a regenerated one (utils/answerVersions). */
-/** The shape or language an answer was asked for (Reformat), when not the default. */
-export interface AnswerStyle {
-  answerFormat?: AnswerFormat;
-  answerLanguage?: string;
-}
-
-export interface AnswerVersion {
-  content: string;
-  sources: CitationResponse[];
-  timestamp: number;
-  model?: string;
-  style?: AnswerStyle;
-  /** The trace it was answered under (a pinned trace of it finds the answer now). */
-  traceId?: string;
-  /** What writing it used: still part of what the conversation cost. */
-  usage?: { prompt: number; completion: number; costUsd?: number };
-}
-
 interface ChatMessageProps {
   turn: ChatTurn;
   engineerMode: boolean;
@@ -233,6 +65,8 @@ interface ChatMessageProps {
   streamStartedAt?: number;
   // How long the local model should take to read the prompt, from the server.
   streamEtaMs?: number | null;
+  /** Another tab is writing this answer (the last one): its stored copy says "stopped". */
+  answeringElsewhere?: boolean;
   currentModelLabel?: string;
   // `task`: the whole-document task the question was (a summary), repeated as one.
   onRetry?: AskAgain;
@@ -311,76 +145,8 @@ interface ChatMessageProps {
   onUseVersion?: (turnId: string, index: number) => void;
 }
 
-/** What the reader should know about how an answer was grounded, in words: the flags
- *  above say it in one or two, as a tooltip a touch or keyboard user never sees. */
-function groundingNotes(turn: ChatTurn): string[] {
-  const notes: string[] = [];
-  if (turn.emptyScope) {
-    notes.push('None of the documents or tags this was limited to are indexed here — check the scope.');
-  } else if (turn.notFound) {
-    notes.push(
-      turn.scoped
-        ? 'Nothing in the selected documents answers this.'
-        : 'Nothing in your documents answers this.',
-    );
-  } else if (turn.weakMatch) {
-    notes.push(
-      'No passage matched this question closely; the answer comes from the nearest ones — check it against its sources.',
-    );
-  }
-  if (turn.uncited) notes.push('This answer cites none of its sources — check it against your documents.');
-  if (turn.autoCited) {
-    notes.push(
-      "The model didn't cite its sources; the citations were added by matching its sentences to the passages.",
-    );
-  }
-  if (turn.truncated) notes.push('The model reached its output limit and stopped mid-answer.');
-  if (turn.cannotContinue) {
-    notes.push("This answer can't be continued any more (the server no longer has its prompt). Regenerate asks it again.");
-  } else if (turn.continueAddedNothing) {
-    notes.push(
-      'Continuing added nothing: the model wrote nothing new. Regenerate asks again; a higher output limit (LLM_MAX_TOKENS) lets it finish.',
-    );
-  } else if (turn.continueFailed) {
-    notes.push(`Continuing didn't work: ${turn.continueFailed}`);
-  }
-  if (turn.regenerateFailed) {
-    notes.push(`Asking again didn't work: ${turn.regenerateFailed}`);
-  }
-  if (turn.promptCut) {
-    notes.push(
-      "The model read only part of what it was sent (its context window is too small), so it may have missed its sources or its instructions — check this answer.",
-    );
-  }
-  // The self-check's list says it sentence by sentence, reading what the model was
-  // shown; the counts below, from the cited passage alone, contradicted it ("2 cited
-  // sentences match nothing" over an answer whose every sentence it backed).
-  if (turn.selfChecked) {
-    // The list under the answer says it.
-  } else if (turn.unsupportedNumbers) {
-    const count = turn.unsupportedNumbers;
-    notes.push(
-      `${count === 1 ? 'One sentence states a number' : `${count} sentences state numbers`} ` +
-        'that the passages it cites don’t contain — check the figures against the sources.',
-    );
-  } else if (turn.unsupportedClaims) {
-    const count = turn.unsupportedClaims;
-    notes.push(
-      `${count === 1 ? 'One cited sentence matches' : `${count} cited sentences match`} ` +
-        'nothing in the passages it cites — check it against the sources.',
-    );
-  }
-  if (turn.passagesLeftOut) {
-    const count = turn.passagesLeftOut;
-    notes.push(
-      `${count} of the passages you picked ${count === 1 ? "wasn't" : "weren't"} read: ` +
-        'more than one answer has room for. Ask about fewer at a time.',
-    );
-  }
-  return notes;
-}
-
 export type { AskAgain } from './chat/askAgain';
+export type { AnswerStyle, AnswerVersion, ChatTurn, FeedbackPayload } from './chat/types';
 
 function formatDuration(totalMs: number): string {
   return `${(totalMs / 1000).toFixed(2)}s`;
@@ -415,6 +181,7 @@ function ChatMessage({
   weakSupportBelow,
   streamStartedAt,
   streamEtaMs,
+  answeringElsewhere = false,
   onAskEverywhere,
   onSearchPassages,
   onAnnounce,
@@ -608,7 +375,11 @@ function ChatMessage({
               </div>
             )}
             <div className="chat-message__meta-row">
-              <AnswerFlags turn={turn} weakSupportBelow={weakSupportBelow} />
+              <AnswerFlags
+                turn={turn}
+                weakSupportBelow={weakSupportBelow}
+                answeringElsewhere={answeringElsewhere}
+              />
               <time
                 className="chat-message__timestamp mono"
                 dateTime={new Date(turn.timestamp).toISOString()}

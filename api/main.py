@@ -285,11 +285,16 @@ def start_llm_preload(
     if settings.llm_provider.lower().strip() != "ollama":
         return None
 
+    if health is not None:
+        health.record({"llm": "warming"})
+
     def preload() -> None:
         start = time.monotonic()
         try:
             preload_ollama_model(settings)
         except Exception:  # noqa: BLE001 - logged; the first question loads it instead
+            if health is not None:
+                health.forget(frozenset({"llm"}))
             logger.warning(
                 "Could not have Ollama load %s at startup; the first question will load it.",
                 settings.llm_model,
@@ -304,6 +309,31 @@ def start_llm_preload(
             health.record({"llm": "ok"})
 
     thread = threading.Thread(target=preload, name="docrag-llm-preload", daemon=True)
+    thread.start()
+    return thread
+
+
+# What ``warm_models`` loads, reported "warming" while a background warmup runs.
+WARMED_MODELS = ("embedding", "reranker", "tokenizer")
+
+
+def start_background_warmup(settings: AppSettings, health: ModelHealth) -> threading.Thread:
+    """WARMUP_IN_BACKGROUND: warm the models on a thread (then the LLM's preload, with
+    WARMUP_LLM), each "warming" in ``health`` until it is done; the thread started."""
+
+    health.record(dict.fromkeys(WARMED_MODELS, "warming"))
+
+    def warm() -> None:
+        results: dict[str, ModelState] = {}
+        try:
+            results = warm_models(settings)
+        except Exception:  # noqa: BLE001 - warmup never raises; unnamed models count failed
+            logger.exception("The background model warmup failed.")
+        health.finish_warming(results)
+        if settings.warmup_llm:
+            start_llm_preload(settings, health)
+
+    thread = threading.Thread(target=warm, name="docrag-warmup", daemon=True)
     thread.start()
     return thread
 
@@ -867,11 +897,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     set_audit_store(app.dependency_overrides.get(get_audit_log, get_audit_log)())
     if settings.warmup_models:
         health = ModelHealth(lambda names: warm_models(settings, names))
-        health.record(await run_in_threadpool(warm_models, settings))
         # For /health/ready: a model that never loaded makes the app "degraded".
         app.state.model_health = health
-        if settings.warmup_llm:
-            start_llm_preload(settings, health)
+        if settings.warmup_in_background:
+            start_background_warmup(settings, health)
+        else:
+            health.record(await run_in_threadpool(warm_models, settings))
+            if settings.warmup_llm:
+                start_llm_preload(settings, health)
     watchers: list[FolderWatcher] = []
     lost_index_stop = threading.Event()
     reindexer = None

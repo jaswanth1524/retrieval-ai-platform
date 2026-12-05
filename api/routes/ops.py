@@ -169,12 +169,15 @@ def register(app: FastAPI) -> None:
         # Set by the startup warmup (WARMUP_MODELS); absent when it didn't run.
         health: ModelHealth | None = getattr(app.state, "model_health", None)
         models_ok = True
+        warming = False
         if health is not None:
             health.retry_failed()
             models_ok = not health.degraded()
-        ready = qdrant_ok and provider_ok and models_ok
+            warming = health.warming()
+        ready = qdrant_ok and provider_ok and models_ok and not warming
+        problem = not (qdrant_ok and provider_ok and models_ok)
         body = ReadinessResponse(
-            status="ok" if ready else "degraded",
+            status="ok" if ready else ("degraded" if problem else "warming"),
             qdrant=qdrant_ok,
             generation_provider=provider_ok,
             llm_provider=settings.llm_provider,

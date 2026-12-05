@@ -684,6 +684,7 @@ function App() {
     updatedTo,
     indexProblem,
     failedModels,
+    warmingModels,
     servicesDown,
     readiness,
   } = useServerHealth(booted);
@@ -1631,6 +1632,7 @@ function App() {
             <ServerNotices
               indexProblem={indexProblem}
               failedModels={failedModels}
+              warmingModels={warmingModels}
               servicesDown={servicesDown}
               llmProvider={readiness?.llm_provider}
               updatedTo={updatedTo}
@@ -1668,6 +1670,7 @@ function App() {
               busy={pending}
               stage={streamingHere ? stage : null}
               stageTiming={streamingHere ? stageTiming : null}
+              answeringElsewhere={otherTabAnswering}
               onAskEverywhere={askEverywhere}
               onSearchPassages={searchForPassages}
               onToggleSaved={setTurnSaved}

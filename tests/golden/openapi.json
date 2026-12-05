@@ -4014,7 +4014,8 @@
        "enum": [
         "ok",
         "failed",
-        "fallback"
+        "fallback",
+        "warming"
        ],
        "type": "string"
       },
@@ -4033,7 +4034,8 @@
      "status": {
       "enum": [
        "ok",
-       "degraded"
+       "degraded",
+       "warming"
       ],
       "title": "Status",
       "type": "string"
@@ -5928,6 +5930,17 @@
       "title": "Answer Language",
       "type": "string"
      },
+     "archived_document_penalty": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Archived Document Penalty"
+     },
      "citation_retry_mode": {
       "anyOf": [
        {
@@ -6090,6 +6103,28 @@
        }
       ],
       "title": "Rerank Candidates"
+     },
+     "rerank_dense_blend": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rerank Dense Blend"
+     },
+     "rerank_dense_blend_below": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rerank Dense Blend Below"
      },
      "rerank_fallback_count": {
       "anyOf": [

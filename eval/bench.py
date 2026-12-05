@@ -5,8 +5,10 @@ bypassed with ``use_cache: false``; the reranker's own score cache is not — st
 server with ``RERANK_CACHE_SIZE=0`` before ``--repeat`` > 1, or repeated questions show
 the rerank as nearly free), and reports the median and 95th percentile of
 what the server's own timings say each stage took, plus the client-side wait for the
-first streamed token. With ``--pid`` or ``--container`` it also samples the API process's
-resident memory while the questions run (idle before, peak during, after).
+first streamed token. ``--concurrency N`` asks N at once (the wait for the
+one-at-a-time reranker shows as ``rerank_wait_ms``). With ``--pid`` or ``--container``
+it also samples the API process's resident memory while the questions run (idle
+before, peak during, after).
 
     uv run python -m eval.bench eval/datasets/handbook_eval.jsonl --server http://127.0.0.1:8000 \
         --limit 10 --container docrag-api-1 --output bench.json
@@ -28,6 +30,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -212,20 +215,35 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         sampler = MemorySampler(read_rss) if read_rss is not None else None
         if sampler is not None:
             sampler.__enter__()
+        lock = threading.Lock()
+
+        def one(label: str, question: str) -> None:
+            timings = ask(client, question, extra)
+            with lock:
+                for key, value in timings.items():
+                    samples.setdefault(key, []).append(value)
+            print(
+                f"[{label}] first token "
+                f"{timings['client_first_token_ms'] / 1000:.1f}s, total "
+                f"{timings['client_total_ms'] / 1000:.1f}s, rerank "
+                f"{timings.get('rerank_ms', 0) / 1000:.2f}s, rerank wait "
+                f"{timings.get('rerank_wait_ms', 0) / 1000:.2f}s",
+                file=sys.stderr,
+                flush=True,
+            )
+
+        jobs = [
+            (f"{round_number + 1}.{index}", question)
+            for round_number in range(args.repeat)
+            for index, question in enumerate(questions, start=1)
+        ]
+        started = time.monotonic()
         try:
-            for round_number in range(args.repeat):
-                for index, question in enumerate(questions, start=1):
-                    timings = ask(client, question, extra)
-                    for key, value in timings.items():
-                        samples.setdefault(key, []).append(value)
-                    print(
-                        f"[{round_number + 1}.{index}] first token "
-                        f"{timings['client_first_token_ms'] / 1000:.1f}s, total "
-                        f"{timings['client_total_ms'] / 1000:.1f}s, rerank "
-                        f"{timings.get('rerank_ms', 0) / 1000:.2f}s",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+            # --concurrency askers at once: the head-of-line wait at the reranker (one
+            # rerank at a time) shows as rerank_wait_ms.
+            with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
+                for future in [pool.submit(one, label, question) for label, question in jobs]:
+                    future.result()
         finally:
             if sampler is not None:
                 sampler.__exit__()
@@ -237,6 +255,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "dataset": str(args.dataset),
         "questions": len(questions),
         "repeat": args.repeat,
+        "concurrency": args.concurrency,
+        "wall_seconds": round(time.monotonic() - started, 2),
         "provider": args.provider or "server default",
         "stages": {
             stage: summarize(samples.get(stage, [])) for stage in stages if stage in samples
@@ -251,6 +271,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--server", default="http://127.0.0.1:8000")
     parser.add_argument("--limit", type=int, default=10, help="First N questions (0 = all).")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument(
+        "--concurrency", type=int, default=1, help="Questions asked at once (default 1)."
+    )
     parser.add_argument("--provider", help="llm_provider override per question.")
     parser.add_argument("--key-env", default="DOCRAG_API_KEY")
     parser.add_argument("--pid", type=int, help="Sample this process's memory (ps).")

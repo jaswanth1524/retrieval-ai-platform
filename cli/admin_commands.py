@@ -42,7 +42,8 @@ def provider_model(config: dict[str, Any], provider: str) -> str:
 
 
 # `docrag status` exits with this when the server answers but isn't ready (a model that
-# didn't load, Qdrant or the LLM provider unreachable, an incompatible index).
+# didn't load or is still loading, Qdrant or the LLM provider unreachable, an
+# incompatible index).
 EXIT_DEGRADED = 1
 
 

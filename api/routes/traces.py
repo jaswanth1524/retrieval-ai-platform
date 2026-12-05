@@ -165,7 +165,8 @@ def _recheck_rows(
                 )
             )
             continue
-        top = phase.scored_chunks[0] if phase.scored_chunks else None
+        # By score, not position: RERANK_DENSE_BLEND can put a lower-scored passage first.
+        top = max(phase.scored_chunks, key=lambda chunk: chunk.rerank_score, default=None)
         items.append(
             QueryRecheckItemResponse(
                 question=row.question,
@@ -227,7 +228,8 @@ def _what_if_rows(
                 )
             )
             continue
-        top = phase.scored_chunks[0] if phase.scored_chunks else None
+        # By score, not position: RERANK_DENSE_BLEND can put a lower-scored passage first.
+        top = max(phase.scored_chunks, key=lambda chunk: chunk.rerank_score, default=None)
         items.append(
             TraceWhatIfItemResponse(
                 trace_id=summary.trace_id,

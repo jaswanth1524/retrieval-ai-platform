@@ -198,6 +198,9 @@ def answer_cache_key(
         float(settings.rerank_min_score),
         float(settings.recency_boost_weight),
         float(settings.rerank_relative_floor),
+        float(settings.archived_document_penalty),
+        float(settings.rerank_dense_blend),
+        float(settings.rerank_dense_blend_below),
         # An answer cached without follow-ups is replayed without them.
         bool(settings.followups_enabled),
         narrow,
