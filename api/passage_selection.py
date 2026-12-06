@@ -88,7 +88,11 @@ def _select_passages(
         )
         diverse_outcome = RerankOutcome(
             scored=diverse_outcome.scored,
-            kept=recency_ordered(trimmed, float(settings.recency_boost_weight)),
+            kept=recency_ordered(
+                trimmed,
+                float(settings.recency_boost_weight),
+                float(settings.archived_document_penalty),
+            ),
         )
     return _PassageSelection(diverse_outcome, diversity_dropped, below_min_score, relative_cut_ids)
 
@@ -134,14 +138,44 @@ def asks_about_the_past(text: str) -> bool:
 
 
 def without_recency_for_the_past(settings: AppSettings, *questions: str | None) -> AppSettings:
-    """``settings`` with RECENCY_BOOST_WEIGHT 0 when any of ``questions`` (a rewrite and
-    the raw follow-up) asks about the past; as they are otherwise."""
+    """``settings`` with RECENCY_BOOST_WEIGHT and ARCHIVED_DOCUMENT_PENALTY 0 when any of
+    ``questions`` (a rewrite and the raw follow-up) asks about the past; as they are
+    otherwise."""
 
-    if float(settings.recency_boost_weight) <= 0:
+    if float(settings.recency_boost_weight) <= 0 and float(settings.archived_document_penalty) <= 0:
         return settings
     if any(question and asks_about_the_past(question) for question in questions):
-        return settings.model_copy(update={"recency_boost_weight": 0.0})
+        return settings.model_copy(
+            update={"recency_boost_weight": 0.0, "archived_document_penalty": 0.0}
+        )
     return settings
+
+
+# File-name words saying a document was replaced. Whole words between the name's
+# separators, so "household.md" or "golden_rules.md" are not "old".
+_ARCHIVED_WORDS = frozenset(
+    {
+        "archived",
+        "archive",
+        "superseded",
+        "deprecated",
+        "obsolete",
+        "outdated",
+        "legacy",
+        "old",
+        "retired",
+    }
+)
+_NAME_WORD_RE = re.compile(r"[a-z]+")
+
+
+def looks_archived(filename: str) -> bool:
+    """Whether ``filename`` (any case; a folder in it counts, the extension doesn't) has
+    a word saying it was replaced."""
+
+    folder, _, name = filename.lower().rpartition("/")
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    return any(word in _ARCHIVED_WORDS for word in _NAME_WORD_RE.findall(f"{folder} {stem}"))
 
 
 # How far back the recency boost looks: a document this much older than the newest kept
@@ -150,21 +184,29 @@ def without_recency_for_the_past(settings: AppSettings, *questions: str | None) 
 RECENCY_HORIZON_SECONDS = 365 * 24 * 3600.0
 
 
-def recency_ordered(chunks: Sequence[RerankedChunk], weight: float) -> list[RerankedChunk]:
+def recency_ordered(
+    chunks: Sequence[RerankedChunk], weight: float, archived_penalty: float = 0.0
+) -> list[RerankedChunk]:
     """``chunks`` ordered by rerank score plus ``weight`` x how recent each one's document
     is — 1 for the newest kept, falling to 0 a year (``RECENCY_HORIZON_SECONDS``) before
-    it — RECENCY_BOOST_WEIGHT. The same passages, only reordered; unchanged when the
-    weight is 0 or none is dated."""
+    it — RECENCY_BOOST_WEIGHT, minus ``archived_penalty`` for a document whose name says
+    it was replaced (``looks_archived``, ARCHIVED_DOCUMENT_PENALTY). The same passages,
+    only reordered; unchanged when both are 0 (or, for the boost alone, none is dated)."""
 
     stamps = [chunk.uploaded_at for chunk in chunks if chunk.uploaded_at is not None]
-    if weight <= 0 or len(stamps) < 2:
+    boosting = weight > 0 and len(stamps) >= 2
+    penalising = archived_penalty > 0 and any(looks_archived(chunk.filename) for chunk in chunks)
+    if not boosting and not penalising:
         return list(chunks)
-    newest = max(stamps)
+    newest = max(stamps) if boosting else 0.0
 
-    def boosted(chunk: RerankedChunk) -> float:
-        if chunk.uploaded_at is None:
-            return chunk.rerank_score
-        age = newest - chunk.uploaded_at
-        return chunk.rerank_score + weight * max(0.0, 1.0 - age / RECENCY_HORIZON_SECONDS)
+    def ordered_by(chunk: RerankedChunk) -> float:
+        score = chunk.rerank_score
+        if boosting and chunk.uploaded_at is not None:
+            age = newest - chunk.uploaded_at
+            score += weight * max(0.0, 1.0 - age / RECENCY_HORIZON_SECONDS)
+        if penalising and looks_archived(chunk.filename):
+            score -= archived_penalty
+        return score
 
-    return sorted(chunks, key=boosted, reverse=True)
+    return sorted(chunks, key=ordered_by, reverse=True)

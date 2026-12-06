@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -35,6 +35,7 @@ backend:
 	uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
 	uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
 	uv run python -m eval.harness validate eval/datasets/makerspace_eval.jsonl
+	uv run python -m eval.harness validate eval/datasets/hard_eval.jsonl
 	uv run python -m eval.make_mixed_corpus --check
 	req=$$(mktemp) && uv export --frozen --extra ocr --extra mcp --no-hashes --no-emit-project > "$$req" \
 		&& uvx pip-audit==2.10.1 --disable-pip --no-deps -r "$$req"; \
@@ -96,6 +97,25 @@ eval-makerspace:
 	$(EVAL_ENV:eval_handbook=eval_makerspace) uv run python -m eval.harness retrieval \
 		eval/datasets/makerspace_eval.jsonl --baseline eval/baselines/makerspace_reranked.json \
 		--max-regression 0.041
+
+# Production chunking (448 tokens, the defaults) with the handbook, the makerspace and
+# the pinned distractors (eval/distractors.py) in one collection: ~690 passages, where
+# the 48-token sets above are saturated. hard_eval.jsonl (colloquial wording, archived
+# versions, questions about the past) has room to move. Needs the full git history.
+# The collection is built from scratch each run, so nothing else is in it.
+PROD_ENV = LITELLM_MODE=PRODUCTION QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_prod
+DISTRACTORS_DIR ?= $(or $(TMPDIR),/tmp)/docrag-eval-distractors
+PROD_SETS = handbook makerspace hard
+eval-retrieval-prod:
+	uv run python -m eval.distractors $(DISTRACTORS_DIR)
+	uv run python -c "from qdrant_client import QdrantClient; \
+		QdrantClient(url='$(EVAL_QDRANT_URL)').delete_collection('eval_prod')"
+	$(PROD_ENV) uv run python -m eval.harness ingest eval/corpus_handbook eval/corpus_makerspace \
+		$(DISTRACTORS_DIR)
+	for set in $(PROD_SETS); do \
+		$(PROD_ENV) uv run python -m eval.harness retrieval eval/datasets/$${set}_eval.jsonl \
+			--baseline eval/baselines/$${set}_reranked_448.json --max-regression 0.06 || exit 1; \
+	done
 
 # e.g. make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS="--resume"
 eval-answer: eval-ingest

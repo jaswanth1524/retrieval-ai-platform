@@ -1,5 +1,4 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import { matchRanges } from '../utils/find';
 import { isShortcutModifier } from '../utils/platform';
 import { ApiClientError, api, apiErrorMessage, getWorkspace } from '../api/client';
@@ -16,6 +15,9 @@ import MarkedText from './MarkedText';
 import { MAX_QUESTION_CHARS } from '../utils/limits';
 import SkeletonRows from './SkeletonRows';
 import Icon from './Icon';
+import FindBar from './viewer/FindBar';
+import FoundText from './viewer/FoundText';
+import OriginalPane from './viewer/OriginalPane';
 
 interface DocumentViewerProps {
   filename: string;
@@ -665,79 +667,26 @@ function DocumentViewer({
           />
         )}
         {mode === 'original' && (
-          <div className="document-viewer__pdf" data-testid="viewer-original">
-            {original?.error && (
-              <p className="document-viewer__error" role="alert">
-                {original.error}
-              </p>
-            )}
-            {!original?.error && !original?.url && (
-              <p className="document-viewer__loading">Loading the original…</p>
-            )}
-            {original?.url && (
-              <iframe
-                className="document-viewer__pdf-frame"
-                title={`${filename}, page ${targetPage}`}
-                src={`${original.url}#page=${targetPage}`}
-                data-testid="viewer-original-frame"
-              />
-            )}
-          </div>
+          <OriginalPane filename={filename} page={targetPage} original={original} />
         )}
         {findOpen && mode === 'passages' && (
-          <div className="document-viewer__find" role="search" data-testid="viewer-find">
-            <input
-              ref={findInputRef}
-              type="search"
-              value={findQuery}
-              onChange={(event) => {
-                setFindQuery(event.target.value);
-                setFindIndex(0);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  goToMatch(event.shiftKey ? -1 : 1);
-                } else if (event.key === 'Escape') {
-                  // Closes the find bar, not the viewer.
-                  event.stopPropagation();
-                  closeFind();
-                }
-              }}
-              placeholder="Find in the passages…"
-              aria-label="Find in this document"
-              data-testid="viewer-find-input"
-            />
-            <span className="mono" role="status" data-testid="viewer-find-count">
-              {findQuery.trim()
-                ? findMatches.length > 0
-                  ? `${(findIndex % findMatches.length) + 1} of ${findMatches.length}${
-                      matchedPassages > 1 ? ` in ${matchedPassages} passages` : ''
-                    }`
-                  : 'no passage'
-                : ''}
-            </span>
-            <button type="button" onClick={() => goToMatch(-1)} aria-label="Previous match" disabled={findMatches.length === 0}>
-              ‹
-            </button>
-            <button type="button" onClick={() => goToMatch(1)} aria-label="Next match" disabled={findMatches.length === 0} data-testid="viewer-find-next">
-              ›
-            </button>
-            {hiddenBefore + hiddenAfter > 0 && !firstCapLoaded && (
-              <button
-                type="button"
-                onClick={() => loadMore('all')}
-                disabled={loadingMore}
-                title="Only the loaded passages are searched"
-                data-testid="viewer-find-load-all"
-              >
-                Search the whole document
-              </button>
-            )}
-            <button type="button" onClick={closeFind} aria-label="Close find">
-              <Icon name="close" size={12} />
-            </button>
-          </div>
+          <FindBar
+            inputRef={findInputRef}
+            query={findQuery}
+            onQuery={(value) => {
+              setFindQuery(value);
+              setFindIndex(0);
+            }}
+            index={findIndex}
+            matches={findMatches.length}
+            passages={matchedPassages}
+            onStep={goToMatch}
+            onClose={closeFind}
+            onSearchAll={
+              hiddenBefore + hiddenAfter > 0 && !firstCapLoaded ? () => loadMore('all') : undefined
+            }
+            searchingAll={loadingMore}
+          />
         )}
         <div
           ref={bodyRef}
@@ -925,29 +874,6 @@ function DocumentViewer({
       </div>
     </div>
   );
-}
-
-/** A passage with every match of the find query marked. */
-function FoundText({ text, query, current = null }: { text: string; query: string; current?: number | null }) {
-  const parts: ReactNode[] = [];
-  let position = 0;
-  for (const [start, end] of matchRanges(text, query)) {
-    parts.push(text.slice(position, start));
-    const here = start === current;
-    parts.push(
-      <mark
-        key={start}
-        className={`document-viewer__found${here ? ' document-viewer__found--current' : ''}`}
-        data-testid="viewer-found"
-        {...(here ? { 'aria-current': true as const, 'data-current': 'true' } : {})}
-      >
-        {text.slice(start, end)}
-      </mark>,
-    );
-    position = end;
-  }
-  parts.push(text.slice(position));
-  return <>{parts}</>;
 }
 
 // Memoized: App re-renders on every frame of a streaming answer, and an open viewer

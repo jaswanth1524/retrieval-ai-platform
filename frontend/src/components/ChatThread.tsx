@@ -27,6 +27,9 @@ interface ChatThreadProps {
   stage?: string | null;
   /** When the question in flight was asked, and the server's reading estimate. */
   stageTiming?: StageTiming | null;
+  /** Another tab of this browser is answering in this conversation: its last answer,
+   *  saved mid-stream as "stopped", is still being written. */
+  answeringElsewhere?: boolean;
   engineerMode: boolean;
   currentModelLabel?: string;
   onRetry?: AskAgain;
@@ -144,6 +147,7 @@ function ChatThread({
   busy = pending,
   stage,
   stageTiming = null,
+  answeringElsewhere = false,
   engineerMode,
   currentModelLabel,
   onRetry,
@@ -428,6 +432,12 @@ function ChatThread({
               pending && turn.id === writingId && turn.role === 'assistant'
                 ? stageTiming?.etaMs
                 : undefined
+            }
+            answeringElsewhere={
+              answeringElsewhere &&
+              !pending &&
+              index === turns.length - 1 &&
+              turn.role === 'assistant'
             }
             onAskEverywhere={onAskEverywhere}
             onSearchPassages={onSearchPassages}

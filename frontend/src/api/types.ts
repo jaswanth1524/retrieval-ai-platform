@@ -7,7 +7,8 @@ export interface HealthResponse {
 /** GET /health/ready (open; 503 with the same body when degraded). The index check is
  *  of the default workspace's collection. */
 export interface ReadinessResponse {
-  status: 'ok' | 'degraded';
+  /** "warming" (WARMUP_IN_BACKGROUND): models still loading; a question waits. */
+  status: 'ok' | 'degraded' | 'warming';
   qdrant: boolean;
   generation_provider: boolean;
   llm_provider: string;
@@ -17,9 +18,9 @@ export interface ReadinessResponse {
   /** Uploaded originals are kept (RAW_DOCUMENT_DIR): a backup can rebuild the index. */
   originals_kept?: boolean;
   /** Each model the startup warmup loaded: "failed" makes the server degraded until a
-   *  background retry loads it; "fallback" is the tokenizer's heuristic. Empty when
-   *  warmup is off; absent on older servers. */
-  models?: Record<string, 'ok' | 'failed' | 'fallback'>;
+   *  background retry loads it; "fallback" is the tokenizer's heuristic; "warming" is
+   *  still loading. Empty when warmup is off; absent on older servers. */
+  models?: Record<string, 'ok' | 'failed' | 'fallback' | 'warming'>;
   /** With BACKUP_DIR: the last scheduled backup (null until one has run). */
   last_backup?: BackupStatusResponse | null;
 }

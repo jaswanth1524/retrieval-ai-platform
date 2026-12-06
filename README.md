@@ -104,7 +104,7 @@ Measured again for the latency pass, on a different corpus: the 15 handbook docu
 
 In isolation, scoring the shortest passages first made a 50-candidate rerank about 22% faster (2.5s vs 3.2s median); the rest of the rerank difference between rows is run-to-run noise (the neighbour cap can't affect reranking). The cap's own effect is on prefill, about 4.3s → 3.2s median, with the same answers and citations on all 11 questions — measured only at these 96-token chunks, so it stays off by default. The UI's JavaScript and CSS are served precompressed.
 
-At the default 448-token chunks (pass 29: about 540 chunks, 15 questions, a newer Apple-silicon laptop run natively), reranking 50 full-size passages is most of the wait: first token p50 2.9 s with qwen2.5 (rerank 2.6 s) and 4.8 s with gpt-5-mini. Since pass 29 the defaults are `RERANK_CANDIDATES=40` (was 50) with `RERANK_MAX_PASSAGE_CHARS=800` (was 0, the whole passage): 1.35 s and 2.8 s, with the same retrieval scores and answer sets on both models at 448- and 48-token chunks (30 was faster still but declined a multi-passage follow-up at 48-token chunks). They can change which passages are kept on your corpus — `RERANK_CANDIDATES=50 RERANK_MAX_PASSAGE_CHARS=0` restores the old behaviour, and `make bench` / `make eval-answer` compare the two. With `WARMUP_MODELS=true` (Compose sets it) Ollama also loads the model at boot (`WARMUP_LLM`), so the first question doesn't wait for it. `RERANKER_IDLE_UNLOAD_SECONDS` frees the reranker's memory when no one is asking (about 1.2 GB → 0.55 GB for the API container), at the cost of reloading it on the next question.
+At the default 448-token chunks (pass 29: about 540 chunks, 15 questions, a newer Apple-silicon laptop run natively), reranking 50 full-size passages is most of the wait: first token p50 2.9 s with qwen2.5 (rerank 2.6 s) and 4.8 s with gpt-5-mini. Since pass 29 the defaults are `RERANK_CANDIDATES=40` (was 50) with `RERANK_MAX_PASSAGE_CHARS=800` (was 0, the whole passage): 1.35 s and 2.8 s, with the same retrieval scores and answer sets on both models at 448- and 48-token chunks (30 was faster still but declined a multi-passage follow-up at 48-token chunks). They can change which passages are kept on your corpus — `RERANK_CANDIDATES=50 RERANK_MAX_PASSAGE_CHARS=0` restores the old behaviour, and `make bench` / `make eval-answer` compare the two. With `WARMUP_MODELS=true` (Compose sets it) Ollama also loads the model at boot (`WARMUP_LLM`), so the first question doesn't wait for it. `RERANKER_IDLE_UNLOAD_SECONDS` frees the reranker's memory when no one is asking (about 1.2 GB → 0.55 GB for the API container), at the cost of reloading it on the next question. `WARMUP_IN_BACKGROUND=true` lets the server and UI answer at once on boot (a first boot downloads ~0.5 GB of models) while `/health/ready` reports `warming`. Since pass 30 two passage orderings are on by default (measured on `make eval-retrieval-prod`, owner-approved): `ARCHIVED_DOCUMENT_PENALTY=0.3` puts documents named "archived", "old", "superseded"… after current ones unless the question asks about the past, and `RERANK_DENSE_BLEND=0.5` leans on the dense search when the cross-encoder scores every passage low (colloquial wording); set either to 0 to turn it off.
 
 Document ingestion (`POST /documents`) runs as a background job: the request returns a `job_id` immediately (HTTP 202), and `GET /documents/jobs/{job_id}` reports progress (`queued` → `parsing` → `embedding` → `done`/`failed`) as the document is parsed, chunked, embedded (with filename/section-prefixed contextual text), and indexed in batches, tagged with an embedding-model version so a later model change is detected and queries are refused until re-ingestion. `GET /documents` lists the indexed corpus; `DELETE /documents/{filename}` removes a document's chunks (and its stored original, when kept).
 
@@ -597,12 +597,18 @@ uv run python -m eval.harness answer eval/datasets/retrieval_eval.sample.jsonl -
 uv run python -m eval.ragas_runner answers.json
 make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS=--resume
 make eval-retrieval      # handbook corpus vs its baseline, as CI runs it
+make eval-retrieval-prod # default chunk size, ~675 passages with distractors, 3 sets
 make eval-ragas LLM=ollama_chat/qwen2.5
 ```
 
 The Makefile targets index the handbook corpus into its own `eval_handbook` collection
 with the settings its baseline was measured with (`EVAL_QDRANT_URL`, default
-`http://127.0.0.1:6333`). A row's `answer_contains` (any of a few ways of stating the fact:
+`http://127.0.0.1:6333`). `eval-retrieval-prod` measures what users get instead: the
+default chunk size, with the handbook, the makerspace corpus and long distractor documents
+(the project's own docs at a pinned commit, `eval/distractors.py`) in one `eval_prod`
+collection, rebuilt each run. Its `hard_eval.jsonl` set (colloquial wording, archived
+versions, questions about the past) is where retrieval changes show; the 48-token sets
+are saturated. A row's `answer_contains` (any of a few ways of stating the fact:
 `["sixty euros", "60 euros"]`) scores `fact_hit_rate` without a judge model.
 
 `answer` mode also prints how the answers went: `cited_relevant_rate` (an answer cited a

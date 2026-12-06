@@ -16,7 +16,7 @@ import time
 import weakref
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from fastembed.common.model_description import ModelSource
@@ -462,3 +462,37 @@ def rerank_candidates_detailed(
     )
     filtered = [chunk for chunk in sorted_chunks if chunk.rerank_score >= min_score]
     return RerankOutcome(scored=sorted_chunks, kept=filtered[:rerank_top_k])
+
+
+def blended_when_unsure(
+    outcome: RerankOutcome,
+    dense_ranks: dict[str, int],
+    settings: AppSettings,
+) -> RerankOutcome:
+    """``outcome`` reordered by its rerank position blended with each candidate's
+    ``dense_ranks`` (point id -> 1-based rank on the dense search) when its best score is
+    under RERANK_DENSE_BLEND_BELOW; as it is otherwise, or with RERANK_DENSE_BLEND 0.
+    ``kept`` is recomputed from the new order (the floor and top-K as before); scores
+    are untouched, so ``scored`` is no longer by score only when blended."""
+
+    weight = float(settings.rerank_dense_blend)
+    if weight <= 0 or not outcome.scored or not dense_ranks:
+        return outcome
+    if max(chunk.rerank_score for chunk in outcome.scored) >= float(
+        settings.rerank_dense_blend_below
+    ):
+        return outcome
+    k = int(settings.rrf_k)
+    # A candidate the dense search didn't return (the sparse leg found it) ranks after
+    # every one it did.
+    unranked = int(settings.dense_retrieval_limit) + len(outcome.scored) + 1
+
+    def blended(item: tuple[int, RerankedChunk]) -> float:
+        position, chunk = item
+        dense = dense_ranks.get(chunk.point_id, unranked) - 1
+        return (1 - weight) / (k + position) + weight / (k + dense)
+
+    ordered = [chunk for _, chunk in sorted(enumerate(outcome.scored), key=blended, reverse=True)]
+    min_score = float(settings.rerank_min_score)
+    kept = [chunk for chunk in ordered if chunk.rerank_score >= min_score]
+    return replace(outcome, scored=ordered, kept=kept[: int(settings.rerank_top_k)])

@@ -131,6 +131,7 @@ jobs:
           uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
           uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
           uv run python -m eval.harness validate eval/datasets/makerspace_eval.jsonl
+          uv run python -m eval.harness validate eval/datasets/hard_eval.jsonl
           uv run python -m eval.make_mixed_corpus --check
 
       - name: Audit runtime dependencies

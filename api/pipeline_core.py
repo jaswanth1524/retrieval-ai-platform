@@ -108,6 +108,7 @@ from api.reranking import (
     RerankedChunk,
     Reranker,
     _sigmoid,
+    blended_when_unsure,
     rerank_candidates_detailed,
 )
 from api.retrieval import (
@@ -737,11 +738,20 @@ class PipelineCore(TraceRecording):
 
         # Which leg found each candidate, for its trace (none is kept without one).
         traced = for_generation if traced is None else traced
+        # RERANK_DENSE_BLEND reads each candidate's dense rank (one more Qdrant query).
+        blending = float(effective_settings.rerank_dense_blend) > 0 and seed is None
         leg_ranks: LegRanks | None = (
-            {} if (traced and self._trace_store is not None) or collect_leg_ranks else None
+            {}
+            if (traced and self._trace_store is not None) or collect_leg_ranks or blending
+            else None
+        )
+        search_settings = (
+            effective_settings.model_copy(update={"trace_leg_ranks": True})
+            if blending and not effective_settings.trace_leg_ranks
+            else effective_settings
         )
         candidates, embed_ms, search_ms = self._search(
-            queries, effective_settings, filenames, tags, tag_variants, narrow, seed, leg_ranks
+            queries, search_settings, filenames, tags, tag_variants, narrow, seed, leg_ranks
         )
         if should_stop is not None and should_stop():
             raise QuestionAbandoned
@@ -753,6 +763,12 @@ class PipelineCore(TraceRecording):
             reranker=self._reranker,
             settings=effective_settings,
         )
+        if blending and leg_ranks:
+            outcome = blended_when_unsure(
+                outcome,
+                {point: ranks[0] for point, ranks in leg_ranks.items() if ranks[0] is not None},
+                effective_settings,
+            )
         # Picked passages (chunk_ids) are the context exactly: their neighbours were not
         # picked, and the question was asked about these alone.
         picked_only = for_generation and narrow is not None and bool(narrow.chunk_ids)

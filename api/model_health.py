@@ -18,13 +18,17 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-ModelState = Literal["ok", "failed", "fallback"]
+ModelState = Literal["ok", "failed", "fallback", "warming"]
 
 WARMUP_RETRY_SECONDS = 60.0
 
 # A failed tokenizer only means chunking counts tokens with the heuristic — the designed
 # fallback, retried on its own — so it is reported but never makes readiness degraded.
 _NOT_DEGRADING = frozenset({"tokenizer"})
+
+# Still loading these keeps the app from being ready (WARMUP_IN_BACKGROUND); the LLM's
+# preload never did (questions load it themselves), nor does the tokenizer.
+_NOT_BLOCKING_WHILE_WARMING = frozenset({"tokenizer", "llm"})
 
 Rewarm = Callable[[frozenset[str]], Mapping[str, ModelState]]
 
@@ -50,6 +54,32 @@ class ModelHealth:
     def record(self, results: Mapping[str, ModelState]) -> None:
         with self._lock:
             self._states.update(results)
+
+    def forget(self, names: frozenset[str]) -> None:
+        """Drop ``names`` (a preload that failed reports nothing, not "warming")."""
+
+        with self._lock:
+            for name in names:
+                self._states.pop(name, None)
+
+    def finish_warming(self, results: Mapping[str, ModelState]) -> None:
+        """Record a background warmup's ``results``; a model still "warming" that they
+        don't name (the warmup didn't get to it) counts as failed, so it is retried."""
+
+        with self._lock:
+            for name, state in list(self._states.items()):
+                if state == "warming" and name not in results and name != "llm":
+                    self._states[name] = "failed"
+            self._states.update(results)
+
+    def warming(self) -> bool:
+        """Whether a model the app needs to answer is still loading."""
+
+        with self._lock:
+            return any(
+                state == "warming" and name not in _NOT_BLOCKING_WHILE_WARMING
+                for name, state in self._states.items()
+            )
 
     def states(self) -> dict[str, ModelState]:
         with self._lock:

@@ -530,6 +530,12 @@ def settings_fingerprint(
             ("ocr_min_confidence", float(settings.ocr_min_confidence)),
             ("ocr_reading_order", bool(settings.ocr_reading_order)),
             ("ocr_images_on_text_pages", bool(settings.ocr_images_on_text_pages)),
+            ("archived_document_penalty", float(settings.archived_document_penalty)),
+            ("rerank_dense_blend", float(settings.rerank_dense_blend)),
+            (
+                "rerank_dense_blend_below",
+                float(settings.rerank_dense_blend_below) if settings.rerank_dense_blend else 0.0,
+            ),
         )
         if value
     }
@@ -891,7 +897,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     ingest = sub.add_parser("ingest", help="Index every document in a directory.")
-    ingest.add_argument("directory", type=Path, help="e.g. eval/corpus")
+    ingest.add_argument(
+        "directory",
+        type=Path,
+        nargs="+",
+        help="e.g. eval/corpus; several go into the same collection (a corpus plus distractors).",
+    )
 
     validate = sub.add_parser("validate", help="Check a dataset's shape only (no Qdrant).")
     validate.add_argument("dataset", type=Path, help="Path to .json or .jsonl labeled dataset.")
@@ -1049,7 +1060,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "ingest":
-        return ingest_directory(args.directory, get_settings())
+        settings = get_settings()
+        for directory in args.directory:
+            status = ingest_directory(directory, settings)
+            if status:
+                return status
+        return 0
     if args.command == "from-feedback":
         return dataset_from_feedback(args)
     if args.command == "baseline-from":

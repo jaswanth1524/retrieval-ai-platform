@@ -146,7 +146,9 @@ class BackupStatusResponse(BaseModel):
 class ReadinessResponse(BaseModel):
     """Readiness check response — unlike /health, this probes real dependencies."""
 
-    status: Literal["ok", "degraded"]
+    # "warming" (with WARMUP_IN_BACKGROUND): the models are still loading; served as a
+    # 503 like "degraded", since a question would wait for them.
+    status: Literal["ok", "degraded", "warming"]
     qdrant: bool
     generation_provider: bool
     llm_provider: str
@@ -160,8 +162,9 @@ class ReadinessResponse(BaseModel):
     originals_kept: bool = False
     # Each model the startup warmup loaded: "ok", "failed" (questions will fail until a
     # background retry loads it; makes `status` degraded) or "fallback" (the tokenizer
-    # fell back to the heuristic counter; never degraded). Empty when warmup is off.
-    models: dict[str, Literal["ok", "failed", "fallback"]] = Field(default_factory=dict)
+    # fell back to the heuristic counter; never degraded) or "warming" (still loading,
+    # WARMUP_IN_BACKGROUND or the LLM's preload). Empty when warmup is off.
+    models: dict[str, Literal["ok", "failed", "fallback", "warming"]] = Field(default_factory=dict)
     # With BACKUP_DIR: the last scheduled backup (null until one has run). A failed one
     # doesn't make `status` degraded: questions still work.
     last_backup: BackupStatusResponse | None = None
@@ -606,6 +609,10 @@ class TraceConfigResponse(BaseModel):
     rerank_candidates: int | None = None
     rerank_relative_floor: float | None = None
     recency_boost_weight: float | None = None
+    # Pass 30's ordering options (null on older traces).
+    archived_document_penalty: float | None = None
+    rerank_dense_blend: float | None = None
+    rerank_dense_blend_below: float | None = None
     query_expansion_enabled: bool | None = None
     reranker_onnx_file: str | None = None
     context_neighbor_max_chars: int | None = None

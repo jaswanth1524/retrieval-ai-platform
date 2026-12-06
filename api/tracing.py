@@ -102,6 +102,9 @@ class TraceConfig:
     rerank_candidates: int | None = None
     rerank_relative_floor: float | None = None
     recency_boost_weight: float | None = None
+    archived_document_penalty: float | None = None
+    rerank_dense_blend: float | None = None
+    rerank_dense_blend_below: float | None = None
     query_expansion_enabled: bool | None = None
     reranker_onnx_file: str | None = None
     context_neighbor_max_chars: int | None = None

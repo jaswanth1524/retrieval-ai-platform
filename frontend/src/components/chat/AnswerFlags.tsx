@@ -5,11 +5,17 @@ interface AnswerFlagsProps {
   turn: ChatTurn;
   /** A best passage scoring under this (just over the bar) reads "weakly supported". */
   weakSupportBelow?: number;
+  /** Another tab is still writing this answer (its saved copy reads "stopped"). */
+  answeringElsewhere?: boolean;
 }
 
 /** The short flags under an answer: how it went (stopped, cached, not found, weak
  *  match, uncited, cut off…) and, for a summary, how much it read. */
-export default function AnswerFlags({ turn, weakSupportBelow: serverBelow }: AnswerFlagsProps) {
+export default function AnswerFlags({
+  turn,
+  weakSupportBelow: serverBelow,
+  answeringElsewhere = false,
+}: AnswerFlagsProps) {
   // The bar this answer was given under (a workspace's own), when the server said.
   const weakSupportBelow =
     serverBelow !== undefined && typeof turn.rerankMinScore === 'number'
@@ -17,7 +23,16 @@ export default function AnswerFlags({ turn, weakSupportBelow: serverBelow }: Ans
       : serverBelow;
   return (
     <>
-      {turn.stopped && (
+      {turn.stopped && answeringElsewhere && (
+        <span
+          className="chat-message__flag"
+          title="Another tab of this browser is still writing this answer; it shows here when it ends"
+          data-testid="chat-message-elsewhere"
+        >
+          answering in another tab
+        </span>
+      )}
+      {turn.stopped && !answeringElsewhere && (
         <span className="chat-message__flag" data-testid="chat-message-stopped">
           stopped
         </span>

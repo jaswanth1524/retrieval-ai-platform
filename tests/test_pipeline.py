@@ -3208,7 +3208,8 @@ def test_picked_passages_past_the_context_limit_are_reported_left_out() -> None:
 
 
 def test_leg_ranks_are_collected_only_for_a_traced_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = make_settings()
+    # RERANK_DENSE_BLEND reads them for every question (its documented extra query).
+    settings = make_settings(rerank_dense_blend=0.0)
     repository = VectorRepository(QdrantClient(":memory:"))
     IngestService(repository, StaticEmbeddingProvider([make_embedding(1.0)]), settings).ingest(
         "guide.txt", b"Intro\nalpha beta"

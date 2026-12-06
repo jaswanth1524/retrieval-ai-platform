@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from functools import lru_cache
+from functools import lru_cache, update_wrapper
 from typing import Annotated, Literal
 
 from fastapi import Depends, Header, HTTPException, status
@@ -76,7 +77,34 @@ def get_qdrant_client() -> QdrantClient:
     return make_qdrant_client(get_app_settings())
 
 
-@lru_cache
+class _BuiltOnce[T]:
+    """A zero-argument factory's result, built once even when several threads ask at
+    the same time (``lru_cache`` lets each of them build one): a question arriving
+    during WARMUP_IN_BACKGROUND's warmup would have loaded a second reranker. Cleared
+    like an ``lru_cache`` (``cache_clear``); a factory that raises is asked again."""
+
+    def __init__(self, factory: Callable[[], T]) -> None:
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._built: tuple[T] | None = None
+        update_wrapper(self, factory)
+
+    def __call__(self) -> T:
+        built = self._built
+        if built is None:
+            with self._lock:
+                built = self._built
+                if built is None:
+                    built = (self._factory(),)
+                    self._built = built
+        return built[0]
+
+    def cache_clear(self) -> None:
+        with self._lock:
+            self._built = None
+
+
+@_BuiltOnce
 def get_embedding_provider() -> LocalEmbeddingProvider:
     """Return a cached local embedding provider.
 
@@ -99,7 +127,7 @@ def get_embedding_provider() -> LocalEmbeddingProvider:
         ) from exc
 
 
-@lru_cache
+@_BuiltOnce
 def get_reranker() -> LocalCrossEncoderReranker:
     """Return a cached local cross-encoder reranker."""
 
@@ -473,7 +501,7 @@ def get_answer_cache(
     return _answer_cache_for(settings.answer_cache_size, settings.answer_cache_ttl_seconds)
 
 
-@lru_cache
+@_BuiltOnce
 def get_token_counter() -> TokenCounter:
     """Return the process-wide token counter for chunk sizing.
 

@@ -114,6 +114,9 @@ _RERUN_FROM_TRACE = (
     "rerank_candidates",
     "rerank_relative_floor",
     "recency_boost_weight",
+    "archived_document_penalty",
+    "rerank_dense_blend",
+    "rerank_dense_blend_below",
     "context_neighbor_max_chars",
     "context_diversity_enabled",
     "context_diversity_max_similarity",
@@ -211,7 +214,8 @@ def trace_status(status: str) -> TraceStatus:
 def _top_rerank_score(phase: RetrievalPhase) -> float | None:
     """The best cross-encoder score among the scored candidates, kept or not."""
 
-    return phase.scored_chunks[0].rerank_score if phase.scored_chunks else None
+    # max, not the first: RERANK_DENSE_BLEND can put a lower-scored passage first.
+    return max((chunk.rerank_score for chunk in phase.scored_chunks), default=None)
 
 
 def _cached_timings(started: float) -> StageTimings:
