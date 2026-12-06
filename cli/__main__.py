@@ -460,6 +460,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Say where this passage (or the best passage of this file) was lost "
         "(implies --explain).",
     )
+    search.add_argument(
+        "--answer-order",
+        action="store_true",
+        help="List them as an answer reads them: an archived document (by name or tag) "
+        "after the current one, unless the query asks about the past.",
+    )
     _narrowing_flags(search)
 
     read = command("read", "Print a document's indexed passages.")

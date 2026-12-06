@@ -47,6 +47,9 @@ from cli.client import (
     upload_bound,
 )
 
+# The providers a question can name (the server refuses one it isn't set up for).
+Provider = Literal["ollama", "openai", "anthropic", "openai_compatible"]
+
 # Documents list_documents shows per call (a large corpus overflowed an agent's context).
 LIST_PAGE = 100
 # A passage shown to the model is cut here: a search returns up to a dozen of them.
@@ -439,6 +442,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         uploaded_before: str | None = None,
         workspace: str | None = None,
         like_chunk_id: str | None = None,
+        answer_order: bool = False,
     ) -> str:
         """Find the passages that best match a query (hybrid search + rerank, no LLM),
         or with like_chunk_id (a passage's chunk_id, from a citation or an earlier
@@ -447,7 +451,9 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         filenames limits the search to those documents, tags to documents with one of
         those tags; top_k caps the results. page_min/page_max/section/exclude_filenames/
         exclude_chunk_ids narrow where to look; uploaded_after/uploaded_before (ISO
-        dates, "2024-05-31") keep documents uploaded in that range."""
+        dates, "2024-05-31") keep documents uploaded in that range. answer_order lists
+        them as an answer reads them: an archived document (by name or tag) after the
+        current one, unless the query asks about the past."""
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             if not query.strip() and not like_chunk_id:
@@ -463,6 +469,8 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
             )
             if like_chunk_id:
                 options["like_chunk_id"] = like_chunk_id
+            if answer_order:
+                options["order"] = "answer"
             response = client.search_response(query, filenames, top_k, tags, options)
             return format_passages(
                 response.get("results", []), weak=bool(response.get("weak_matches"))
@@ -488,6 +496,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         workspace: str | None = None,
         passages_only: bool = False,
         strong_matches_only: bool = False,
+        llm_provider: Provider | None = None,
     ) -> str:
         """Answer a question from the indexed documents, with numbered citations and the
         exact quotes they rest on.
@@ -501,7 +510,9 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         uploaded in that range; answer_format ("bullets", "table", "brief") and
         answer_language ("German", or "match" the question) shape the answer.
         passages_only answers from the matched passages alone (no neighbouring text);
-        strong_matches_only says not found rather than answer from weak matches."""
+        strong_matches_only says not found rather than answer from weak matches.
+        llm_provider picks the model provider for this answer ("ollama", "openai",
+        "anthropic", "openai_compatible"); left out, the server's default answers."""
 
         # Trimmed to what the server takes (an agent often passes whole earlier answers).
         turns = trim_history(list(history or []))
@@ -526,6 +537,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
                 client.ask(
                     question,
                     filenames,
+                    provider=llm_provider,
                     should_stop=should_stop,
                     tags=tags,
                     history=turns or None,
@@ -565,12 +577,14 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         page_min: int | None = None,
         page_max: int | None = None,
         section: str | None = None,
+        llm_provider: Provider | None = None,
     ) -> str:
         """Summarize one whole document, compare two (pass both names), or write one
         brief across several (pass them all; the server caps how many).
 
         focus narrows it ("deadlines", "risks"). For one document, page_min/page_max or
-        section summarize only that part. Long documents take minutes."""
+        section summarize only that part. llm_provider picks the model provider, as for
+        ask. Long documents take minutes."""
 
         if not filenames:
             raise ToolError("summarize takes at least one document.")
@@ -579,6 +593,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
                 client.summarize(
                     filenames,
                     focus,
+                    provider=llm_provider,
                     should_stop=should_stop,
                     page_min=page_min,
                     page_max=page_max,

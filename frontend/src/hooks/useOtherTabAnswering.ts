@@ -1,10 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { announceAnswering, onOtherTabAnswering } from '../utils/chatChannel';
 
 // While answering, a tab says so this often; another tab's word older than the grace
 // below no longer counts (that tab was closed, or its answer ended unannounced).
 export const ANSWERING_HEARTBEAT_MS = 5000;
 const ANSWERING_GRACE_MS = 12_000;
+
+type Word = { conversationId: string; turnId: string | null; at: number };
+
+export interface OtherTabAnswers {
+  /** Another tab is answering in the conversation asked about. */
+  answering: boolean;
+  /** The answers those tabs are writing there, by turn id; a tab that didn't say
+   *  (an older build) adds none, and then ``unknownTurn`` is set. */
+  turnIds: ReadonlySet<string>;
+  unknownTurn: boolean;
+}
 
 /** Whether another tab is answering in ``conversationId`` now — and this tab's own
  *  answering told to the others. Two tabs on one conversation each asked and each
@@ -13,17 +24,26 @@ export function useOtherTabAnswering(
   conversationId: string | null,
   answeringHere: string | null,
 ): boolean {
-  const [others, setOthers] = useState<ReadonlyMap<string, { conversationId: string; at: number }>>(
-    () => new Map(),
-  );
+  return useOtherTabAnswers(conversationId, answeringHere).answering;
+}
+
+/** ``useOtherTabAnswering`` with which answers the other tabs are writing, so only
+ *  that answer reads "answering in another tab" (a stopped one beside it stays
+ *  stopped). ``answeringTurnHere``: the answer this tab writes, told to the others. */
+export function useOtherTabAnswers(
+  conversationId: string | null,
+  answeringHere: string | null,
+  answeringTurnHere: string | null = null,
+): OtherTabAnswers {
+  const [others, setOthers] = useState<ReadonlyMap<string, Word>>(() => new Map());
 
   useEffect(
     () =>
-      onOtherTabAnswering((tab, answering) =>
+      onOtherTabAnswering((tab, answering, turnId) =>
         setOthers((prev) => {
           const next = new Map(prev);
           if (answering === null) next.delete(tab);
-          else next.set(tab, { conversationId: answering, at: Date.now() });
+          else next.set(tab, { conversationId: answering, turnId, at: Date.now() });
           return next;
         }),
       ),
@@ -45,13 +65,27 @@ export function useOtherTabAnswering(
 
   useEffect(() => {
     if (answeringHere === null) return;
-    announceAnswering(answeringHere);
-    const timer = window.setInterval(() => announceAnswering(answeringHere), ANSWERING_HEARTBEAT_MS);
+    const turn = answeringTurnHere;
+    announceAnswering(answeringHere, turn);
+    const timer = window.setInterval(
+      () => announceAnswering(answeringHere, turn),
+      ANSWERING_HEARTBEAT_MS,
+    );
     return () => {
       window.clearInterval(timer);
       announceAnswering(null);
     };
-  }, [answeringHere]);
+  }, [answeringHere, answeringTurnHere]);
 
-  return conversationId !== null && [...others.values()].some((word) => word.conversationId === conversationId);
+  return useMemo(() => {
+    const here =
+      conversationId === null
+        ? []
+        : [...others.values()].filter((word) => word.conversationId === conversationId);
+    return {
+      answering: here.length > 0,
+      turnIds: new Set(here.flatMap((word) => (word.turnId === null ? [] : [word.turnId]))),
+      unknownTurn: here.some((word) => word.turnId === null),
+    };
+  }, [conversationId, others]);
 }

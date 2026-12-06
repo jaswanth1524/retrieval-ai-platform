@@ -201,6 +201,9 @@ export interface SearchRequest {
   explain?: boolean;
   expect_chunk_id?: string;
   expect_filename?: string;
+  /** 'answer': the order an answer reads them in (an archived document after the
+   *  current one, unless the query asks about the past). Not with `workspaces`. */
+  order?: 'relevance' | 'answer';
 }
 
 /** Where an expected passage was lost on its way through a search. */

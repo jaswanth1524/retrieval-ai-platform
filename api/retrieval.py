@@ -55,6 +55,8 @@ class RetrievedChunk:
     doc_date: float | None = None
     # An answer across workspaces: the one it was found in ("" the default).
     workspace: str | None = None
+    # Its document's tags (an "archived" one orders it lower, ARCHIVED_DOCUMENT_PENALTY).
+    tags: tuple[str, ...] = ()
 
 
 def points_to_chunks(points: Sequence[models.ScoredPoint]) -> list[RetrievedChunk]:
@@ -115,7 +117,18 @@ def scored_point_to_chunk(point: models.ScoredPoint) -> RetrievedChunk:
         page_end=payload_optional_int(payload, "page_end"),
         uploaded_at=_payload_optional_float(payload, "uploaded_at"),
         doc_date=_payload_optional_float(payload, "doc_date"),
+        tags=_payload_tags(payload),
     )
+
+
+def _payload_tags(payload: dict[str, object]) -> tuple[str, ...]:
+    """The point's tags; none for a point stored without them or with a malformed list
+    (a tag never makes a candidate unusable)."""
+
+    tags = payload.get("tags")
+    if not isinstance(tags, list):
+        return ()
+    return tuple(tag for tag in tags if isinstance(tag, str))
 
 
 def _payload_optional_float(payload: dict[str, object], key: str) -> float | None:

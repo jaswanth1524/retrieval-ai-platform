@@ -41,14 +41,14 @@ export function onHistorySaved(onSaved: () => void): () => void {
   return () => channel.close();
 }
 
-/** Tell the other tabs which conversation this tab is answering in now (null: none).
- *  Sent again every few seconds while it lasts, so a tab closed mid-answer stops
- *  counting once its last word is old. */
-export function announceAnswering(conversationId: string | null): void {
+/** Tell the other tabs which conversation this tab is answering in now (null: none),
+ *  and the answer it is writing there when it knows it. Sent again every few seconds
+ *  while it lasts, so a tab closed mid-answer stops counting once its last word is old. */
+export function announceAnswering(conversationId: string | null, turnId: string | null = null): void {
   const channel = open();
   if (!channel) return;
   try {
-    channel.postMessage({ type: 'answering', from: TAB, conversationId });
+    channel.postMessage({ type: 'answering', from: TAB, conversationId, turnId });
   } catch {
     // Then the other tabs don't know; nothing breaks.
   } finally {
@@ -56,17 +56,27 @@ export function announceAnswering(conversationId: string | null): void {
   }
 }
 
-/** ``onChange`` with another tab's id and the conversation it is answering in (null:
- *  none any more); returns the unsubscribe. */
+/** ``onChange`` with another tab's id, the conversation it is answering in (null:
+ *  none any more) and the answer it is writing (null: not said — an older tab);
+ *  returns the unsubscribe. */
 export function onOtherTabAnswering(
-  onChange: (tab: string, conversationId: string | null) => void,
+  onChange: (tab: string, conversationId: string | null, turnId: string | null) => void,
 ): () => void {
   const channel = open();
   if (!channel) return () => undefined;
   channel.onmessage = (event: MessageEvent) => {
-    const data = event.data as { type?: unknown; from?: unknown; conversationId?: unknown } | null;
+    const data = event.data as {
+      type?: unknown;
+      from?: unknown;
+      conversationId?: unknown;
+      turnId?: unknown;
+    } | null;
     if (data?.type !== 'answering' || typeof data.from !== 'string' || data.from === TAB) return;
-    onChange(data.from, typeof data.conversationId === 'string' ? data.conversationId : null);
+    onChange(
+      data.from,
+      typeof data.conversationId === 'string' ? data.conversationId : null,
+      typeof data.turnId === 'string' ? data.turnId : null,
+    );
   };
   return () => channel.close();
 }

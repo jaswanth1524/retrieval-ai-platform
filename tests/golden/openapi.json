@@ -4533,6 +4533,16 @@
       ],
       "title": "Like Chunk Id"
      },
+     "order": {
+      "default": "relevance",
+      "description": "\"relevance\": the reranker's own order. \"answer\": the order an answer reads them in \u2014 RECENCY_BOOST_WEIGHT and ARCHIVED_DOCUMENT_PENALTY applied (an archived document by name or tag lower), unless the query asks about the past. Not with workspaces.",
+      "enum": [
+       "relevance",
+       "answer"
+      ],
+      "title": "Order",
+      "type": "string"
+     },
      "page_max": {
       "anyOf": [
        {

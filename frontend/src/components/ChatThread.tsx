@@ -30,6 +30,9 @@ interface ChatThreadProps {
   /** Another tab of this browser is answering in this conversation: its last answer,
    *  saved mid-stream as "stopped", is still being written. */
   answeringElsewhere?: boolean;
+  /** The answers those tabs are writing, by turn id: only these read "answering in
+   *  another tab" (a genuinely stopped answer stays stopped). Unset: the last answer. */
+  answeringElsewhereTurnIds?: ReadonlySet<string>;
   engineerMode: boolean;
   currentModelLabel?: string;
   onRetry?: AskAgain;
@@ -148,6 +151,7 @@ function ChatThread({
   stage,
   stageTiming = null,
   answeringElsewhere = false,
+  answeringElsewhereTurnIds,
   engineerMode,
   currentModelLabel,
   onRetry,
@@ -436,8 +440,10 @@ function ChatThread({
             answeringElsewhere={
               answeringElsewhere &&
               !pending &&
-              index === turns.length - 1 &&
-              turn.role === 'assistant'
+              turn.role === 'assistant' &&
+              (answeringElsewhereTurnIds
+                ? answeringElsewhereTurnIds.has(turn.id)
+                : index === turns.length - 1)
             }
             onAskEverywhere={onAskEverywhere}
             onSearchPassages={onSearchPassages}

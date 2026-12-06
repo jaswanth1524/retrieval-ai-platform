@@ -169,10 +169,14 @@ _ARCHIVED_WORDS = frozenset(
 _NAME_WORD_RE = re.compile(r"[a-z]+")
 
 
-def looks_archived(filename: str) -> bool:
+def looks_archived(filename: str, tags: Sequence[str] = ()) -> bool:
     """Whether ``filename`` (any case; a folder in it counts, the extension doesn't) has
-    a word saying it was replaced."""
+    a word saying it was replaced — or one of the document's ``tags`` is such a word
+    ("archived", "superseded", ...; any case), so a document can be marked without
+    renaming it."""
 
+    if any(tag.strip().lower() in _ARCHIVED_WORDS for tag in tags):
+        return True
     folder, _, name = filename.lower().rpartition("/")
     stem = name.rsplit(".", 1)[0] if "." in name else name
     return any(word in _ARCHIVED_WORDS for word in _NAME_WORD_RE.findall(f"{folder} {stem}"))
@@ -189,13 +193,15 @@ def recency_ordered(
 ) -> list[RerankedChunk]:
     """``chunks`` ordered by rerank score plus ``weight`` x how recent each one's document
     is — 1 for the newest kept, falling to 0 a year (``RECENCY_HORIZON_SECONDS``) before
-    it — RECENCY_BOOST_WEIGHT, minus ``archived_penalty`` for a document whose name says
-    it was replaced (``looks_archived``, ARCHIVED_DOCUMENT_PENALTY). The same passages,
-    only reordered; unchanged when both are 0 (or, for the boost alone, none is dated)."""
+    it — RECENCY_BOOST_WEIGHT, minus ``archived_penalty`` for a document whose name or a
+    tag says it was replaced (``looks_archived``, ARCHIVED_DOCUMENT_PENALTY). The same
+    passages, only reordered; unchanged when both are 0 (or, for the boost alone, none is dated)."""
 
     stamps = [chunk.uploaded_at for chunk in chunks if chunk.uploaded_at is not None]
     boosting = weight > 0 and len(stamps) >= 2
-    penalising = archived_penalty > 0 and any(looks_archived(chunk.filename) for chunk in chunks)
+    penalising = archived_penalty > 0 and any(
+        looks_archived(chunk.filename, chunk.tags) for chunk in chunks
+    )
     if not boosting and not penalising:
         return list(chunks)
     newest = max(stamps) if boosting else 0.0
@@ -205,7 +211,7 @@ def recency_ordered(
         if boosting and chunk.uploaded_at is not None:
             age = newest - chunk.uploaded_at
             score += weight * max(0.0, 1.0 - age / RECENCY_HORIZON_SECONDS)
-        if penalising and looks_archived(chunk.filename):
+        if penalising and looks_archived(chunk.filename, chunk.tags):
             score -= archived_penalty
         return score
 

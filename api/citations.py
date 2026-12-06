@@ -946,11 +946,40 @@ def declines_to_answer(answer: str) -> bool:
     if not sentences or not opens_with_a_refusal(sentences[0]):
         return False
     return all(
-        _declines(sentence, about_the_sources=True)
+        _declines(sentence, about_the_sources=True) and not _gives_before_a_contrast(sentence)
         for sentence in sentences[1:]
         if cited_numbers(sentence, _DECLINE_CITATION_CHECK_MAX)
         or _CONTRAST_RE.search(_fold(sentence.strip()))
     )
+
+
+def _gives_before_a_contrast(sentence: str) -> bool:
+    """A cited statement before the sentence turns: "The documents mention that a
+    steward who covers four shifts pays no fee [1], but they do not give other ways" is
+    a partial answer (qwen2.5 wrote it after an opening refusal, and the cited fact was
+    dropped as a decline). "The context covers travel [1], but does not mention
+    dividends" still declines: its first part only says what the sources are about."""
+
+    folded = _fold(sentence.strip())
+    parts = _CONTRAST_RE.split(folded, maxsplit=1)
+    if len(parts) < 2:
+        return False
+    first = parts[0]
+    # Only "…mention that <a statement> [n]": what the sources say, not what they are
+    # about. "[1] mentions the location of the first aid kit, but does not say where
+    # the plasters are" names a topic and gives nothing, so it still declines (and the
+    # statement may itself hold "covers" or "relates", which would read as a topic).
+    return (
+        bool(cited_numbers(first, _DECLINE_CITATION_CHECK_MAX))
+        and bool(_REPORTS_THAT_RE.search(first))
+        and not _finds_nothing(strip_citation_markers(_normalize_negation(first)))
+    )
+
+
+_REPORTS_THAT_RE = re.compile(
+    r"\b(?:mention(?:s|ed)?|state(?:s|d)?|say(?:s)?|said|note(?:s|d)?|indicate(?:s|d)?|"
+    r"specif(?:y|ies|ied)|explain(?:s|ed)?) that\b"
+)
 
 
 # An aside: "The document gives sixteen weeks of leave — it does not specify days".

@@ -1507,6 +1507,13 @@ class SearchRequest(PassageNarrowing):
         "the passages merged by rerank score, each naming its workspace. The key must be "
         "allowed every one. Not with like_chunk_id or explain.",
     )
+    order: Literal["relevance", "answer"] = Field(
+        default="relevance",
+        description='"relevance": the reranker\'s own order. "answer": the order an answer '
+        "reads them in — RECENCY_BOOST_WEIGHT and ARCHIVED_DOCUMENT_PENALTY applied (an "
+        "archived document by name or tag lower), unless the query asks about the past. "
+        "Not with workspaces.",
+    )
 
     @model_validator(mode="after")
     def _query_or_passage(self) -> SearchRequest:
@@ -1514,6 +1521,8 @@ class SearchRequest(PassageNarrowing):
             raise ValueError("Give a query, or like_chunk_id to search from a passage.")
         if self.workspaces and (self.like_chunk_id is not None or self.explain):
             raise ValueError("workspaces can't be combined with like_chunk_id or explain.")
+        if self.workspaces and self.order != "relevance":
+            raise ValueError('workspaces can\'t be combined with order "answer".')
         return self
 
 
