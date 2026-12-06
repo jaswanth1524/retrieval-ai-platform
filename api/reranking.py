@@ -86,6 +86,8 @@ class RerankedChunk:
     # Set only on an answer that spans workspaces (QuestionRequest.workspaces): the one
     # this passage is in ("" the default). None: the request's own.
     workspace: str | None = None
+    # Its document's tags, from the search hit (ARCHIVED_DOCUMENT_PENALTY reads them).
+    tags: tuple[str, ...] = ()
 
 
 _custom_model_lock = threading.Lock()
@@ -453,6 +455,7 @@ def rerank_candidates_detailed(
             page_end=candidate.page_end,
             uploaded_at=candidate.uploaded_at,
             doc_date=candidate.doc_date,
+            tags=candidate.tags,
         )
         for candidate, score in zip(candidates_to_score, scores, strict=True)
     ]

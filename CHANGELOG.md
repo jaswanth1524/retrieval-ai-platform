@@ -882,6 +882,35 @@ fixes. **Re-index: none.**
 - Two requests building a model at the same moment (a question during the warmup) could
   each load their own copy of the reranker or embedding model.
 
+Pass 31: mark a document archived with a tag, search in an answer's order, a provider for
+MCP answers, and a fix to how an answer that opens with a refusal is read. **Re-index:
+none.**
+
+### Added
+- A document tagged `archived` (or `superseded`, `deprecated`, `obsolete`, `outdated`,
+  `legacy`, `old`, `retired`; any case) counts as archived for `ARCHIVED_DOCUMENT_PENALTY`
+  as one named so does: no rename needed. Search hits now read the document's tags.
+- `POST /search` takes `order`: `"relevance"` (the default, the reranker's order) or
+  `"answer"` — the order an answer reads the passages in, an archived document after the
+  current one unless the query asks about the past. Not with `workspaces`. In the UI:
+  "Order as an answer reads them" under Filters; CLI `docrag search --answer-order`; MCP
+  `search_passages` `answer_order`.
+- The MCP server's `ask` and `summarize` take `llm_provider` (`ollama`, `openai`,
+  `anthropic`, `openai_compatible`); left out, the server's default answers.
+
+### Fixed
+- An answer that opens "The documents do not contain enough information…" and then gives a
+  cited statement before a "but" ("The documents mention that a steward who covers four
+  shifts pays no fee [1], but they give no other way") was read as a refusal: marked
+  `insufficient_context`, its sources dropped. It is now a partial answer. Only "…mention
+  / state / say that <statement> [n]" counts; "[1] mentions the first aid kit, but…" and
+  "The context covers travel [1], but…" still read as refusals. qwen2.5 on the hard set:
+  answered 0.54 → 0.65 (3 questions, each stating the expected fact), the six committed
+  answer sets unchanged.
+- A tab that answered in a conversation flagged the other tab's last answer as "answering
+  in another tab" even when that answer was a different, genuinely stopped one. Tabs now
+  say which answer they are writing; an older tab that doesn't is read as before.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

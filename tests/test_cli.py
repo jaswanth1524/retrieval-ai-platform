@@ -1761,3 +1761,22 @@ def test_imports_settings_cache_outline_export_and_continue_commands(
     # An unknown trace: the server's 404, as an error exit.
     code, _ = run(client, "continue", "no-such-trace")
     assert code != 0
+
+
+def test_search_in_answer_order_sends_it_and_only_when_asked(
+    client: DocragClient, tmp_path: Path
+) -> None:
+    run(client, "ingest", str(corpus(tmp_path)))
+    sent: list[dict[str, object]] = []
+    original = client._json  # noqa: SLF001
+
+    def recording(method, path, *rest, **kwargs):  # type: ignore[no-untyped-def]
+        if path == "/search":
+            sent.append(kwargs["json"])
+        return original(method, path, *rest, **kwargs)
+
+    client._json = recording  # type: ignore[method-assign]  # noqa: SLF001
+    assert run(client, "search", "alpha")[0] == 0
+    assert run(client, "search", "alpha", "--answer-order")[0] == 0
+    assert "order" not in sent[0]
+    assert sent[1]["order"] == "answer"

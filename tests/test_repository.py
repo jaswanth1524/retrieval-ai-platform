@@ -698,9 +698,9 @@ def test_stored_tags_use_a_warm_listing_without_calling_qdrant(
 
 
 def test_search_hits_carry_only_the_fields_a_candidate_is_built_from() -> None:
-    """Search reads the fields a candidate is built from (and the upload time, for
-    RECENCY_BOOST_WEIGHT); tags, sizes and fingerprints stay on the server. Every field
-    the candidate needs must still be there."""
+    """Search reads the fields a candidate is built from (the upload time, for
+    RECENCY_BOOST_WEIGHT, and the tags, for ARCHIVED_DOCUMENT_PENALTY); sizes and
+    fingerprints stay on the server. Every field the candidate needs must still be there."""
 
     from api.embeddings import EmbeddedText
     from api.retrieval import points_to_chunks
@@ -727,6 +727,7 @@ def test_search_hits_carry_only_the_fields_a_candidate_is_built_from() -> None:
             "text",
             "chunk_ordinal",
             "uploaded_at",
+            "tags",
         }
         chunk = points_to_chunks(points)[0]
         assert chunk.uploaded_at == 1.0

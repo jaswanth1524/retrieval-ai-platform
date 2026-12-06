@@ -16,6 +16,7 @@ from api.dependencies import (
 )
 from api.explain import explain
 from api.parsers.common import clean_text
+from api.passage_selection import recency_ordered, without_recency_for_the_past
 from api.pipeline import AnswerOverrides, RagPipeline
 from api.qdrant_schema import EmbeddingModelMismatchError
 from api.reranking import RerankedChunk
@@ -366,6 +367,18 @@ def register(app: FastAPI) -> None:
             )
             explanation = SearchExplanationResponse(**dataclasses.asdict(found))
         ranks = phase.leg_ranks if request.explain else {}
+        chunks = list(phase.context_chunks)
+        if request.order == "answer":
+            # As _select_passages orders an answer's passages, with its past-question
+            # guard: "the 2019 fee" keeps the archived schedule first.
+            ordering = without_recency_for_the_past(
+                pipeline.effective_settings(overrides), request.query
+            )
+            chunks = recency_ordered(
+                chunks,
+                float(ordering.recency_boost_weight),
+                float(ordering.archived_document_penalty),
+            )
         return SearchResponse(
             results=[
                 SearchResultResponse(
@@ -386,7 +399,7 @@ def register(app: FastAPI) -> None:
                         for span in query_spans(query_text, chunk.text, chunk.section)
                     ],
                 )
-                for rank, chunk in enumerate(phase.context_chunks, start=1)
+                for rank, chunk in enumerate(chunks, start=1)
             ],
             timings=SearchTimingsResponse(
                 embed_ms=phase.embed_ms, search_ms=phase.search_ms, rerank_ms=phase.rerank_ms

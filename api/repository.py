@@ -96,6 +96,8 @@ SEARCH_PAYLOAD_FIELDS = [
     "uploaded_at",
     # SOURCE_DATES_IN_PROMPT puts it in the passage's source line.
     "doc_date",
+    # A document tagged "archived" (or "superseded", ...) takes ARCHIVED_DOCUMENT_PENALTY.
+    "tags",
 ]
 # Neighbour expansion reads only these.
 NEIGHBOR_PAYLOAD_FIELDS = ["chunk_ordinal", "text", "chunk_id", "page", "page_end", "section"]

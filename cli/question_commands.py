@@ -580,6 +580,8 @@ def cmd_search(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     options = narrowing_options(args)
     if args.like:
         options["like_chunk_id"] = args.like
+    if getattr(args, "answer_order", False):
+        options["order"] = "answer"
     if args.explain or args.expect:
         options["explain"] = True
     if args.expect:

@@ -45,7 +45,7 @@ import { useConversationNavigation } from './hooks/useConversationNavigation';
 import { useReviewQueue } from './hooks/useReviewQueue';
 import { useSavedAnswerWatch } from './hooks/useSavedAnswerWatch';
 import { useSavedVerdicts } from './hooks/useSavedVerdicts';
-import { useOtherTabAnswering } from './hooks/useOtherTabAnswering';
+import { useOtherTabAnswers } from './hooks/useOtherTabAnswering';
 import { useStableHandler } from './hooks/useStableHandler';
 import { useCommands } from './hooks/useCommands';
 import { useServerHealth } from './hooks/useServerHealth';
@@ -66,6 +66,7 @@ import { useThemePreference } from './hooks/useThemePreference';
 import { useAppBoot } from './hooks/useAppBoot';
 import { useWorkspaces } from './hooks/useWorkspaces';
 import { useBackupActions } from './hooks/useBackupActions';
+import { useConversationFileImport } from './hooks/useConversationFileImport';
 import { useInspectorVisibility } from './hooks/useInspectorVisibility';
 import { useCorpus } from './hooks/useCorpus';
 import { useResponsiveLayout } from './hooks/useResponsiveLayout';
@@ -104,11 +105,9 @@ import {
   WEAK_SUPPORT_MARGIN,
   canPreviewOriginal,
   hiddenPanels,
-  MAX_IMPORT_FILE_BYTES,
   NO_SOURCES,
   PANEL_META,
   notFoundSourcesMessage,
-  parseConversationFile,
 } from './appHelpers';
 
 // Dialogs and the inspector render only on demand, so they load on demand too: the
@@ -204,6 +203,7 @@ function App() {
     turns,
     pending,
     streamingConversationId,
+    answeringTurnId,
     continuingTurnId,
     lastOutcome: lastRunOutcome,
     askedTurns,
@@ -280,9 +280,10 @@ function App() {
   const streamingHere = pending && streamingConversationId === activeConversationId;
   // Another tab of this browser answering in the conversation shown here (its answer
   // lands here when that tab saves it): asking now as well wrote two answers onto it.
-  const otherTabAnswering = useOtherTabAnswering(
+  const otherTabAnswers = useOtherTabAnswers(
     activeConversationId,
     pending ? (streamingConversationId ?? null) : null,
+    pending ? answeringTurnId : null,
   );
   // Which turn the inspector is describing (see useInspectorTarget).
   const { setPinnedTraceId, inspectedTurn, inspectedTraceId, inspectedTraceReady } =
@@ -1183,95 +1184,16 @@ function App() {
     },
   );
 
-  // Imports ``items`` from ``file`` and says how it went; ``makeRoom`` removes older
-  // conversations (to Recently deleted) so that every one fits.
-  const finishImport = (items: Parameters<typeof importConversations>[0], fileName: string, makeRoom: boolean) => {
-    const { imported: count, skipped, removed } = importConversations(items, { makeRoom });
-    announceImport(count, skipped, removed, fileName);
-  };
-
-  const announceImport = (count: number, skipped: number, removed: number, fileName: string) => {
-    const imported = count > 0;
-    pushToast(
-      skipped > 0
-        ? {
-            tone: 'warn',
-            title: `${count} of ${count + skipped} conversations imported`,
-            body:
-              `History keeps ${MAX_CONVERSATIONS} conversations` +
-              (removed > 0 ? `; ${removed} older ones were removed. ` : '. ') +
-              'Delete some and import the file again for the rest.',
-          }
-        : removed > 0
-          ? {
-              tone: 'good',
-              title: `${count} conversations imported`,
-              body: `${removed} older conversation${removed === 1 ? ' was' : 's were'} removed to make room.`,
-            }
-        : imported
-          ? {
-              tone: 'good',
-              title: count === 1 ? 'Conversation imported' : `${count} conversations imported`,
-              body: fileName,
-            }
-          : {
-              tone: 'bad',
-              title: "Couldn't import that file",
-              body: 'Choose a conversation exported as JSON from DocRAG.',
-            },
-    );
-    if (imported) {
+  const handleImportFile = useConversationFileImport({
+    importConversation,
+    importConversations,
+    importPreview,
+    pushToast,
+    onImported: () => {
       setPinnedTraceId(null);
       setRail('chat');
-    }
-  };
-
-  const handleImportFile = async (file: File) => {
-    // Read whole and parsed on the main thread: a huge file froze the tab first.
-    if (file.size > MAX_IMPORT_FILE_BYTES) {
-      pushToast({
-        tone: 'warn',
-        title: 'That file is too large to import',
-        body: `Conversation exports up to ${Math.round(MAX_IMPORT_FILE_BYTES / 1_000_000)} MB can be imported.`,
-      });
-      return;
-    }
-    const parsed = parseConversationFile(await file.text());
-    if (parsed.kind === 'many') {
-      const items = parsed.items;
-      // Asked first: making room removes conversations (to Recently deleted). A toast
-      // with both answers, not the browser's own confirm (unthemed, blocking, and its
-      // OK/Cancel said nothing about which was which).
-      const { valid, room, recoverable } = importPreview(items);
-      if (valid > room) {
-        const toRemove = valid - room;
-        const kept =
-          recoverable >= toRemove
-            ? 'they go to Recently deleted'
-            : recoverable > 0
-              ? `${recoverable} of them go to Recently deleted, the rest are deleted for good`
-              : 'Recently deleted is full: they are deleted for good';
-        pushToast({
-          tone: 'warn',
-          sticky: true,
-          title: `${valid} conversations, room for ${room}`,
-          body:
-            `History keeps ${MAX_CONVERSATIONS}. Make room removes up to ${toRemove} of the ` +
-            'least recently used (never pinned ones, nor ones with saved answers; ' +
-            `${kept}).`,
-          action: { label: 'Make room', run: () => finishImport(items, file.name, true) },
-          ...(room > 0
-            ? { secondary: { label: `Import only ${room}`, run: () => finishImport(items, file.name, false) } }
-            : {}),
-        });
-        return;
-      }
-      finishImport(items, file.name, false);
-      return;
-    }
-    const one = parsed.kind === 'one' && importConversation(parsed.raw);
-    announceImport(one ? 1 : 0, 0, 0, file.name);
-  };
+    },
+  });
 
   // Stable, so the memoized viewer isn't re-rendered (every passage of a long document)
   // on each frame of an answer streaming meanwhile.
@@ -1670,7 +1592,10 @@ function App() {
               busy={pending}
               stage={streamingHere ? stage : null}
               stageTiming={streamingHere ? stageTiming : null}
-              answeringElsewhere={otherTabAnswering}
+              answeringElsewhere={otherTabAnswers.answering}
+              answeringElsewhereTurnIds={
+                otherTabAnswers.unknownTurn ? undefined : otherTabAnswers.turnIds
+              }
               onAskEverywhere={askEverywhere}
               onSearchPassages={searchForPassages}
               onToggleSaved={setTurnSaved}
@@ -1736,7 +1661,7 @@ function App() {
               composerHint ??
               (pending && !streamingHere
                 ? streamingElsewhereHint
-                : otherTabAnswering && !pending
+                : otherTabAnswers.answering && !pending
                   ? 'Another tab is answering in this conversation; its answer shows here when it ends.'
                   : undefined)
             }

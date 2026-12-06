@@ -480,3 +480,46 @@ async def test_write_tools_only_with_allow_writes_and_the_full_key(
         assert denied.startswith("DocRAG error (403)")
     monkeypatch.undo()
     clear_dependency_caches()
+
+
+@pytest.mark.asyncio
+async def test_ask_and_summarize_pass_the_provider_asked_for(
+    server: MCPServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The hermetic server has no OpenAI key, so the stand-ins answer; the request
+    # shape the client builds from `provider` is the client's own tests' business.
+    providers: list[Any] = []
+    answer = StreamResult({"answer": "Alpha.", "sources": []}, [])
+
+    def ask(self: DocragClient, *args: Any, **kwargs: Any) -> StreamResult:
+        providers.append(("ask", kwargs.get("provider")))
+        return answer
+
+    def summarize(self: DocragClient, *args: Any, **kwargs: Any) -> StreamResult:
+        providers.append(("summarize", kwargs.get("provider")))
+        return answer
+
+    monkeypatch.setattr(DocragClient, "ask", ask)
+    monkeypatch.setattr(DocragClient, "summarize", summarize)
+    await server.call_tool("ask", {"question": "alpha?"})
+    await server.call_tool("ask", {"question": "alpha?", "llm_provider": "openai"})
+    await server.call_tool("summarize", {"filenames": ["a.txt"], "llm_provider": "anthropic"})
+    assert providers == [("ask", None), ("ask", "openai"), ("summarize", "anthropic")]
+
+
+@pytest.mark.asyncio
+async def test_search_passages_asks_for_answer_order_only_when_told(
+    server: MCPServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[Any] = []
+    original = DocragClient.search_response
+
+    def spy(self: DocragClient, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        sent.append(dict(args[4] if len(args) > 4 else kwargs.get("options") or {}))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(DocragClient, "search_response", spy)
+    await server.call_tool("search_passages", {"query": "alpha"})
+    await server.call_tool("search_passages", {"query": "alpha", "answer_order": True})
+    assert "order" not in sent[0]
+    assert sent[1]["order"] == "answer"

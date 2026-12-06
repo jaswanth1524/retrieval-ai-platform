@@ -19,6 +19,7 @@ import type { ImportItem } from './useConversationActions';
 import { turnCounts, useAnswerQueries, type SavedAnswer } from './chat/answers';
 import type { AnswerOutcome } from './useBackgroundNotice';
 import { useTurnMarks } from './chat/turnMarks';
+import { useConversationScopes } from './chat/useConversationScopes';
 // Re-exported for the components and tests that import it from here.
 export type { SavedAnswer } from './chat/answers';
 
@@ -107,6 +108,8 @@ export interface UseChatResult {
   streamingConversationId: string | null;
   /** The answer a Continue is writing into, while it runs (null otherwise). */
   continuingTurnId: string | null;
+  /** The new answer in flight, by turn id (null when none, or for a Continue). */
+  answeringTurnId: string | null;
   /** How the last run ended (answered, stopped, failed); null before any. */
   lastOutcome: AnswerOutcome | null;
   /** The turns of the conversation asked in last (the active one's before any ask). */
@@ -389,6 +392,9 @@ export function useChat(): UseChatResult {
   // The answer a Continue is writing into (any answer, not only the last); null while
   // a new answer streams at the end of the thread.
   const [continuingTurnId, setContinuingTurnId] = useState<string | null>(null);
+  // The new answer in flight (told to other tabs, so only it reads "answering in
+  // another tab" there); a Continue changes nothing stored before it ends.
+  const [answeringTurnId, setAnsweringTurnId] = useState<string | null>(null);
   // How the last question (or Continue, or Regenerate) ended, told by the run itself:
   // read off the thread, a failed Continue or a stopped Regenerate (which put the old
   // answer back) looked answered.
@@ -595,6 +601,7 @@ export function useChat(): UseChatResult {
     // discarded tab meanwhile finds the answer as it was, not marked stopped with raw
     // continuation text on it.
     streamingTurnIdRef.current = continued ? null : assistantTurnId;
+    setAnsweringTurnId(continued ? null : assistantTurnId);
     if (continued) setContinuingTurnId(assistantTurnId);
     const updateAssistantTurn = (update: (turn: ChatTurn) => ChatTurn, touch = true) => {
       updateTurns((prev) => {
@@ -657,6 +664,7 @@ export function useChat(): UseChatResult {
       streamingConversationIdRef.current = null;
       setStreamingConversationId(null);
       setContinuingTurnId(null);
+      setAnsweringTurnId(null);
       if (inflightRef.current === controller) inflightRef.current = null;
       if (conversationId) {
         setStorage((prev) => applyDeleteHeldDuringStream(prev, conversationId, startedAt));
@@ -940,108 +948,7 @@ export function useChat(): UseChatResult {
     [runAsk],
   );
 
-  const setScope = useCallback(
-    (next: ConversationScope | ((prev: ConversationScope) => ConversationScope)) => {
-      setStorage((prev) => ({
-        ...prev,
-        conversations: prev.conversations.map((conversation) =>
-          conversation.id === prev.activeConversationId
-            ? {
-                ...conversation,
-                scope: typeof next === 'function' ? next(conversation.scope ?? EMPTY_SCOPE) : next,
-                editedAt: Date.now(),
-              }
-            : conversation,
-        ),
-      }));
-    },
-    [],
-  );
-
-  const keepInScopes = useCallback((
-    keep: (filename: string) => boolean,
-    keepTag: (tag: string) => boolean = () => true,
-    current = getWorkspace(),
-  ) => {
-    // Only the conversations of the workspace the change was seen in: another
-    // workspace's documents are simply not in its listing.
-    setStorage((prev) => {
-      let changed = false;
-      const conversations = prev.conversations.map((conversation) => {
-        const bound = conversationWorkspace(conversation);
-        // One with no questions yet belongs to the workspace in use, so a delete that
-        // ends after a switch away from its workspace leaves it alone.
-        if (bound === null ? current !== getWorkspace() : bound !== current) return conversation;
-        const filenames = conversation.scope?.filenames ?? [];
-        const tags = conversation.scope?.tags ?? [];
-        const kept = filenames.filter(keep);
-        const keptTags = tags.filter(keepTag);
-        if (kept.length === filenames.length && keptTags.length === tags.length) return conversation;
-        changed = true;
-        // The page range and upload date stay; a page range only while its one
-        // document does.
-        const { pageMin, pageMax, uploadedAfter, uploadedBefore, workspaces } =
-          conversation.scope ?? EMPTY_SCOPE;
-        const pagesStay = kept.length === filenames.length;
-        return {
-          ...conversation,
-          scope: {
-            tags: keptTags,
-            filenames: kept,
-            ...(pagesStay && pageMin !== undefined ? { pageMin } : {}),
-            ...(pagesStay && pageMax !== undefined ? { pageMax } : {}),
-            ...(uploadedAfter !== undefined ? { uploadedAfter } : {}),
-            ...(uploadedBefore !== undefined ? { uploadedBefore } : {}),
-            // "Also search" isn't about these documents: it stays.
-            ...(workspaces?.length ? { workspaces } : {}),
-          },
-          editedAt: Date.now(),
-        };
-      });
-      return changed ? { ...prev, conversations } : prev;
-    });
-  }, []);
-
-  // A listing that lands before the stored history has loaded is held, not applied:
-  // pruning then stamped edits on the compact localStorage copies, which then won the
-  // merge with IndexedDB's full ones (older turns and passage text lost).
-  const historyLoadedRef = useRef(historyLoaded);
-  historyLoadedRef.current = historyLoaded;
-  const heldPruneRef = useRef<[string[], string[] | undefined] | null>(null);
-
-  const pruneScopes = useCallback(
-    (indexedFilenames: string[], indexedTags?: string[]) => {
-      if (!historyLoadedRef.current) {
-        heldPruneRef.current = [indexedFilenames, indexedTags];
-        return;
-      }
-      const indexed = new Set(indexedFilenames);
-      // A tag no document carries filtered every question down to nothing, while the
-      // header still named it and the popover (which lists tags in use) couldn't untick
-      // it. Matched like the server matches question tags: ignoring case.
-      const tags = indexedTags && new Set(indexedTags.map((tag) => tag.toLowerCase()));
-      keepInScopes(
-        (name) => indexed.has(name),
-        tags ? (tag) => tags.has(tag.toLowerCase()) : undefined,
-      );
-    },
-    [keepInScopes],
-  );
-
-  useEffect(() => {
-    if (!historyLoaded || heldPruneRef.current === null) return;
-    const [indexedFilenames, indexedTags] = heldPruneRef.current;
-    heldPruneRef.current = null;
-    pruneScopes(indexedFilenames, indexedTags);
-  }, [historyLoaded, pruneScopes]);
-
-  const removeFromScopes = useCallback(
-    (filenames: string[], workspace?: string) => {
-      const removed = new Set(filenames);
-      keepInScopes((name) => !removed.has(name), undefined, workspace);
-    },
-    [keepInScopes],
-  );
+  const { setScope, pruneScopes, removeFromScopes } = useConversationScopes(setStorage, historyLoaded);
 
   // Stable identities (pending is read through a ref) so components receiving these
   // don't re-render on every streamed delta.
@@ -1177,6 +1084,7 @@ export function useChat(): UseChatResult {
     historyReady,
     trashedVersion,
     streamingConversationId,
+    answeringTurnId,
     continuingTurnId,
     lastOutcome,
     askedTurns,

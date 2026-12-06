@@ -99,6 +99,8 @@ function SearchPanel({
   // "Why not found?": each result's rank on the dense and BM25 search, and where an
   // expected document or passage was lost (POST /search explain).
   const [explain, setExplain] = useState(false);
+  // List the passages as an answer reads them (POST /search order "answer").
+  const [answerOrder, setAnswerOrder] = useState(false);
   const [expect, setExpect] = useState('');
   const [explanation, setExplanation] = useState<SearchExplanationResponse | null>(null);
   const [grouped, setGrouped] = useState(false);
@@ -147,6 +149,7 @@ function SearchPanel({
           ...searchNarrowing(filters, narrowing),
           ...(count !== undefined ? { rerank_top_k: count } : {}),
           ...(explain || expected ? { explain: true } : {}),
+          ...(answerOrder ? { order: 'answer' as const } : {}),
           // A file name has an extension; a passage id doesn't.
           ...(expected
             ? expected.includes('.')
@@ -362,6 +365,15 @@ function SearchPanel({
               data-testid="search-explain"
             />{' '}
             Show each result’s dense and BM25 rank
+          </label>
+          <label className="search-panel__explain">
+            <input
+              type="checkbox"
+              checked={answerOrder}
+              onChange={(event) => setAnswerOrder(event.target.checked)}
+              data-testid="search-answer-order"
+            />{' '}
+            Order as an answer reads them (archived documents last)
           </label>
           <label>
             Expected file or passage id
