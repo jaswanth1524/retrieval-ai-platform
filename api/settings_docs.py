@@ -64,6 +64,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "warmup_in_background",
             "source_page_ranges",
             "source_dates_in_prompt",
+            "answer_paraphrases",
             "rerank_max_passage_chars",
             "pdf_table_rows",
             "ocr_min_confidence",

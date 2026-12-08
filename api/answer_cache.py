@@ -207,6 +207,7 @@ def answer_cache_key(
         # Each changes what the model reads, or which passages reach it.
         bool(settings.source_page_ranges),
         bool(settings.source_dates_in_prompt),
+        bool(settings.answer_paraphrases),
         int(settings.rerank_max_passage_chars),
         corpus_state(settings, filenames, tags),
     )

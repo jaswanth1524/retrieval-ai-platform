@@ -228,7 +228,13 @@ def answer_messages(
     """The answering prompt both response modes send (ANSWER_LANGUAGE applied)."""
 
     return with_answer_language(
-        build_grounded_messages(query, context_chunks, history, weak_matches=weak_matches),
+        build_grounded_messages(
+            query,
+            context_chunks,
+            history,
+            weak_matches=weak_matches,
+            paraphrases=bool(settings.answer_paraphrases),
+        ),
         settings,
     )
 

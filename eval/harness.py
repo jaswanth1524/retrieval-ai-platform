@@ -525,6 +525,7 @@ def settings_fingerprint(
         for name, value in (
             ("source_page_ranges", bool(settings.source_page_ranges)),
             ("source_dates_in_prompt", bool(settings.source_dates_in_prompt)),
+            ("answer_paraphrases", bool(settings.answer_paraphrases)),
             ("rerank_max_passage_chars", int(settings.rerank_max_passage_chars)),
             ("pdf_table_rows", bool(settings.pdf_table_rows)),
             ("ocr_min_confidence", float(settings.ocr_min_confidence)),
