@@ -911,6 +911,25 @@ none.**
   in another tab" even when that answer was a different, genuinely stopped one. Tabs now
   say which answer they are writing; an older tab that doesn't is read as before.
 
+Pass 32: a security fix to the zip entry guard, an opt-in prompt line, and tests.
+**Re-index: none.**
+
+### Security
+- A zip whose end record gave its entry count as 0xFFFF (the "see the zip64 record"
+  marker) with no zip64 record skipped the entry guard on every zip upload
+  (`POST /documents/archive`, an archive URL, `POST /import`, `POST /backups/verify`,
+  `POST /admin/migrate/import`): `zipfile` ignores the count and built every entry of
+  the directory before the route's own member count refused it. A 222 MB upload of 2.5
+  million entries held a request for 8 s and 1.5 GB of memory; it is now refused in
+  0.2 s. The end record's values stand when there is no zip64 record, so the count and
+  the directory-size caps both apply.
+
+### Added
+- `ANSWER_PARAPHRASES` (default off): the answer prompt says a source answering the
+  question in other words counts ("plaster" for "first aid kit"). Measured, so left off:
+  gpt-5-mini answers 3 more hard-set questions (facts 0.885 → 0.923, none worse);
+  qwen2.5 declines 2 it answered before. Unanswerable questions stay refused with both.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
