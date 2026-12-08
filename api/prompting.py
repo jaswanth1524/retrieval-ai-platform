@@ -154,6 +154,16 @@ def with_answer_language(messages: list[ChatMessage], settings: AppSettings) -> 
     return [first, *messages[1:]]  # type: ignore[list-item]
 
 
+# ANSWER_PARAPHRASES: a colloquial question ("Where's the band-aid box?") whose passage
+# says it in other words ("The first aid kit hangs beside the kitchen door") is answered,
+# not declined.
+PARAPHRASE_INSTRUCTION = (
+    '- The question may use other words than the sources ("plaster" for "first aid '
+    'kit"). If a source answers it in other words, answer from that source and cite it; '
+    "say the context is insufficient only when no source answers it."
+)
+
+
 # Added to the instructions when no source cleared RERANK_MIN_SCORE and the closest
 # ones are sent instead (RERANK_FALLBACK_COUNT).
 WEAK_MATCH_INSTRUCTION = (
@@ -169,8 +179,11 @@ def build_grounded_messages(
     history: Sequence[ChatMessage] | None = None,
     *,
     weak_matches: bool = False,
+    paraphrases: bool = False,
 ) -> list[ChatMessage]:
     """Build the prompt that constrains the model to provided context.
+
+    ``paraphrases`` (ANSWER_PARAPHRASES) adds ``PARAPHRASE_INSTRUCTION``.
 
     ``history``, when given, is inserted verbatim between the system message and the
     final user message — the final user message always carries the raw ``query`` plus
@@ -210,6 +223,7 @@ def build_grounded_messages(
                 "- Include citations using source numbers such as [1] or [2].\n"
                 "- Cite inline only; do not end with a list of sources or references.\n"
                 "- If the context is insufficient, say so directly."
+                + (f"\n{PARAPHRASE_INSTRUCTION}" if paraphrases else "")
                 + (f"\n{WEAK_MATCH_INSTRUCTION}" if weak_matches else "")
             ),
         }
@@ -370,7 +384,11 @@ def fit_prompt_to_context_window(
         return estimate_prompt_tokens(
             with_answer_language(
                 build_grounded_messages(
-                    query, chunks, kept_history or None, weak_matches=weak_matches
+                    query,
+                    chunks,
+                    kept_history or None,
+                    weak_matches=weak_matches,
+                    paraphrases=bool(settings.answer_paraphrases),
                 ),
                 settings,
             )

@@ -255,6 +255,10 @@ class AppSettings(BaseSettings):
     # Passage headers also give the document's own date when it has one
     # ("date=2019-03": a PDF or Office file's last-modified or creation property). Off.
     source_dates_in_prompt: bool = False
+    # The answer prompt says a source answering the question in other words counts
+    # ("plaster" for "first aid kit"): qwen2.5 declined colloquial questions with the
+    # passage in hand. Off; measured in docs/history/PASSES.md (pass 32).
+    answer_paraphrases: bool = False
 
     # A second provider asked when LLM_PROVIDER answers with a 429 or a 5xx, before
     # any text of the reply: ollama, openai, openai_compatible or anthropic. Empty = off.
