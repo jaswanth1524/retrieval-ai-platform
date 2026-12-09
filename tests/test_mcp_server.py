@@ -67,6 +67,7 @@ async def test_every_tool_is_listed_as_read_only(server: MCPServer) -> None:
         "job_status",
         "access",
         "list_shares",
+        "find_duplicates",
         "read_share",
         "list_traces",
         "recheck_answer",

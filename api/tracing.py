@@ -279,6 +279,8 @@ class TraceArchiveStore(Protocol):
         limit: int,
         answer_statuses: AbstractSet[str] | None,
         key_name: str | None = None,
+        *,
+        replayable: bool = False,
     ) -> list[TraceSummary]: ...
 
     def export_lines(self, workspace: str) -> Iterator[str]: ...
@@ -409,15 +411,25 @@ class TraceStore:
         *,
         limit: int | None = None,
         key_name: str | None = None,
+        replayable: bool = False,
     ) -> list[TraceSummary]:
         """The trace list's rows, newest first: ``workspace``'s, and with
         ``answer_statuses`` only traces with one of them. With an archive, its newest
         ``limit`` (default ``max_retained``) matching ones, read from its summary
         columns (no prompts) — the score report reads the whole archive. With
-        ``key_name``, only the traces that key asked for."""
+        ``key_name``, only the traces that key asked for. ``replayable``: only those a
+        what-if can ask again (``is_replayable``)."""
 
         if self._archive is not None:
             try:
+                if replayable:
+                    return self._archive.summaries(
+                        workspace,
+                        limit or self._max_retained,
+                        answer_statuses,
+                        key_name,
+                        replayable=True,
+                    )
                 return self._archive.summaries(
                     workspace, limit or self._max_retained, answer_statuses, key_name
                 )
@@ -433,7 +445,9 @@ class TraceStore:
         summaries = [summarize_trace(trace) for trace in traces]
         if answer_statuses is not None:
             summaries = [s for s in summaries if s.answer_status in answer_statuses]
-        return summaries
+        if replayable:
+            summaries = [s for s in summaries if is_replayable(s)]
+        return summaries[:limit] if replayable and limit else summaries
 
     def export_lines(self, workspace: str) -> Iterator[str]:
         """``workspace``'s traces as JSON Lines, oldest first: every archived one, or
@@ -444,6 +458,18 @@ class TraceStore:
             return
         for trace in reversed(self.list_traces(workspace)):
             yield trace_to_json(trace) + "\n"
+
+
+def is_replayable(summary: TraceSummary) -> bool:
+    """A trace a what-if can ask again: a question's, gated, with an answer status,
+    asked of one workspace (one across workspaces would be searched in one only)."""
+
+    return (
+        summary.kind == "question"
+        and bool(summary.gated)
+        and bool(summary.answer_status)
+        and not summary.spans
+    )
 
 
 def build_trace_candidates(

@@ -23,8 +23,9 @@ export function useCollected(pushToast: UseToastsResult['push']) {
   const [basket, setBasket] = useState(readBasket);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key === QUOTES_STORAGE_KEY) setQuotes(readQuotes());
-      if (event.key === BASKET_STORAGE_KEY) setBasket(readBasket());
+      // key null: another tab cleared the storage (both lists with it).
+      if (event.key === QUOTES_STORAGE_KEY || event.key === null) setQuotes(readQuotes());
+      if (event.key === BASKET_STORAGE_KEY || event.key === null) setBasket(readBasket());
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);

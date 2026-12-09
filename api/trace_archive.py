@@ -139,18 +139,20 @@ class TraceArchive(CappedRowLog):
         """The traces of ``trace_ids`` that are kept, by id: one query per 500 ids, not
         one per trace (the what-if reads up to 100)."""
 
-        found: dict[str, QueryTrace] = {}
+        rows: list[tuple[str, str]] = []
         wanted = list(dict.fromkeys(trace_ids))
         with self._lock, self._connect() as conn:
             for start in range(0, len(wanted), _IDS_PER_QUERY):
                 batch = wanted[start : start + _IDS_PER_QUERY]
-                rows = conn.execute(
-                    f"SELECT trace_id, body FROM traces WHERE trace_id IN "
-                    f"({', '.join('?' for _ in batch)})",
-                    batch,
-                ).fetchall()
-                found.update((row[0], trace_from_json(row[1])) for row in rows)
-        return found
+                rows.extend(
+                    conn.execute(
+                        f"SELECT trace_id, body FROM traces WHERE trace_id IN "
+                        f"({', '.join('?' for _ in batch)})",
+                        batch,
+                    ).fetchall()
+                )
+        # Parsed after the lock, as recent() does: every answer's trace write waits on it.
+        return {trace_id: trace_from_json(body) for trace_id, body in rows}
 
     def recent(self, workspace: str | None, limit: int) -> list[QueryTrace]:
         """The newest ``limit`` traces (only ``workspace``'s when given), newest first."""
@@ -169,9 +171,13 @@ class TraceArchive(CappedRowLog):
         limit: int,
         answer_statuses: AbstractSet[str] | None,
         key_name: str | None = None,
+        *,
+        replayable: bool = False,
     ) -> list[TraceSummary]:
         """The newest ``limit`` traces' list rows (only ``workspace``'s when given; only
-        those with one of ``answer_statuses`` when given), newest first."""
+        those with one of ``answer_statuses`` when given), newest first. ``replayable``:
+        only a question's, gated, with an answer status, in one workspace (what a
+        what-if can ask again) — chosen here, not out of every row in Python."""
 
         conditions: list[str] = []
         params: list[object] = []
@@ -186,6 +192,11 @@ class TraceArchive(CappedRowLog):
                 return []
             conditions.append(f"answer_status IN ({', '.join('?' for _ in answer_statuses)})")
             params.extend(sorted(answer_statuses))
+        if replayable:
+            conditions.append(
+                "kind = 'question' AND gated = 1 AND answer_status IS NOT NULL "
+                "AND answer_status != '' AND spans = ''"
+            )
         where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         with self._lock, self._connect() as conn:
             rows = conn.execute(

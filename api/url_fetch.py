@@ -160,6 +160,9 @@ def resolve_host(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
+_IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+
+
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
     """The IPv4 host an IPv6 address really reaches, when it carries one."""
 
@@ -167,7 +170,9 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
         return ip.ipv4_mapped
     if ip.sixtofour is not None:
         return ip.sixtofour
-    if ip in _NAT64:
+    if ip in _NAT64 or ip in _IPV4_COMPATIBLE:
+        # NAT64, and the deprecated IPv4-compatible ::a.b.c.d (reached on a host that
+        # still routes ::/96): ::7f00:1 is 127.0.0.1.
         return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return None
 

@@ -1268,17 +1268,23 @@ export const api = {
     }),
 
   // A batch of questions answered in the background, read as it goes, and stopped.
-  startBatch: (questions: string[], filenames?: string[]) =>
+  // ``workspace``: the one the batch was started in (a batch is found only there).
+  startBatch: (questions: string[], filenames?: string[], workspace?: string) =>
     request<BatchJobStartedResponse>('/questions/batch/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(filenames && filenames.length > 0 ? { questions, filenames } : { questions }),
+      workspace,
     }),
-  batch: (batchId: string, signal?: AbortSignal) =>
-    request<BatchJobResponse>(`/questions/batch/jobs/${encodeURIComponent(batchId)}`, { signal }),
-  cancelBatch: (batchId: string) =>
+  batch: (batchId: string, signal?: AbortSignal, workspace?: string) =>
+    request<BatchJobResponse>(`/questions/batch/jobs/${encodeURIComponent(batchId)}`, {
+      signal,
+      workspace,
+    }),
+  cancelBatch: (batchId: string, workspace?: string) =>
     request<BatchJobResponse>(`/questions/batch/jobs/${encodeURIComponent(batchId)}/cancel`, {
       method: 'POST',
+      workspace,
     }),
 
   // Which of these files aren't indexed with exactly those bytes (a folder sent again).

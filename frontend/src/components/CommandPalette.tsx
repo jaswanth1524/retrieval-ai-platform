@@ -49,6 +49,16 @@ function CommandPalette({ commands, onClose }: CommandPaletteProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
+  // The commands themselves change too (one disabled while an answer streams, one gone):
+  // a highlight past the end or on a disabled row left Enter doing nothing.
+  useEffect(() => {
+    setHighlighted((current) => {
+      if (matches[current] && !matches[current].disabled) return current;
+      const first = matches.findIndex((command) => !command.disabled);
+      return first === -1 ? 0 : first;
+    });
+  }, [matches]);
+
   // The search input owns focus, not the first result — useDialog focuses the first
   // focusable element, which is this input, and typing must go straight to it.
   useEffect(() => {
@@ -126,6 +136,9 @@ function CommandPalette({ commands, onClose }: CommandPaletteProps) {
           <span className="palette__esc mono">esc</span>
         </div>
 
+        <p className="visually-hidden" role="status">
+          {query.trim() ? `${matches.length} command${matches.length === 1 ? '' : 's'}` : ''}
+        </p>
         <ul className="palette__results" id="palette-results" role="listbox" aria-label="Commands">
           {matches.length === 0 && (
             <li className="palette__empty" data-testid="palette-empty">

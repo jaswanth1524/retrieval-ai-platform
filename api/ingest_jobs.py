@@ -51,6 +51,9 @@ from api.workspaces import WorkspaceClosingError, document_key, workspace_of
 
 logger = logging.getLogger(__name__)
 
+# How often an ingest records its embedding progress, at most (the last always is).
+PROGRESS_WRITE_SECONDS = 1.0
+
 
 # Domain errors IngestService.ingest can actually raise (documents.py's DocumentError
 # tree, ingestion.py, embeddings.py, qdrant_schema.py) — these carry a message that's
@@ -254,8 +257,21 @@ def run_ingest_job(
     # The sequencer's key: the filename, workspace-qualified outside the default one.
     key = document_key(ingest_service.settings, filename)
 
+    progress_at = [float("-inf")]
+
     def on_progress(done: int, total: int) -> None:
-        job_store.update(job_id, state="embedding", chunks_done=done, chunks_total=total)
+        # At most about once a second (clients poll that often), and always the last:
+        # with the sqlite job store each was a write of its own per 64 chunks. Progress
+        # is advisory, so a failed write (the database locked, the disk full) is logged
+        # and the document still indexed.
+        now = time.monotonic()
+        if done < total and now - progress_at[0] < PROGRESS_WRITE_SECONDS:
+            return
+        progress_at[0] = now
+        try:
+            job_store.update(job_id, state="embedding", chunks_done=done, chunks_total=total)
+        except Exception:  # noqa: BLE001 - see above
+            logger.warning("Couldn't record job %s's progress.", job_id, exc_info=True)
 
     def check_sequence() -> None:
         if handle is not None:

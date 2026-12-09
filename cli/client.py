@@ -1237,6 +1237,11 @@ class DocragClient:
         result: dict[str, Any] = self._json("GET", "/access")
         return result
 
+    def metrics(self) -> str:
+        """``GET /metrics``: the server's Prometheus metrics, as text (full key)."""
+
+        return self._request("GET", "/metrics").text
+
     def delete_share(self, share_id: str) -> None:
         self._request("DELETE", f"/shares/{_quote(share_id)}")
 

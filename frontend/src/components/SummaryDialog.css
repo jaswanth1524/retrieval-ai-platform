@@ -5,6 +5,10 @@
   border: 1px solid var(--rule-hi);
   border-radius: var(--radius-2xl);
   padding: 16px;
+  /* Fits the viewport (a landscape phone, the soft keyboard up): its actions stayed
+     below the screen's edge with nothing to scroll. */
+  max-height: calc(100dvh - 10vh - 16px);
+  overflow-y: auto;
   animation: dr-in var(--dur-2) var(--ease-out) both;
 }
 
@@ -52,6 +56,7 @@
   align-items: flex-start;
   justify-content: center;
   padding: 10vh 16px 16px;
+  overflow-y: auto;
 }
 
 .summary-dialog__cancel {

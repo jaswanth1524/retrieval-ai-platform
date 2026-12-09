@@ -69,10 +69,10 @@ describe('batch questions', () => {
     render(<BatchDialog filenames={['a.md']} onClose={() => undefined} />);
     await userEvent.type(screen.getByTestId('batch-questions'), 'a?{enter}b?');
     await userEvent.click(screen.getByTestId('batch-start'));
-    expect(start).toHaveBeenCalledWith(['a?', 'b?'], ['a.md']);
+    expect(start).toHaveBeenCalledWith(['a?', 'b?'], ['a.md'], undefined);
     expect(await screen.findByText('Alpha.', undefined, { timeout: 4000 })).toBeInTheDocument();
     await userEvent.click(screen.getByTestId('batch-cancel'));
-    expect(cancel).toHaveBeenCalledWith('b1');
+    expect(cancel).toHaveBeenCalledWith('b1', undefined);
     await waitFor(() => expect(screen.getByTestId('batch-progress')).toHaveTextContent('cancelled'));
     expect(screen.getByTestId('batch-export-csv')).toBeInTheDocument();
   });

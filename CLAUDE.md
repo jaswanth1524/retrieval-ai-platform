@@ -54,6 +54,9 @@ holds each one.
   `API_KEY` is set. A route that changes things uses `require_full_key`, and
   `request_guard.needs_full_key` must agree (a test walks `app.routes`; an included
   router's routes are under `original_router.routes`). Keys are compared as bytes.
+  The guard also refuses unknown host names and cross-site changes
+  (`CROSS_SITE_GUARD`, `ALLOWED_HOSTS`); test clients' host names are allowed by
+  `tests/factories.make_test_settings`.
 - **Settings.** `AppSettings` (`api/settings.py`) is the only config. `.env.example` lists
   every setting at its default (`tests/test_env_example.py`); `docs/settings.md` is
   generated from the class (`make settings-docs`, checked by `tests/test_settings_docs.py`).

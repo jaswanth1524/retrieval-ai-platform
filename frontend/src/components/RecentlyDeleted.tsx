@@ -35,7 +35,8 @@ function RecentlyDeleted({
   }
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key === TRASH_STORAGE_KEY) setStored(readTrash());
+      // key null: another tab cleared the storage (it held this too).
+      if (event.key === TRASH_STORAGE_KEY || event.key === null) setStored(readTrash());
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);

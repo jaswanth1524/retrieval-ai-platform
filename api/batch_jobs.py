@@ -101,6 +101,12 @@ class BatchJobStore:
                 del self._jobs[oldest.id]
             return job
 
+    def discard(self, job_id: str) -> None:
+        """Forget a job that never started (its request was refused after it was added)."""
+
+        with self._lock:
+            self._jobs.pop(job_id, None)
+
     def get(self, job_id: str, collection: str, owner: str | None = None) -> BatchJob | None:
         """The job, when it is in ``collection`` and — with ``owner`` (a read key's
         name) — was started by that key; None otherwise, like an unknown id."""

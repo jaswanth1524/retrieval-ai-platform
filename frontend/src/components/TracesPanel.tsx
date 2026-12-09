@@ -161,6 +161,10 @@ function TracesPanel({
       {comparing?.length === 2 && (
         <TraceDiffView a={comparing[0]} b={comparing[1]} onClose={() => setComparing(null)} />
       )}
+      {/* What a filter left, said to a screen reader (the list changes silently). */}
+      <p className="visually-hidden" role="status">
+        {traces.length > 0 ? `${shown.length} of ${traces.length} traces shown` : ''}
+      </p>
       {shown.length === 0 && (
         <p className="traces-panel__message">No traces match.</p>
       )}

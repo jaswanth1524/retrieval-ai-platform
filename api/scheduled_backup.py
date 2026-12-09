@@ -451,7 +451,14 @@ class ScheduledBackup(BackgroundLoop):
         # What is indexed now: a listing cached from before a wiped collection showed
         # its documents still there, and the backup (and its drop check) believed it.
         self._repository.forget_listing(target.settings)
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(self._clock()))
+        at = self._clock()
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(at))
+        # Two runs in one second (a forced run twice) replaced the first backup, maybe
+        # a good one with a bad one: the next free second instead, which keeps the
+        # name's form and the oldest-first order.
+        while (directory / f"docrag-{stamp}.zip").exists():
+            at += 1
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(at))
         final = directory / f"docrag-{stamp}.zip"
         partial = directory / f".docrag-{stamp}.zip.part"
         # With every document's kept earlier versions: a backup restores history too.

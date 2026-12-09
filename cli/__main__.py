@@ -25,10 +25,11 @@ documents, did), 2 bad arguments, 3 (``ask --strict``) the documents don't answe
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, cast
 
 from cli.admin_commands import _INIT_SETTINGS as _INIT_SETTINGS
 from cli.admin_commands import _PROVIDER_MODEL_FIELDS as _PROVIDER_MODEL_FIELDS
@@ -92,6 +93,7 @@ from cli.document_commands import cmd_delete as cmd_delete
 from cli.document_commands import cmd_documents as cmd_documents
 from cli.document_commands import cmd_ingest as cmd_ingest
 from cli.document_commands import cmd_jobs as cmd_jobs
+from cli.document_commands import cmd_metrics as cmd_metrics
 from cli.document_commands import cmd_original as cmd_original
 from cli.document_commands import cmd_outline as cmd_outline
 from cli.document_commands import cmd_preview as cmd_preview
@@ -212,7 +214,17 @@ def _add_global_flags(parser: argparse.ArgumentParser, default: Any) -> None:
     parser.add_argument(
         "--url", default=default, help="DocRAG base URL (DOCRAG_URL; default 127.0.0.1:8000)."
     )
-    parser.add_argument("--api-key", default=default, help="X-API-Key (DOCRAG_API_KEY).")
+    parser.add_argument(
+        "--api-key",
+        default=default,
+        help="X-API-Key (DOCRAG_API_KEY). Visible to other users in ps and kept in shell "
+        "history: prefer --api-key-file or the environment.",
+    )
+    parser.add_argument(
+        "--api-key-file",
+        default=default,
+        help="Read the X-API-Key from this file's first line ('-' reads standard input).",
+    )
     parser.add_argument("--workspace", default=default, help="Workspace to use (DOCRAG_WORKSPACE).")
     parser.add_argument(
         "--profile",
@@ -723,6 +735,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--question", help="create: the question asked (when the saved answer lacks it)."
     )
     command("access", "What this key unlocks: full, read-only or open, and which workspaces.")
+    metrics = command("metrics", "The server's Prometheus metrics (needs the full key).")
+    metrics.add_argument("--grep", help="Only the lines containing this text.")
     recheck = command(
         "recheck",
         "Whether a saved answer (`ask --json` output; - for stdin) still holds.",
@@ -756,6 +770,7 @@ COMMANDS = {
     "outline": cmd_outline,
     "shares": cmd_shares,
     "access": cmd_access,
+    "metrics": cmd_metrics,
     "recheck": cmd_recheck,
     "continue": cmd_continue,
     "migrate": cmd_migrate,
@@ -829,9 +844,22 @@ def main(
             print(f"error: {exc}", file=sys.stderr)
             return 2
         profile = profile or Profile()
+        try:
+            flag_key = _flag_key(args)
+        except OSError as exc:
+            print(f"error: --api-key-file: {exc}", file=sys.stderr)
+            return 2
+        url = resolve(args.url, "DOCRAG_URL", profile.url)
+        named = bool(args.profile or os.environ.get("DOCRAG_PROFILE"))
+        if named and flag_key is None and url is not None and url == profile.url:
+            # The profile's own server: its own key (or none), never DOCRAG_API_KEY,
+            # which was meant for another server and would be sent to this one.
+            key: str | None = profile.api_key() or ""
+        else:
+            key = resolve(flag_key, "DOCRAG_API_KEY", profile.api_key())
         client = DocragClient(
-            resolve(args.url, "DOCRAG_URL", profile.url),
-            resolve(args.api_key, "DOCRAG_API_KEY", profile.api_key()),
+            url,
+            key,
             workspace=resolve(args.workspace, "DOCRAG_WORKSPACE", profile.workspace),
         )
     active = client
@@ -850,6 +878,17 @@ def main(
     finally:
         if owned:
             active.close()
+
+
+def _flag_key(args: argparse.Namespace) -> str | None:
+    """The key given by --api-key or --api-key-file (its first line; '-': stdin)."""
+
+    path = getattr(args, "api_key_file", None)
+    if path is None:
+        return cast(str | None, args.api_key)
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    lines = text.splitlines()
+    return lines[0].strip() if lines else ""
 
 
 if __name__ == "__main__":

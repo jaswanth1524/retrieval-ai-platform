@@ -27,6 +27,9 @@ interface RailPanelsProps {
   unanswered: ComponentProps<typeof UnansweredPanel>;
   /** The open list is being read again: its rows stay, marked busy. */
   refreshing?: boolean;
+  /** The workspace shown: panels that hold its traces or questions start afresh in
+   *  another (a score report or a re-check result stayed on screen across a switch). */
+  workspace?: string;
 }
 
 /** The context panel's lazily loaded panels, moved out of App.tsx (pass 27). The search
@@ -45,6 +48,7 @@ function RailPanels({
   collected,
   unanswered,
   refreshing = false,
+  workspace = '',
 }: RailPanelsProps) {
   return (
     <LazyChunkBoundary onDismiss={onDismiss}>
@@ -57,12 +61,12 @@ function RailPanels({
       </Suspense>
       <Suspense fallback={<PanelLoading />}>
         <div className="app-rail-panel" aria-busy={refreshing || undefined} data-testid="rail-panel">
-          {rail === 'traces' && <TracesPanel {...traces} />}
+          {rail === 'traces' && <TracesPanel key={`traces-${workspace}`} {...traces} />}
           {rail === 'feedback' && <FeedbackPanel {...feedback} />}
           {rail === 'review' && <ReviewPanel {...review} />}
           {rail === 'saved' && <SavedPanel {...saved} />}
           {rail === 'collected' && <CollectedPanel {...collected} />}
-          {rail === 'unanswered' && <UnansweredPanel {...unanswered} />}
+          {rail === 'unanswered' && <UnansweredPanel key={`unanswered-${workspace}`} {...unanswered} />}
         </div>
       </Suspense>
     </LazyChunkBoundary>

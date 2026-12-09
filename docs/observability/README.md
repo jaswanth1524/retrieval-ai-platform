@@ -14,6 +14,7 @@ in `X-API-Key`).
 
 Requests are in `docrag_http_request_seconds` (by method, route template and status
 class; the time to the start of the response), and refused API keys in
-`docrag_auth_failures_total` (by reason). The dashboard and alerts don't use these two yet.
+`docrag_auth_failures_total` (by reason: `missing`, `invalid`, `read_only`, and
+`cross_site` for requests the cross-site guard refused). The dashboard and alerts don't use these two yet.
 
 `tests/test_observability.py` checks that every metric these files name exists.

@@ -665,6 +665,19 @@ class AppSettings(BaseSettings):
     # same-origin via StaticFiles) — a fallback for a contributor who points a
     # separately-running frontend directly at this API instead of using the proxy.
     cors_allow_origins: list[str] = Field(default_factory=list)
+    # Refuse requests a browser sends on another site's behalf: a guarded route asked by
+    # a host name that isn't this server's (DNS rebinding), and a change whose Origin is
+    # another site's (a form on any page could post to a local server with no key).
+    # IP addresses and localhost always pass; other host names must be listed in
+    # ALLOWED_HOSTS (or be a CORS_ALLOW_ORIGINS host) — for every client, the CLI and
+    # MCP too when they use such a name. Clients that send no Origin (the CLI, MCP,
+    # curl) skip only the Origin check.
+    cross_site_guard: bool = True
+    # Host names this server is reached by besides localhost and IP addresses (JSON
+    # list, e.g. ["docs.example.com"]): the name behind a reverse proxy, or a container's
+    # service name. "*" allows any Host (an Origin must still be this server's own, a
+    # CORS origin or a named host here).
+    allowed_hosts: list[str] = Field(default_factory=list)
 
     # Load the embedding and reranking models at startup instead of on the first request.
     # Off by default: the embedding/reranker models are lazy-loaded on first use, so a

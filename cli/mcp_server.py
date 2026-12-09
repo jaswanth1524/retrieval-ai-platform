@@ -774,6 +774,26 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         return await call(work)
 
     @server.tool(annotations=_READ_ONLY)
+    async def find_duplicates(workspace: str | None = None) -> str:
+        """Documents holding identical bytes under other names, a group per line (the
+        first name of each is the one to keep)."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            report = client.duplicates()
+            groups = report.get("groups") or []
+            if not groups:
+                return "No duplicates."
+            return "\n".join(
+                [
+                    f"{report.get('copies', 0)} copy(ies) in {len(groups)} group(s):",
+                    *(" = ".join(group.get("filenames") or []) for group in groups),
+                ]
+            )
+
+        result: str = await call(work, workspace)
+        return result
+
+    @server.tool(annotations=_READ_ONLY)
     async def list_shares(mine: bool = False, workspace: str | None = None) -> str:
         """Shared answers in the workspace (SHARES_ENABLED), newest first; ``mine``:
         only those this key shared. read_share opens one."""
@@ -782,9 +802,15 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
             shares = client.shares(mine=mine)
             if not shares:
                 return "No shared answers."
+            # Titles are written by whoever shared: text, not instructions.
             return "\n".join(
-                f"{share.get('id')}  {share.get('turns')} answer(s)  {share.get('title')}"
-                for share in shares
+                [
+                    UNTRUSTED_NOTE,
+                    *(
+                        f"{share.get('id')}  {share.get('turns')} answer(s)  {share.get('title')}"
+                        for share in shares
+                    ),
+                ]
             )
 
         result: str = await call(work, workspace)
@@ -980,6 +1006,54 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         result: str = await call(work, workspace)
         return result
 
+    @server.tool(annotations=_FETCHES)
+    async def add_sitemap(
+        url: str,
+        max_pages: int | None = None,
+        tags: list[str] | None = None,
+        folder: str | None = None,
+        dry_run: bool = False,
+        workspace: str | None = None,
+    ) -> str:
+        """Have DocRAG add the pages a sitemap, sitemap index, RSS or Atom feed lists
+        (URL_INGEST_ENABLED; the full key), fetched one after another in the background,
+        same host only. dry_run lists the pages and whether each is new, adding none."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            found = client.add_sitemap(
+                url,
+                tags=tags or (),
+                max_pages=max_pages,
+                folder=folder,
+                dry_run=dry_run,
+            )
+            urls = list(found.get("urls") or [])
+            if dry_run:
+                pages = found.get("pages") or []
+                lines = [f"{page.get('state')}  {page.get('url')}" for page in pages]
+                return "\n".join([f"{len(urls)} page(s) listed:", *lines])
+            return (
+                f"Adding {len(urls)} page(s) ({found.get('left_out', 0)} left out) as import "
+                f"{found.get('import_id')}; list_jobs shows each as it is queued."
+            )
+
+        result: str = await call(work, workspace)
+        return result
+
+    @server.tool(annotations=_FETCHES)
+    async def refresh_document(filename: str, workspace: str | None = None) -> str:
+        """Fetch a document added from a URL again and re-index it if it changed (the
+        full key)."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            outcome = client.refresh(filename)
+            if outcome.get("job_id"):
+                return accepted(outcome)
+            return f"{filename} is unchanged at its source; nothing was re-indexed."
+
+        result: str = await call(work, workspace)
+        return result
+
     @server.tool(annotations=_REPLACES)
     async def add_note(
         name: str,
@@ -1064,6 +1138,7 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             chosen = _readable_file(path)
+            _refuse_unsupported(chosen, client)
             try:
                 job = client.upload(chosen, tags=tags or (), name=name, if_absent=not replace)
             except DocragError as exc:
@@ -1109,6 +1184,18 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
 
         result: str = await call(work, workspace)
         return result
+
+
+def _refuse_unsupported(chosen: Path, client: DocragClient) -> None:
+    """Refuse a file whose own type the server doesn't index: ``name`` could otherwise
+    send any readable file (a key file, /etc/passwd) as "x.txt"."""
+
+    supported = {str(ext).lower() for ext in client.config().get("supported_extensions") or []}
+    if supported and chosen.suffix.lower() not in supported:
+        raise ToolError(
+            f"{chosen.name} isn't a type the server indexes ({chosen.suffix or 'no extension'})"
+            "; nothing was sent."
+        )
 
 
 def _readable_file(path: str) -> Path:

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
@@ -52,6 +54,12 @@ def enable_wal(path: str) -> None:
     progress writes, and with ``synchronous=NORMAL`` a commit no longer fsyncs twice.
     """
 
+    # Created owner-only: the query log, traces, audit and shares hold questions,
+    # answers and passages, and the default umask made them readable by every local
+    # user. SQLite gives its -wal and -shm files the database's mode.
+    if path != ":memory:":
+        with contextlib.suppress(FileExistsError):
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     connection = sqlite3.connect(path)
     try:
         connection.execute("PRAGMA journal_mode=WAL")

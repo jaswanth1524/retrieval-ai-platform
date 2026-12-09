@@ -141,17 +141,33 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     // after it put the deleted document back); only the latest one requested applies.
     let listingSequence = 0;
 
-    const refreshDocuments = async (signal?: AbortSignal) => {
+    // The listing last started: one superseded settles with it, so a caller waiting on
+    // the older one (a workspace switch's "checked") sees the list that was applied —
+    // it saw the reset, empty list and flashed "Upload a document".
+    let latestListing: Promise<void> | null = null;
+
+    const refreshDocuments = (signal?: AbortSignal): Promise<void> => {
+      const run: Promise<void> = listOnce(signal).then(async (applied) => {
+        if (!applied && latestListing && latestListing !== run) {
+          await latestListing.catch(() => undefined);
+        }
+      });
+      latestListing = run;
+      return run;
+    };
+
+    /** One listing; whether it was applied (not superseded by a newer one). */
+    const listOnce = async (signal?: AbortSignal): Promise<boolean> => {
       const workspace = getWorkspace();
       const sequence = ++listingSequence;
       const response = await api.listDocuments(signal, workspace);
       // Another workspace's listing, from before a switch.
-      if (sequence !== listingSequence || !isCurrent(workspace)) return;
+      if (sequence !== listingSequence || !isCurrent(workspace)) return false;
       // Unchanged since the last one applied (a 304): nothing to prune or redraw — but the
       // key worked, which clears a rejected key's banner as a full listing would.
       if (response === null) {
         deps.current.onAuthRestored();
-        return;
+        return true;
       }
       // An unchanged listing keeps its objects: the auto refresh re-lists every minute
       // (a watched folder) or on coming back to the tab, and new objects re-rendered
@@ -171,6 +187,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       rememberListing(workspace, response);
       // A key that used to be rejected now works — clear the banner.
       deps.current.onAuthRestored();
+      return true;
     };
 
     // Another workspace is in use: nothing listed so far is its, and a card left from the

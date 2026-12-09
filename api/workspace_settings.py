@@ -72,23 +72,33 @@ class WorkspaceSettingsStore:
     def put(self, workspace: str, values: dict[str, Any]) -> None:
         """Replace ``workspace``'s settings (an empty dict: back to the server's)."""
 
-        kept = _known(values)
         with self._lock:
-            if kept:
-                self._values[workspace] = kept
-            else:
-                self._values.pop(workspace, None)
-            if self._path:
-                with self._connect() as conn:
-                    if kept:
-                        conn.execute(
-                            "INSERT OR REPLACE INTO workspace_settings VALUES (?, ?)",
-                            (workspace, json.dumps(kept, sort_keys=True)),
-                        )
-                    else:
-                        conn.execute(
-                            "DELETE FROM workspace_settings WHERE workspace = ?", (workspace,)
-                        )
+            self._put_locked(workspace, values)
+
+    def update(self, workspace: str, **changes: Any) -> dict[str, Any]:
+        """Merge ``changes`` into ``workspace``'s settings in one step (a ``get`` then
+        ``put`` lost a change made between them); the settings now."""
+
+        with self._lock:
+            merged = {**self._values.get(workspace, {}), **changes}
+            self._put_locked(workspace, merged)
+            return dict(self._values.get(workspace, {}))
+
+    def _put_locked(self, workspace: str, values: dict[str, Any]) -> None:
+        kept = _known(values)
+        if kept:
+            self._values[workspace] = kept
+        else:
+            self._values.pop(workspace, None)
+        if self._path:
+            with self._connect() as conn:
+                if kept:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO workspace_settings VALUES (?, ?)",
+                        (workspace, json.dumps(kept, sort_keys=True)),
+                    )
+                else:
+                    conn.execute("DELETE FROM workspace_settings WHERE workspace = ?", (workspace,))
 
     def delete_workspace(self, workspace: str) -> int:
         """Forget a deleted workspace's settings; how many rows went (0 or 1)."""

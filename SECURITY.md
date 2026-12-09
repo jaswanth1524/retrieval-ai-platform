@@ -72,6 +72,10 @@ Please report it privately through the repository's **Security** tab
   in a header).
 - **Exposure.** Without `API_KEY`, anyone who can reach the port can read, change and
   delete every document. Keep it on localhost or a trusted network, or set a key.
+  Localhost alone used to be reachable from web pages too (a form posting to it, DNS
+  rebinding reading it); `CROSS_SITE_GUARD` (on) refuses requests by a host name the
+  server isn't known by and changes sent from another site. Leave it on; behind a
+  reverse proxy, name the proxy's host in `ALLOWED_HOSTS`.
 - **Hosted LLMs.** With `LLM_PROVIDER=openai`, `anthropic` or `openai_compatible`, the
   question, the conversation history sent with it and the retrieved passages go to that
   provider (a summary sends the documents' text). Ingestion and embeddings stay local
@@ -104,7 +108,13 @@ Please report it privately through the repository's **Security** tab
   `WATCH_DELETE_MISSING` deletes the documents of files removed from it. Only people
   allowed to change the index should be able to write to that folder.
 - **The MCP server** (`docrag-mcp`) holds the API key in the MCP client's configuration
-  (`DOCRAG_API_KEY`). Give it the read-only key (`API_READ_KEY`): its tools only read.
+  (`DOCRAG_API_KEY`). Without `--allow-writes` its tools only read: give it the
+  read-only key (`API_READ_KEY`). With `--allow-writes` it can add files, URLs and
+  sitemaps (and with `--allow-deletes`, delete), so a document's text that talks the
+  model into a call can change the index. `add_file` sends files from the machine the
+  MCP server runs on: set `DOCRAG_MCP_FILE_ROOT` to the one folder it may read (without
+  it, any file the user can read that the server indexes as a document, other than
+  hidden ones and system files).
 - **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
   removes both from the server. Scheduled backups include the earlier versions, and a

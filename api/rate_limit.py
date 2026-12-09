@@ -68,10 +68,11 @@ class RateLimiter:
             return wait
 
 
-def client_bucket(address: str) -> str:
+def client_bucket(address: str, ipv6_prefix: int = 64) -> str:
     """``address`` as a client is counted: an IPv6 one by its /64 (a single host holds
     that whole range, so per-address buckets limited nothing), an IPv4-mapped one as
-    its IPv4 address."""
+    its IPv4 address. ``ipv6_prefix`` widens it (wrong-key guesses count by /48: one
+    site's allocation, so cycling through its /64s gets no fresh guesses)."""
 
     try:
         parsed = ipaddress.ip_address(address)
@@ -80,7 +81,7 @@ def client_bucket(address: str) -> str:
     if isinstance(parsed, ipaddress.IPv6Address):
         if parsed.ipv4_mapped is not None:
             return str(parsed.ipv4_mapped)
-        return str(ipaddress.ip_network((parsed, 64), strict=False))
+        return str(ipaddress.ip_network((parsed, ipv6_prefix), strict=False))
     return address
 
 

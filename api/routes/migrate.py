@@ -45,6 +45,7 @@ from api.migrate import (
     AUDIT_MEMBER,
     SHARES_MEMBER,
     MigrateError,
+    PackCancelled,
     QdrantSnapshots,
     backup_of,
     can_use_snapshot,
@@ -412,7 +413,11 @@ def migrate_export_in_background(
                 server.snapshots(),
                 path,
                 extras,
+                cancel=status.cancel,
             )
+        except PackCancelled:
+            path.unlink(missing_ok=True)
+            return
         except BaseException:
             path.unlink(missing_ok=True)
             raise

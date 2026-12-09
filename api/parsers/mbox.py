@@ -19,8 +19,10 @@ logger = logging.getLogger(__name__)
 # Past this many messages the rest are left out (and logged): one upload is one
 # document, and a whole archive belongs in several.
 MAX_MBOX_MESSAGES = 5000
-# A message starts at a "From " line at the start of the file or after a blank line.
-_FROM_LINE = re.compile(rb"(?:\A|\n)(?=From [^\n]*\n)")
+# A message starts at a "From " line at the start of the file or after a blank line
+# (CRLF too). Any "From " line split one message in two where a body line began so
+# and wasn't escaped (mboxo).
+_FROM_LINE = re.compile(rb"(?:\A|(?<=\n)\r?\n)(?=From [^\n]*\n)")
 # Body lines that begin "From " are escaped with ">" (mboxrd); one level is taken off.
 _ESCAPED_FROM = re.compile(rb"^>(>*From )", re.MULTILINE)
 
