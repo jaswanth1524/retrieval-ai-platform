@@ -821,12 +821,14 @@ class DocumentSummarizer:
         """The document's passages in order; with ``narrow``, only those in its page
         range or section."""
 
-        self._checked_count(settings, filename, narrow)
-        payloads = (
-            self._repository.chunks_for_filename(settings, filename, narrow)
-            if narrow is not None
-            else self._repository.chunks_for_filename(settings, filename)
+        # Read up to one past the cap: none, or too many, is refused with the counts'
+        # own reasons — the route had already counted, and counting again here was one
+        # or two more Qdrant calls per document inside the question slot.
+        payloads = self._repository.chunks_for_filename(
+            settings, filename, narrow, limit=SUMMARY_MAX_DOCUMENT_CHUNKS + 1
         )
+        if not payloads or len(payloads) > SUMMARY_MAX_DOCUMENT_CHUNKS:
+            self._checked_count(settings, filename, narrow)
         return [chunk for chunk in map(payload_chunk, payloads) if chunk is not None]
 
     def summarize(

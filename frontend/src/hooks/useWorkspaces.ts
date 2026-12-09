@@ -4,6 +4,9 @@ import type { ApiStatus } from '../api/types';
 import type { ToastInput } from './useToasts';
 import { useStableHandler } from './useStableHandler';
 
+/** The longest wait between tries at a workspace list never yet read. */
+const WORKSPACE_RETRY_MAX_MS = 30_000;
+
 interface WorkspaceOptions {
   /** WORKSPACES_ENABLED, from /config. */
   enabled: boolean;
@@ -52,13 +55,24 @@ export function useWorkspaces({
   // can't be told apart from a deleted one.
   const [loaded, setLoaded] = useState(false);
 
+  // Failed reads of the list in a row, while it has never been read: each is tried
+  // again after a longer wait. One failed first read left the picker at Default (and
+  // a conversation's workspace unrestored) for the whole session.
+  const [failures, setFailures] = useState(0);
+  // The latest read wins: an older one answering late overwrote a list just added to.
+  const listSeq = useRef(0);
   const loadWorkspaces = useStableHandler(async () => {
+    const seq = ++listSeq.current;
     try {
       const result = await api.listWorkspaces();
+      if (seq !== listSeq.current) return;
       setWorkspaces(result.workspaces);
       setLoaded(true);
+      setFailures(0);
     } catch (err) {
+      if (seq !== listSeq.current) return;
       noteAuthFailure(err);
+      setFailures((count) => count + 1);
     }
   });
   // Again once a rejected key works: the list it 401'd on was never read.
@@ -66,6 +80,14 @@ export function useWorkspaces({
   useEffect(() => {
     if (enabled && authorized) void loadWorkspaces();
   }, [enabled, authorized, loadWorkspaces]);
+  useEffect(() => {
+    if (!enabled || !authorized || loaded || failures === 0) return undefined;
+    const timer = setTimeout(
+      () => void loadWorkspaces(),
+      Math.min(WORKSPACE_RETRY_MAX_MS, 1000 * 2 ** failures),
+    );
+    return () => clearTimeout(timer);
+  }, [enabled, authorized, loaded, failures, loadWorkspaces]);
 
   /** A workspace remembered in this browser may have been deleted (or the feature
    *  turned off) since: back to the default before anything is listed from it. */

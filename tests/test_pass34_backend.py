@@ -312,6 +312,7 @@ def test_the_watcher_forgets_files_gone_from_the_folder() -> None:
         _sent={"a.md": (1, 1.0), "gone.md": (1, 1.0)},
         _gave_up={"gone.md": (1, 1.0)},
         _seen={"a.md", "gone.md"},
+        _retry={},
     )
     FolderWatcher._forget_gone(state, ["a.md"])  # type: ignore[arg-type]
     assert state._sent.keys() == {"a.md"} and not state._gave_up and state._seen == {"a.md"}

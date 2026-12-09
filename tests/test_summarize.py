@@ -57,14 +57,15 @@ class FakeRepository:
         return self.counts.get(filename, len(self.documents.get(filename, [])))
 
     def chunks_for_filename(
-        self, settings: AppSettings, filename: str, narrow: Any = None
+        self, settings: AppSettings, filename: str, narrow: Any = None, *, limit: Any = None
     ) -> list[dict[str, object]]:
         # The page/section filter Qdrant applies (repository._scope_filter).
-        return [
+        found = [
             payload
             for payload in self.documents.get(filename, [])
             if narrow is None or narrow.admits_neighbour(payload)
         ]
+        return found[:limit] if limit is not None else found
 
 
 class ScriptedGenerator:

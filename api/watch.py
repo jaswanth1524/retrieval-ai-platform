@@ -582,7 +582,8 @@ class FolderWatcher(BackgroundLoop):
         new to the watcher, as it would be after a restart."""
 
         here = set(present)
-        for kept in (self._sent, self._gave_up):
+        # _retry too: a deleted file waiting for its retry was listed as retrying for good.
+        for kept in (self._sent, self._gave_up, self._retry):
             for name in [name for name in kept if name not in here]:
                 del kept[name]
         self._seen &= here

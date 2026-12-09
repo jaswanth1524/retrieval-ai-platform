@@ -299,7 +299,8 @@ def put_workspace_settings(
     # Answers cached under the old settings would be served as if given under these.
     if cache is not None:
         cache.drop_collection(target.qdrant_collection)
-    bump_corpus_generation(collection=target.qdrant_collection)
+    # No document changed: answers derived from the old settings go, the listing stays.
+    bump_corpus_generation((), collection=target.qdrant_collection)
     audit("workspace.settings", workspace=workspace_of(target), **values)
     return _settings_response(target, store)
 

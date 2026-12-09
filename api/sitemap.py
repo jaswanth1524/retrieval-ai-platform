@@ -553,8 +553,15 @@ def shutdown_imports() -> None:
         _closed = True
         pool, _pool = _pool, None
         running = list(_imports.values())
-    for status in running:
-        status.cancel.set()
+        for status in running:
+            status.cancel.set()
+            # One still queued never runs (its future is cancelled below), so its
+            # finally never releases it: it showed "cancelling" and held its
+            # collection's count for good after another app started in this process.
+            if not status.begun and status.finished_at is None:
+                status.cancelled_pages = status.total
+                status.finished_at = time.time()
+                _release(status.collection)
     if pool is not None:
         pool.shutdown(wait=False, cancel_futures=True)
 

@@ -340,6 +340,7 @@ docrag versions handbook.pdf [--restore VERSION]   # needs RAW_DOCUMENT_VERSIONS
 docrag shares [show ID | delete ID] [--mine]       # shared answers (SHARES_ENABLED)
 docrag shares create ANSWER.json [--title T] [--question Q]  # share a saved `ask --json` answer
 docrag access                                     # what this key unlocks, and its workspaces
+docrag metrics --grep docrag_questions            # the server's Prometheus metrics (full key)
 docrag ask "..." --json > a.json && docrag recheck a.json   # does it still hold?
 docrag queries [--uncovered|--recheck]   # the query log (QUERY_LOG_ENABLED)
 docrag export backup.zip                 # and: import backup.zip
@@ -388,14 +389,16 @@ The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
 limit), `explain_answer` (how an answer was found; both take the trace id `ask`
 prints), `access` (what the key unlocks: whether write tools would work), `list_shares`
 and `read_share` (shared answers), `list_traces` (recent questions and their trace ids)
-and `recheck_answer` (whether an earlier answer still holds) to an
+`recheck_answer` (whether an earlier answer still holds) and `find_duplicates`
+(documents holding identical bytes) to an
 MCP client, all read-only (the read-only key is
 enough). Answers keep their citations and list the exact sentences each one rests on, so
 the client can quote them with filename, page and section; `ask` and `search_passages`
 take `tags`, `ask` takes the conversation so far as `history` for a follow-up, and
 `read_document` reads around a cited chunk (`around_chunk_id`). Started with
 `--allow-writes` (or `DOCRAG_MCP_ALLOW_WRITES=1`) and the full key, it also offers
-`add_url`, `add_note`, `add_file` (a local file; `DOCRAG_MCP_FILE_ROOT` limits which, and without it no hidden file or file in a hidden folder such as `.env` or `~/.ssh` is sent; nothing under `/proc`, `/sys` or `/dev`, nor anything but a regular file, is ever sent),
+`add_url`, `add_sitemap` (the pages of a sitemap or feed), `refresh_document` (fetch a
+URL document again), `add_note`, `add_file` (a local file of a type the server indexes; `DOCRAG_MCP_FILE_ROOT` limits which, and without it no hidden file or file in a hidden folder such as `.env` or `~/.ssh` is sent; nothing under `/proc`, `/sys` or `/dev`, nor anything but a regular file, is ever sent),
 `rate_answer` (thumbs up or down, with FEEDBACK_ENABLED), `tag_document`, `reindex` and
 `retry_job`, so an agent can add to the corpus and re-tag it, never
 delete. Only `--allow-deletes` (or
@@ -721,6 +724,9 @@ terminates TLS (the API key travels in a header). What the proxy has to allow:
   the proxy.
 - **A sub-path** (`https://host/docrag/`): strip the prefix in the proxy, or run uvicorn
   with `--root-path /docrag` (the API's checks apply to the path without it).
+- **The host name.** The API refuses host names it doesn't know (DNS rebinding):
+  set `ALLOWED_HOSTS=["docs.example.com"]` to the name the proxy is reached by (the
+  examples below pass it on as `Host`).
 
 nginx:
 

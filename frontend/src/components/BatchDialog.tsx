@@ -21,13 +21,24 @@ interface BatchDialogProps {
   resumeBatchId?: string | null;
   /** A batch was started (its id, for ``resumeBatchId`` next time), or the one kept
    *  is done with (null: New batch, or the server no longer has it). */
-  onStarted?: (batchId: string | null) => void;
+  onStarted?: (batchId: string | null, workspace?: string) => void;
+  /** The workspace the dialog was opened in: the batch is started, read and stopped
+   *  there, whatever the app switches to meanwhile. */
+  workspace?: string;
 }
 
 /** A list of questions (an FAQ, a checklist) answered one after another in the
  *  background, each with its sources; read as they come, stopped at any point, and
  *  saved as CSV or Markdown. Closing the dialog doesn't stop the batch on the server. */
-export default function BatchDialog({ filenames, onClose, resumeBatchId, onStarted }: BatchDialogProps) {
+export default function BatchDialog({
+  filenames,
+  onClose,
+  resumeBatchId,
+  onStarted,
+  workspace: openedIn,
+}: BatchDialogProps) {
+  // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
+  const [workspace] = useState(openedIn);
   const dialogRef = useDialog(true, onClose);
   const [text, setText] = useState('');
   const [job, setJob] = useState<BatchJobResponse | null>(null);
@@ -53,9 +64,11 @@ export default function BatchDialog({ filenames, onClose, resumeBatchId, onStart
   // Lost track after several failed polls in a row: Resume follows it again.
   const [lost, setLost] = useState<string | null>(null);
   const follow = (batchId: string, failures = 0, delay = POLL_MS) => {
+    // One chain of polls at a time: Resume and Start could each begin one.
+    if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       api
-        .batch(batchId)
+        .batch(batchId, undefined, workspace)
         .then((latest) => {
           if (!alive.current) return;
           setJob(latest);
@@ -98,12 +111,13 @@ export default function BatchDialog({ filenames, onClose, resumeBatchId, onStart
   const start = () => {
     setStarting(true);
     setError(null);
+    setLost(null);
     api
-      .startBatch(questions, scoped)
+      .startBatch(questions, scoped, workspace)
       .then(({ batch_id, total }) => {
         if (!alive.current) return;
         setJob({ batch_id, state: 'queued', total, done: 0, answers: [], created_at: Date.now() / 1000 });
-        onStarted?.(batch_id);
+        onStarted?.(batch_id, workspace);
         follow(batch_id);
       })
       .catch((err) => setError(apiErrorMessage(err, 'Could not start the batch.')))
@@ -218,7 +232,7 @@ export default function BatchDialog({ filenames, onClose, resumeBatchId, onStart
               type="button"
               onClick={() =>
                 void api
-                  .cancelBatch(job.batch_id)
+                  .cancelBatch(job.batch_id, workspace)
                   .then((latest) => alive.current && setJob(latest))
                   .catch((err) => alive.current && setError(apiErrorMessage(err, 'Could not stop the batch.')))
               }

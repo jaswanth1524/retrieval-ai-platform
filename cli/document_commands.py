@@ -1117,3 +1117,17 @@ def cmd_dedupe(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
         for name, reason in failed.items():
             print(f"could not delete {name}: {reason}", file=out)
     return 0 if (args.delete and not failed) or not groups else 1
+
+
+def cmd_metrics(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """The server's Prometheus metrics (``GET /metrics``; needs the full key); with
+    ``--grep``, only the lines that contain it."""
+
+    text = client.metrics()
+    lines = [line for line in text.splitlines() if not args.grep or args.grep in line]
+    if args.json:
+        print(json.dumps({"metrics": "\n".join(lines)}), file=out)
+        return 0
+    for line in lines:
+        print(line, file=out)
+    return 0

@@ -621,7 +621,25 @@ function App() {
   // with a note of what was left out rather than one rejection per stray file.
   const uploadFolder = useStableHandler(async (files: File[]) => {
     const pick = pickFolderFiles(files, acceptedExtensions(config?.supported_extensions));
+    // Hashing a big folder takes seconds: say so at once, and send it to the workspace
+    // it was dropped in (a switch meanwhile sent it to the new one).
+    const droppedIn = getWorkspace();
+    if (pick.files.length > 0) {
+      showPanel('corpus');
+      pushToast({
+        tone: 'info',
+        title: `Checking ${pick.files.length} file${pick.files.length === 1 ? '' : 's'} from the folder…`,
+      });
+    }
     const changed = await withoutUnchanged(pick.files, api.missingDocuments, uploadTags);
+    if (getWorkspace() !== droppedIn) {
+      pushToast({
+        tone: 'warn',
+        title: 'Folder not uploaded',
+        body: 'The workspace changed while its files were checked. Drop the folder again.',
+      });
+      return;
+    }
     pick.files = changed.files;
     const note = [folderPickNote(pick), unchangedNote(changed.unchanged)].filter(Boolean).join(' ') || null;
     const maxBytes = config?.max_upload_bytes ?? DEFAULT_MAX_UPLOAD_BYTES;
@@ -968,7 +986,9 @@ function App() {
   const [verifyText, setVerifyText] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
   // The batch last started (it runs on after its dialog closes): reopening follows it.
-  const [lastBatchId, setLastBatchId] = useState<string | null>(null);
+  // With its workspace: a batch is found only there, and following it from another
+  // got a 404 that forgot it for good.
+  const [lastBatch, setLastBatch] = useState<{ id: string; workspace: string } | null>(null);
   const unsaveAnswer = useCallback(
     (conversationId: string, turnId: string) => setTurnSaved(turnId, false, conversationId),
     [setTurnSaved],
@@ -1534,6 +1554,7 @@ function App() {
             used to be lost on every switch to the corpus or traces and back. */}
         {/* The rail's panels load when first opened (RailPanels). */}
         <RailPanels
+          workspace={workspace}
           rail={rail}
           refreshing={railRefreshing}
           searchOpened={searchOpened}
@@ -1770,8 +1791,10 @@ function App() {
           batchOpen && {
             filenames: selectedFilenames,
             onClose: () => setBatchOpen(false),
-            resumeBatchId: lastBatchId,
-            onStarted: setLastBatchId,
+            resumeBatchId: lastBatch?.workspace === workspace ? lastBatch.id : null,
+            onStarted: (id: string | null, startedIn?: string) =>
+              setLastBatch(id ? { id, workspace: startedIn ?? workspace } : null),
+            workspace,
           }
         }
         verify={

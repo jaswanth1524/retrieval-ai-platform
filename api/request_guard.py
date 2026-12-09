@@ -14,6 +14,7 @@ headers alone, and counts bytes for a body sent without a ``Content-Length``.
 from __future__ import annotations
 
 import functools
+import ipaddress
 import json
 import logging
 import re
@@ -21,6 +22,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -179,6 +181,85 @@ class _BodyTooLarge(Exception):
     pass
 
 
+_LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain"})
+
+
+def _host_name(netloc: str) -> str:
+    """``netloc``'s host, lowercased, without its port or a trailing dot ("[::1]:8000"
+    gives "::1")."""
+
+    netloc = netloc.strip().lower()
+    if netloc.startswith("["):
+        end = netloc.find("]")
+        return netloc[1:end] if end > 0 else netloc
+    if netloc.count(":") == 1:
+        netloc = netloc.split(":", 1)[0]
+    return netloc.rstrip(".")
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _known_host(host: str, settings: AppSettings) -> bool:
+    """Whether a request may name ``host``: an IP address (DNS rebinding needs a name
+    the attacker controls), localhost, an ALLOWED_HOSTS name or a CORS origin's host."""
+
+    if not host or _is_ip(host) or host in _LOOPBACK_NAMES or host.endswith(".localhost"):
+        return True
+    allowed = {_host_name(name) for name in settings.allowed_hosts}
+    if "*" in allowed or host in allowed:
+        return True
+    return host in {_host_name(urlsplit(origin).netloc) for origin in settings.cors_allow_origins}
+
+
+def cross_site_refusal(
+    method: str, headers: dict[bytes, bytes], settings: AppSettings
+) -> tuple[int, str] | None:
+    """Why a browser-made request from another site is refused (status, detail), or
+    None. A ``Host`` this server isn't known by is DNS rebinding (an attacker's name
+    pointed at this address, read as same-origin); a change whose ``Origin`` is another
+    site's, or that the browser marks cross-site, is a page posting here. Requests with
+    neither header (the CLI, MCP, curl) pass."""
+
+    host_header = headers.get(b"host", b"").decode("latin-1")
+    host = _host_name(host_header)
+    if not _known_host(host, settings):
+        return (
+            400,
+            f"This server isn't known by the name {host!r}. If that is its address, add it "
+            'to ALLOWED_HOSTS (e.g. ALLOWED_HOSTS=["' + host + '"]).',
+        )
+    if method not in RATE_LIMITED_METHODS:
+        return None
+    detail = (
+        "Refused a change sent from another site. If this page is yours, add its origin "
+        "to CORS_ALLOW_ORIGINS or its host to ALLOWED_HOSTS."
+    )
+    if headers.get(b"sec-fetch-site", b"").lower() == b"cross-site":
+        return 403, detail
+    origin = headers.get(b"origin")
+    if origin is None:
+        return None
+    text = origin.decode("latin-1").strip()
+    if text.lower() == "null":
+        return 403, detail
+    if text in settings.cors_allow_origins:
+        return None
+    netloc = urlsplit(text).netloc.lower()
+    if netloc and netloc == host_header.strip().lower():
+        return None
+    # A named host only: ALLOWED_HOSTS=["*"] lets any Host through, never any Origin.
+    origin_host = _host_name(netloc)
+    if origin_host and origin_host in {_host_name(name) for name in settings.allowed_hosts}:
+        return None
+    return 403, detail
+
+
 # At most one "refused for its key" log line in this long.
 AUTH_WARNING_INTERVAL_SECONDS = 60.0
 
@@ -237,19 +318,18 @@ class RequestGuardMiddleware:
             wait += 60.0 / per_minute
         return wait
 
-    def _refused(self, scope: Scope, reason: str) -> None:
-        """Count a refused key, and say so in the log at most once a minute: guessing
-        showed nowhere, and a line per attempt would bury the log."""
+    def _refused(self, scope: Scope, reason: str, *, label: str | None = None) -> None:
+        """Count a refused request, and say so in the log at most once a minute:
+        guessing showed nowhere, and a line per attempt would bury the log. ``label``:
+        the metric's reason when ``reason`` says more (the cross-site guard's host)."""
 
-        auth_failures_total.labels(reason=reason).inc()
+        auth_failures_total.labels(reason=label or reason).inc()
         now = time.monotonic()
         if now - self._warned_at < AUTH_WARNING_INTERVAL_SECONDS:
             self._unwarned += 1
             return
         also = f" ({self._unwarned} more since the last such line)" if self._unwarned else ""
-        logger.warning(
-            "A request from %s was refused for its key: %s%s.", _address(scope), reason, also
-        )
+        logger.warning("A request from %s was refused: %s%s.", _address(scope), reason, also)
         self._warned_at, self._unwarned = now, 0
 
     def _failed_key(self, scope: Scope, settings: AppSettings) -> float:
@@ -260,7 +340,8 @@ class RequestGuardMiddleware:
         if per_minute <= 0:
             return 0.0
         limiter = self._failed_key_limiters.setdefault(per_minute, RateLimiter(per_minute))
-        return limiter.take(_address(scope))
+        client = scope.get("client")
+        return limiter.take(client_bucket(str(client[0]), 48) if client else "unknown")
 
     def _settings(self, scope: Scope) -> AppSettings:
         # Through the app's dependency overrides, so tests (and anything else that
@@ -283,6 +364,18 @@ class RequestGuardMiddleware:
         settings = self._settings(scope)
         raw_headers = scope.get("headers", [])
         headers = {key.lower(): value for key, value in raw_headers}
+        if settings.cross_site_guard:
+            refusal = cross_site_refusal(method, headers, settings)
+            if refusal is not None:
+                status, detail = refusal
+                self._refused(
+                    scope,
+                    f"cross_site (Host {headers.get(b'host', b'').decode('latin-1')!r}, "
+                    f"Origin {headers.get(b'origin', b'').decode('latin-1')!r})",
+                    label="cross_site",
+                )
+                await _reject(send, status, detail)
+                return
         client = scope.get("client")
         set_actor("open", str(client[0]) if client else "unknown")
         remember_grant(settings, None, None)

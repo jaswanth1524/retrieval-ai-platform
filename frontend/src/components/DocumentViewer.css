@@ -244,6 +244,13 @@
     height: 100dvh;
     max-height: none;
     border-radius: 0;
+    /* Full screen on a notched phone (the page sets viewport-fit=cover): the close
+       button sat under the status bar, the last lines under the home indicator. */
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    box-sizing: border-box;
   }
 }
 

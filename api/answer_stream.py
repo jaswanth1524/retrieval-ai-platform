@@ -35,6 +35,7 @@ from api.answer_run import (
     trace_status,
     usage_dict,
 )
+from api.audit import actor_name
 from api.citations import (
     answer_status,
     normalize_citation_markers,
@@ -168,18 +169,27 @@ class StreamingAnswers(PipelineCore):
         )
 
     def continuable(
-        self, trace_id: str, trace: QueryTrace | None, settings: AppSettings
+        self,
+        trace_id: str,
+        trace: QueryTrace | None,
+        settings: AppSettings,
+        owner: str | None = None,
     ) -> ContinuePlan:
         """What continuing the cut-off answer of trace ``trace_id`` (``trace``, as the
         trace store has it) needs: its prompt, its answer so far and its passages in
         source order. ``ContinueRefused`` (with the HTTP status to give) when it can't
-        be continued — checked before the question slot and the 200."""
+        be continued — checked before the question slot and the 200. ``owner``: only
+        a trace that key asked for (a read key's), as ``GET /traces/{id}`` shows it."""
 
         if self._trace_store is None:
             raise ContinueRefused(
                 404, "Traces are off (TRACE_ENABLED), so answers can't be continued."
             )
-        if trace is None or trace.workspace != workspace_of(settings):
+        if (
+            trace is None
+            or trace.workspace != workspace_of(settings)
+            or (owner is not None and trace.key_name != owner)
+        ):
             raise ContinueRefused(404, f"No trace found with id '{trace_id}'.")
         if trace.kind != "question":
             # A summary's trace holds no passages to check citations against.
@@ -354,6 +364,8 @@ class StreamingAnswers(PipelineCore):
                     request_id=current_request_id(),
                     mode="stream",
                     continues=trace.trace_id,
+                    # Whoever continued it: the parent's asker may be another key.
+                    key_name=actor_name(),
                     candidates=[
                         replace(c, cited=c.source_number in cited_numbers) for c in trace.candidates
                     ],
@@ -433,6 +445,7 @@ class StreamingAnswers(PipelineCore):
                 request_id=current_request_id(),
                 mode="stream",
                 continues=trace.trace_id,
+                key_name=actor_name(),
                 candidates=[replace(c, cited=False) for c in trace.candidates],
                 prompt_messages=messages if cut_off else None,
                 answer=answer,

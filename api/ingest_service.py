@@ -322,6 +322,8 @@ class IngestService:
             # the watcher owns it from now on (and may delete it when the file goes).
             if self._watched_from is not None and meta.watched_from != self._watched_from:
                 self._repository.set_watched_from(settings, name, self._watched_from)
+                # Listed as the watcher's now, not when the listing's cache expires.
+                self._repository.refresh_listed(settings, [name])
             if changed:
                 bump_corpus_generation([name], collection=settings.qdrant_collection)
             if on_indexed is not None:

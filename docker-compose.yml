@@ -16,6 +16,9 @@ services:
     # A cap, so a runaway Qdrant can't take all of Docker's memory (the API has its
     # own). Generous for a document corpus; raise it for millions of passages.
     mem_limit: ${QDRANT_MEM_LIMIT:-4g}
+    # It runs as root in its image; without capabilities that root can't reach past
+    # its own files (its storage volume is its own).
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     # Loopback only: the API reaches Qdrant over the compose network, and these ports
@@ -93,6 +96,10 @@ services:
     # (RERANKER_ONNX_FILE=; README "Latency"). A cap keeps a runaway request from taking
     # the whole Docker VM down with it; restart brings it back.
     mem_limit: ${API_MEM_LIMIT:-4g}
+    # Parsing runs in child processes: a bound on how many tasks (processes and their
+    # threads: model runtimes size thread pools by core count), so a runaway can't
+    # take the host's process table. Raise API_PIDS_LIMIT on a many-core host.
+    pids_limit: ${API_PIDS_LIMIT:-512}
     env_file:
       - .env.example
       # Optional local override — copy .env.example to .env and set real secrets

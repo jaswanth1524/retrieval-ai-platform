@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 
+# Events a read key can cause that only read: trimmed, with every read key's row, before
+# any other (``AuditLog._trim``). Not the full key's exports and backup downloads.
+READ_EVENTS = ("document.download",)
+
+
 @dataclass(frozen=True)
 class AuditEntry:
     created_at: float
@@ -62,8 +67,22 @@ class AuditLog(CappedRowLog):
     def _trim(self, conn: sqlite3.Connection) -> None:
         """Newest by when it happened, not when it was stored: events imported from a
         migration bundle are stored last but are old, and trimming by insertion order
-        removed this server's own newer ones to keep them."""
+        removed this server's own newer ones to keep them.
 
+        Reads (a download, anything a read-only key did) go first: a read key could
+        download one small original 100,000 times and push the record of a full key's
+        deletes out of the log."""
+
+        (count,) = conn.execute("SELECT COUNT(*) FROM audit").fetchone()
+        excess = int(count) - self._max_rows
+        if excess > 0:
+            marks = ",".join("?" for _ in READ_EVENTS)
+            conn.execute(
+                "DELETE FROM audit WHERE rowid IN (SELECT rowid FROM audit "  # noqa: S608
+                f"WHERE key = 'read' OR event IN ({marks}) "
+                "ORDER BY created_at ASC, rowid ASC LIMIT ?)",
+                (*READ_EVENTS, excess),
+            )
         conn.execute(
             "DELETE FROM audit WHERE rowid IN "
             "(SELECT rowid FROM audit ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",

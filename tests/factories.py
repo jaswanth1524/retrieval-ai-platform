@@ -21,7 +21,13 @@ def make_test_settings(**values: Any) -> AppSettings:
     own ``.env`` file out as well.
     """
 
+    # The test clients' made-up host names ("testserver", httpx base URLs), which the
+    # cross-site guard would refuse; tests of the guard pass their own.
+    values.setdefault("allowed_hosts", list(TEST_HOSTS))
     return AppSettings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+TEST_HOSTS = ("testserver", "test", "docrag", "docrag.test", "x")
 
 
 def in_memory_qdrant(collection: str) -> dict[str, Any]:

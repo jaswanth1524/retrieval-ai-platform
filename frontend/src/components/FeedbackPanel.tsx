@@ -119,6 +119,10 @@ function FeedbackPanel({ feedback, error, onSelectTrace, onRetry }: FeedbackPane
           </button>
         )}
       </p>
+      {/* What a filter left, said to a screen reader (the list changes silently). */}
+      <p className="visually-hidden" role="status">
+        {feedback.length > 0 ? `${rows.length} of ${feedback.length} ratings shown` : ''}
+      </p>
       {rows.length === 0 && <p className="feedback-panel__message">No ratings here yet.</p>}
       {rows.map((item) => {
         const body = (

@@ -66,7 +66,13 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.streaming import ClosingStreamingResponse
-from api.tracing import QueryTrace, TraceNotFoundError, TraceStore, TraceSummary
+from api.tracing import (
+    QueryTrace,
+    TraceNotFoundError,
+    TraceStore,
+    TraceSummary,
+    is_replayable,
+)
 from api.workspace_settings import WorkspaceSettingsStore
 from api.workspaces import workspace_of
 
@@ -607,19 +613,17 @@ def what_if(
 ) -> TraceWhatIfResponse:
     update = request.model_dump(exclude_none=True, exclude={"limit", "only_unanswered"})
     statuses = UNANSWERED_STATUSES if request.only_unanswered else None
+    # Chosen in the archive's query: it read up to TRACE_STORE_MAX_ROWS rows to keep 100.
     summaries = [
         summary
         for summary in trace_store.list_summaries(
             workspace_of(settings),
             statuses,
-            limit=int(settings.trace_store_max_rows),
+            limit=request.limit,
             key_name=owner,
+            replayable=True,
         )
-        # One across workspaces would be searched again in this one only.
-        if summary.kind == "question"
-        and summary.gated
-        and summary.answer_status
-        and not summary.spans
+        if is_replayable(summary)
     ][: request.limit]
     if not _recheck_running.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A re-check is already running.")
@@ -707,12 +711,11 @@ def calibrate(
     if report.suggested_min_score is None:
         raise HTTPException(status_code=409, detail=f"Nothing to apply: {report.note}")
     workspace = workspace_of(settings)
-    values = {**store.get(workspace), "rerank_min_score": report.suggested_min_score}
-    store.put(workspace, values)
+    store.update(workspace, rerank_min_score=report.suggested_min_score)
     # Answers cached under the old bar would be served as if given under this one.
     if cache is not None:
         cache.drop_collection(settings.qdrant_collection)
-    bump_corpus_generation(collection=settings.qdrant_collection)
+    bump_corpus_generation((), collection=settings.qdrant_collection)
     audit(
         "workspace.calibrate",
         workspace=workspace,

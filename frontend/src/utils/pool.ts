@@ -33,9 +33,12 @@ export interface Limiter {
 export function createLimiter(limit: number): Limiter {
   let running = 0;
   const waiting: Array<() => void> = [];
+  // A finished task hands its slot straight to the next waiter (``running`` unchanged):
+  // freed first and taken a microtask later, a run() called in between took it too.
   const release = () => {
-    running -= 1;
-    waiting.shift()?.();
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
   };
   return {
     async run(task, signal) {
@@ -57,8 +60,9 @@ export function createLimiter(limit: number): Limiter {
           signal?.addEventListener('abort', onAbort, { once: true });
           waiting.push(start);
         });
+      } else {
+        running += 1;
       }
-      running += 1;
       try {
         return await task();
       } finally {

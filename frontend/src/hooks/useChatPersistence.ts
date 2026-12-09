@@ -300,33 +300,39 @@ export function useChatPersistence(
     const read = () => {
       reading = true;
       again = false;
-      void readChatStore().then((result) => {
-        reading = false;
-        if (closed) return;
-        if (result.status === 'data') {
-          const incoming = parseConversations(result.value)?.filter((c) => c.turns.length > 0);
-          const deleted = parseDeleted(result.value);
-          if (incoming?.length || deleted?.length) {
-            setStorage((prev) => {
-              const next = mergeConversations(
-                prev,
-                incoming ?? [],
-                false,
-                deleted,
-                Date.now(),
-                streamingConversationIdRef.current,
-              );
-              // Only the other tab's changes: an edit made here in the same moment
-              // (in ``prev``, not yet saved) must still be written.
-              if (next !== prev) {
-                mergedFromOtherTabRef.current = prev === lastWrittenRef.current ? next : null;
-              }
-              return next;
-            });
+      // Settled whatever happens: a read or merge that threw left ``reading`` set, and
+      // every later save from another tab was only noted, never read.
+      void readChatStore()
+        .then((result) => {
+          if (closed) return;
+          if (result.status === 'data') {
+            const incoming = parseConversations(result.value)?.filter((c) => c.turns.length > 0);
+            const deleted = parseDeleted(result.value);
+            if (incoming?.length || deleted?.length) {
+              setStorage((prev) => {
+                const next = mergeConversations(
+                  prev,
+                  incoming ?? [],
+                  false,
+                  deleted,
+                  Date.now(),
+                  streamingConversationIdRef.current,
+                );
+                // Only the other tab's changes: an edit made here in the same moment
+                // (in ``prev``, not yet saved) must still be written.
+                if (next !== prev) {
+                  mergedFromOtherTabRef.current = prev === lastWrittenRef.current ? next : null;
+                }
+                return next;
+              });
+            }
           }
-        }
-        if (again) read();
-      });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          reading = false;
+          if (!closed && again) read();
+        });
     };
     const unsubscribe = onHistorySaved(() => {
       if (reading) {

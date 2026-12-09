@@ -379,6 +379,9 @@ class SqliteIngestJobStore:
         self._path = path
         self._max_retained = max_retained
         self._lock = Lock()
+        # Rows in the table, kept as rows go in and out (None: count it next time): a
+        # COUNT(*) over the table on every insert was most of what adding a job cost.
+        self._rows: int | None = None
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         enable_wal(path)
         with self._connect() as conn:
@@ -461,7 +464,13 @@ class SqliteIngestJobStore:
                     refresh_minutes,
                 ),
             )
-            self._prune_finished_locked(conn)
+            if self._rows is not None:
+                self._rows += 1
+            try:
+                self._prune_finished_locked(conn)
+            except BaseException:
+                self._rows = None  # the transaction rolls back: count again
+                raise
         return job
 
     def get(self, job_id: str) -> IngestJob | None:
@@ -498,10 +507,14 @@ class SqliteIngestJobStore:
     def delete_finished(self, workspace: str) -> int:
         terminal = ", ".join("?" for _ in TERMINAL_STATES)
         with self._lock, self._connect() as conn:
-            return conn.execute(
-                f"DELETE FROM jobs WHERE workspace = ? AND state IN ({terminal})",
-                (workspace, *TERMINAL_STATES),
-            ).rowcount
+            removed = int(
+                conn.execute(
+                    f"DELETE FROM jobs WHERE workspace = ? AND state IN ({terminal})",
+                    (workspace, *TERMINAL_STATES),
+                ).rowcount
+            )
+            self._rows = None if self._rows is None else self._rows - removed
+            return removed
 
     def update(self, job_id: str, **fields: object) -> None:
         with self._lock, self._connect() as conn:
@@ -533,7 +546,9 @@ class SqliteIngestJobStore:
         insertion order, i.e. ``rowid``) to stay within the cap, finished jobs first,
         then any job regardless of state if the cap is still exceeded."""
 
-        (total,) = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()
+        if self._rows is None:
+            (self._rows,) = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()
+        total = int(self._rows or 0)
         overflow = total - self._max_retained
         if overflow <= 0:
             return
@@ -550,8 +565,9 @@ class SqliteIngestJobStore:
             placeholders = ", ".join("?" for _ in finished_ids)
             conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", finished_ids)
             ingest_jobs_evicted_total.inc(len(finished_ids))
+            total -= len(finished_ids)
+            self._rows = total
 
-        (total,) = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()
         still_over = total - self._max_retained
         if still_over <= 0:
             return
@@ -564,3 +580,4 @@ class SqliteIngestJobStore:
         placeholders = ", ".join("?" for _ in still_evicting)
         conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", still_evicting)
         ingest_jobs_evicted_total.inc(len(still_evicting))
+        self._rows = total - len(still_evicting)

@@ -21,6 +21,7 @@ import json
 import logging
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -53,6 +54,10 @@ _COPY_BLOCK = 1 << 20
 # A share is at most SHARE_MAX_BYTES (2 MiB by default); well past it.
 _MAX_EXTRA_LINE_BYTES = 16 * 1024 * 1024
 _SNAPSHOT_TIMEOUT = httpx.Timeout(30.0, read=3600.0, write=3600.0)
+
+
+class PackCancelled(Exception):
+    """``pack`` was cancelled; the partial bundle is the caller's to remove."""
 
 
 class MigrateError(Exception):
@@ -190,13 +195,21 @@ def pack(
     snapshots: QdrantSnapshots | None,
     out: Path,
     extras: Mapping[str, Iterable[str]] | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Write the bundle to ``out``; its manifest. ``extras``: the opt-in members
-    (``EXTRA_MEMBERS``) and their JSON lines."""
+    (``EXTRA_MEMBERS``) and their JSON lines. ``cancel`` set stops it between blocks
+    (``PackCancelled``): a cancelled export held the export lock until it had
+    written every workspace."""
+
+    def check() -> None:
+        if cancel is not None and cancel.is_set():
+            raise PackCancelled
 
     workspaces: list[dict[str, Any]] = []
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as bundle:
         for target in targets:
+            check()
             name = workspace_of(target.settings) or "default"
             prefix = f"workspaces/{name}"
             stream = build_export(
@@ -209,9 +222,11 @@ def pack(
             try:
                 with bundle.open(f"{prefix}/backup.zip", "w", force_zip64=True) as member:
                     for block in stream:
+                        check()
                         member.write(block)
             finally:
                 stream.close()
+            check()
             has_snapshot = False
             if snapshots is not None:
                 with bundle.open(f"{prefix}/snapshot", "w", force_zip64=True) as member:
@@ -307,11 +322,25 @@ class Unpacked:
 def _extract(bundle: zipfile.ZipFile, member: str, directory: Path | None) -> Path:
     """One member copied to a temporary file (a nested zip, or a snapshot to upload)."""
 
+    declared = bundle.getinfo(member).file_size
+    folder = directory or Path(tempfile.gettempdir())
+    free = shutil.disk_usage(folder).free
+    if declared > free:
+        raise MigrateError(
+            f"The bundle's {member} expands to {declared // (1024 * 1024)} MB and only "
+            f"{free // (1024 * 1024)} MB are free in {folder}."
+        )
     handle = tempfile.NamedTemporaryFile(prefix="docrag-migrate-", delete=False, dir=directory)
     path = Path(handle.name)
     try:
         with handle, bundle.open(member) as source:
-            shutil.copyfileobj(source, handle, length=_COPY_BLOCK)
+            # Counted as it is written: a member's declared size is the bundle's word.
+            written = 0
+            while block := source.read(_COPY_BLOCK):
+                written += len(block)
+                if written > declared:
+                    raise MigrateError(f"The bundle's {member} is larger than it declares.")
+                handle.write(block)
     except BaseException:
         path.unlink(missing_ok=True)
         raise

@@ -12,7 +12,9 @@ A key is never written in the file itself — ``key_env`` names an environment v
 — so the file can be shared or committed to a dotfiles repository. Flags win over
 environment variables (``DOCRAG_URL``, ``DOCRAG_API_KEY``, ``DOCRAG_WORKSPACE``), which
 win over the profile. ``DOCRAG_CONFIG`` points at another file, ``DOCRAG_PROFILE``
-picks a profile when ``--profile`` isn't given.
+picks a profile when ``--profile`` isn't given. One exception: with a profile named,
+its server gets its own ``key_env`` key (or none), never ``DOCRAG_API_KEY``, which is
+meant for another server.
 """
 
 from __future__ import annotations

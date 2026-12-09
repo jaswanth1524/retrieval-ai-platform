@@ -111,7 +111,7 @@ describe('pass 34: batch dialog', () => {
     render(<BatchDialog onClose={vi.fn()} onStarted={started} />);
     await userEvent.type(screen.getByTestId('batch-questions'), 'a?');
     await userEvent.click(screen.getByTestId('batch-start'));
-    expect(started).toHaveBeenCalledWith('b9');
+    expect(started).toHaveBeenCalledWith('b9', undefined);
   });
 });
 

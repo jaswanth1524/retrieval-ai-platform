@@ -706,9 +706,15 @@ async def answer_questions(
     check_rerank_top_k(request.rerank_top_k, settings)
     for question in request.questions:
         check_question_text(question)
-    charge_batch(http_request, request.questions)
     overrides = question_overrides(request)
     release = question_slot(slots)
+    # Charged once a slot is held: a 429 for busy slots took 19 of a batch's 20 tokens
+    # all the same.
+    try:
+        charge_batch(http_request, request.questions)
+    except BaseException:
+        release()
+        raise
     stop = threading.Event()
     watcher = asyncio.create_task(_watch_disconnect(http_request, stop))
     answers: list[BatchAnswerResponse] = []
@@ -737,14 +743,19 @@ async def answer_questions(
                     BatchAnswerResponse(question=question, error=public_error_message(exc))
                 )
                 continue
-            answers.append(
-                BatchAnswerResponse(
-                    question=question,
-                    answer=await run_in_threadpool(
-                        answered_response, grounded, one, settings, pipeline
-                    ),
+            try:
+                # The answer's checks read the index too: one failing is this
+                # question's error, not a 500 that loses the answers already made.
+                answered = await run_in_threadpool(
+                    answered_response, grounded, one, settings, pipeline
                 )
-            )
+            except Exception as exc:  # noqa: BLE001 - as above
+                questions_total.labels(outcome="error", error_type=question_error_type(exc)).inc()
+                answers.append(
+                    BatchAnswerResponse(question=question, error=public_error_message(exc))
+                )
+                continue
+            answers.append(BatchAnswerResponse(question=question, answer=answered))
     finally:
         watcher.cancel()
         release()
@@ -773,7 +784,6 @@ def start_batch_job(
     check_rerank_top_k(request.rerank_top_k, settings)
     for question in request.questions:
         check_question_text(question)
-    charge_batch(http_request, request.questions)
     overrides = question_overrides(request)
     job = batch_job_store().add(
         str(settings.qdrant_collection), list(request.questions), owner=grant.name
@@ -783,6 +793,12 @@ def start_batch_job(
             status_code=409,
             detail="As many batches as allowed are running; wait for one to finish.",
         )
+    # Charged once admitted: a 409 for too many batches took the questions' tokens too.
+    try:
+        charge_batch(http_request, request.questions)
+    except BaseException:
+        batch_job_store().discard(job.id)
+        raise
 
     def answer(question: str, should_stop: Callable[[], bool]) -> BatchAnswerResponse:
         grounded = pipeline.answer(
@@ -894,12 +910,13 @@ def continue_answer_stream(
     slots: QuestionSlotsDep,
     settings: SettingsDep,
     traces: TraceStoreDep,
+    owner: TraceOwnerDep,
 ) -> ClosingStreamingResponse:
     """The rest of an answer cut off at the token limit, streamed like
     /questions/stream (sources, deltas, done with the whole answer)."""
 
     try:
-        plan = pipeline.continuable(request.trace_id, traces.get(request.trace_id), settings)
+        plan = pipeline.continuable(request.trace_id, traces.get(request.trace_id), settings, owner)
     except ContinueRefused as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     # The answer is continued with the provider it was written with: checked now, as a

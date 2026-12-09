@@ -270,6 +270,8 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "api_keys_file",
             "docs_enabled",
             "cors_allow_origins",
+            "cross_site_guard",
+            "allowed_hosts",
             "rate_limit_per_minute",
             "failed_key_attempts_per_minute",
             "max_concurrent_questions",
