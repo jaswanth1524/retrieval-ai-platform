@@ -1271,7 +1271,8 @@ def test_chat_reports_a_server_error_and_goes_on(
     monkeypatch.setattr(client, "ask", fake_ask)
     monkeypatch.setattr("sys.stdin", io.StringIO("Busy?\nNext?\n"))
     code, _ = run(client, "chat", "--quiet")
-    assert code == 0 and asked == ["Busy?", "Next?"]
+    # It goes on; read from a pipe, the run still ends 1 (pass 36).
+    assert code == 1 and asked == ["Busy?", "Next?"]
     assert "error (429): Every question slot is taken." in capsys.readouterr().err
 
 

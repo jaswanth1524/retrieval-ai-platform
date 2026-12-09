@@ -115,7 +115,10 @@ def test_the_report_diff_and_recheck_routes(tmp_path: Path) -> None:
             headers=FULL,
         ).json()
 
-        report = client.get("/traces/score-report", headers=READ)
+        # The read key's report counts its own traces only, as its trace list (pass 36).
+        own = client.get("/traces/score-report", headers=READ).json()
+        assert own["answered_count"] + own["unanswered_count"] == 0
+        report = client.get("/traces/score-report", headers=FULL)
         assert report.status_code == 200
         assert report.json()["answered_count"] + report.json()["unanswered_count"] == 2
         assert report.json()["suggested_min_score"] is None

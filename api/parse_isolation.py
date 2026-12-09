@@ -151,9 +151,39 @@ class ParsedSections(list[DocumentSection]):
         self.warnings = list(warnings or [])
 
 
+# How much text a parse may render per byte of the file, past a floor every file gets.
+# A table repeats its header on every row and JSON its key path on every leaf, so a 1 MB
+# CSV with a 64 KB header cell rendered ~1 GB, sent whole to the API process (measured
+# in pass 36: real documents 1.1-1.9x, a 50-column sparse CSV 15x, that CSV 1885x).
+PARSE_OUTPUT_RATIO = 32
+PARSE_OUTPUT_FLOOR_BYTES = 64 * 1024 * 1024
+
+
+class ParseOutputTooLargeError(DocumentParseError):
+    """A file whose text is far larger than the file (a header or key repeated on every
+    row): refused, never retried."""
+
+
+def check_output_size(filename: str, content_bytes: int, sections: list[DocumentSection]) -> None:
+    """Refuse a parse whose text exceeds PARSE_OUTPUT_RATIO times the file's size (and
+    PARSE_OUTPUT_FLOOR_BYTES)."""
+
+    limit = max(PARSE_OUTPUT_RATIO * content_bytes, PARSE_OUTPUT_FLOOR_BYTES)
+    total = 0
+    for section in sections:
+        total += len(section.text) + len(section.section)
+        if total > limit:
+            raise ParseOutputTooLargeError(
+                f"'{filename}' expands to more than {limit // (1024 * 1024)} MB of text "
+                f"({PARSE_OUTPUT_RATIO}x its size), usually a very long table header or "
+                "key repeated on every row. Shorten the header or split the file."
+            )
+
+
 def _parse(filename: str, content: bytes, settings: AppSettings) -> ParsedSections:
     with summarized_parser_warnings(filename), collect_parse_warnings() as warnings:
         sections = parse_document_bytes(filename, content, settings)
+    check_output_size(filename, len(content), sections)
     return ParsedSections(sections, warnings)
 
 

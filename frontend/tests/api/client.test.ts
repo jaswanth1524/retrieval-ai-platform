@@ -169,7 +169,7 @@ describe('api client', () => {
     const promise = api.health();
     const assertion = expect(promise).rejects.toMatchObject({
       name: 'ApiClientError',
-      message: 'Request timed out or was cancelled.',
+      message: 'The server stopped responding.',
     });
     await vi.advanceTimersByTimeAsync(15_000);
     await assertion;
@@ -192,7 +192,7 @@ describe('api client', () => {
         ),
       );
       const assertion = expect(api.readiness()).rejects.toMatchObject({
-        message: 'Request timed out or was cancelled.',
+        message: 'The server stopped responding.',
       });
       await vi.advanceTimersByTimeAsync(15_000);
       await assertion;
@@ -222,7 +222,7 @@ describe('api client', () => {
     const promise = api.health();
     const assertion = expect(promise).rejects.toMatchObject({
       name: 'ApiClientError',
-      message: 'Request timed out or was cancelled.',
+      message: 'The server stopped responding.',
     });
     await vi.advanceTimersByTimeAsync(15_000);
     await assertion;
@@ -623,7 +623,7 @@ describe('askQuestionStream', () => {
       ),
     ).rejects.toMatchObject({
       name: 'ApiClientError',
-      message: 'Request timed out or was cancelled.',
+      message: 'The request was cancelled.',
     });
     expect(onDelta).toHaveBeenCalledWith('partial');
   });

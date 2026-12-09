@@ -407,7 +407,7 @@ export function useCommands(
       if (event.repeat) return;
       // Never stack a second dialog over Settings or the document viewer.
       if (paletteRef.current.otherDialogOpen) return;
-      const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+      const key = shortcutKey(event);
       if (key === 'K' && !event.shiftKey) {
         event.preventDefault();
         paletteRef.current.togglePalette();
@@ -491,3 +491,14 @@ export const PLAIN_KEYS: Array<[keys: string, what: string]> = [
   ['t  s  b', 'Traces / Saved answers / Collected'],
   ['Esc', 'Stop the answer, or close a dialog'],
 ];
+
+/** The letter a shortcut names: on a Russian, Greek or Hebrew layout Ctrl+K gives "л",
+ *  so the physical key (``code``: "KeyK") is read instead of a non-Latin letter. */
+export function shortcutKey(event: Pick<KeyboardEvent, 'key' | 'code'>): string {
+  if (event.key.length !== 1) return event.key;
+  if (event.key.charCodeAt(0) > 127) {
+    const physical = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? '');
+    if (physical) return physical[1] ?? physical[2];
+  }
+  return event.key.toUpperCase();
+}

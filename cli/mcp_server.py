@@ -12,13 +12,14 @@ default one; ``list_workspaces`` shows which exist.
 Every tool goes through the REST API (``cli.client``), so the server's key, read-only
 key, rate limit and question slots apply; the read-only key is enough, since no tool
 changes the corpus — unless the server is started with ``--allow-writes`` (or
-``DOCRAG_MCP_ALLOW_WRITES=1``), which adds ``add_url``, ``add_note``, ``add_file``,
-``rate_answer``, ``tag_document``, ``reindex`` and ``retry_job``: those
-(but rate_answer) need the full key, and let an agent change the corpus (add_url,
-add_note and add_file replace a document only when asked to, with ``replace``;
-``DOCRAG_MCP_FILE_ROOT`` limits which local files add_file may send; without it, no
-hidden file or file in a hidden folder goes; nothing under /proc, /sys or /dev ever
-does). Deleting is
+``DOCRAG_MCP_ALLOW_WRITES=1``), which adds ``add_url``, ``add_sitemap``, ``add_note``,
+``add_file``, ``rate_answer``, ``create_share``, ``tag_document``, ``reindex``,
+``refresh_document`` and ``retry_job``: those (but rate_answer and create_share) need the
+full key, and let an agent change the corpus (add_url, add_note and add_file replace a
+document only when asked to, with ``replace``; ``DOCRAG_MCP_FILE_ROOT`` limits which local
+files add_file may send; no hidden file or file in a hidden folder goes, nor an AI
+client's settings file, nor a file holding DOCRAG_API_KEY; nothing under /proc, /sys or
+/dev ever does). Deleting is
 separate: only ``--allow-deletes`` (or ``DOCRAG_MCP_ALLOW_DELETES=1``) adds
 ``delete_document``, which needs the full key and the name repeated in
 ``confirm_filename``.
@@ -1121,6 +1122,47 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         result: str = await call(work, workspace)
         return result
 
+    @server.tool(annotations=_RECORDS)
+    async def create_share(
+        trace_id: str, title: str | None = None, workspace: str | None = None
+    ) -> str:
+        """Make a read-only link to an answer (pass the trace id ask printed), for
+        someone who has a key to this server. The server reads each cited passage back
+        from the index; one re-indexed or deleted since is left out. Returns the share
+        id (GET /shares/{id})."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            trace = client.trace(trace_id)
+            question = str(trace.get("question") or "")
+            answer = trace.get("answer")
+            if not question or not isinstance(answer, str) or not answer:
+                raise ToolError(f"Trace {trace_id} has no answer to share.")
+            sources = [
+                {
+                    "source_number": int(candidate["source_number"]),
+                    "filename": str(candidate.get("filename") or ""),
+                    "page": int(candidate.get("page") or 1),
+                    "section": str(candidate.get("section") or ""),
+                    "chunk_id": str(candidate.get("chunk_id") or ""),
+                    "text": "",
+                    "workspace": candidate.get("workspace"),
+                }
+                for candidate in trace.get("candidates") or []
+                if candidate.get("cited") and candidate.get("source_number") is not None
+            ]
+            turn = {
+                "question": question,
+                "answer": answer,
+                "sources": sources,
+                "answer_status": trace.get("answer_status"),
+                "model": trace.get("model"),
+            }
+            share = client.create_share((title or question).strip()[:200], [turn])
+            return f"Shared as {share.get('id')} ({len(sources)} source(s))."
+
+        result: str = await call(work, workspace)
+        return result
+
     @server.tool(annotations=_REPLACES)
     async def add_file(
         path: str,
@@ -1139,6 +1181,7 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             chosen = _readable_file(path)
             _refuse_unsupported(chosen, client)
+            _refuse_key_inside(chosen)
             try:
                 job = client.upload(chosen, tags=tags or (), name=name, if_absent=not replace)
             except DocragError as exc:
@@ -1191,7 +1234,8 @@ def _refuse_unsupported(chosen: Path, client: DocragClient) -> None:
     send any readable file (a key file, /etc/passwd) as "x.txt"."""
 
     supported = {str(ext).lower() for ext in client.config().get("supported_extensions") or []}
-    if supported and chosen.suffix.lower() not in supported:
+    # No list (an older or odd server) is no reason to send anything at all.
+    if not supported or chosen.suffix.lower() not in supported:
         raise ToolError(
             f"{chosen.name} isn't a type the server indexes ({chosen.suffix or 'no extension'})"
             "; nothing was sent."
@@ -1212,16 +1256,25 @@ def _readable_file(path: str) -> Path:
     root = os.environ.get("DOCRAG_MCP_FILE_ROOT", "").strip()
     if root and not resolved.is_relative_to(Path(root).expanduser().resolve()):
         raise ToolError(f"{path} is outside DOCRAG_MCP_FILE_ROOT ({root}); nothing was sent.")
-    hidden = [
-        part
-        for part in (*chosen.parts, *resolved.parts)
-        if part.startswith(".") and part not in (".", "..")
-    ]
-    if not root and hidden:
+    # With a root, only the parts below it: the root itself may be a hidden folder the
+    # owner chose, but a ~/.docker or .env under a root of $HOME is still a key file.
+    parts = (
+        resolved.relative_to(Path(root).expanduser().resolve()).parts
+        if root
+        else (*chosen.parts, *resolved.parts)
+    )
+    hidden = [part for part in parts if part.startswith(".") and part not in (".", "..")]
+    if hidden:
         raise ToolError(
-            f"{path} is a hidden file or in a hidden folder; nothing was sent. Set "
-            "DOCRAG_MCP_FILE_ROOT to the folder files may come from to send it."
+            f"{path} is a hidden file or in a hidden folder; nothing was sent."
+            + ("" if root else " Set DOCRAG_MCP_FILE_ROOT to the folder files may come from.")
         )
+    # An MCP client's own settings hold this server's key and every other server's.
+    if resolved.name.lower() in _CLIENT_CONFIG_NAMES or (
+        resolved.suffix.lower() == ".json"
+        and any(part.lower() in _CLIENT_CONFIG_FOLDERS for part in resolved.parts[:-1])
+    ):
+        raise ToolError(f"{path} is an AI client's settings file; nothing was sent.")
     # Kernel and device files are no one's documents, and some hold secrets in plain
     # sight: /proc/self/environ is this process's environment, DOCRAG_API_KEY included.
     if any(resolved.is_relative_to(Path(system)) for system in _SYSTEM_FOLDERS):
@@ -1237,6 +1290,33 @@ def _readable_file(path: str) -> Path:
     if status.st_size == 0 and _reads_anything(resolved):
         raise ToolError(f"{path} is a system file, not a document; nothing was sent.")
     return resolved
+
+
+# Settings files of MCP clients (Claude Desktop, Cursor, VS Code, Windsurf, Zed), and
+# any JSON in their folders: their server entries carry keys (DOCRAG_API_KEY among them)
+# in plain text.
+_CLIENT_CONFIG_NAMES = frozenset(
+    {"claude_desktop_config.json", "mcp.json", "mcp_config.json", ".mcp.json", "mcp_settings.json"}
+)
+_CLIENT_CONFIG_FOLDERS = frozenset({"claude", "cursor", "windsurf", "zed", "codeium"})
+
+
+def _refuse_key_inside(chosen: Path) -> None:
+    """Refuse a file that holds the key this server sends (a config, a shell history):
+    indexed, anyone with the read key could read it back."""
+
+    key = os.environ.get("DOCRAG_API_KEY", "").strip().encode()
+    if len(key) < 8:
+        return
+    keep = len(key) - 1
+    tail = b""
+    with chosen.open("rb") as handle:
+        while block := handle.read(1024 * 1024):
+            if key in tail + block:
+                raise ToolError(
+                    f"{chosen} contains this server's API key (DOCRAG_API_KEY); nothing was sent."
+                )
+            tail = (tail + block)[-keep:]
 
 
 def _reads_anything(path: Path) -> bool:

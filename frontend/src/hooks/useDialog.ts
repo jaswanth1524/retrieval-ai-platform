@@ -14,8 +14,28 @@ const FOCUSABLE =
  * let Tab leave the dialog. */
 function tabbable(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (element) => element.getAttribute('tabindex') !== '-1' && !element.closest('[hidden], [inert]'),
+    (element) =>
+      element.getAttribute('tabindex') !== '-1' &&
+      !element.closest('[hidden], [inert]') &&
+      !inClosedDetails(element),
   );
+}
+
+/** Whether ``element`` is folded away in a closed <details> (anything but its own
+ *  <summary>): Recently deleted's Restore buttons, collapsed, were the drawer's "last"
+ *  item, so Tab from its summary left the drawer. */
+function inClosedDetails(element: HTMLElement): boolean {
+  let inner: Element = element;
+  let details = element.parentElement?.closest('details') ?? null;
+  while (details) {
+    if (!details.open) {
+      const summary = details.querySelector(':scope > summary');
+      if (!summary || !summary.contains(inner)) return true;
+    }
+    inner = details;
+    details = details.parentElement?.closest('details') ?? null;
+  }
+  return false;
 }
 
 // Kept reachable behind a modal: the toasts (an Undo stays clickable), any dialog still
@@ -120,6 +140,9 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
       // Closed and fading out (Presence): its keys are no longer its own.
       if (containerRef.current?.closest('.presence--closing')) return;
       if (event.key === 'Escape') {
+        // Escape while composing (Japanese, Chinese, …) cancels the candidate, not the
+        // dialog and the text typed into it.
+        if (event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         onCloseRef.current();
         return;

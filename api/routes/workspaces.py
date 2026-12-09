@@ -338,7 +338,13 @@ def delete_workspace(
             "is indexed; change that setting before deleting it.",
         )
     target = settings_for(settings, name)
-    if importing_into(target.qdrant_collection) or imports.importing_into(target.qdrant_collection):
+    if (
+        importing_into(target.qdrant_collection)
+        or imports.importing_into(target.qdrant_collection)
+        # A migration bundle's workspaces are created and filled under the import of
+        # the default workspace's name: deleting one mid-unpack lost what it restored.
+        or imports.migrating()
+    ):
         raise HTTPException(
             status_code=409,
             detail=f"Workspace '{name}' has an import (a sitemap, a zip or a backup) "

@@ -47,9 +47,10 @@ from api.imports import (
     spool_upload,
     wait_for_room,
 )
+from api.imports import importing_into as background_import_into
 from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
-from api.ingestion import IngestionError
+from api.ingestion import IngestRefusedError
 from api.keys import KeyGrant
 from api.notify import TEST_EVENT, NotifyError, current_notifier
 from api.parse_isolation import parse_with_limit
@@ -351,7 +352,7 @@ def _restore_in_background(
 
 def _still_absent(repository: VectorRepository, settings: AppSettings, name: str) -> None:
     if repository.content_identity(settings, name) is not None:
-        raise IngestionError(
+        raise IngestRefusedError(
             f"'{name}' was indexed while the restore ran; the newer document was kept."
         )
 
@@ -943,6 +944,14 @@ def rebuild_from_originals(
         )
     # An emptied collection built for another embedding setup is recreated here; one
     # that still holds documents is a 409.
+    # A second rebuild (a double click, or beside the lost-index check's own) queued
+    # every original again: each parsed and embedded twice.
+    if background_import_into(str(settings.qdrant_collection)):
+        raise HTTPException(
+            status_code=409,
+            detail="An import (a rebuild, a restore or a zip) is still running in this "
+            "workspace; try again when it finishes.",
+        )
     repository.ensure_writable(settings)
     names = originals_to_rebuild(repository, settings, raw_store)
     if not names:

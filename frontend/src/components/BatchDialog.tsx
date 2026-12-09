@@ -125,6 +125,17 @@ export default function BatchDialog({
   };
 
   const running = job !== null && !FINISHED.has(job.state);
+  // Start (or a reopen onto a batch) unmounts the textarea and button that had focus:
+  // focus goes to the progress line rather than to the page behind the dialog.
+  const progressRef = useRef<HTMLParagraphElement>(null);
+  const showingJob = job !== null;
+  useEffect(() => {
+    if (!showingJob) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || !dialogRef.current?.contains(active)) {
+      progressRef.current?.focus();
+    }
+  }, [showingJob, dialogRef]);
   return (
     <div
       className="summary-dialog__backdrop"
@@ -168,7 +179,7 @@ export default function BatchDialog({
           <div data-testid="batch-progress">
             {/* Only this line is announced: as the status, the whole list of answers
                 was read out again on every poll. */}
-            <p className="verify-dialog__hint" role="status">
+            <p className="verify-dialog__hint" role="status" ref={progressRef} tabIndex={-1}>
               {job.done} of {job.total} answered · {job.state}
               {job.error ? ` — ${job.error}` : ''}
             </p>

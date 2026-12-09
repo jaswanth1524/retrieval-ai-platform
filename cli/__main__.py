@@ -30,6 +30,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO, cast
+from urllib.parse import urlsplit
 
 from cli.admin_commands import _INIT_SETTINGS as _INIT_SETTINGS
 from cli.admin_commands import _PROVIDER_MODEL_FIELDS as _PROVIDER_MODEL_FIELDS
@@ -584,7 +585,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="what-if: answered questions too, not only those that went unanswered.",
     )
 
-    feedback = command("feedback", "Recorded answer ratings (FEEDBACK_ENABLED, full key).")
+    feedback = command(
+        "feedback",
+        "Recorded answer ratings (FEEDBACK_ENABLED, full key), or rate an answer: "
+        "feedback rate TRACE_ID up|down.",
+    )
+    feedback.add_argument("action", nargs="?", choices=("list", "rate"), default="list")
+    feedback.add_argument(
+        "trace_id", nargs="?", help="rate: the answer's trace id (ask prints it)."
+    )
+    feedback.add_argument("rating", nargs="?", choices=("up", "down"), help="rate: up or down.")
+    feedback.add_argument(
+        "--source", type=int, help="rate: one source's [n] to rate rather than the answer."
+    )
     feedback.add_argument("--limit", type=int, default=50)
 
     original = command("original", "Download a document's stored original.")
@@ -851,12 +864,17 @@ def main(
             return 2
         url = resolve(args.url, "DOCRAG_URL", profile.url)
         named = bool(args.profile or os.environ.get("DOCRAG_PROFILE"))
-        if named and flag_key is None and url is not None and url == profile.url:
+        # A profile without a server of its own keeps its key for whichever one is used.
+        effective = url if url is not None else os.environ.get("DOCRAG_URL")
+        own_server = not profile.url or _same_server(effective, profile.url)
+        if named and flag_key is None and profile.url and own_server:
             # The profile's own server: its own key (or none), never DOCRAG_API_KEY,
             # which was meant for another server and would be sent to this one.
             key: str | None = profile.api_key() or ""
         else:
-            key = resolve(flag_key, "DOCRAG_API_KEY", profile.api_key())
+            # The profile's key goes only to the profile's server: --url or DOCRAG_URL
+            # pointing elsewhere gets a key given for it, or none.
+            key = resolve(flag_key, "DOCRAG_API_KEY", profile.api_key() if own_server else "")
         client = DocragClient(
             url,
             key,
@@ -880,13 +898,26 @@ def main(
             active.close()
 
 
+def _same_server(url: str | None, profile_url: str | None) -> bool:
+    """Whether ``url`` is ``profile_url``, ignoring a trailing slash and the case of the
+    scheme and host."""
+
+    def normal(value: str | None) -> str:
+        parts = urlsplit((value or "").strip().rstrip("/"))
+        return parts._replace(scheme=parts.scheme.lower(), netloc=parts.netloc.lower()).geturl()
+
+    return normal(url) == normal(profile_url)
+
+
 def _flag_key(args: argparse.Namespace) -> str | None:
     """The key given by --api-key or --api-key-file (its first line; '-': stdin)."""
 
     path = getattr(args, "api_key_file", None)
     if path is None:
         return cast(str | None, args.api_key)
-    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    # One line from stdin, so a command that reads its own input from stdin after the
+    # key (chat, verify -) still gets it.
+    text = sys.stdin.readline() if path == "-" else Path(path).read_text(encoding="utf-8")
     lines = text.splitlines()
     return lines[0].strip() if lines else ""
 

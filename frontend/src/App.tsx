@@ -376,12 +376,16 @@ function App() {
   // A named key limited to some workspaces (API_KEYS_FILE) that may not use the one in
   // use (the default, on a first visit) is moved to the first it may: every request
   // there would be refused.
+  // Only to one that exists: a key naming a deleted workspace was sent there, 404ed
+  // back to the default, and sent there again, over and over.
   useEffect(() => {
     if (!workspacesEnabled || !keyWorkspaces || keyWorkspaces.length === 0) return;
     if (keyWorkspaces.includes(workspace || 'default')) return;
-    const first = keyWorkspaces[0];
+    if (!workspacesLoaded) return;
+    const first = keyWorkspaces.find((name) => name === 'default' || workspaces.includes(name));
+    if (first === undefined) return;
     chooseWorkspaceRef.current(first === 'default' ? '' : first);
-  }, [workspacesEnabled, keyWorkspaces, workspace]);
+  }, [workspacesEnabled, keyWorkspaces, workspace, workspacesLoaded, workspaces]);
   // The corpus panel's changes go to the workspace it was showing when they started: a
   // bulk delete or tag loop keeps these for its whole run (the panel is keyed by
   // workspace), so a switch halfway doesn't send the rest to the next workspace.
@@ -1446,6 +1450,8 @@ function App() {
         settingsAvailable={configLoaded}
         hidden={hiddenRailPanels}
         badges={railBadges}
+        drawer={panelCollapsed}
+        drawerOpen={panelDrawerOpen}
       />
       <ContextPanel
         title={PANEL_META[rail].title}

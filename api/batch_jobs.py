@@ -181,12 +181,16 @@ def run_batch_job(
             finally:
                 release()
             job.answers.append(result)
+        # finished_at first: a reader of state "done" read finished_at null between them.
+        job.finished_at = time.time()
         job.state = "cancelled" if job.cancel.is_set() else "done"
     except Exception as exc:  # noqa: BLE001 - the job's own failure, kept for its reader
-        job.state = "failed"
         job.error = str(exc)[:300]
-    finally:
         job.finished_at = time.time()
+        job.state = "failed"
+    finally:
+        if job.finished_at is None:
+            job.finished_at = time.time()
         _report(job)
 
 

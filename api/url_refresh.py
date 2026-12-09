@@ -37,6 +37,7 @@ from api.notify import notify
 from api.qdrant_schema import CollectionSchemaError
 from api.repository import DocumentMetadata, VectorRepository
 from api.settings import AppSettings
+from api.storage import low_on_space
 from api.url_fetch import BacklogFullError, FetchedDocument, fetch_document, fetch_slots
 from api.url_refresh_state import MemoryRefreshStateStore, RefreshState, RefreshStateStore
 from api.workspace_target import WorkspaceTarget
@@ -249,6 +250,10 @@ class UrlRefresher(BackgroundLoop):
     ) -> str:
         if not queue.backlog.has_room(1) or not fetch_slots.acquire(blocking=False):
             return "deferred"  # the routes' fetches and uploads come first
+        if low_on_space(target.settings, target.settings.raw_document_dir) is not None:
+            # Until there is room: a refresh whose original can't be saved lost it.
+            fetch_slots.release()
+            return "deferred"
         try:
             fetched = self._fetch(
                 url,

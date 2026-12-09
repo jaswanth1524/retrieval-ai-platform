@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { ScoreReportResponse, TraceDiffResponse, TraceWhatIfResponse } from '../api/types';
 import Icon from './Icon';
+import { dropReasonLabel } from '../utils/dropReasons';
 
 /** One request's state: loading, the answer, or the reason it failed. */
 function useFetched<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
@@ -269,7 +270,7 @@ export function TraceDiffView({ a, b, onClose }: { a: string; b: string; onClose
                   {change.section ? ` · ${change.section}` : ''}: rank {shown(change.rank_a)} → {shown(change.rank_b)}
                   {change.selected_a !== change.selected_b &&
                     (change.selected_b ? ' · now in the prompt' : ' · no longer in the prompt')}
-                  {change.drop_reason_b ? ` · ${change.drop_reason_b}` : ''}
+                  {change.drop_reason_b ? ` · ${dropReasonLabel(change.drop_reason_b)}` : ''}
                 </li>
               ))}
             </ul>

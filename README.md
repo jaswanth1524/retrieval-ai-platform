@@ -169,8 +169,9 @@ npm --prefix frontend run dev             # Vite dev server, proxies API calls t
 > (Docker Desktop → Settings → Resources). Compose caps the API at `API_MEM_LIMIT`
 > (default `4g`) and restarts it if it is ever killed.
 >
-> Qdrant's ports are published on `127.0.0.1` only. Set `QDRANT_API_KEY` (and uncomment
-> `QDRANT__SERVICE__API_KEY` in `docker-compose.yml`) if anything else can reach them.
+> Qdrant's ports are published on `127.0.0.1` only, with its CORS off (web pages can't
+> call it). Set `QDRANT_API_KEY` (and uncomment `QDRANT__SERVICE__API_KEY` in
+> `docker-compose.yml`) if any other program on the machine can reach them.
 > For scanned PDFs, build the image with OCR: `UV_EXTRAS=ocr docker compose up --build`
 > (or pull `DOCRAG_VERSION=<version>-ocr`). `docrag doctor` warns when `UV_EXTRAS` asks
 > for OCR and the running image has none.
@@ -333,6 +334,7 @@ docrag traces [show ID | export FILE]    # recent question traces; --status unci
 docrag traces report | diff A B          # relevance score report; compare two traces
 docrag traces what-if --min-score 0.1    # would the latest unanswered questions be answered?
 docrag feedback                          # answer ratings (FEEDBACK_ENABLED)
+docrag feedback rate TRACE_ID down       # rate an answer (ask --json prints its trace_id)
 docrag original handbook.pdf -o copy.pdf # the stored original (RAW_DOCUMENT_DIR)
 docrag workspaces list|create NAME|delete NAME
 docrag watch [--scan]                    # the watched folder's state
@@ -398,8 +400,8 @@ take `tags`, `ask` takes the conversation so far as `history` for a follow-up, a
 `read_document` reads around a cited chunk (`around_chunk_id`). Started with
 `--allow-writes` (or `DOCRAG_MCP_ALLOW_WRITES=1`) and the full key, it also offers
 `add_url`, `add_sitemap` (the pages of a sitemap or feed), `refresh_document` (fetch a
-URL document again), `add_note`, `add_file` (a local file of a type the server indexes; `DOCRAG_MCP_FILE_ROOT` limits which, and without it no hidden file or file in a hidden folder such as `.env` or `~/.ssh` is sent; nothing under `/proc`, `/sys` or `/dev`, nor anything but a regular file, is ever sent),
-`rate_answer` (thumbs up or down, with FEEDBACK_ENABLED), `tag_document`, `reindex` and
+URL document again), `add_note`, `add_file` (a local file of a type the server indexes; `DOCRAG_MCP_FILE_ROOT` limits which; no hidden file or file in a hidden folder such as `.env` or `~/.ssh`, no AI client settings file and no file holding `DOCRAG_API_KEY` is sent; nothing under `/proc`, `/sys` or `/dev`, nor anything but a regular file, is ever sent),
+`rate_answer` (thumbs up or down, with FEEDBACK_ENABLED), `create_share` (a link to a traced answer), `tag_document`, `reindex` and
 `retry_job`, so an agent can add to the corpus and re-tag it, never
 delete. Only `--allow-deletes` (or
 `DOCRAG_MCP_ALLOW_DELETES=1`) adds `delete_document`: it removes a document and its

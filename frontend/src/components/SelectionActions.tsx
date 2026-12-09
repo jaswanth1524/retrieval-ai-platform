@@ -27,6 +27,8 @@ export interface SelectedQuote {
   source: string | null;
   filename: string | null;
   chunkId: string | null;
+  /** The workspace the passage was read in, when not the one in use (``data-quote-workspace``). */
+  workspace?: string;
 }
 
 interface Selected {
@@ -34,6 +36,7 @@ interface Selected {
   source: string | null;
   filename: string | null;
   chunkId: string | null;
+  workspace?: string;
   top: number;
   left: number;
 }
@@ -95,6 +98,7 @@ export default function SelectionActions({
           source: host.getAttribute('data-quote-source'),
           filename: host.getAttribute('data-quote-filename'),
           chunkId: host.getAttribute('data-chunk-id'),
+          workspace: host.getAttribute('data-quote-workspace') ?? undefined,
           // Above the selection; below it when there is no room above (the bar would
           // cover the text it is about).
           top: box.top >= barHeight + 12 ? box.top - barHeight - 8 : box.bottom + 8,
@@ -191,6 +195,7 @@ export default function SelectionActions({
               source: selected.source,
               filename: selected.filename,
               chunkId: selected.chunkId,
+              ...(selected.workspace !== undefined ? { workspace: selected.workspace } : {}),
             });
             setSaved(true);
           }}

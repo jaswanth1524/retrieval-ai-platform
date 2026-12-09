@@ -644,6 +644,8 @@ def restore_document_version(
 ) -> DocumentJobAcceptedResponse:
     store = require_raw_store(raw_store)
     name = stored_filename(filename)
+    # The restored version is saved as the current original once indexed.
+    require_free_space(settings, settings.raw_document_dir)
     # The same admission as a re-index: never alongside a job for the same document,
     # and sized against the backlog before the bytes are read.
     content = admit_from_store(
@@ -665,6 +667,7 @@ def restore_document_version(
         # describe the version being replaced.
         source=source_of(meta, validators=False) if meta is not None else None,
         kind="restore",
+        alone=True,
     )
     audit(
         "document.version_restore",

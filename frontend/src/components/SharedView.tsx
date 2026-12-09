@@ -21,6 +21,19 @@ function when(seconds: number): string {
 
 /** A shared answer or conversation (#s=<id>), read-only and as it was when shared —
  *  the passages' text included, so it reads the same after the documents change. */
+// What a shared answer's status says about it. answer_status is extensible: a status
+// added later reads as itself, not as "the documents didn't cover this".
+const SHARED_STATUS_NOTES: Record<string, string> = {
+  uncited: 'No sources cited.',
+  insufficient_context: 'The documents didn’t cover this.',
+  no_context: 'The documents didn’t cover this.',
+  empty_scope: 'The documents it was asked about were no longer indexed.',
+};
+
+function sharedStatusNote(status: string): string {
+  return SHARED_STATUS_NOTES[status] ?? `Answer status: ${status.replace(/_/g, ' ')}.`;
+}
+
 export default function SharedView({ shareId, onClose, onImport }: SharedViewProps) {
   const dialogRef = useDialog(true, onClose);
   const Markdown = useMarkdownRenderer();
@@ -80,11 +93,7 @@ export default function SharedView({ shareId, onClose, onImport }: SharedViewPro
                     )}
                   </div>
                   {turn.answer_status && turn.answer_status !== 'answered' && (
-                    <p className="shared-view__flag">
-                      {turn.answer_status === 'uncited'
-                        ? 'No sources cited.'
-                        : 'The documents didn’t cover this.'}
-                    </p>
+                    <p className="shared-view__flag">{sharedStatusNote(turn.answer_status)}</p>
                   )}
                   {Boolean(turn.sources_dropped) && (
                     <p className="shared-view__flag">

@@ -456,6 +456,9 @@
    of vanishing, so the header toggle and a trace click still show something. */
 .inspector--overlay {
   position: fixed;
+  /* Clear of a notched phone's status bar and, in landscape, its side cut-out. */
+  padding-top: env(safe-area-inset-top);
+  padding-right: env(safe-area-inset-right);
   padding-bottom: env(safe-area-inset-bottom);
   top: 0;
   right: 0;

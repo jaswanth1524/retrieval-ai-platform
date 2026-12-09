@@ -701,6 +701,9 @@ def _unpack_workspace(
         if reason is None:
             reason = _recover_closed(bundle, entry, server, target, name, points)
         if reason is None:
+            # Now, not after the originals: an answer cached while the workspace was
+            # empty was served until its TTL when storing them failed (or meanwhile).
+            bump_corpus_generation(collection=collection)
             stored = store_originals(
                 backup,
                 target.raw_store,

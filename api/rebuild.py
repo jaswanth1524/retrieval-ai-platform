@@ -19,7 +19,7 @@ from api.document_names import indexing_now
 from api.documents import DocumentError, normalize_tags
 from api.imports import BackgroundImport, wait_for_room
 from api.ingest_jobs import IngestQueue
-from api.ingestion import IngestionError
+from api.ingestion import IngestRefusedError
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.restore import _source, _uploaded_at, _watched_from
@@ -61,7 +61,7 @@ def rebuild(
 
     def still_absent(name: str) -> None:
         if repository.content_identity(settings, name) is not None:
-            raise IngestionError(f"'{name}' was indexed while the rebuild ran; left as it is.")
+            raise IngestRefusedError(f"'{name}' was indexed while the rebuild ran; left as it is.")
 
     for name in names:
         if status.cancel.is_set():

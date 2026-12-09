@@ -151,7 +151,8 @@ export default function AnswerActions({
           Share link
         </button>
       )}
-      {onAskWithin && !streamStage && turn.sources.length > 0 && (
+      {/* Not for an answer across workspaces: the basket asks in the one in use. */}
+      {onAskWithin && !streamStage && turn.sources.length > 0 && !fromSeveralWorkspaces && (
         <button
           type="button"
           className="chat-message__copy"

@@ -146,6 +146,9 @@ function DocumentViewer({
   const loadedRef = useRef<Loaded | null>(null);
   loadedRef.current = loaded;
   const controllerRef = useRef<AbortController | null>(null);
+  // Closing the viewer stops whatever load is running: a "Show all" of up to 2000
+  // passages went on downloading after it closed.
+  useEffect(() => () => controllerRef.current?.abort(), []);
 
   const fetchPage = (
     options: ContentPage,
@@ -720,6 +723,8 @@ function DocumentViewer({
                 }${currentMatch?.chunk_id === chunk.chunk_id ? ' document-viewer__chunk--found' : ''}`}
                 data-chunk-id={chunk.chunk_id}
                 data-quote-filename={filename}
+                // A passage read in another workspace: a quote saved from it is that one's.
+                data-quote-workspace={workspace}
                 data-quote-source={`${filename}, ${pageLabel(chunk.page, chunk.page_end)}${
                   chunk.section ? `, ${chunk.section}` : ''
                 }`}

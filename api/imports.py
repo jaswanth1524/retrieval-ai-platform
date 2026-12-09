@@ -72,6 +72,9 @@ class BackgroundImport:
     interrupted: bool = False
     # Its turn on the import thread has come (one runs at a time).
     began: bool = False
+    # What a cancel before its turn runs: its cleanup (a resumable one's spooled file
+    # and record too, which a shutdown keeps).
+    on_cancel: Callable[[], None] = field(default=lambda: None, repr=False, compare=False)
 
     @property
     def state(self) -> str:
@@ -187,6 +190,7 @@ def start(
 
     # The request's context (its id, the audit actor) goes with the work.
     context = contextvars.copy_context()
+    status.on_cancel = cleanup
     entry = (status, (lambda: None) if resumable else cleanup)
     with _lock:
         _waiting.append(entry)
@@ -358,6 +362,32 @@ def imports_of(workspace: str) -> list[BackgroundImport]:
 
     with _lock:
         return [s for s in reversed(_imports.values()) if s.workspace == workspace]
+
+
+def cancel(status: BackgroundImport) -> None:
+    """Stop ``status``'s import before its next document. One still waiting behind
+    another ends now (its slot among MAX_WAITING_IMPORTS freed, its workspace deletable,
+    its spooled file removed), not when the import thread reaches it, hours later."""
+
+    status.cancel.set()
+    with _lock:
+        entry = next((item for item in _waiting if item[0] is status), None)
+        if entry is None or status.began:
+            return
+        _waiting.remove(entry)
+    try:
+        status.on_cancel()
+    finally:
+        status.finished_at = time.time()
+        _report(status)
+
+
+def migrating() -> bool:
+    """A migration bundle is being unpacked: it creates and fills workspaces of its own,
+    which no collection check names."""
+
+    with _lock:
+        return any(s.kind == "migrate" and s.finished_at is None for s in _imports.values())
 
 
 def importing_into(collection: str) -> bool:
