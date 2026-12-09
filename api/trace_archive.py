@@ -11,7 +11,7 @@ and what users asked — so it is opt-in, and never part of a backup.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from collections.abc import Set as AbstractSet
 
 from api.sqlite_store import CappedRowLog, add_missing_columns
@@ -33,6 +33,8 @@ _CREATE_TABLE = """
 """
 # Rows read per query while exporting: the download streams, it isn't built in memory.
 _EXPORT_PAGE_ROWS = 200
+# Under SQLite's bound-parameter limit (999 on older builds).
+_IDS_PER_QUERY = 500
 # The trace list's columns, beside the body: listing parsed every body (prompts and
 # candidates included) only to show a dozen fields, and couldn't filter on them.
 _SUMMARY_COLUMNS = (
@@ -132,6 +134,23 @@ class TraceArchive(CappedRowLog):
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT body FROM traces WHERE trace_id = ?", (trace_id,)).fetchone()
         return trace_from_json(row[0]) if row is not None else None
+
+    def get_many(self, trace_ids: Sequence[str]) -> dict[str, QueryTrace]:
+        """The traces of ``trace_ids`` that are kept, by id: one query per 500 ids, not
+        one per trace (the what-if reads up to 100)."""
+
+        found: dict[str, QueryTrace] = {}
+        wanted = list(dict.fromkeys(trace_ids))
+        with self._lock, self._connect() as conn:
+            for start in range(0, len(wanted), _IDS_PER_QUERY):
+                batch = wanted[start : start + _IDS_PER_QUERY]
+                rows = conn.execute(
+                    f"SELECT trace_id, body FROM traces WHERE trace_id IN "
+                    f"({', '.join('?' for _ in batch)})",
+                    batch,
+                ).fetchall()
+                found.update((row[0], trace_from_json(row[1])) for row in rows)
+        return found
 
     def recent(self, workspace: str | None, limit: int) -> list[QueryTrace]:
         """The newest ``limit`` traces (only ``workspace``'s when given), newest first."""

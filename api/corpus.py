@@ -97,3 +97,17 @@ def changed_since(generation: int, collection: str | None = None) -> frozenset[s
                 changed |= names
         # Moved on with nothing logged for it: not known what changed.
         return frozenset(changed) if seen else None
+
+
+def forget_corpus(collection: str) -> None:
+    """``collection`` was deleted: invalidate what was derived from it (as a bump does)
+    and drop its change log. Its generation stays, so a collection created again under
+    the name starts past it; any earlier generation then reads as "not known what
+    changed", never as "nothing did"."""
+
+    global _sequence
+    with _lock:
+        _sequence += 1
+        _current[collection] = _sequence
+        _changes.pop(collection, None)
+        _evicted[collection] = _sequence

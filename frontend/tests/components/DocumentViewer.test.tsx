@@ -370,7 +370,7 @@ describe('DocumentViewer dialog behaviour', () => {
       const frame = await screen.findByTestId('viewer-original-frame');
       expect(frame).toHaveAttribute('src', 'blob:docrag/1#page=4');
       expect(urls.created[0].type).toBe('application/pdf');
-      expect(getOriginalMock).toHaveBeenCalledWith('report.pdf', expect.any(AbortSignal));
+      expect(getOriginalMock).toHaveBeenCalledWith('report.pdf', expect.any(AbortSignal), undefined);
 
       // Back and forth keeps the fetched copy, and its URL stays live: revoking it on
       // the switch left the frame pointing at a dead blob when it came back.
@@ -602,5 +602,25 @@ describe('pass 22: stepping through the passages opened', () => {
     await waitFor(() => expect(screen.getByTestId('viewer-forward')).toHaveFocus());
     await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
     expect(onForward).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('pass 34: a load cut off by a jump', () => {
+  it('leaves the load buttons usable after a jump to another passage mid-load', async () => {
+    const chunks = Array.from({ length: 200 }, (_, i) => makeChunk(i));
+    const paged = servePaged(chunks);
+    // "Load later" (a start/end page) never answers: the jump aborts it.
+    getContentMock.mockImplementation((filename: string, signal?: AbortSignal, page: ContentPage = {}) =>
+      page.start !== undefined && page.around === undefined && page.start > 1
+        ? new Promise(() => undefined)
+        : paged(filename, signal, page),
+    );
+    const { rerender } = render(<DocumentViewer filename="doc.md" chunkId="c5" onClose={vi.fn()} />);
+    await userEvent.click(await screen.findByTestId('viewer-load-later', {}, SLOW_RENDER));
+    expect(screen.getByTestId('viewer-load-later')).toBeDisabled();
+    rerender(<DocumentViewer filename="doc.md" chunkId="c150" onClose={vi.fn()} />);
+    const later = await screen.findByTestId('viewer-load-later', {}, SLOW_RENDER);
+    await waitFor(() => expect(later).toBeEnabled());
+    expect(screen.getByTestId('viewer-load-earlier')).toBeEnabled();
   });
 });

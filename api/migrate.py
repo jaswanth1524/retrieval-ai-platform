@@ -15,6 +15,7 @@ Layout: ``manifest.json``, then per workspace ``workspaces/<name>/backup.zip`` a
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import logging
@@ -25,10 +26,12 @@ import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO, Any
 
 import httpx
 from qdrant_client import QdrantClient
+from qdrant_client.qdrant_remote import QdrantRemote
 
 from api.export import build_export
 from api.feedback import FeedbackStore
@@ -62,6 +65,20 @@ def embedding_setup(settings: AppSettings) -> dict[str, str]:
     return {**collection_metadata(settings), "dense_size": str(settings.qdrant_dense_vector_size)}
 
 
+def _snapshot_time(value: object) -> float | None:
+    """A snapshot's creation time (Qdrant's naive UTC ISO string) as epoch seconds."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.UTC)
+    return parsed.timestamp()
+
+
 class QdrantSnapshots:
     """Snapshots of a collection over Qdrant's REST API: the client library makes and
     lists them, but can't download one or recover from an upload."""
@@ -76,12 +93,17 @@ class QdrantSnapshots:
         """Snapshot ``collection`` into ``out``; False when this Qdrant can't (the
         embedded one tests use, or a server that refuses)."""
 
+        started = time.time()
         try:
-            made = self._client.create_snapshot(collection_name=collection, wait=True)
+            made = self._create(collection)
         except Exception as exc:  # noqa: BLE001 - no snapshot: the bundle works without
-            logger.info(
-                "No snapshot of %s (%s): the bundle holds its originals only.", collection, exc
+            logger.warning(
+                "No snapshot of %s (%s): the bundle holds its originals only, and a "
+                "migration from it re-embeds them.",
+                collection,
+                exc,
             )
+            self._remove_made_since(collection, started)
             return False
         if made is None:
             return False
@@ -101,6 +123,45 @@ class QdrantSnapshots:
             except Exception:  # noqa: BLE001 - left on Qdrant's disk: logged, not fatal
                 logger.warning("Could not delete the snapshot %s of %s.", made.name, collection)
         return True
+
+    def _create(self, collection: str) -> Any:
+        """A new snapshot of ``collection`` (its description), or None. Against a
+        server it is asked for over REST with the snapshot timeout: the shared client
+        gave up after its own 5 s, while Qdrant went on to make it — a snapshot left on
+        its disk per export — and the bundle went without it."""
+
+        if not isinstance(getattr(self._client, "_client", None), QdrantRemote):
+            return self._client.create_snapshot(collection_name=collection, wait=True)
+        response = httpx.post(
+            f"{self._base}/collections/{collection}/snapshots",
+            params={"wait": "true"},
+            headers=self._headers,
+            timeout=_SNAPSHOT_TIMEOUT,
+        )
+        response.raise_for_status()
+        result = response.json().get("result") or {}
+        name = result.get("name") if isinstance(result, dict) else None
+        return SimpleNamespace(name=name) if name else None
+
+    def _remove_made_since(self, collection: str, started: float) -> None:
+        """Delete snapshots of ``collection`` made since ``started``: one a failed or
+        timed-out request may have left Qdrant making."""
+
+        try:
+            listed = self._client.list_snapshots(collection_name=collection)
+        except Exception:  # noqa: BLE001 - nothing listable (embedded Qdrant): nothing made
+            return
+        for snapshot in listed or []:
+            made_at = _snapshot_time(getattr(snapshot, "creation_time", None))
+            if made_at is None or made_at < started - 5:
+                continue
+            try:
+                self._client.delete_snapshot(
+                    collection_name=collection, snapshot_name=snapshot.name
+                )
+                logger.info("Removed the unfinished snapshot %s of %s.", snapshot.name, collection)
+            except Exception:  # noqa: BLE001 - left on Qdrant's disk: logged, not fatal
+                logger.warning("Could not delete the snapshot %s of %s.", snapshot.name, collection)
 
     def recover(self, collection: str, snapshot: Path) -> None:
         """Replace ``collection`` with the snapshot's contents."""

@@ -299,7 +299,7 @@ def test_temp_files_left_anywhere_in_the_originals_store_are_swept(tmp_path: Any
 def test_a_second_archive_download_waits_for_the_first(monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 
-    import api.routes.documents_write as documents_write
+    import api.routes.documents_url as documents_write
     from api.dependencies import clear_dependency_caches
     from tests.routes_http.support import hermetic_app
     from tests.routes_http.support import make_settings as route_settings

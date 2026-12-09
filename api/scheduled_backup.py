@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -27,6 +28,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from api.audit import audit
 from api.background import BackgroundLoop
@@ -70,7 +72,8 @@ def save_check(backup: Path, check: BackupCheck) -> None:
         }
         target = check_path(backup)
         partial = target.with_name(target.name + ".tmp")
-        partial.write_text(json.dumps(record), encoding="utf-8")
+        with _private_file(partial) as handle:
+            handle.write(json.dumps(record).encode("utf-8"))
         partial.replace(target)
     except OSError:
         logger.warning("Could not keep the check of %s.", backup, exc_info=True)
@@ -135,10 +138,43 @@ _SERVER_SECRETS = frozenset(
 )
 
 
+# Names that read as a secret of some other tool (HF_TOKEN, a database password): kept
+# back too, so a copy wrapper never sees them...
+_SECRET_NAME_RE = re.compile(r"(_TOKEN|SECRET|PASSWORD|PASSWD)", re.IGNORECASE)
+# ...unless a copy tool reads its own credentials under that name.
+_COPY_TOOL_PREFIXES = (
+    "AWS_",
+    "RCLONE_",
+    "AZURE_STORAGE_",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "B2_",
+    "RESTIC_",
+)
+
+
 def _copy_environment() -> dict[str, str]:
+    # *_API_KEY is never passed, whatever its prefix: GOOGLE_API_KEY and AZURE_API_KEY
+    # are LiteLLM provider keys, not a copy tool's.
     return {
-        name: value for name, value in os.environ.items() if name.upper() not in _SERVER_SECRETS
+        name: value
+        for name, value in os.environ.items()
+        if name.upper() not in _SERVER_SECRETS
+        and not name.upper().endswith("_API_KEY")
+        and (name.upper().startswith(_COPY_TOOL_PREFIXES) or not _SECRET_NAME_RE.search(name))
     }
+
+
+def _private_file(path: Path) -> BinaryIO:
+    """``path`` opened for writing (truncated), readable by this user only."""
+
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # A file left from before keeps its mode through O_CREAT; set it either way.
+    if hasattr(os, "fchmod"):
+        try:
+            os.fchmod(descriptor, 0o600)
+        except OSError:
+            pass
+    return os.fdopen(descriptor, "wb")
 
 
 def copy_backup(settings: AppSettings, backup: Path) -> str | None:
@@ -244,6 +280,7 @@ class ScheduledBackup(BackgroundLoop):
         self._root = Path(settings.backup_dir)
         self._every = float(settings.backup_interval_hours) * 3600.0
         self._keep = int(settings.backup_keep)
+        self._deleted_max_age = float(settings.backup_deleted_keep_days) * 86400.0
         self._repository = repository
         self._targets = targets
         self._feedback_store = feedback_store
@@ -323,6 +360,7 @@ class ScheduledBackup(BackgroundLoop):
         files written."""
 
         written: list[Path] = []
+        self._prune_deleted()
         try:
             targets = list(self._targets())
         except Exception as exc:  # noqa: BLE001 - Qdrant down: no workspace could be listed
@@ -425,7 +463,8 @@ class ScheduledBackup(BackgroundLoop):
             include_versions=True,
         )
         try:
-            with partial.open("wb") as handle:
+            # Owner-only: a backup holds the whole corpus, as kept originals do.
+            with _private_file(partial) as handle:
                 for block in stream:
                     handle.write(block)
                 handle.flush()
@@ -524,6 +563,27 @@ class ScheduledBackup(BackgroundLoop):
             except OSError:
                 continue
 
+    def _prune_deleted(self) -> None:
+        """Remove the set-aside backups of deleted workspaces older than
+        BACKUP_DELETED_KEEP_DAYS (0: never). A workspace is deleted to be rid of its
+        documents; its backups otherwise stayed on disk for good."""
+
+        if self._deleted_max_age <= 0:
+            return
+        aside = self._root / DELETED_DIRECTORY
+        try:
+            folders = [path for path in aside.iterdir() if path.is_dir()]
+        except OSError:
+            return
+        for folder in folders:
+            try:
+                if self._clock() - folder.stat().st_mtime < self._deleted_max_age:
+                    continue
+                shutil.rmtree(folder)
+                logger.info("Removed the backups of a deleted workspace: %s.", folder)
+            except OSError:
+                logger.warning("Could not remove %s.", folder, exc_info=True)
+
     def forget_workspace(self, name: str) -> None:
         """A deleted workspace: its last attempt no longer counts as failing (readiness),
         and its backups are set aside — kept (BACKUP_DIR/.deleted/<name>-<time>), but no
@@ -538,7 +598,11 @@ class ScheduledBackup(BackgroundLoop):
         aside = self._root / DELETED_DIRECTORY
         try:
             aside.mkdir(parents=True, exist_ok=True)
-            directory.rename(aside / f"{name or 'default'}-{stamp}")
+            moved = aside / f"{name or 'default'}-{stamp}"
+            directory.rename(moved)
+            # Aged from now (BACKUP_DELETED_KEEP_DAYS): a rename keeps the folder's
+            # last write time, which may be long past.
+            os.utime(moved)
         except OSError:
             logger.warning(
                 "Could not set aside the backups of deleted workspace %r (%s).",

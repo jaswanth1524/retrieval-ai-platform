@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ApiClientError, api, apiErrorMessage, getApiKey, setApiKey } from '../api/client';
 import { setSingleKeyShortcuts, singleKeyShortcutsOn } from '../utils/shortcuts';
 import type {
@@ -130,13 +130,18 @@ function SettingsModal({
   const [notifyBlocked, setNotifyBlocked] = useState(false);
   const [singleKeysDraft, setSingleKeysDraft] = useState(singleKeyShortcutsOn);
   const [keyTest, setKeyTest] = useState<string | null>(null);
+  // Only the latest test's verdict is shown: an earlier key's answer arriving last said
+  // "refused" under the key typed since.
+  const keyTestRef = useRef(0);
   const testKey = () => {
+    const run = ++keyTestRef.current;
+    const shown = (verdict: string) => run === keyTestRef.current && setKeyTest(verdict);
     setKeyTest('Checking…');
     api
       .accessWithKey(apiKeyDraft.trim())
-      .then((answer) => setKeyTest(describeKey(answer)))
+      .then((answer) => shown(describeKey(answer)))
       .catch((err) =>
-        setKeyTest(
+        shown(
           err instanceof ApiClientError && err.statusCode === 401
             ? 'The server refused this key.'
             : apiErrorMessage(err, 'Could not reach the server.'),
@@ -399,7 +404,12 @@ function SettingsModal({
               type="password"
               className="settings__input"
               value={apiKeyDraft}
-              onChange={(event) => setApiKeyDraft(event.target.value)}
+              onChange={(event) => {
+                setApiKeyDraft(event.target.value);
+                // The verdict was for the key as it was.
+                keyTestRef.current += 1;
+                setKeyTest(null);
+              }}
               placeholder="X-API-Key"
               data-testid="settings-api-key"
             />

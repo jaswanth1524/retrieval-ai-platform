@@ -8,7 +8,7 @@ export default function OriginalPane({
 }: {
   filename: string;
   page: number;
-  original: { url: string | null; error: string | null } | null | undefined;
+  original: { url: string | null; error: string | null; retry?: () => void } | null | undefined;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   // Keys pressed inside the browser's PDF viewer never reach this page: after a click
@@ -32,7 +32,17 @@ export default function OriginalPane({
     <div className="document-viewer__pdf" data-testid="viewer-original">
       {original?.error && (
         <p className="document-viewer__error" role="alert">
-          {original.error}
+          {original.error}{' '}
+          {original.retry && (
+            <button
+              type="button"
+              className="document-viewer__pdf-keys-back"
+              onClick={original.retry}
+              data-testid="viewer-original-retry"
+            >
+              Try again
+            </button>
+          )}
         </p>
       )}
       {!original?.error && !original?.url && (

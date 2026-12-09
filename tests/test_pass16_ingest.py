@@ -107,7 +107,7 @@ def test_two_pages_with_one_name_are_both_kept(monkeypatch: pytest.MonkeyPatch) 
         return httpx.Response(200, content=body, headers={"content-type": "text/plain"})
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     clear_dependency_caches()
     app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
 
@@ -400,7 +400,7 @@ def _sitemap_app(monkeypatch: pytest.MonkeyPatch, handler: object) -> object:
     from tests.test_url_fetch import resolver, transport
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     clear_dependency_caches()
     return TestClient(
         hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))

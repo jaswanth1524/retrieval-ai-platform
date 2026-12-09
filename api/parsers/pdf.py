@@ -771,6 +771,8 @@ def _table_to_markdown(rows: Sequence[Sequence[object]]) -> str:
 OCR_DPI = 200.0
 OCR_MIN_DPI = 72.0
 OCR_MAX_PAGE_PIXELS = 40_000_000
+# A picture inside a PDF past this is skipped unread (the image parser's own limit).
+OCR_MAX_PICTURE_PIXELS = 80_000_000
 
 
 def ocr_resolution(width_pt: float, height_pt: float) -> float | None:
@@ -801,6 +803,20 @@ def read_images(images: Sequence[bytes], settings: AppSettings, budget: int) -> 
     for blob in images[: max(budget, 0)]:
         try:
             with Image.open(BytesIO(blob)) as opened:
+                # Sized before decoding: converting first allocated the whole picture
+                # (up to Pillow's own ~179 MP ceiling, ~540 MB) only to shrink it after.
+                declared = opened.width * opened.height
+                if declared > OCR_MAX_PICTURE_PIXELS:
+                    logger.warning(
+                        "Skipped a %d x %d picture: over the OCR size limit.",
+                        opened.width,
+                        opened.height,
+                    )
+                    continue
+                if declared > OCR_MAX_PAGE_PIXELS:
+                    # A JPEG decodes straight at a smaller scale; others are unchanged.
+                    shrink = (OCR_MAX_PAGE_PIXELS / declared) ** 0.5
+                    opened.draft("RGB", (int(opened.width * shrink), int(opened.height * shrink)))
                 picture = opened.convert("RGB")
             pixels = picture.width * picture.height
             if pixels > OCR_MAX_PAGE_PIXELS:

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useViewerTrail } from './hooks/useViewerTrail';
 import { api, apiErrorMessage, getWorkspace } from './api/client';
@@ -10,26 +10,20 @@ import type {
   QuestionOverrides,
   SearchResultResponse,
 } from './api/types';
-import ChatHeader from './components/ChatHeader';
 import type { ChatMode } from './components/ChatHeader';
-import ChatThread from './components/ChatThread';
 import type { FeedbackPayload } from './components/ChatMessage';
-import Composer from './components/Composer';
 import { NEW_CONVERSATION_DRAFT, pruneDrafts } from './utils/drafts';
 import { QUESTION_INPUT_ID } from './utils/id';
 import ContextPanel from './components/ContextPanel';
-import ConversationList from './components/ConversationList';
-import WorkspaceBar from './components/corpus/WorkspaceBar';
 import IconRail from './components/IconRail';
 import AppDialogs from './components/app/AppDialogs';
-import LazyChunkBoundary from './components/LazyChunkBoundary';
+import ChatMain from './components/app/ChatMain';
+import ContextPanelContent from './components/app/ContextPanelContent';
+import { loadCorpusPanel } from './components/app/corpusPanelLoader';
 import RailPanels from './components/RailPanels';
-import { PanelLoading } from './components/SkeletonRows';
 import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
-import HoveredSourcePreview from './components/HoveredSourcePreview';
-import ToastRow from './components/ToastRow';
 import type { SearchRequestFromElsewhere } from './components/SearchPanel';
 import { clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
 import { downloadFile } from './utils/exportChat';
@@ -50,8 +44,6 @@ import { useOtherTabAnswers } from './hooks/useOtherTabAnswering';
 import { useStableHandler } from './hooks/useStableHandler';
 import { useCommands } from './hooks/useCommands';
 import { useServerHealth } from './hooks/useServerHealth';
-import ServerNotices from './components/ServerNotices';
-import ServerActivity from './components/corpus/ServerActivity';
 import {
   EMPTY_CORPUS_POLL_MS,
   WATCHED_CORPUS_POLL_MS,
@@ -91,7 +83,6 @@ import {
 import { readTrash } from './utils/trash';
 import { takeHistoryReminder } from './utils/historyBackup';
 import { otherUsableProviders } from './utils/providers';
-import RecentlyDeleted from './components/RecentlyDeleted';
 import SelectionActions from './components/SelectionActions';
 import { sliceWhole } from './utils/text';
 import {
@@ -113,8 +104,6 @@ import {
 // first paint (thread + composer) no longer waits on their code.
 // The corpus panel is its own chunk too, but fetched right after the first paint
 // (App's effect below), not on first open: the upload shortcut clicks its file input.
-const loadCorpusPanel = () => import('./components/CorpusPanel');
-const CorpusPanel = lazy(loadCorpusPanel);
 
 // The document viewer docked beside the conversation ("true"), kept per browser.
 const VIEWER_DOCK_STORAGE_KEY = 'docrag-viewer-docked';
@@ -577,6 +566,7 @@ function App() {
     loadTraces,
     traceAnswerFilter,
     setTraceAnswerFilter,
+    railRefreshing,
   } = useRailLists(rail, workspace, noteAuthFailure);
 
   // The feedback panel needs feedback on and the full key (GET /feedback is operator data).
@@ -977,6 +967,8 @@ function App() {
   // "Check text against the documents": the text it opens with (null: closed).
   const [verifyText, setVerifyText] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
+  // The batch last started (it runs on after its dialog closes): reopening follows it.
+  const [lastBatchId, setLastBatchId] = useState<string | null>(null);
   const unsaveAnswer = useCallback(
     (conversationId: string, turnId: string) => setTurnSaved(turnId, false, conversationId),
     [setTurnSaved],
@@ -1272,6 +1264,10 @@ function App() {
       void regenerateQuestion(item.question, undefined, item.narrowing, item.turn.id);
     }
   }, [askAgainPending, activeConversationId, regenerateQuestion]);
+  // Stable, so the Collected panel (memo) isn't drawn again on every streamed commit.
+  const removeQuoteById = useStableHandler((id: string) => setQuotes(removeQuote(id)));
+  const removeBasketPassages = useStableHandler((ids: string[]) => setBasket(removeFromBasket(ids)));
+  const emptyBasket = useStableHandler(() => setBasket(clearBasket()));
   const askAboutBasket = useStableHandler((question: string, chunkIds: string[]) => {
     askAboutPassages(question, chunkIds);
   });
@@ -1441,115 +1437,105 @@ function App() {
         drawerOpen={panelDrawerOpen}
         onCloseDrawer={closePanelDrawer}
       >
-        {rail === 'chat' && (
-          <ConversationList
-            conversations={conversations}
-            activeId={activeConversationId}
-            onSwitch={switchConversationFromList}
-            onRename={renameConversation}
-            onDelete={deleteConversation}
-            onDeleteMany={deleteConversations}
-            onPin={pinConversation}
-            onSetLabels={setLabels}
-            onRenameLabel={renameLabel}
-            onExportLabel={exportAllConversations}
-            onSearch={searchConversations}
-            streamingId={pending ? streamingConversationId : null}
-            onVisibleOrder={noteListedOrder}
-          />
-        )}
-        {rail === 'chat' && (
-          <RecentlyDeleted
-            version={trashVersion + trashedVersion}
-            liveIds={liveConversationIds}
-            onRestore={restoreFromTrash}
-          />
-        )}
-        {rail === 'corpus' && workspacesEnabled && (
-          <WorkspaceBar
-            current={workspace}
-            workspaces={workspaces}
-            disabled={pending}
-            readOnly={readOnly}
-            onSwitch={chooseWorkspace}
-            onCreate={createWorkspace}
-            onDelete={deleteWorkspace}
-            defaultAllowed={!keyWorkspaces || keyWorkspaces.includes('default')}
-            canCreate={!keyWorkspaces}
-          />
-        )}
-        {rail === 'corpus' && apiStatus === 'ok' && (
-          <ServerActivity
-            key={`activity-${workspace}`}
-            workspace={workspace}
-            followed={followedUploads}
-            watchEnabled={Boolean(config?.watch_enabled)}
-            canScan={!readOnly}
-            onJobsFinished={relistAfterOtherJobs}
-          />
-        )}
-        {/* Its code is fetched after the first paint (loadCorpusPanel); the upload
-            shortcut waits for its file input. */}
-        <LazyChunkBoundary onDismiss={() => setRail('chat')}>
-        <Suspense fallback={<PanelLoading />}>
-        {corpusOpened && (
-          <div className="app-kept-panel" hidden={rail !== 'corpus'}>
-            <CorpusPanel
-              // A fresh panel per workspace: a selection, a pending confirm or a bulk
-              // action of the previous one can't act on this one's documents.
-              key={workspace}
-              filenames={indexedFilenames}
-              documents={documents}
-              uploads={workspaceUploads}
-              onUpload={handleUpload}
-              uploadTags={uploadTags}
-              onUploadTagsChange={readOnly ? undefined : setUploadTags}
-              onDelete={here.deleteDocument}
-              maxUploadBytes={config?.max_upload_bytes}
-              supportedExtensions={config?.supported_extensions}
-              // Only while this conversation's answer streams: an answer in another
-              // conversation locked tagging, deleting and uploading for its minute or two.
-              disabled={streamingHere}
-              browseInputRef={corpusBrowseInputRef}
-              onRetryUpload={handleRetryUpload}
-              onDismissUpload={handleDismissUpload}
-              onCancelUpload={readOnly ? undefined : handleCancelUpload}
-              onReindex={config?.raw_documents_enabled && !readOnly ? here.reindex : undefined}
-              onReindexMany={config?.raw_documents_enabled && !readOnly ? here.reindexMany : undefined}
-              onReindexAllStale={
-                config?.raw_documents_enabled && !readOnly ? handleReindexAllStale : undefined
-              }
-              onSetTags={readOnly ? undefined : here.setTags}
-              readOnly={readOnly}
-              onOpenOriginal={config?.raw_documents_enabled ? downloadOriginal : undefined}
-              onRead={handleReadDocument}
-              onUploadFromUrl={config?.url_ingest_enabled && !readOnly ? handleUploadFromUrl : undefined}
-              onAddSitemap={config?.url_ingest_enabled && !readOnly ? handleAddSitemap : undefined}
-              onAddArchiveUrl={config?.url_ingest_enabled && !readOnly ? handleAddArchiveUrl : undefined}
-              canPreview={!readOnly}
-              onSummarize={summarizeDocuments}
-              onAskAbout={askAbout}
-              summaryMaxDocuments={config?.summary_max_documents}
-              onRefreshFromUrl={config?.url_ingest_enabled && !readOnly ? here.refresh : undefined}
-              onSetRefreshInterval={readOnly ? undefined : here.setRefreshInterval}
-              onRestoreVersion={
-                config?.document_versions_enabled && !readOnly ? here.restoreVersion : undefined
-              }
-              workspace={workspace}
-              summarizeDisabled={summarizeDisabled}
-              findAnswersCiting={answersCitingHere}
-              queryLogEnabled={Boolean(config?.query_log_enabled) && !readOnly}
-              onOpenAnswer={switchConversationFromList}
-            />
-          </div>
-        )}
-        </Suspense>
-        </LazyChunkBoundary>
+        <ContextPanelContent
+          rail={rail}
+          corpusOpened={corpusOpened}
+          onDismiss={() => setRail('chat')}
+          conversations={{
+            conversations,
+            activeId: activeConversationId,
+            onSwitch: switchConversationFromList,
+            onRename: renameConversation,
+            onDelete: deleteConversation,
+            onDeleteMany: deleteConversations,
+            onPin: pinConversation,
+            onSetLabels: setLabels,
+            onRenameLabel: renameLabel,
+            onExportLabel: exportAllConversations,
+            onSearch: searchConversations,
+            streamingId: pending ? streamingConversationId : null,
+            onVisibleOrder: noteListedOrder,
+          }}
+          trash={{
+            version: trashVersion + trashedVersion,
+            liveIds: liveConversationIds,
+            onRestore: restoreFromTrash,
+          }}
+          workspaceBar={
+            workspacesEnabled
+              ? {
+                  current: workspace,
+                  workspaces,
+                  disabled: pending,
+                  readOnly,
+                  onSwitch: chooseWorkspace,
+                  onCreate: createWorkspace,
+                  onDelete: deleteWorkspace,
+                  defaultAllowed: !keyWorkspaces || keyWorkspaces.includes('default'),
+                  canCreate: !keyWorkspaces,
+                }
+              : null
+          }
+          activity={
+            apiStatus === 'ok'
+              ? {
+                  workspace,
+                  followed: followedUploads,
+                  watchEnabled: Boolean(config?.watch_enabled),
+                  canScan: !readOnly,
+                  onJobsFinished: relistAfterOtherJobs,
+                }
+              : null
+          }
+          corpus={{
+            filenames: indexedFilenames,
+            documents,
+            uploads: workspaceUploads,
+            onUpload: handleUpload,
+            uploadTags,
+            onUploadTagsChange: readOnly ? undefined : setUploadTags,
+            onDelete: here.deleteDocument,
+            maxUploadBytes: config?.max_upload_bytes,
+            supportedExtensions: config?.supported_extensions,
+            // Only while this conversation's answer streams: an answer in another
+            // conversation locked tagging, deleting and uploading for its minute or two.
+            disabled: streamingHere,
+            browseInputRef: corpusBrowseInputRef,
+            onRetryUpload: handleRetryUpload,
+            onDismissUpload: handleDismissUpload,
+            onCancelUpload: readOnly ? undefined : handleCancelUpload,
+            onReindex: config?.raw_documents_enabled && !readOnly ? here.reindex : undefined,
+            onReindexMany: config?.raw_documents_enabled && !readOnly ? here.reindexMany : undefined,
+            onReindexAllStale:
+              config?.raw_documents_enabled && !readOnly ? handleReindexAllStale : undefined,
+            onSetTags: readOnly ? undefined : here.setTags,
+            readOnly,
+            onOpenOriginal: config?.raw_documents_enabled ? downloadOriginal : undefined,
+            onRead: handleReadDocument,
+            onUploadFromUrl: config?.url_ingest_enabled && !readOnly ? handleUploadFromUrl : undefined,
+            onAddSitemap: config?.url_ingest_enabled && !readOnly ? handleAddSitemap : undefined,
+            onAddArchiveUrl: config?.url_ingest_enabled && !readOnly ? handleAddArchiveUrl : undefined,
+            canPreview: !readOnly,
+            onSummarize: summarizeDocuments,
+            onAskAbout: askAbout,
+            summaryMaxDocuments: config?.summary_max_documents,
+            onRefreshFromUrl: config?.url_ingest_enabled && !readOnly ? here.refresh : undefined,
+            onSetRefreshInterval: readOnly ? undefined : here.setRefreshInterval,
+            onRestoreVersion:
+              config?.document_versions_enabled && !readOnly ? here.restoreVersion : undefined,
+            workspace,
+            summarizeDisabled,
+            findAnswersCiting: answersCitingHere,
+            queryLogEnabled: Boolean(config?.query_log_enabled) && !readOnly,
+            onOpenAnswer: switchConversationFromList,
+          }}
+        />
         {/* Kept once opened, hidden while another panel shows: its query and results
             used to be lost on every switch to the corpus or traces and back. */}
         {/* The rail's panels load when first opened (RailPanels). */}
         <RailPanels
           rail={rail}
+          refreshing={railRefreshing}
           searchOpened={searchOpened}
           onDismiss={() => setRail('chat')}
           search={{
@@ -1606,9 +1592,9 @@ function App() {
             basket,
             workspace,
             onOpenPassage: openCollected,
-            onRemoveQuote: (id) => setQuotes(removeQuote(id)),
-            onRemovePassages: (ids) => setBasket(removeFromBasket(ids)),
-            onClearBasket: () => setBasket(clearBasket()),
+            onRemoveQuote: removeQuoteById,
+            onRemovePassages: removeBasketPassages,
+            onClearBasket: emptyBasket,
             onAskAbout: askAboutBasket,
             askDisabled: summarizeDisabled,
             onScopeTo: askAbout,
@@ -1624,166 +1610,137 @@ function App() {
           }}
         />
       </ContextPanel>
-      <main className="app-main">
-        {apiStatus === 'error' ? (
-          <div className="app-main__unreachable" role="alert">
-            <p>
-              Cannot reach the DocRAG API &mdash; trying again on its own. Start the API service
-              if it isn&rsquo;t running.
-            </p>
-            <button type="button" onClick={retryBoot} data-testid="api-retry">
-              Retry now
-            </button>
-          </div>
-        ) : (
-          <>
-            <ServerNotices
-              indexProblem={indexProblem}
-              failedModels={failedModels}
-              warmingModels={warmingModels}
-              servicesDown={servicesDown}
-              llmProvider={readiness?.llm_provider}
-              updatedTo={updatedTo}
-              workspacesEnabled={workspacesEnabled}
-              onReload={reloadPage}
-            />
-            <ChatHeader
-              key={activeConversationId ?? 'none'}
-              onCopyLink={activeConversationId ? copyConversationLink : undefined}
-              usageLabel={usageLabel}
-              workspace={workspace}
-              workspaces={workspacesEnabled ? workspaces : undefined}
-              onSwitchWorkspace={workspacesEnabled ? chooseWorkspace : undefined}
-              title={activeConversation?.title ?? 'New chat'}
-              scopeLabel={currentScopeLabel}
-              mode={mode}
-              onSetMode={setMode}
-              hasTurns={turns.length > 0}
-              onClear={clear}
-              onExport={exportMarkdown}
-              disabled={streamingHere}
-              onOpenPalette={openPalette}
-              inspectorOpen={inspectorOpen}
-              onToggleInspector={toggleInspector}
-            />
-            <ChatThread
-              // Per conversation: "a new turn arrived" was judged by the turn count, so
-              // switching to a conversation of the same length kept the last one's
-              // scroll position and unpinned state.
-              // (Prefixed: ChatHeader, a sibling, is keyed by the same id.)
-              key={`thread-${activeConversationId ?? 'none'}`}
-              turns={turns}
-              pending={streamingHere}
-              streamingTurnId={streamingHere ? continuingTurnId : null}
-              busy={pending}
-              stage={streamingHere ? stage : null}
-              stageTiming={streamingHere ? stageTiming : null}
-              answeringElsewhere={otherTabAnswers.answering}
-              answeringElsewhereTurnIds={
-                otherTabAnswers.unknownTurn ? undefined : otherTabAnswers.turnIds
-              }
-              onAskEverywhere={askEverywhere}
-              onSearchPassages={searchForPassages}
-              onToggleSaved={setTurnSaved}
-              onCopyLink={copyLink}
-              onShareLink={shareAnswer}
-              onAskWithin={summarizeDisabled ? undefined : askWithinSources}
-              onReformat={reformatAnswer}
-              onContinue={continueAnswer}
-              otherProviders={otherProviders}
-              onUseVersion={restoreAnswerVersion}
-              // Only once the listing is this conversation's workspace's (it switches
-              // to it on opening): another's documents would all read "deleted".
-              sourceChangeOf={
-                conversationWorkspace === null || conversationWorkspace === workspace
-                  ? sourceChangeOf
-                  : undefined
-              }
-              engineerMode={mode === 'engineer'}
-              currentModelLabel={currentModelLabel}
-              onRetry={askQuestion}
-              onRegenerate={regenerateQuestion}
-              onAskFollowup={askQuestion}
-              weakSupportBelow={
-                config ? config.rerank_min_score + WEAK_SUPPORT_MARGIN : undefined
-              }
-              onEditQuestion={editQuestion}
-              feedbackEnabled={config?.feedback_enabled}
-              onFeedback={handleFeedback}
-              onOpenSource={handleOpenSource}
-              onCitationHover={handleCitationHover}
-              onCitationLeave={handleCitationLeave}
-              documentCount={indexedFilenames.length}
-              documentsLoading={!corpusChecked}
-              suggestions={suggestions}
-              onSuggest={suggestQuestion}
-              onUpload={readOnly ? undefined : startUpload}
-              focusTurn={focusTurn}
-            />
-            <HoveredSourcePreview store={hoveredCitationStore} />
-          </>
-        )}
-        {/* Outside the branch above, at a fixed position among main's children: a toast
-            pushed while the API is unreachable used to go nowhere, and the live regions
-            remounted (and so were not announced) when it came back. */}
-        <ToastRow
-          toasts={toasts}
-          onDismiss={dismissToast}
-          onHold={holdToast}
-          onRelease={releaseToast}
-        />
-        {apiStatus !== 'error' && (
-          <Composer
-            onSubmit={askQuestion}
-            recallQuestion={recallQuestion}
-            // Typing is fine while the app boots; only sending waits for it.
-            disabled={apiStatus === 'unauthorized' || noDocs}
-            sendHeld={booting || connectionLost || (pending && !streamingHere)}
-            // The startup wait and a lost connection queue a send (it goes once the
-            // server answers again, rather than failing into an error turn); waiting
-            // for another conversation's answer to finish doesn't send this one later.
-            sendQueueable={(booting || connectionLost) && !(pending && !streamingHere)}
-            hint={
-              composerHint ??
-              (pending && !streamingHere
-                ? streamingElsewhereHint
-                : otherTabAnswers.answering && !pending
-                  ? 'Another tab is answering in this conversation; its answer shows here when it ends.'
-                  : undefined)
-            }
-            pending={streamingHere}
-            onCancel={cancel}
-            scopeLabel={currentScopeLabel}
-            indexedFilenames={indexedFilenames}
-            selectedFilenames={selectedFilenames}
-            onSelectedFilenamesChange={setSelectedFilenames}
-            availableTags={availableTags}
-            selectedTags={selectedTags}
-            pageRange={pageRange}
-            onPageRangeChange={setPageRange}
-            uploadedAfter={scope.uploadedAfter}
-            onUploadedAfterChange={setUploadedAfter}
-            uploadedBefore={scope.uploadedBefore}
-            onUploadedBeforeChange={setUploadedBefore}
-            workspaceNames={composerWorkspaceNames}
-            currentWorkspace={workspace}
-            spannedWorkspaces={scopeWorkspaces}
-            onSpannedWorkspacesChange={setScopeWorkspaces}
-            scopePresets={scopePresets}
-            onApplyScopePreset={applyScopePreset}
-            onSaveScopePreset={saveCurrentScope}
-            onDeleteScopePreset={deleteScopePreset}
-            onSelectedTagsChange={setSelectedTags}
-            config={config}
-            provider={selectedProvider}
-            onProviderChange={changeProvider}
-            providerLabel={currentModelLabel ?? selectedProvider}
-            draftKey={activeConversationId ?? NEW_CONVERSATION_DRAFT}
-            prefill={prefill}
-            workspace={workspace}
-          />
-        )}
-      </main>
+      <ChatMain
+        unreachable={apiStatus === 'error' ? { onRetry: retryBoot } : null}
+        conversationKey={activeConversationId ?? 'none'}
+        notices={{
+          indexProblem,
+          failedModels,
+          warmingModels,
+          servicesDown,
+          llmProvider: readiness?.llm_provider,
+          updatedTo,
+          workspacesEnabled,
+          onReload: reloadPage,
+        }}
+        header={{
+          onCopyLink: activeConversationId ? copyConversationLink : undefined,
+          usageLabel,
+          workspace,
+          workspaces: workspacesEnabled ? workspaces : undefined,
+          onSwitchWorkspace: workspacesEnabled ? chooseWorkspace : undefined,
+          title: activeConversation?.title ?? 'New chat',
+          scopeLabel: currentScopeLabel,
+          mode,
+          onSetMode: setMode,
+          hasTurns: turns.length > 0,
+          onClear: clear,
+          onExport: exportMarkdown,
+          disabled: streamingHere,
+          onOpenPalette: openPalette,
+          inspectorOpen,
+          onToggleInspector: toggleInspector,
+        }}
+        thread={{
+          turns,
+          pending: streamingHere,
+          streamingTurnId: streamingHere ? continuingTurnId : null,
+          busy: pending,
+          stage: streamingHere ? stage : null,
+          stageTiming: streamingHere ? stageTiming : null,
+          answeringElsewhere: otherTabAnswers.answering,
+          answeringElsewhereTurnIds: otherTabAnswers.unknownTurn ? undefined : otherTabAnswers.turnIds,
+          onAskEverywhere: askEverywhere,
+          onSearchPassages: searchForPassages,
+          onToggleSaved: setTurnSaved,
+          onCopyLink: copyLink,
+          onShareLink: shareAnswer,
+          onAskWithin: summarizeDisabled ? undefined : askWithinSources,
+          onReformat: reformatAnswer,
+          onContinue: continueAnswer,
+          otherProviders,
+          onUseVersion: restoreAnswerVersion,
+          // Only once the listing is this conversation's workspace's (it switches
+          // to it on opening): another's documents would all read "deleted".
+          sourceChangeOf:
+            conversationWorkspace === null || conversationWorkspace === workspace
+              ? sourceChangeOf
+              : undefined,
+          engineerMode: mode === 'engineer',
+          currentModelLabel,
+          onRetry: askQuestion,
+          onRegenerate: regenerateQuestion,
+          onAskFollowup: askQuestion,
+          weakSupportBelow: config ? config.rerank_min_score + WEAK_SUPPORT_MARGIN : undefined,
+          onEditQuestion: editQuestion,
+          feedbackEnabled: config?.feedback_enabled,
+          onFeedback: handleFeedback,
+          onOpenSource: handleOpenSource,
+          onCitationHover: handleCitationHover,
+          onCitationLeave: handleCitationLeave,
+          documentCount: indexedFilenames.length,
+          documentsLoading: !corpusChecked,
+          suggestions,
+          onSuggest: suggestQuestion,
+          onUpload: readOnly ? undefined : startUpload,
+          focusTurn,
+        }}
+        hoveredSource={{ store: hoveredCitationStore }}
+        toasts={{
+          toasts,
+          onDismiss: dismissToast,
+          onHold: holdToast,
+          onRelease: releaseToast,
+        }}
+        composer={{
+          onSubmit: askQuestion,
+          recallQuestion,
+          // Typing is fine while the app boots; only sending waits for it.
+          disabled: apiStatus === 'unauthorized' || noDocs,
+          sendHeld: booting || connectionLost || (pending && !streamingHere),
+          // The startup wait and a lost connection queue a send (it goes once the
+          // server answers again, rather than failing into an error turn); waiting
+          // for another conversation's answer to finish doesn't send this one later.
+          sendQueueable: (booting || connectionLost) && !(pending && !streamingHere),
+          hint:
+            composerHint ??
+            (pending && !streamingHere
+              ? streamingElsewhereHint
+              : otherTabAnswers.answering && !pending
+                ? 'Another tab is answering in this conversation; its answer shows here when it ends.'
+                : undefined),
+          pending: streamingHere,
+          onCancel: cancel,
+          scopeLabel: currentScopeLabel,
+          indexedFilenames,
+          selectedFilenames,
+          onSelectedFilenamesChange: setSelectedFilenames,
+          availableTags,
+          selectedTags,
+          pageRange,
+          onPageRangeChange: setPageRange,
+          uploadedAfter: scope.uploadedAfter,
+          onUploadedAfterChange: setUploadedAfter,
+          uploadedBefore: scope.uploadedBefore,
+          onUploadedBeforeChange: setUploadedBefore,
+          workspaceNames: composerWorkspaceNames,
+          currentWorkspace: workspace,
+          spannedWorkspaces: scopeWorkspaces,
+          onSpannedWorkspacesChange: setScopeWorkspaces,
+          scopePresets,
+          onApplyScopePreset: applyScopePreset,
+          onSaveScopePreset: saveCurrentScope,
+          onDeleteScopePreset: deleteScopePreset,
+          onSelectedTagsChange: setSelectedTags,
+          config,
+          provider: selectedProvider,
+          onProviderChange: changeProvider,
+          providerLabel: currentModelLabel ?? selectedProvider,
+          draftKey: activeConversationId ?? NEW_CONVERSATION_DRAFT,
+          prefill,
+          workspace,
+        }}
+      />
       <AppDialogs
         onChunkError={() => {
           closeInspector();
@@ -1809,7 +1766,14 @@ function App() {
         }
         palette={paletteOpen && { commands, onClose: () => setPaletteOpen(false) }}
         shortcuts={shortcutsOpen && { commands, onClose: () => setShortcutsOpen(false) }}
-        batch={batchOpen && { filenames: selectedFilenames, onClose: () => setBatchOpen(false) }}
+        batch={
+          batchOpen && {
+            filenames: selectedFilenames,
+            onClose: () => setBatchOpen(false),
+            resumeBatchId: lastBatchId,
+            onStarted: setLastBatchId,
+          }
+        }
         verify={
           verifyText !== null && {
             initialText: verifyText,

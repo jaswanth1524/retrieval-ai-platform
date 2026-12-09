@@ -85,6 +85,7 @@ from cli.document_commands import _matches as _matches
 from cli.document_commands import _names_on_disk as _names_on_disk
 from cli.document_commands import _sha256 as _sha256
 from cli.document_commands import _unchanged_on_server as _unchanged_on_server
+from cli.document_commands import cmd_access as cmd_access
 from cli.document_commands import cmd_add_url as cmd_add_url
 from cli.document_commands import cmd_dedupe as cmd_dedupe
 from cli.document_commands import cmd_delete as cmd_delete
@@ -707,10 +708,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cache = command("cache", "This workspace's cached answers (full key).")
     cache.add_argument("--clear", action="store_true", help="Empty them.")
-    shares = command("shares", "Shared answers (SHARES_ENABLED): list, show or delete.")
-    shares.add_argument("action", nargs="?", choices=("list", "show", "delete"), default="list")
-    shares.add_argument("share_id", nargs="?")
+    shares = command(
+        "shares",
+        "Shared answers (SHARES_ENABLED): list, show, delete, or create one from a saved "
+        "answer (`ask --json` output; - for stdin).",
+    )
+    shares.add_argument(
+        "action", nargs="?", choices=("list", "show", "delete", "create"), default="list"
+    )
+    shares.add_argument("share_id", nargs="?", help="The share; for create, the saved answer.")
     shares.add_argument("--mine", action="store_true", help="list: only this key's.")
+    shares.add_argument("--title", help="create: the share's title (default: the question).")
+    shares.add_argument(
+        "--question", help="create: the question asked (when the saved answer lacks it)."
+    )
+    command("access", "What this key unlocks: full, read-only or open, and which workspaces.")
     recheck = command(
         "recheck",
         "Whether a saved answer (`ask --json` output; - for stdin) still holds.",
@@ -743,6 +755,7 @@ COMMANDS = {
     "cache": cmd_cache,
     "outline": cmd_outline,
     "shares": cmd_shares,
+    "access": cmd_access,
     "recheck": cmd_recheck,
     "continue": cmd_continue,
     "migrate": cmd_migrate,

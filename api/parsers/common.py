@@ -11,6 +11,8 @@ from io import BytesIO
 from typing import Literal
 from zipfile import BadZipFile, ZipFile
 
+from api.zip_safety import too_many_entries
+
 DEFAULT_SECTION = "Document"
 
 # Longest section label any parser emits. The label is part of every chunk's embedded
@@ -179,9 +181,21 @@ def _looks_like_page_furniture(candidate: str) -> bool:
     return False
 
 
-def check_zip_expanded_size(filename: str, content: bytes, kind: str, limit: int) -> None:
-    """Refuse a zip-based document whose members would inflate past ``limit`` bytes."""
+# Entries a single zip-based document (DOCX, XLSX, PPTX, ODF, EPUB) may hold. Real ones
+# hold dozens to a few thousand; ``ZipFile()`` builds an object per entry before anything
+# can count them, so a 50 MB file of empty entries cost about 550 MB and 25 s to open.
+ZIP_DOCUMENT_MAX_ENTRIES = 10_000
 
+
+def check_zip_expanded_size(filename: str, content: bytes, kind: str, limit: int) -> None:
+    """Refuse a zip-based document with too many entries, or whose members would inflate
+    past ``limit`` bytes."""
+
+    if too_many_entries(BytesIO(content), ZIP_DOCUMENT_MAX_ENTRIES):
+        raise DocumentParseError(
+            f"{kind} '{filename}' holds more than {ZIP_DOCUMENT_MAX_ENTRIES} files, more "
+            "than a document needs."
+        )
     try:
         with ZipFile(BytesIO(content)) as archive:
             expanded = sum(member.file_size for member in archive.infolist())

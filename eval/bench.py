@@ -190,7 +190,7 @@ def ask(client: httpx.Client, question: str, extra: dict[str, Any]) -> dict[str,
             elif kind == "done":
                 timings = {key: float(value) for key, value in (frame.get("timings") or {}).items()}
             elif kind == "error":
-                raise RuntimeError(str(frame.get("message") or frame))
+                raise RuntimeError(str(frame.get("detail") or frame.get("message") or frame))
     timings["client_first_token_ms"] = ((first_token or time.monotonic()) - started) * 1000
     timings["client_total_ms"] = (time.monotonic() - started) * 1000
     return timings

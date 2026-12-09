@@ -18,6 +18,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Self
 
+from api import passage_reads
 from api.answer_cache import (
     AnswerCache,
     CachedAnswer,
@@ -119,6 +120,15 @@ from api.retrieval import (
     embed_query,
     points_to_chunks,
 )
+from api.retrieval_merge import (
+    SharedSearch,
+    best_across_workspaces,
+    in_workspace,
+    merge_leg_ranks,
+    merge_parts,
+    merge_workspaces,
+    take_in_turn,
+)
 from api.run_coordination import (
     QuestionAbandoned,
     drain,
@@ -133,6 +143,7 @@ from api.tracing import (
     TraceSink,
     build_trace_candidates,
 )
+from api.verify import Widener
 from api.workspaces import workspace_of
 
 # Logs as api.pipeline, where this code lived, so existing log filters still match.
@@ -453,85 +464,24 @@ class PipelineCore(TraceRecording):
         self, filename: str, chunk_ids: Sequence[str]
     ) -> tuple[bool, dict[str, RerankedChunk]]:
         """Whether ``filename`` is indexed now, and which of ``chunk_ids`` it still holds
-        (a chunk id is its text's hash: one present reads as it did)."""
+        (``api.passage_reads.passages_now``)."""
 
-        if filename not in self._repository.filename_metadata(self._settings):
-            return False, {}
-        found: dict[str, RerankedChunk] = {}
-        for payload in self._repository.chunks_for_filename(
-            self._settings, filename, PassageFilter(chunk_ids=tuple(chunk_ids))
-        ):
-            chunk_id = str(payload.get("chunk_id"))
-            ordinal = payload.get("chunk_ordinal")
-            found[chunk_id] = RerankedChunk(
-                point_id=chunk_id,
-                filename=filename,
-                page=int(payload.get("page") or 1),  # type: ignore[call-overload]
-                section=str(payload.get("section") or ""),
-                chunk_id=chunk_id,
-                text=str(payload.get("text") or ""),
-                retrieval_score=0.0,
-                rerank_score=0.0,
-                chunk_ordinal=ordinal if isinstance(ordinal, int) else None,
-            )
-        return True, found
+        return passage_reads.passages_now(self._repository, self._settings, filename, chunk_ids)
 
     def passages_now_of(
         self, by_file: Mapping[str, Sequence[str]]
     ) -> dict[str, tuple[bool, dict[str, RerankedChunk]]]:
-        """``passages_now`` for several documents with two reads in all (the listing and
-        one filtered read of every chunk id), where it was two per document."""
+        """``passages_now`` for several documents with two reads in all."""
 
-        indexed = self._repository.filename_metadata(self._settings)
-        payloads = self._repository.passages_by_chunk_id(
-            self._settings,
-            [chunk_id for name, ids in by_file.items() if name in indexed for chunk_id in ids],
-        )
-        result: dict[str, tuple[bool, dict[str, RerankedChunk]]] = {}
-        for name, ids in by_file.items():
-            if name not in indexed:
-                result[name] = (False, {})
-                continue
-            found: dict[str, RerankedChunk] = {}
-            for chunk_id in ids:
-                payload = payloads.get((name, chunk_id))
-                chunk = _stored_chunk(payload, name) if payload is not None else None
-                if chunk is not None:
-                    found[chunk_id] = replace(chunk, page=chunk.page or 1)
-            result[name] = (True, found)
-        return result
+        return passage_reads.passages_now_of(self._repository, self._settings, by_file)
 
     def cited_passages(self, sources: Sequence[SourceCitation]) -> dict[str, RerankedChunk]:
-        """The whole passages ``sources`` cite, by chunk id, as indexed now (one read per
-        workspace). A source's ``text`` is only a 200-character excerpt: the self-check
-        held answers against that, so a claim backed past its first lines read as
-        unsupported. A passage that can't be read is left out (its excerpt stands in)."""
+        """The whole passages ``sources`` cite, by chunk id, as indexed now
+        (``api.passage_reads.cited_passages``)."""
 
-        wanted: dict[str | None, set[tuple[str, str]]] = {}
-        found: dict[str, RerankedChunk] = {}
-        for source in sources:
-            # The passage this request's prompt had: no read needed.
-            known = self._prompt_passage(source.workspace, source.chunk_id)
-            if known is not None and known.filename == source.filename:
-                found[source.chunk_id] = known
-                continue
-            wanted.setdefault(source.workspace, set()).add((source.filename, source.chunk_id))
-        # One read per workspace, whichever documents the passages are in.
-        for workspace, keys in wanted.items():
-            try:
-                payloads = self._repository.passages_by_chunk_id(
-                    self._settings_in(workspace), [chunk_id for _, chunk_id in keys]
-                )
-            except Exception:  # noqa: BLE001 - the excerpt is still a fair reading
-                logger.warning("Couldn't read the cited passages.", exc_info=True)
-                continue
-            for key, payload in payloads.items():
-                if key not in keys:
-                    continue  # the same text in a document the answer didn't cite
-                chunk = _stored_chunk(payload, key[0])
-                if chunk is not None:
-                    found[chunk.chunk_id] = replace(chunk, workspace=workspace)
-        return found
+        return passage_reads.cited_passages(
+            self._repository, sources, self._prompt_passage, self._settings_in
+        )
 
     def meaning_scores(self, claim: str, passages: Sequence[str]) -> list[float]:
         """The reranker's score of each passage for ``claim``, on the 0-1 scale of
@@ -545,33 +495,32 @@ class PipelineCore(TraceRecording):
 
         if overrides.passages_only or int(self._settings.context_neighbor_radius) <= 0:
             return None
-        return lambda chunk: self.neighbour_text(chunk, overrides.narrow)
+        return Widener(
+            lambda chunk: self.neighbour_text(chunk, overrides.narrow),
+            lambda chunks: self.neighbour_texts(chunks, overrides.narrow),
+        )
+
+    def remembered_neighbour_text(self) -> Widener:
+        """``neighbour_text`` read once per passage, the passages a check needs read
+        together (``Widener.prefetch``)."""
+
+        return Widener(self.neighbour_text, self.neighbour_texts)
 
     def neighbour_text(self, chunk: RerankedChunk, narrow: PassageFilter | None = None) -> str:
         """``chunk``'s text with its neighbours (as a question's prompt would have it),
         or its own text when they can't be read."""
 
-        known = self._prompt_passage(chunk.workspace, chunk.chunk_id)
-        if known is not None:
-            # Exactly the text this request's prompt gave it (its neighbours, or none
-            # when it went in alone), without reading them back.
-            return known.expanded_text or known.text
-        settings = self._settings_in(chunk.workspace)
-        try:
-            if chunk.chunk_ordinal is None:
-                # From an answer's sources (no position): read it off the passage.
-                found = self._repository.chunks_for_filename(
-                    settings, chunk.filename, PassageFilter(chunk_ids=(chunk.chunk_id,))
-                )
-                ordinal = found[0].get("chunk_ordinal") if found else None
-                if not isinstance(ordinal, int):
-                    return chunk.text
-                chunk = replace(chunk, chunk_ordinal=ordinal)
-            widened = expand_with_neighbors([chunk], self._repository, settings, narrow=narrow)
-        except Exception:  # noqa: BLE001 - the passage alone is still a fair reading
-            logger.warning("Couldn't read the neighbours of %r.", chunk.chunk_id, exc_info=True)
-            return chunk.text
-        return (widened[0].expanded_text if widened else None) or chunk.text
+        return self.neighbour_texts([chunk], narrow)[0]
+
+    def neighbour_texts(
+        self, chunks: Sequence[RerankedChunk], narrow: PassageFilter | None = None
+    ) -> list[str]:
+        """``neighbour_text`` of each of ``chunks``, read together
+        (``api.passage_reads.neighbour_texts``)."""
+
+        return passage_reads.neighbour_texts(
+            self._repository, chunks, narrow, self._prompt_passage, self._settings_in
+        )
 
     def _stored_tag_variants(self, tags: Sequence[str], settings: AppSettings) -> list[str]:
         """The stored spellings of ``tags``, matched the way tags are de-duplicated.
@@ -653,7 +602,7 @@ class PipelineCore(TraceRecording):
         seed: EmbeddedText | None = None,
         leg_ranks: LegRanks | None = None,
         embeddings_out: list[EmbeddedText] | None = None,
-        shared: _SharedSearch | None = None,
+        shared: SharedSearch | None = None,
     ) -> tuple[list[RetrievedChunk], float, float]:
         """Every query embedded and hybrid-searched side by side, the result lists
         RRF-fused when there are several; the candidates, embed_ms and search_ms.
@@ -693,7 +642,7 @@ class PipelineCore(TraceRecording):
             if embeddings_out is not None:
                 embeddings_out.append(shared.embedding)
             if leg_ranks is not None:
-                _merge_leg_ranks(leg_ranks, shared.leg_ranks)
+                merge_leg_ranks(leg_ranks, shared.leg_ranks)
         points = (
             result_lists[0]
             if len(result_lists) == 1
@@ -745,7 +694,7 @@ class PipelineCore(TraceRecording):
         parts: tuple[list[str], float] | None = None,
         expand_neighbours: bool = True,
         tag_lookup: Future[list[str]] | None = None,
-        shared_also: _SharedSearch | None = None,
+        shared_also: SharedSearch | None = None,
     ) -> RetrievalPhase:
         """Run retrieve -> rerank -> neighbor-expand.
 
@@ -824,7 +773,7 @@ class PipelineCore(TraceRecording):
         # The raw follow-up searched next to its rewrite: a rewrite that lost or changed
         # what the user asked no longer takes the raw question's matches with it.
         extra_query = (also_search or "").strip()
-        shared: _SharedSearch | None = None
+        shared: SharedSearch | None = None
         if extra_query and extra_query.casefold() not in {q.casefold() for q in queries}:
             if shared_also is not None and shared_also.query == extra_query:
                 shared = shared_also  # searched once for every part: its results fused in
@@ -933,7 +882,7 @@ class PipelineCore(TraceRecording):
         tag_lookup: Future[list[str]] | None,
         tags: Sequence[str] | None,
         narrow: PassageFilter | None,
-    ) -> _SharedSearch | None:
+    ) -> SharedSearch | None:
         """``also_search`` embedded and hybrid-searched once, for parts that would each
         have searched it beside themselves; None when no part would."""
 
@@ -952,7 +901,7 @@ class PipelineCore(TraceRecording):
             tag_lookup.result() if tag_lookup is not None else tags,
             **extra,
         )
-        return _SharedSearch(query, embedding, list(points), ranks)
+        return SharedSearch(query, embedding, list(points), ranks)
 
     def _retrieve_parts(
         self,
@@ -1010,62 +959,11 @@ class PipelineCore(TraceRecording):
             )
             for part in questions
         ]
-        merged: list[RerankedChunk] = []
-        seen: set[str] = set()
-        for rank in range(max((len(phase.context_chunks) for phase in phases), default=0)):
-            for phase in phases:
-                if rank < len(phase.context_chunks):
-                    chunk = phase.context_chunks[rank]
-                    if chunk.point_id not in seen:
-                        seen.add(chunk.point_id)
-                        merged.append(chunk)
-        merged = merged[: int(effective_settings.rerank_top_k)]
+        merged = take_in_turn(phases, int(effective_settings.rerank_top_k))
         expanded, context_expansion_ms = self._expand_context(
             merged, effective_settings, expand_neighbours, narrow=narrow
         )
-
-        def unique[T](items: Sequence[T], key: Callable[[T], str]) -> list[T]:
-            out: list[T] = []
-            keys: set[str] = set()
-            for item in items:
-                if key(item) not in keys:
-                    keys.add(key(item))
-                    out.append(item)
-            return out
-
-        leg_ranks: dict[str, list[int | None]] = {}
-        for phase in phases:
-            for point, ranks in phase.leg_ranks.items():
-                leg_ranks.setdefault(point, ranks)
-        return RetrievalPhase(
-            context_chunks=expanded,
-            fused_candidates=unique(
-                [c for phase in phases for c in phase.fused_candidates], lambda c: c.point_id
-            ),
-            scored_chunks=sorted(
-                unique(
-                    sorted(
-                        (c for phase in phases for c in phase.scored_chunks),
-                        key=lambda c: -c.rerank_score,
-                    ),
-                    lambda c: c.point_id,
-                ),
-                key=lambda c: -c.rerank_score,
-            ),
-            embed_ms=sum(phase.embed_ms for phase in phases),
-            search_ms=sum(phase.search_ms for phase in phases),
-            rerank_ms=sum(phase.rerank_ms for phase in phases),
-            rerank_wait_ms=sum(phase.rerank_wait_ms for phase in phases),
-            # The decomposition is a query rewrite, as the expansion is.
-            query_expansion_ms=decompose_ms,
-            context_expansion_ms=context_expansion_ms,
-            diversity_dropped_ids=frozenset().union(*(p.diversity_dropped_ids for p in phases)),
-            relative_cut_ids=frozenset().union(*(p.relative_cut_ids for p in phases)),
-            query_variants=list(questions),
-            # Weak only when no part found a passage clearing the bar.
-            below_min_score=all(phase.below_min_score for phase in phases),
-            leg_ranks=leg_ranks,
-        )
+        return merge_parts(phases, questions, decompose_ms, expanded, context_expansion_ms)
 
     def _retrieve_for_answer(
         self,
@@ -1111,35 +1009,10 @@ class PipelineCore(TraceRecording):
                 should_stop,
                 **inner,
             )
-            phases.append(_in_workspace(phase, name, prefixed=name != first))
-        strong = [phase for phase in phases if not phase.below_min_score]
-        chosen = strong or phases
-        merged = sorted(
-            (chunk for phase in chosen for chunk in phase.context_chunks),
-            key=lambda chunk: -chunk.rerank_score,
-        )[: int(effective_settings.rerank_top_k)]
+            phases.append(in_workspace(phase, name, prefixed=name != first))
+        merged, strong = best_across_workspaces(phases, int(effective_settings.rerank_top_k))
         merged, expansion_ms = self._expand_spanned(merged, scopes, expand, options)
-        leg_ranks: dict[str, list[int | None]] = {}
-        for phase in phases:
-            leg_ranks.update(phase.leg_ranks)
-        return RetrievalPhase(
-            context_chunks=merged,
-            fused_candidates=[c for phase in phases for c in phase.fused_candidates],
-            scored_chunks=sorted(
-                (c for phase in phases for c in phase.scored_chunks), key=lambda c: -c.rerank_score
-            ),
-            embed_ms=sum(phase.embed_ms for phase in phases),
-            search_ms=sum(phase.search_ms for phase in phases),
-            rerank_ms=sum(phase.rerank_ms for phase in phases),
-            rerank_wait_ms=sum(phase.rerank_wait_ms for phase in phases),
-            query_expansion_ms=max((phase.query_expansion_ms for phase in phases), default=0.0),
-            context_expansion_ms=expansion_ms,
-            diversity_dropped_ids=frozenset().union(*(p.diversity_dropped_ids for p in phases)),
-            relative_cut_ids=frozenset().union(*(p.relative_cut_ids for p in phases)),
-            query_variants=phases[0].query_variants if phases else [],
-            below_min_score=not strong,
-            leg_ranks=leg_ranks,
-        )
+        return merge_workspaces(phases, merged, expansion_ms, strong=strong)
 
     @staticmethod
     def _expand_spanned(
@@ -1790,74 +1663,3 @@ class PipelineCore(TraceRecording):
         )
         run.phase, run.fitted = phase, fitted
         return prompt_question, fitted
-
-
-def _stored_chunk(payload: Mapping[str, object], filename: str) -> RerankedChunk | None:
-    """A stored point's payload as a passage to check an answer against."""
-
-    text, chunk_id = payload.get("text"), payload.get("chunk_id")
-    if not isinstance(text, str) or not isinstance(chunk_id, str):
-        return None
-
-    def number(key: str) -> int | None:
-        value = payload.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    section = payload.get("section")
-    return RerankedChunk(
-        point_id=chunk_id,
-        filename=filename,
-        page=number("page") or 0,
-        section=section if isinstance(section, str) else "",
-        chunk_id=chunk_id,
-        text=text,
-        retrieval_score=0.0,
-        rerank_score=0.0,
-        chunk_ordinal=number("chunk_ordinal"),
-        page_end=number("page_end"),
-    )
-
-
-def _in_workspace(phase: RetrievalPhase, workspace: str, *, prefixed: bool) -> RetrievalPhase:
-    """``phase``'s passages tagged with ``workspace``; with ``prefixed``, their point
-    ids (and the drop sets and leg ranks keyed by them) carry it too."""
-
-    def pid(point_id: str) -> str:
-        return f"{workspace}:{point_id}" if prefixed else point_id
-
-    def tag(chunk: RerankedChunk) -> RerankedChunk:
-        return replace(chunk, workspace=workspace, point_id=pid(chunk.point_id))
-
-    return replace(
-        phase,
-        context_chunks=[tag(c) for c in phase.context_chunks],
-        scored_chunks=[tag(c) for c in phase.scored_chunks],
-        fused_candidates=[
-            replace(c, point_id=pid(c.point_id), workspace=workspace)
-            for c in phase.fused_candidates
-        ],
-        diversity_dropped_ids=frozenset(pid(i) for i in phase.diversity_dropped_ids),
-        relative_cut_ids=frozenset(pid(i) for i in phase.relative_cut_ids),
-        leg_ranks={pid(k): v for k, v in phase.leg_ranks.items()},
-    )
-
-
-@dataclasses.dataclass(frozen=True)
-class _SharedSearch:
-    """A query searched once for several retrievals (a compound question's parts)."""
-
-    query: str
-    embedding: EmbeddedText
-    points: list[Any]
-    leg_ranks: LegRanks
-
-
-def _merge_leg_ranks(into: LegRanks, ranks: LegRanks) -> None:
-    """``ranks`` noted in ``into``, keeping each point's best rank per leg."""
-
-    for point, (dense, sparse) in ranks.items():
-        current = into.setdefault(point, [None, None])
-        for index, rank in ((0, dense), (1, sparse)):
-            held = current[index]
-            if rank is not None and (held is None or rank < held):
-                current[index] = rank

@@ -144,11 +144,6 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bootAttempt]);
 
-  /**
-   * The corpus again, from scratch: another workspace is in use. Until it answers the
-   * corpus is unknown (not empty, which said "Upload a document to start."), and a
-   * failure is retried like a failed first listing instead of leaving it empty.
-   */
   /** /config read again (not the whole boot): read once, it went stale for the session
    *  — a provider unreachable at boot stayed disabled after it came up, and a server
    *  restarted with other settings kept its old flags. Not re-run through ``onConfig``:
@@ -163,6 +158,11 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
       // The connection monitor reports an unreachable server; the old copy stays.
     }
   });
+  /**
+   * The corpus again, from scratch: another workspace is in use. Until it answers the
+   * corpus is unknown (not empty, which said "Upload a document to start."), and a
+   * failure is retried like a failed first listing instead of leaving it empty.
+   */
   const relistSequence = useRef(0);
   const relistCorpus = useStableHandler(async () => {
     const sequence = ++relistSequence.current;

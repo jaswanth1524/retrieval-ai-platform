@@ -53,7 +53,7 @@ from api.schemas import (
     SitemapImportResponse,
 )
 from api.settings import AppSettings
-from api.sitemap import ImportStatus, import_status, imports_of
+from api.sitemap import ImportStatus, cancel_import, import_status, imports_of
 from api.url_fetch import (
     fetch_document,
 )
@@ -344,6 +344,6 @@ def cancel_sitemap_import(import_id: str, settings: SettingsDep) -> SitemapImpor
     status = _own_import(import_id, settings)
     if status.finished_at is not None:
         raise HTTPException(status_code=409, detail="That import has already finished.")
-    status.cancel.set()
+    cancel_import(status)
     audit("sitemap.cancel", workspace=workspace_of(settings), import_id=import_id, url=status.url)
     return _import_response(status)

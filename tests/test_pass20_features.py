@@ -247,7 +247,7 @@ def test_a_page_added_from_a_url_can_be_kept_under_a_folder(
 ) -> None:
     from fastapi.testclient import TestClient
 
-    import api.routes.documents_write as documents_write
+    import api.routes.documents_url as documents_write
     from api.dependencies import clear_dependency_caches
     from api.url_fetch import FetchedDocument
     from tests.routes_http.support import hermetic_app, wait_until

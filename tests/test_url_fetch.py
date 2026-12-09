@@ -212,7 +212,7 @@ def test_the_route_is_off_by_default_and_indexes_when_on(monkeypatch: pytest.Mon
     off = make_settings(api_key="full-key", api_read_key="read-key")
     app = hermetic_app(off, QdrantClient(":memory:"))
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(
             fetch_document,
             resolve=resolver({}),
@@ -416,7 +416,7 @@ def test_the_route_limits_fetches_and_checks_the_backlog_first(
         return httpx.Response(200, content=b"Intro\nAlpha.", headers={"content-type": "text/plain"})
 
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
     body = {"url": "https://example.com/alpha.txt?token=secret"}
@@ -432,7 +432,7 @@ def test_the_route_limits_fetches_and_checks_the_backlog_first(
         assert nearly_full.try_reserve(900)
         app.dependency_overrides[get_ingest_backlog] = lambda: nearly_full
         monkeypatch.setattr(
-            "api.routes.documents_write.fetch_document",
+            "api.routes.documents_url.fetch_document",
             functools.partial(
                 fetch_document,
                 resolve=resolver({}),
@@ -450,7 +450,7 @@ def test_the_route_limits_fetches_and_checks_the_backlog_first(
         assert nearly_full.pending_bytes == 900  # nothing was queued
         del app.dependency_overrides[get_ingest_backlog]
         monkeypatch.setattr(
-            "api.routes.documents_write.fetch_document",
+            "api.routes.documents_url.fetch_document",
             functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
         )
 
@@ -659,7 +659,7 @@ def test_the_route_refuses_a_server_chosen_name_that_is_already_indexed(
         return httpx.Response(200, content=b"Intro\nFrom the web.", headers=headers)
 
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
 
@@ -796,7 +796,7 @@ def test_a_fetched_documents_refresh_interval_is_set_listed_and_changed(
         200, content=b"Intro\nFrom the web.", headers={"content-type": "text/plain"}
     )
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
     with TestClient(app) as client:
@@ -849,7 +849,7 @@ def test_a_failed_url_job_is_fetched_again_on_retry(monkeypatch: pytest.MonkeyPa
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
     # Added through the write routes, fetched again by the job routes' retry.
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     monkeypatch.setattr("api.routes.documents_jobs.fetch_document", fake)
 
     def finished(client: TestClient, job_id: str) -> dict[str, Any]:

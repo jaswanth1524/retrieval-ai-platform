@@ -7,6 +7,7 @@ Ingestion depends on the ``WriteRepository`` protocol it declares locally, which
 
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -591,21 +592,29 @@ class VectorRepository:
         return found
 
     def chunks_for_filename(
-        self, settings: AppSettings, filename: str, narrow: PassageFilter | None = None
+        self,
+        settings: AppSettings,
+        filename: str,
+        narrow: PassageFilter | None = None,
+        *,
+        limit: int | None = None,
     ) -> list[dict[str, object]]:
         """Return all payloads for a filename, ordered by ``chunk_ordinal``; with
-        ``narrow``, only those it admits (a summary of pages 3-5).
+        ``narrow``, only those it admits (a summary of pages 3-5). With ``limit``, only
+        the first that many read (in the index's order, then sorted): for a document
+        with no ordinals, whose order is the index's anyway.
 
         Backs the document-content endpoint (reconstruct a document from its chunks for
         the source viewer). Points with no ``chunk_ordinal`` sort last, stably.
         """
 
         self.ensure_ready(settings, strict=False)
+        points = self._scroll_all(
+            settings, scroll_filter=_document_filter(filename, narrow), with_payload=True
+        )
         payloads: list[dict[str, object]] = [
             point.payload
-            for point in self._scroll_all(
-                settings, scroll_filter=_document_filter(filename, narrow), with_payload=True
-            )
+            for point in (points if limit is None else itertools.islice(points, limit))
             if point.payload
         ]
         payloads.sort(key=_chunk_ordinal_sort_key)

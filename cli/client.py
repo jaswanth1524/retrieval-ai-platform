@@ -7,12 +7,13 @@ import datetime
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -207,6 +208,8 @@ class DocragClient:
         # Sent per request, not set on the client, so an injected client (tests pass the
         # app's own TestClient) gets it too without being changed.
         self._headers = {"X-API-Key": key} if key else {}
+        if key:
+            _warn_if_plain_http(url)
         # The workspace to work in (WORKSPACES_ENABLED); none is the default workspace.
         space = workspace if workspace is not None else os.environ.get("DOCRAG_WORKSPACE", "")
         self.workspace = ""
@@ -1218,6 +1221,22 @@ class DocragClient:
         result: dict[str, Any] = self._json("GET", f"/shares/{_quote(share_id)}")
         return result
 
+    def create_share(self, title: str, turns: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """``POST /shares``: a link to these answers (``turns``: question, answer,
+        sources as the answer gave them)."""
+
+        result: dict[str, Any] = self._json(
+            "POST", "/shares", json={"title": title, "turns": [dict(turn) for turn in turns]}
+        )
+        return result
+
+    def access(self) -> dict[str, Any]:
+        """``GET /access``: what this key unlocks (full, read or open), its name, and the
+        workspaces it may use (None: every one)."""
+
+        result: dict[str, Any] = self._json("GET", "/access")
+        return result
+
     def delete_share(self, share_id: str) -> None:
         self._request("DELETE", f"/shares/{_quote(share_id)}")
 
@@ -1313,7 +1332,7 @@ class DocragClient:
                         expected = response.headers.get("X-Content-SHA256") or expected
                         if written and response.status_code != 206:
                             written = 0  # the server sent it whole again
-                        with partial.open("ab" if written else "wb") as out:
+                        with _owner_only(partial, append=bool(written)) as out:
                             for block in response.iter_bytes():
                                 out.write(block)
                                 written += len(block)
@@ -1617,3 +1636,38 @@ def grounding_notes(done: dict[str, Any]) -> list[str]:
         # A follow-up is searched as its rewrite: what was looked for, to check.
         notes.append(f"searched as: {' '.join(searched.split())[:300]}")
     return notes
+
+
+def _owner_only(path: Path, *, append: bool) -> BinaryIO:
+    """``path`` opened for writing (appended to or truncated), readable by this user
+    only: a download may be a whole server's bundle."""
+
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    descriptor = os.open(path, flags, 0o600)
+    if hasattr(os, "fchmod"):
+        try:
+            os.fchmod(descriptor, 0o600)
+        except OSError:
+            pass
+    return os.fdopen(descriptor, "ab" if append else "wb")
+
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+_warned_plain_http: set[str] = set()
+
+
+def _warn_if_plain_http(url: str) -> None:
+    """Warn (once per server) that the key would cross the network in clear text."""
+
+    parsed = httpx.URL(url)
+    host = (parsed.host or "").lower()
+    if parsed.scheme != "http" or host in _LOOPBACK_HOSTS or host.startswith("127."):
+        return
+    if host in _warned_plain_http:
+        return
+    _warned_plain_http.add(host)
+    print(
+        f"Warning: {url} is plain http, so DOCRAG_API_KEY is sent unencrypted to {host}. "
+        "Use https for a server on another machine.",
+        file=sys.stderr,
+    )

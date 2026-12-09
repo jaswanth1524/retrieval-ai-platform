@@ -972,8 +972,11 @@ def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     """Shared answers: list them, print one, or delete one."""
 
     if args.action != "list" and not args.share_id:
-        print(f"error: shares {args.action} needs a share id", file=sys.stderr)
+        what = "a saved answer (a file, or -)" if args.action == "create" else "a share id"
+        print(f"error: shares {args.action} needs {what}", file=sys.stderr)
         return 2
+    if args.action == "create":
+        return _create_share(client, args, out)
     if args.action == "delete":
         client.delete_share(args.share_id)
         print(f"deleted {args.share_id}", file=out)
@@ -1005,6 +1008,57 @@ def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             f"{share.get('created_by')}  {share.get('title')}",
             file=out,
         )
+    return 0
+
+
+def _create_share(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """``shares create PATH``: a share of a saved ``ask --json`` answer; 2 for a file
+    that isn't one, or when the question is known neither from it nor --question."""
+
+    try:
+        path = args.share_id
+        text = sys.stdin.read() if path == "-" else Path(path).read_text("utf-8")
+        saved = json.loads(text)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        print(f"error: {args.share_id}: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(saved, dict) or not isinstance(saved.get("answer"), str):
+        print(f'error: {args.share_id}: it has no "answer"', file=sys.stderr)
+        return 2
+    question = args.question or saved.get("question")
+    if not isinstance(question, str) or not question.strip():
+        print("error: the saved answer doesn't say its question; pass --question", file=sys.stderr)
+        return 2
+    turn = {
+        "question": question,
+        "answer": saved["answer"],
+        "sources": [s for s in saved.get("sources") or [] if isinstance(s, dict)],
+        "answer_status": saved.get("answer_status"),
+        "model": saved.get("model"),
+        "truncated": bool(saved.get("truncated", False)),
+    }
+    title = (args.title or question).strip()[:200]
+    share = client.create_share(title, [turn])
+    if args.json:
+        print(json.dumps(share), file=out)
+    else:
+        print(f"shared as {share.get('id')}", file=out)
+    return 0
+
+
+def cmd_access(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """What this key unlocks: ``full``, ``read`` (asking and reading only) or ``open``
+    (no key configured), its name, and the workspaces it may use."""
+
+    access = client.access()
+    if args.json:
+        print(json.dumps(access), file=out)
+        return 0
+    spaces = access.get("workspaces")
+    print(f"access: {access.get('access')}", file=out)
+    if access.get("key_name"):
+        print(f"key: {access.get('key_name')}", file=out)
+    print(f"workspaces: {', '.join(spaces) if spaces else 'all'}", file=out)
     return 0
 
 

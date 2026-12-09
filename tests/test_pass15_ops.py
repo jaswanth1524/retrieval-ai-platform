@@ -71,7 +71,7 @@ def test_a_retry_never_replaces_an_upload_made_since_the_job_failed(
         return httpx.Response(200, content=serving["body"], headers={"content-type": "text/plain"})
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     monkeypatch.setattr("api.routes.documents_jobs.fetch_document", fake)
     with TestClient(app) as client:
         accepted = client.post(
@@ -180,7 +180,7 @@ def test_the_same_bytes_under_a_new_etag_keep_the_answer_cache(
         )
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     with TestClient(app) as client:
         url = {"url": "https://example.com/page.txt"}
         first = client.post("/documents/from-url", json=url).json()

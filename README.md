@@ -46,7 +46,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 - **More in the chat**: recently deleted conversations can be restored for 30 days (from the conversation list); an answer can be asked again with another configured model and compared side by side with the first; selecting text in an answer or passage offers Ask about this, Similar passages and Copy as quote; the source viewer has a table of contents (`GET /documents/{filename}/outline`) and "Copy with citation"; the Search panel keeps recent searches, groups results by document, downloads them as CSV and explains why an expected passage didn't come up (`explain` on `POST /search`, `docrag search --explain --expect FILE`). Single-key shortcuts can be switched off in Settings, and the API key field has "Test key".
 - **Chat UX**: markdown-rendered answers (images in answers are never loaded — only their alt text shows, so a poisoned document can't make the browser fetch a URL; links open in a new tab), copy-to-clipboard with the citations as footnotes, retry on failure (and "Ask again" on a question left without an answer; a question refused because the server is busy is asked again after a countdown), a "weakly supported" flag when the best passage only just cleared the bar, "not relevant" feedback on a single cited source, edit a question and ask again in a forked conversation, chat export (Markdown/JSON) and JSON import, conversation search (list and ⌘K palette), keyboard shortcuts (⌘K palette, ⌘⇧O new chat, ⌘U upload, ⌘, settings, ⌘J theme, ⌘⇧F search passages, ⌘\\ inspector, `/` focus the question box, `]`/`[` next/previous conversation, Esc stop the answer; `?` lists them all; on touch screens Enter starts a new line and the Ask button sends), "Ask about these" on documents to scope the chat to them, and a responsive layout with a light/dark theme that follows the OS until you pick one — on narrow screens the side panel and the inspector open as drawers. Works over plain HTTP on a LAN address (Compose serves loopback only unless `API_BIND=0.0.0.0`; set `API_KEY` too), and several tabs share one history. History lives in IndexedDB (localStorage keeps a compact copy for first paint), so it isn't capped by localStorage's ~5 MB.
 - **Evaluation harness**: retrieval-quality metrics (hit@k, recall@k, MRR, nDCG@k) at file and chunk level over a labeled dataset — measured on the same retrieval path the API runs, per stage (`--arm reranked|fused|dense|sparse`) — with a fixture corpus, a committed baseline and a regression gate that refuses to compare mismatched runs, plus an answer-generation mode feeding the RAGAS runner (`eval/harness.py`; RAGAS can judge with a local model via `--llm`). CI runs the handbook set against its baseline on every push.
-- **Access and limits**: an optional shared `API_KEY`, plus an optional read-only `API_READ_KEY` for people who should ask questions but not change the corpus (403 on uploads, deletes, re-index, tags, export, import, feedback and metrics; the UI asks `GET /access` and hides those controls). `ALLOWED_REQUEST_PROVIDERS` limits which LLM providers a question may switch to, so a caller can't pick a paid one. Unauthorized or oversized requests are refused before their body is read. At most `MAX_CONCURRENT_QUESTIONS` questions run at once; past that a question gets 429 + `Retry-After`, and uploads past the indexing queue's limit wait and retry on their own. `RATE_LIMIT_PER_MINUTE` (off by default) caps each client's changes and wrong-key attempts per minute.
+- **Access and limits**: an optional shared `API_KEY`, plus an optional read-only `API_READ_KEY` for people who should ask questions but not change the corpus (403 on uploads, deletes, re-index, tags, export, import, feedback and metrics; the UI asks `GET /access` and hides those controls). `ALLOWED_REQUEST_PROVIDERS` limits which LLM providers a question may switch to, so a caller can't pick a paid one. Unauthorized or oversized requests are refused before their body is read. At most `MAX_CONCURRENT_QUESTIONS` questions run at once; past that a question gets 429 + `Retry-After`, and uploads past the indexing queue's limit wait and retry on their own. `RATE_LIMIT_PER_MINUTE` (off by default) caps each client's changes and wrong-key attempts per minute. Everyone holding the shared `API_READ_KEY` counts as one owner ("read"): they see each other's traces, batches and shares, and can delete each other's shares. Give people who shouldn't see each other's questions named keys (`API_KEYS_FILE`). `DOCS_ENABLED=false` turns off `/docs` and `/redoc`, whose pages load Swagger UI and ReDoc from a CDN on the UI's origin.
 - **Backup and restore**: `GET /export` (full key; "Download a backup" in the ⌘K palette) returns a zip with a manifest of every document (tags, upload time, chunker version), the stored originals and the feedback rows. `POST /import` ("Restore documents from a backup") re-indexes each stored original with its tags and upload time and adds the feedback back; documents already indexed are kept as they are.
 - **Named keys** (`API_KEYS_FILE`): keys with a name, a level and the workspaces they may use, in a TOML file of their SHA-256s that is read again when it changes; audit events name the key. A key can also have `expires = 2027-01-31`, `disabled = true`, its own `rate_per_minute`, and two `sha256` values while it is being changed. `docrag new-key NAME [--read] [--allow WS]` prints a key and its entry.
 - **Shared answers** (opt-in, `SHARES_ENABLED`): "Share link" under an answer (or the whole conversation from ⌘K) stores a frozen copy and copies a `#s=…` link that opens read-only for anyone whose key may use that workspace; expires after `SHARE_TTL_DAYS`.
@@ -338,6 +338,8 @@ docrag workspaces list|create NAME|delete NAME
 docrag watch [--scan]                    # the watched folder's state
 docrag versions handbook.pdf [--restore VERSION]   # needs RAW_DOCUMENT_VERSIONS
 docrag shares [show ID | delete ID] [--mine]       # shared answers (SHARES_ENABLED)
+docrag shares create ANSWER.json [--title T] [--question Q]  # share a saved `ask --json` answer
+docrag access                                     # what this key unlocks, and its workspaces
 docrag ask "..." --json > a.json && docrag recheck a.json   # does it still hold?
 docrag queries [--uncovered|--recheck]   # the query log (QUERY_LOG_ENABLED)
 docrag export backup.zip                 # and: import backup.zip
@@ -382,18 +384,20 @@ no limit); anything still indexing then is reported and goes on on the server.
 
 The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
 `read_document`, `document_outline`, `document_versions`, `verify_text`, `index_status`,
-`list_jobs`, `list_workspaces`, `continue_answer` (finish an answer cut off at the output
-limit) and `explain_answer` (how an answer was found; both take the trace id `ask`
-prints) to an
+`list_jobs`, `job_status`, `list_workspaces`, `continue_answer` (finish an answer cut off at the output
+limit), `explain_answer` (how an answer was found; both take the trace id `ask`
+prints), `access` (what the key unlocks: whether write tools would work), `list_shares`
+and `read_share` (shared answers), `list_traces` (recent questions and their trace ids)
+and `recheck_answer` (whether an earlier answer still holds) to an
 MCP client, all read-only (the read-only key is
 enough). Answers keep their citations and list the exact sentences each one rests on, so
 the client can quote them with filename, page and section; `ask` and `search_passages`
 take `tags`, `ask` takes the conversation so far as `history` for a follow-up, and
 `read_document` reads around a cited chunk (`around_chunk_id`). Started with
 `--allow-writes` (or `DOCRAG_MCP_ALLOW_WRITES=1`) and the full key, it also offers
-`add_url`, `add_note`, `add_file` (a local file; `DOCRAG_MCP_FILE_ROOT` limits which, and without it no hidden file or file in a hidden folder such as `.env` or `~/.ssh` is sent),
-`rate_answer` (thumbs up or down, with FEEDBACK_ENABLED), `tag_document`, `reindex`,
-`retry_job` and `job_status`, so an agent can add to the corpus and re-tag it, never
+`add_url`, `add_note`, `add_file` (a local file; `DOCRAG_MCP_FILE_ROOT` limits which, and without it no hidden file or file in a hidden folder such as `.env` or `~/.ssh` is sent; nothing under `/proc`, `/sys` or `/dev`, nor anything but a regular file, is ever sent),
+`rate_answer` (thumbs up or down, with FEEDBACK_ENABLED), `tag_document`, `reindex` and
+`retry_job`, so an agent can add to the corpus and re-tag it, never
 delete. Only `--allow-deletes` (or
 `DOCRAG_MCP_ALLOW_DELETES=1`) adds `delete_document`: it removes a document and its
 stored originals, and an agent can repeat the name it asks for, so give it only to an

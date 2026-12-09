@@ -184,14 +184,18 @@ def low_on_space(settings: AppSettings, directory: str | Path | None) -> str | N
     )
 
 
-def require_import_room(settings: AppSettings) -> None:
+def require_import_room(settings: AppSettings, *, sitemap: bool = False) -> None:
     """A 429 when MAX_WAITING_IMPORTS background imports already wait their turn, before
-    another's file is copied (each keeps a spooled copy until it runs)."""
+    another's file is copied (each keeps a spooled copy until it runs). ``sitemap``:
+    counts the sitemap imports waiting instead (each holds its page list and a copy of
+    the index's names)."""
 
     from api.imports import waiting_imports
+    from api.sitemap import waiting_page_imports
 
     limit = int(settings.max_waiting_imports)
-    if limit and waiting_imports() >= limit:
+    waiting = waiting_page_imports() if sitemap else waiting_imports()
+    if limit and waiting >= limit:
         raise HTTPException(
             status_code=429,
             detail=(

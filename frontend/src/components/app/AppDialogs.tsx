@@ -1,9 +1,9 @@
 import { lazy, Suspense } from 'react';
 import type { ComponentProps } from 'react';
-import BatchDialog from '../BatchDialog';
+import type BatchDialogComponent from '../BatchDialog';
 import LazyChunkBoundary from '../LazyChunkBoundary';
 import Presence from '../Presence';
-import VerifyDialog from '../VerifyDialog';
+import type VerifyDialogComponent from '../VerifyDialog';
 // Types only (erased at build): the code itself stays in the lazy chunks below.
 import type CommandPaletteComponent from '../CommandPalette';
 import type DocumentViewerComponent from '../DocumentViewer';
@@ -22,6 +22,9 @@ const SettingsModal = lazy(() => import('../SettingsModal'));
 const SummaryDialog = lazy(() => import('../SummaryDialog'));
 const ShortcutsDialog = lazy(() => import('../ShortcutsDialog'));
 const SharedView = lazy(() => import('../SharedView'));
+// Opened from the palette or a selection only: not in the first paint's bundle.
+const BatchDialog = lazy(() => import('../BatchDialog'));
+const VerifyDialog = lazy(() => import('../VerifyDialog'));
 
 type PropsOf<T extends (props: never) => unknown> = Parameters<T>[0];
 type Shown<P> = P | null | false | undefined;
@@ -34,8 +37,8 @@ export interface AppDialogsProps {
   inspector: Shown<ComponentProps<typeof InspectorComponent>>;
   palette: Shown<ComponentProps<typeof CommandPaletteComponent>>;
   shortcuts: Shown<ComponentProps<typeof ShortcutsDialogComponent>>;
-  batch: Shown<PropsOf<typeof BatchDialog>>;
-  verify: Shown<PropsOf<typeof VerifyDialog>>;
+  batch: Shown<PropsOf<typeof BatchDialogComponent>>;
+  verify: Shown<PropsOf<typeof VerifyDialogComponent>>;
   share: Shown<ComponentProps<typeof SharedViewComponent>>;
   summary: Shown<ComponentProps<typeof SummaryDialogComponent>>;
   settings: Shown<ComponentProps<typeof SettingsModalComponent>>;
@@ -57,15 +60,31 @@ export default function AppDialogs({
 }: AppDialogsProps) {
   return (
     <LazyChunkBoundary onDismiss={onChunkError}>
+      {/* A boundary each: one dialog's code still loading used to hide every other
+          (an open Inspector vanished on the first ⌘K) and undo their focus. */}
       <Suspense fallback={null}>
         <Presence when={inspector}>{(props) => (props ? <Inspector {...props} /> : null)}</Presence>
+      </Suspense>
+      <Suspense fallback={null}>
         <Presence when={palette}>{(props) => (props ? <CommandPalette {...props} /> : null)}</Presence>
+      </Suspense>
+      <Suspense fallback={null}>
         <Presence when={shortcuts}>{(props) => (props ? <ShortcutsDialog {...props} /> : null)}</Presence>
+      </Suspense>
+      <Suspense fallback={null}>
         <Presence when={batch}>{(props) => (props ? <BatchDialog {...props} /> : null)}</Presence>
+      </Suspense>
+      <Suspense fallback={null}>
         <Presence when={verify}>{(props) => (props ? <VerifyDialog {...props} /> : null)}</Presence>
-        {share && <SharedView {...share} />}
+      </Suspense>
+      <Suspense fallback={null}>{share && <SharedView {...share} />}</Suspense>
+      <Suspense fallback={null}>
         <Presence when={summary}>{(props) => (props ? <SummaryDialog {...props} /> : null)}</Presence>
+      </Suspense>
+      <Suspense fallback={null}>
         <Presence when={settings}>{(props) => (props ? <SettingsModal {...props} /> : null)}</Presence>
+      </Suspense>
+      <Suspense fallback={null}>
         <Presence when={viewer}>{(props) => (props ? <DocumentViewer {...props} /> : null)}</Presence>
       </Suspense>
     </LazyChunkBoundary>

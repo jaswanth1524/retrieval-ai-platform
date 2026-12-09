@@ -1,9 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { matchRanges } from '../utils/find';
 import { isShortcutModifier } from '../utils/platform';
 import { api, apiErrorMessage, getWorkspace } from '../api/client';
 import type { ContentPage } from '../api/client';
-import { rememberReading } from '../utils/readingMemory';
+import { readingWriter, rememberReading } from '../utils/readingMemory';
 import type { DocumentChunkResponse, DocumentContentResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
 import { CITATION_WINDOW_RADIUS, takePrefetchedContent } from '../utils/contentPrefetch';
@@ -62,6 +62,7 @@ type ViewerMode = 'passages' | 'original';
 // Mirrors CONTENT_UNPAGED_MAX_CHUNKS (api/main.py): the most one unpaged request returns.
 const UNPAGED_MAX_CHUNKS = 2000;
 const WINDOW_RADIUS = CITATION_WINDOW_RADIUS;
+const COPIED_RESET_MS = 1500;
 
 interface Loaded {
   chunks: DocumentChunkResponse[];
@@ -103,6 +104,12 @@ function DocumentViewer({
   const contentsButtonRef = useRef<HTMLButtonElement>(null);
   // Which passage "Copy with citation" just copied (its button says so).
   const [copiedChunk, setCopiedChunk] = useState<string | null>(null);
+  // "Copied" goes back to "Copy with citation" after a moment, as the answer's does.
+  useEffect(() => {
+    if (copiedChunk === null) return;
+    const timer = setTimeout(() => setCopiedChunk(null), COPIED_RESET_MS);
+    return () => clearTimeout(timer);
+  }, [copiedChunk]);
   const [findQuery, setFindQuery] = useState('');
   const [findIndex, setFindIndex] = useState(0);
   const findInputRef = useRef<HTMLInputElement>(null);
@@ -125,7 +132,7 @@ function DocumentViewer({
   });
   const mode: ViewerMode = modeFor.filename === filename ? modeFor.mode : 'passages';
   const setMode = (next: ViewerMode) => setModeFor({ filename, mode: next });
-  const original = useOriginalPreview(filename, mode === 'original');
+  const original = useOriginalPreview(filename, mode === 'original', workspace);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -187,6 +194,9 @@ function DocumentViewer({
     }
     setLoaded(null);
     setError(null);
+    // A "Load more" this reload aborts never settles to clear its own flag: the
+    // buttons it disabled stayed disabled for as long as the viewer was open.
+    setLoadingMore(false);
     lastScrolledChunkIdRef.current = null;
     const page: ContentPage = chunkId
       ? { around: chunkId, radius: WINDOW_RADIUS }
@@ -295,11 +305,24 @@ function DocumentViewer({
         (element) => element.getBoundingClientRect().bottom > frameTop + 8,
       );
       if (visible?.dataset.chunkId) {
-        rememberReading(getWorkspace() ?? '', filename, visible.dataset.chunkId);
+        // The workspace the document is read in: one cited from another workspace was
+        // remembered under the one in use, and reopened there at a passage it lacks.
+        placeWriter.remember(workspace ?? getWorkspace() ?? '', filename, visible.dataset.chunkId);
       }
     });
   };
-  useEffect(() => () => cancelAnimationFrame(placeFrameRef.current), []);
+  // Written at most every half second, and only when the top passage changed: each
+  // write parses and rewrites the whole store, and it ran on every scrolled frame.
+  const [placeWriter] = useState(() => readingWriter(rememberReading));
+  useEffect(() => {
+    const flush = () => placeWriter.flush();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      cancelAnimationFrame(placeFrameRef.current);
+      flush();
+    };
+  }, [placeWriter]);
   // The chunk to focus once a load lands, when the button that asked for it is gone
   // (the last page loaded): focus fell to <body> inside a modal dialog otherwise.
   const focusChunkRef = useRef<string | null>(null);
@@ -367,14 +390,26 @@ function DocumentViewer({
 
   // Every occurrence in the loaded passages, in reading order: next/previous step
   // through these, not through passages (a passage with three mentions is three stops).
+  // Deferred: typing stays quick while up to 2000 passages are searched and marked.
+  const deferredQuery = useDeferredValue(findQuery);
+  const activeQuery = findOpen && deferredQuery.trim() ? deferredQuery : '';
+  // Each passage's matches, worked out once per query (they were found up to three
+  // times per passage per render: here, in the row, and in FoundText).
+  const rangesByChunk = useMemo(() => {
+    const found = new Map<string, Array<[number, number]>>();
+    if (!activeQuery) return found;
+    for (const chunk of chunks ?? []) {
+      const ranges = matchRanges(chunk.text, activeQuery);
+      if (ranges.length > 0) found.set(chunk.chunk_id, ranges);
+    }
+    return found;
+  }, [chunks, activeQuery]);
   const findMatches = useMemo(
     () =>
-      findOpen && findQuery.trim()
-        ? (chunks ?? []).flatMap((chunk) =>
-            matchRanges(chunk.text, findQuery).map(([start]) => ({ chunk_id: chunk.chunk_id, start })),
-          )
-        : [],
-    [chunks, findOpen, findQuery],
+      (chunks ?? []).flatMap((chunk) =>
+        (rangesByChunk.get(chunk.chunk_id) ?? []).map(([start]) => ({ chunk_id: chunk.chunk_id, start })),
+      ),
+    [chunks, rangesByChunk],
   );
   const matchedPassages = useMemo(
     () => new Set(findMatches.map((match) => match.chunk_id)).size,
@@ -607,6 +642,7 @@ function DocumentViewer({
         {mode === 'passages' && outlineOpen && onGoTo && (
           <ViewerOutline
             filename={filename}
+            workspace={workspace}
             onGoTo={(target) => {
               setOutlineOpen(false);
               // The passage already shown as the target: nothing reloads, so scroll
@@ -640,6 +676,9 @@ function DocumentViewer({
             searchingAll={loadingMore}
           />
         )}
+        <span className="visually-hidden" role="status" data-testid="viewer-copied-status">
+          {copiedChunk !== null ? 'Copied the passage with its citation.' : ''}
+        </span>
         <div
           ref={bodyRef}
           className="document-viewer__body"
@@ -777,24 +816,12 @@ function DocumentViewer({
                     </button>
                   </form>
                 )}
-                <p className="document-viewer__chunk-text" dir="auto">
-                  {findOpen && findQuery.trim() && matchRanges(chunk.text, findQuery).length > 0 ? (
-                    <FoundText
-                      text={chunk.text}
-                      query={findQuery}
-                      current={currentMatch?.chunk_id === chunk.chunk_id ? currentMatch.start : null}
-                    />
-                  ) : isTarget && highlights?.length ? (
-                    <MarkedText
-                      text={chunk.text}
-                      quotes={highlights}
-                      className="document-viewer__quote"
-                      testId="viewer-quote"
-                    />
-                  ) : (
-                    chunk.text
-                  )}
-                </p>
+                <ChunkText
+                  text={chunk.text}
+                  ranges={rangesByChunk.get(chunk.chunk_id)}
+                  current={currentMatch?.chunk_id === chunk.chunk_id ? currentMatch.start : null}
+                  quotes={isTarget ? highlights : undefined}
+                />
               </div>
             );
           })}
@@ -831,3 +858,30 @@ function DocumentViewer({
 // Memoized: App re-renders on every frame of a streaming answer, and an open viewer
 // holds up to every passage of a document.
 export default memo(DocumentViewer);
+
+/** A passage's text: marked where Find matched it, or where the answer quoted it.
+ *  Memoized: a keystroke in Find, an ask box opening or a copy redrew every loaded
+ *  passage's text (up to 2000 of them). */
+const ChunkText = memo(function ChunkText({
+  text,
+  ranges,
+  current,
+  quotes,
+}: {
+  text: string;
+  ranges: Array<[number, number]> | undefined;
+  current: number | null;
+  quotes: string[] | undefined;
+}) {
+  return (
+    <p className="document-viewer__chunk-text" dir="auto">
+      {ranges ? (
+        <FoundText text={text} ranges={ranges} current={current} />
+      ) : quotes?.length ? (
+        <MarkedText text={text} quotes={quotes} className="document-viewer__quote" testId="viewer-quote" />
+      ) : (
+        text
+      )}
+    </p>
+  );
+});

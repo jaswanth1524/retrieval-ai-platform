@@ -155,7 +155,7 @@ def test_a_zip_at_a_url_is_accepted_while_the_indexing_queue_is_full(
         )
 
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
     clear_dependency_caches()

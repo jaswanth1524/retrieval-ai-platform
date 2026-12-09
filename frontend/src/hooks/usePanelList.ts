@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../api/client';
 
 interface PanelList<T> {
-  /** null while loading (or before the first load). */
+  /** null before the first load (and while another workspace's list loads). */
   items: T[] | null;
   error: string | null;
   /** Load again (Refresh), aborting a load still in flight. */
   load: () => void;
+  /** A load is in flight while ``items`` (from the last one) stay shown. */
+  refreshing: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export function usePanelList<T>(
 ): PanelList<T> {
   const [items, setItems] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   // The latest callbacks, so `load` keeps one identity and the effect runs per opening.
   const fetchRef = useRef(fetchItems);
@@ -39,7 +42,9 @@ export function usePanelList<T>(
     const controller = new AbortController();
     requestRef.current = controller;
     const { signal } = controller;
-    setItems(null);
+    // The list shown stays while it is read again (a Refresh, a filter): blanking it
+    // to a skeleton each time flashed the panel and lost its scroll position.
+    setRefreshing(true);
     setError(null);
     fetchRef
       .current(signal)
@@ -50,14 +55,23 @@ export function usePanelList<T>(
         if (signal.aborted) return;
         onErrorRef.current(err);
         setError(apiErrorMessage(err, fallbackMessage));
+      })
+      .finally(() => {
+        if (requestRef.current === controller) setRefreshing(false);
       });
   });
 
+  // Another workspace's list is another list: the old one goes at once.
+  const shownKeyRef = useRef(reloadKey);
   useEffect(() => {
     if (!active) return;
+    if (!Object.is(shownKeyRef.current, reloadKey)) {
+      shownKeyRef.current = reloadKey;
+      setItems(null);
+    }
     loadRef.current();
     return () => requestRef.current?.abort();
   }, [active, reloadKey]);
 
-  return { items, error, load: loadRef.current };
+  return { items, error, load: loadRef.current, refreshing };
 }

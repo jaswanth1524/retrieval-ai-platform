@@ -8,9 +8,9 @@ x-logging: &default-logging
 
 services:
   qdrant:
-    # Pinned: server-side hybrid (prefetch + RRF fusion) depends on the Qdrant version,
+    # Pinned by tag and digest: server-side hybrid (prefetch + RRF fusion) depends on the Qdrant version,
     # and :latest silently changed it under an existing install on every pull.
-    image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.19.1}
+    image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.19.1@sha256:12364fe851b9f17356fc88189fc06d1b521262e04659ec7345975b00c9246a10}
     restart: unless-stopped
     logging: *default-logging
     # A cap, so a runaway Qdrant can't take all of Docker's memory (the API has its
@@ -181,6 +181,11 @@ services:
     profiles: ["ollama"]
     restart: unless-stopped
     logging: *default-logging
+    # A cap, so a model too big for the box stops Ollama, not the API or Qdrant beside
+    # it. Raise it for a model over ~12 GB.
+    mem_limit: ${OLLAMA_MEM_LIMIT:-16g}
+    # Ollama needs no Linux capability (checked: serve, pull and generate on CPU).
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     volumes:
@@ -196,6 +201,9 @@ services:
     profiles: ["ollama"]
     restart: "no"
     logging: *default-logging
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     environment:
       OLLAMA_HOST: http://ollama:11434
     entrypoint: ["ollama", "pull", "${LLM_MODEL:-llama3.1:8b}"]

@@ -263,6 +263,11 @@ a {
   display: none;
 }
 
+/* The open rail panel, marked aria-busy while its list is read again (the rows stay). */
+.app-rail-panel {
+  display: contents;
+}
+
 /* Read by screen readers, not shown: status lines, words behind an icon. */
 .visually-hidden {
   position: absolute;
