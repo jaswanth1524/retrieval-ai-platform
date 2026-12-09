@@ -117,13 +117,29 @@ def _limit_memory(settings: AppSettings) -> None:
     parser blowing up fails with MemoryError in the child instead of the container's
     OOM killer picking a process — possibly the API's, which holds the models."""
 
+    if platform.system() != "Linux":
+        return
+    _kill_me_first()
     limit_mb = int(settings.parse_memory_limit_mb)
-    if limit_mb <= 0 or platform.system() != "Linux":
+    if limit_mb <= 0:
         return
     import resource
 
     limit = limit_mb * 1024 * 1024
     resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+
+def _kill_me_first() -> None:
+    """Make this parse child the OOM killer's first choice (Linux): it shares the API's
+    memory cgroup, and without PARSE_MEMORY_LIMIT_MB a parser blowing up could get the
+    API process (which holds the models) killed instead. Raising one's own score needs no
+    privilege, even with every capability dropped."""
+
+    try:
+        with open("/proc/self/oom_score_adj", "w", encoding="ascii") as handle:
+            handle.write("1000")
+    except OSError:
+        logger.debug("Could not raise the parse child's OOM score.", exc_info=True)
 
 
 class ParsedSections(list[DocumentSection]):

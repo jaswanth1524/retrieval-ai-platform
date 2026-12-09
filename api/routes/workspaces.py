@@ -17,7 +17,7 @@ from api import imports
 from api.answer_cache import AnswerCache
 from api.audit import audit
 from api.batch_jobs import batch_job_store
-from api.corpus import bump_corpus_generation
+from api.corpus import bump_corpus_generation, forget_corpus
 from api.dependencies import (
     clear_workspace_raw_stores,
     get_answer_cache,
@@ -165,8 +165,8 @@ def _delete_if_empty(client: QdrantClient, target: AppSettings, name: str) -> No
     forget_metadata(client, target.qdrant_collection)
     forget_workspace(client, target.qdrant_collection)
     # Answers cached for it are for a corpus that is gone (a workspace created again
-    # under this name starts at a generation it never had).
-    bump_corpus_generation(collection=target.qdrant_collection)
+    # under this name starts at a generation it never had); its change log goes too.
+    forget_corpus(target.qdrant_collection)
     # The cached store for its directory: dropped, so a workspace created again
     # under this name starts from a fresh one (save also remakes the directory).
     clear_workspace_raw_stores()
@@ -256,7 +256,7 @@ async def create_workspace(
             repository.ensure_writable, settings_for(settings, name), create_workspace=True
         )
     )
-    audit("workspace.create", workspace=name)
+    await run_in_threadpool(audit, "workspace.create", workspace=name)
     return WorkspaceResponse(name=name)
 
 

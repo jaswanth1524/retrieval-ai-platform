@@ -269,6 +269,8 @@ class TraceArchiveStore(Protocol):
 
     def get(self, trace_id: str) -> QueryTrace | None: ...
 
+    def get_many(self, trace_ids: Sequence[str]) -> dict[str, QueryTrace]: ...
+
     def recent(self, workspace: str | None, limit: int) -> list[QueryTrace]: ...
 
     def summaries(
@@ -350,6 +352,24 @@ class TraceStore:
         except Exception:  # noqa: BLE001 - an unreadable archive is a miss
             logger.warning("Could not read trace %s from the archive.", trace_id, exc_info=True)
             return None
+
+    def get_many(self, trace_ids: Sequence[str]) -> dict[str, QueryTrace]:
+        """Snapshots of the traces of ``trace_ids`` still known, by id (as ``get`` for
+        each): memory first, the rest from the archive in one read."""
+
+        found: dict[str, QueryTrace] = {}
+        with self._lock:
+            for trace_id in trace_ids:
+                trace = self._traces.get(trace_id)
+                if trace is not None:
+                    found[trace_id] = replace(trace)
+        missing = [trace_id for trace_id in trace_ids if trace_id not in found]
+        if missing and self._archive is not None:
+            try:
+                found.update(self._archive.get_many(missing))
+            except Exception:  # noqa: BLE001 - an unreadable archive is a miss
+                logger.warning("Could not read traces from the archive.", exc_info=True)
+        return found
 
     def delete_workspace(self, workspace: str) -> int:
         """Forget ``workspace``'s traces (it was deleted), in memory and archived; how

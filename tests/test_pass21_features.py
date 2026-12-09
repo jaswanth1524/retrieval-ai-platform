@@ -220,7 +220,7 @@ def test_a_sitemap_dry_run_lists_its_pages_and_fetches_none(monkeypatch: Any) ->
         )
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     with _client("unused", url_ingest_enabled=True) as client:
         body = {"url": "https://example.com/sitemap.xml", "dry_run": True}
         dry = client.post("/documents/from-sitemap", json=body).json()

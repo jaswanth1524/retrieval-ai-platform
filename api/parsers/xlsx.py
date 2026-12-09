@@ -57,6 +57,12 @@ def parse_xlsx_document(
     sections: list[DocumentSection] = []
     cells = 0
     skipped_sheets = skipped_rows = 0
+    # One archive for every sheet's layout: it used to be reopened (its whole directory
+    # read again) per sheet.
+    try:
+        layouts: ZipFile | None = ZipFile(BytesIO(content))
+    except (BadZipFile, OSError):
+        layouts = None
     try:
         for page, sheet in enumerate(workbook.worksheets, start=1):
             # Hidden and very hidden sheets (INDEX_HIDDEN_CONTENT): what the workbook
@@ -70,7 +76,7 @@ def parse_xlsx_document(
             # Hidden rows and columns (INDEX_HIDDEN_CONTENT) and merged cells, read
             # from the sheet's XML: the read-only reader reports neither. Row numbers
             # stay the sheet's.
-            layout = _sheet_layout(content, getattr(sheet, "_worksheet_path", ""))
+            layout = _sheet_layout(layouts, getattr(sheet, "_worksheet_path", ""))
             hidden_rows, hidden_columns = (
                 (frozenset(), frozenset()) if hidden else (layout.rows, layout.columns)
             )
@@ -104,6 +110,8 @@ def parse_xlsx_document(
         raise DocumentParseError(f"Could not parse XLSX '{filename}'.") from exc
     finally:
         workbook.close()
+        if layouts is not None:
+            layouts.close()
     warn_hidden(filename, skipped_sheets, "sheet(s)")
     warn_hidden(filename, skipped_rows, "row(s)")
     if not sections:
@@ -131,19 +139,19 @@ class _SheetLayout:
     anchors: frozenset[tuple[int, int]] = frozenset()
 
 
-def _sheet_layout(content: bytes, sheet_path: str) -> _SheetLayout:
+def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
     """The row numbers and column numbers (1-based) a sheet hides and its merged
     ranges, streamed from its XML; none when it can't be read (the sheet is then read
     whole and unmerged, as before)."""
 
-    if not sheet_path:
+    if not sheet_path or archive is None:
         return _SheetLayout()
     rows: set[int] = set()
     columns: set[int] = set()
     merges: dict[int, list[tuple[int, tuple[int, int]]]] = {}
     merged = 0
     try:
-        with ZipFile(BytesIO(content)) as archive, archive.open(sheet_path.lstrip("/")) as xml:
+        with archive.open(sheet_path.lstrip("/")) as xml:
             # A row may leave out its number ("r"): it is then the one after the last.
             # Such rows, and one unreadable attribute, used to make the whole sheet
             # read as hiding nothing.

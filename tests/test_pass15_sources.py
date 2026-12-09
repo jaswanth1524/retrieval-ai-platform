@@ -146,7 +146,7 @@ def test_a_sitemaps_pages_are_fetched_and_queued_in_the_background(
         )
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
 
     response = client.post(
         "/documents/from-sitemap",
@@ -172,7 +172,7 @@ def test_a_page_that_is_not_a_sitemap_is_a_400(
         return httpx.Response(200, content=b"<html></html>", headers={"content-type": "text/html"})
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     response = client.post("/documents/from-sitemap", json={"url": "https://example.com/"})
     assert response.status_code == 400
 
@@ -196,7 +196,7 @@ def test_the_cli_ingests_a_zip_and_adds_a_sitemap(
         return httpx.Response(200, content=b"Intro\npage", headers={"content-type": "text/plain"})
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_write.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     out = io.StringIO()
     assert (
         main(

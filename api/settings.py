@@ -497,6 +497,9 @@ class AppSettings(BaseSettings):
     backup_interval_hours: PositiveFloat = 24
     # Scheduled backups kept per workspace (newest first).
     backup_keep: PositiveInt = 7
+    # Days the backups of a deleted workspace (set aside in BACKUP_DIR/.deleted/) are
+    # kept before the scheduler removes them. 0 = kept until removed by hand.
+    backup_deleted_keep_days: int = Field(default=0, ge=0)
     # Originals of each scheduled backup parsed and chunked right after it is written (a
     # restore drill, POST /backups/{name}/drill's, nothing indexed): a backup whose
     # originals no longer make documents with this server's parsers fails, and is
@@ -905,6 +908,10 @@ class AppSettings(BaseSettings):
     # Read again when it changes. Set alone or with API_KEY: either turns the key check
     # on. Audit lines then say which key acted. `docrag new-key` writes an entry.
     api_keys_file: str = ""
+    # The interactive API docs at /docs and /redoc. Their pages load Swagger UI and
+    # ReDoc from a CDN, on the same origin as the UI (which keeps the key in the
+    # browser); false turns them off. /openapi.json is served either way.
+    docs_enabled: bool = True
 
     # Verbosity of the application's own loggers (the "api" and "eval" namespaces).
     # api/logging_config.py consumes this via dictConfig at app construction; without

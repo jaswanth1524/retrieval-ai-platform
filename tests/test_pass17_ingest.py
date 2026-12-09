@@ -27,7 +27,7 @@ def test_a_url_named_like_an_uploaded_document_is_refused_unless_replacing(
         )
 
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
     with TestClient(app) as client:

@@ -29,7 +29,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -51,6 +51,9 @@ from api.notify import notify
 from api.settings import AppSettings
 
 logger = logging.getLogger(__name__)
+
+# Distinct folder problems remembered (to be said once each) before they are forgotten.
+_MAX_REPORTED = 1000
 
 
 @dataclass(frozen=True)
@@ -488,6 +491,8 @@ class FolderWatcher(BackgroundLoop):
         self._check_jobs(done)
         scan = scan_folder(self._root, self._max_bytes, self._filter, keep_paths=self._keep_paths)
         files = scan.files
+        if len(self._reported) > _MAX_REPORTED:
+            self._reported.clear()  # said again, at worst, rather than kept forever
         for problem in scan.problems:
             if problem not in self._reported:  # once, not every interval
                 self._reported.add(problem)
@@ -556,6 +561,8 @@ class FolderWatcher(BackgroundLoop):
         if self._delete_missing:
             self._seen |= self._owned()
             self._delete_removed(files, indexed, scan.incomplete, done)
+        elif files and not scan.incomplete:
+            self._forget_gone(files.keys())
         if any(done[kind] for kind in ("indexed", "deleted", "deferred", "gave_up")):
             logger.info(
                 "Watched folder: %d sent for indexing, %d deleted, %d waiting for room, "
@@ -567,6 +574,18 @@ class FolderWatcher(BackgroundLoop):
             )
         self._record_status(len(files), scan.problems, done)
         return done
+
+    def _forget_gone(self, present: Iterable[str]) -> None:
+        """Without WATCH_DELETE_MISSING, drop what is kept about files no longer in the
+        folder (only deletion pruned it, so a folder of rotating exports grew these
+        for good, and ``gave_up`` listed files long gone). A file that comes back is
+        new to the watcher, as it would be after a restart."""
+
+        here = set(present)
+        for kept in (self._sent, self._gave_up):
+            for name in [name for name in kept if name not in here]:
+                del kept[name]
+        self._seen &= here
 
     def _owned(self) -> set[str]:
         if self._list_owned is None:

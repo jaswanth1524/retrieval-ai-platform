@@ -13,11 +13,12 @@ Every tool goes through the REST API (``cli.client``), so the server's key, read
 key, rate limit and question slots apply; the read-only key is enough, since no tool
 changes the corpus — unless the server is started with ``--allow-writes`` (or
 ``DOCRAG_MCP_ALLOW_WRITES=1``), which adds ``add_url``, ``add_note``, ``add_file``,
-``rate_answer``, ``tag_document``, ``reindex``, ``retry_job`` and ``job_status``: those
+``rate_answer``, ``tag_document``, ``reindex`` and ``retry_job``: those
 (but rate_answer) need the full key, and let an agent change the corpus (add_url,
 add_note and add_file replace a document only when asked to, with ``replace``;
 ``DOCRAG_MCP_FILE_ROOT`` limits which local files add_file may send; without it, no
-hidden file or file in a hidden folder goes). Deleting is
+hidden file or file in a hidden folder goes; nothing under /proc, /sys or /dev ever
+does). Deleting is
 separate: only ``--allow-deletes`` (or ``DOCRAG_MCP_ALLOW_DELETES=1``) adds
 ``delete_document``, which needs the full key and the name repeated in
 ``confirm_filename``.
@@ -28,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import stat
 import sys
 import threading
 from collections.abc import Awaitable, Callable
@@ -741,6 +743,129 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         result: str = await call(work, workspace)
         return result
 
+    @server.tool(annotations=_READ_ONLY)
+    async def job_status(job_id: str, workspace: str | None = None) -> str:
+        """An indexing job's state (queued, parsing, embedding, done, failed)."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            job = client.job(job_id)
+            state = job.get("state")
+            detail = f": {job.get('error')}" if job.get("error") else ""
+            done, total = job.get("chunks_done"), job.get("chunks_total")
+            progress = f" ({done}/{total} passages)" if total else ""
+            return f"{job.get('filename')}: {state}{progress}{detail}"
+
+        result: str = await call(work, workspace)
+        return result
+
+    @server.tool(annotations=_READ_ONLY)
+    async def access() -> str:
+        """What this server's key lets you do: "full" (every tool works), "read"
+        (asking and reading only: write tools fail with 403) or "open" (no key
+        configured), and which workspaces it may use."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            found = client.access()
+            spaces = found.get("workspaces")
+            name = f" (key {found.get('key_name')})" if found.get("key_name") else ""
+            listed = ", ".join(spaces) if spaces else "all"
+            return f"Access: {found.get('access')}{name}. Workspaces: {listed}."
+
+        return await call(work)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def list_shares(mine: bool = False, workspace: str | None = None) -> str:
+        """Shared answers in the workspace (SHARES_ENABLED), newest first; ``mine``:
+        only those this key shared. read_share opens one."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            shares = client.shares(mine=mine)
+            if not shares:
+                return "No shared answers."
+            return "\n".join(
+                f"{share.get('id')}  {share.get('turns')} answer(s)  {share.get('title')}"
+                for share in shares
+            )
+
+        result: str = await call(work, workspace)
+        return result
+
+    @server.tool(annotations=_READ_ONLY)
+    async def read_share(share_id: str) -> str:
+        """A shared answer's questions, answers and cited sources (filename, page)."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            share = client.read_share(share_id)
+            lines = [UNTRUSTED_NOTE, f"{share.get('title')} (shared by {share.get('created_by')})"]
+            for turn in share.get("conversation") or []:
+                lines.append(f"\nQ: {turn.get('question')}\nA: {turn.get('answer')}")
+                lines.extend(
+                    f"  [{source.get('source_number')}] {source.get('filename')} "
+                    f"p.{source.get('page')} ({source.get('section')})"
+                    for source in turn.get("sources") or []
+                )
+            return "\n".join(lines)
+
+        return await call(work)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def list_traces(
+        unanswered_only: bool = False, limit: int = 20, workspace: str | None = None
+    ) -> str:
+        """Recent questions asked of DocRAG, newest first: each one's trace id (for
+        explain_answer), how it was answered and its best passage score.
+        ``unanswered_only``: only those it found nothing for."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            statuses = ("insufficient_context", "no_context") if unanswered_only else ()
+            traces = client.traces(statuses)[: max(1, min(limit, 100))]
+            if not traces:
+                return "No traced questions (TRACE_ENABLED may be off)."
+            return "\n".join(
+                [
+                    UNTRUSTED_NOTE,
+                    *(
+                        f"{trace.get('trace_id')}  {trace.get('answer_status') or '?':20} "
+                        f"{trace.get('question')}"
+                        for trace in traces
+                    ),
+                ]
+            )
+
+        result: str = await call(work, workspace)
+        return result
+
+    @server.tool(annotations=_READ_ONLY)
+    async def recheck_answer(
+        answer: str, sources: list[dict[str, Any]], workspace: str | None = None
+    ) -> str:
+        """Whether an earlier answer still holds against the documents as they are now.
+        ``sources``: its cited sources, each with source_number, filename and chunk_id
+        (as ask lists them). Says which cited documents changed or are gone, and which
+        sentences are no longer supported."""
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            from cli.question_commands import format_checks
+
+            cited = [
+                {key: source[key] for key in ("source_number", "filename", "chunk_id")}
+                for source in sources
+                if all(key in source for key in ("source_number", "filename", "chunk_id"))
+            ]
+            if not cited:
+                raise ToolError("sources needs source_number, filename and chunk_id each.")
+            result = client.recheck(answer, cited)
+            lines = [
+                f"[{source.get('source_number')}] {source.get('filename')}: {source.get('state')}"
+                for source in result.get("sources") or []
+            ]
+            lines.extend(format_checks(result))
+            lines.append("Still holds." if result.get("still_holds") else "No longer holds.")
+            return "\n".join(lines)
+
+        result: str = await call(work, workspace)
+        return result
+
 
 def index_status_text(client: DocragClient) -> str:
     """``index_status``'s report: readiness, the listing's counts, jobs and imports."""
@@ -821,8 +946,8 @@ def _add_delete_tool(server: MCPServer, call: Call) -> None:
 
 
 def _add_write_tools(server: MCPServer, call: Call) -> None:
-    """``add_url``, ``add_note``, ``tag_document``, ``reindex``, ``retry_job``,
-    ``job_status`` (--allow-writes)."""
+    """``add_url``, ``add_note``, ``tag_document``, ``reindex``, ``retry_job``
+    (--allow-writes); ``job_status`` is a read tool, so it is there to follow them."""
 
     def accepted(job: dict[str, Any]) -> str:
         return (
@@ -985,21 +1110,6 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         result: str = await call(work, workspace)
         return result
 
-    @server.tool(annotations=_READ_ONLY)
-    async def job_status(job_id: str, workspace: str | None = None) -> str:
-        """An indexing job's state (queued, parsing, embedding, done, failed)."""
-
-        def work(client: DocragClient, _: Callable[[], bool]) -> str:
-            job = client.job(job_id)
-            state = job.get("state")
-            detail = f": {job.get('error')}" if job.get("error") else ""
-            done, total = job.get("chunks_done"), job.get("chunks_total")
-            progress = f" ({done}/{total} passages)" if total else ""
-            return f"{job.get('filename')}: {state}{progress}{detail}"
-
-        result: str = await call(work, workspace)
-        return result
-
 
 def _readable_file(path: str) -> Path:
     """``path`` as a regular file this process may send, or a ToolError saying why not:
@@ -1025,9 +1135,33 @@ def _readable_file(path: str) -> Path:
             f"{path} is a hidden file or in a hidden folder; nothing was sent. Set "
             "DOCRAG_MCP_FILE_ROOT to the folder files may come from to send it."
         )
-    if not resolved.is_file():
+    # Kernel and device files are no one's documents, and some hold secrets in plain
+    # sight: /proc/self/environ is this process's environment, DOCRAG_API_KEY included.
+    if any(resolved.is_relative_to(Path(system)) for system in _SYSTEM_FOLDERS):
+        raise ToolError(f"{path} is a system file, not a document; nothing was sent.")
+    try:
+        status = resolved.stat()
+    except OSError as exc:
+        raise ToolError(f"{path} is not a file.") from exc
+    if not stat.S_ISREG(status.st_mode):
         raise ToolError(f"{path} is not a file.")
+    # A file that says it is empty yet reads bytes is a kernel view (procfs, sysfs,
+    # configfs, …) mounted somewhere other than the folders above, as in a container.
+    if status.st_size == 0 and _reads_anything(resolved):
+        raise ToolError(f"{path} is a system file, not a document; nothing was sent.")
     return resolved
+
+
+def _reads_anything(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return bool(handle.read(1))
+    except OSError:
+        return False
+
+
+# Folders whose files are views of the running system (procfs, sysfs, devices).
+_SYSTEM_FOLDERS = ("/proc", "/sys", "/dev")
 
 
 def _switched_on(flag: str, variable: str) -> bool:

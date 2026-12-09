@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,6 +19,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from qdrant_client import QdrantClient
+from starlette.background import BackgroundTask
 from starlette.types import Receive, Scope, Send
 
 from api.audit import audit
@@ -454,13 +457,50 @@ def migrate_export_download(import_id: str) -> FileResponse:
             detail=_NO_BUNDLE,
         )
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(found[1]))
+    # Sent from a link of its own, removed once sent: FileResponse opens the path only
+    # when it sends, so a DELETE, the day-old sweep or a newer export removing the
+    # bundle in between turned this into a 500. Ranges (resumed downloads) still work.
+    sent = _held_copy(found[0])
+    if sent is None:
+        raise HTTPException(status_code=404, detail=_NO_BUNDLE)
     # X-Content-SHA256 lets the client check what it put together from Range requests.
     return FileResponse(
-        found[0],
+        sent,
         media_type="application/zip",
         filename=f"docrag-migrate-{stamp}.zip",
         headers={"X-Content-SHA256": found[2]} if found[2] else None,
+        background=BackgroundTask(sent.unlink, missing_ok=True) if sent != found[0] else None,
     )
+
+
+# How long a link a download is sent from is kept before the next download sweeps it.
+_HELD_LINK_SECONDS = 60.0
+
+
+def _held_copy(bundle: Path) -> Path | None:
+    """A hard link to ``bundle`` that outlives its removal, or ``bundle`` itself where
+    links can't be made; None when it is gone already."""
+
+    # A download the client left mid-way never runs its clean-up: links older than a
+    # minute are long since open in their response (an open file outlives its unlink).
+    # Aged by the time in its name: a hard link shares the bundle's own times.
+    now = time.time()
+    for stale in bundle.parent.glob("docrag-sending-*.zip"):
+        made = stale.name.split("-")[2] if stale.name.count("-") >= 3 else ""
+        try:
+            if made.isdigit() and now - int(made) > _HELD_LINK_SECONDS:
+                stale.unlink()
+        except OSError:
+            continue
+    # Named like a spooled file: one a crash left is swept with them at startup.
+    held = bundle.with_name(f"docrag-sending-{int(now)}-{uuid.uuid4().hex}.zip")
+    try:
+        os.link(bundle, held)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return bundle if bundle.exists() else None
+    return held
 
 
 @router.delete(

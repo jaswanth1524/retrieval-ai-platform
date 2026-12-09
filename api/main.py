@@ -984,13 +984,18 @@ def create_app() -> FastAPI:
     """Create the FastAPI app."""
 
     build_info.info({"version": app_version()})
+    settings = get_app_settings()
+    # DOCS_ENABLED=false drops /docs and /redoc: their pages load scripts from a CDN on
+    # the UI's own origin. /openapi.json stays, for clients and generators.
+    docs = bool(settings.docs_enabled)
     app = FastAPI(
         title="DocRAG API",
         version=app_version(),
         description="Self-hostable document Q&A API with hybrid retrieval and citations.",
         lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
     )
-    settings = get_app_settings()
     configure_logging(settings.log_level, settings.log_format)
     warn_on_risky_reranker_config(settings)
     warn_on_unconfigured_provider(settings)

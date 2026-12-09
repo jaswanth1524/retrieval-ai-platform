@@ -22,7 +22,6 @@ from api.qdrant_schema import EmbeddingModelMismatchError
 from api.reranking import RerankedChunk
 from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep
 from api.routes.questions import (
-    _remembered,
     _watch_disconnect,
     check_question_text,
     passage_narrowing,
@@ -211,7 +210,7 @@ def register(app: FastAPI) -> None:
                 search,
                 stop.is_set,
                 # A passage found for several sentences is widened once (a Qdrant read).
-                _remembered(pipeline.neighbour_text),
+                pipeline.remembered_neighbour_text(),
             )
         except VerifyAbandoned:
             raise HTTPException(status_code=499, detail="The client left.") from None
@@ -281,7 +280,7 @@ def register(app: FastAPI) -> None:
             checks, more = recheck(
                 clean_text(request.answer),
                 cited,
-                _remembered(pipeline.neighbour_text),
+                pipeline.remembered_neighbour_text(),
                 stop.is_set,
             )
             return states, checks, more

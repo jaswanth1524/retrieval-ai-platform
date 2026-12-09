@@ -94,7 +94,7 @@ from api.sse import (
 )
 from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
-from api.verify import self_check
+from api.verify import Widener, self_check
 
 logger = logging.getLogger(__name__)
 
@@ -318,16 +318,10 @@ def answer_checks(
 
 
 def _remembered(widen: Callable[[RerankedChunk], str]) -> Callable[[RerankedChunk], str]:
-    """``widen`` read once per passage (each is a Qdrant read)."""
+    """``widen`` read once per passage (each is a Qdrant read); a ``Widener`` already
+    is, and reads the passages a check needs together."""
 
-    seen: dict[str, str] = {}
-
-    def once(chunk: RerankedChunk) -> str:
-        if chunk.chunk_id not in seen:
-            seen[chunk.chunk_id] = widen(chunk)
-        return seen[chunk.chunk_id]
-
-    return once
+    return widen if isinstance(widen, Widener) else Widener(widen)
 
 
 def _source_number(chunk: RerankedChunk | None, sources: Sequence[SourceCitation]) -> int | None:
@@ -581,8 +575,9 @@ async def answer_question(
     check_rerank_top_k(request.rerank_top_k, settings)
     check_question_text(request.question)
     if request.workspaces:
-        # Before the cache lookup: an answer across workspaces is never cached.
-        pipeline.span_workspaces(spanner(request.workspaces))
+        # Before the cache lookup: an answer across workspaces is never cached. In the
+        # threadpool: each workspace named is looked up in Qdrant.
+        pipeline.span_workspaces(await run_in_threadpool(spanner, request.workspaces))
     lookup = (
         request.question,
         question_overrides(request),

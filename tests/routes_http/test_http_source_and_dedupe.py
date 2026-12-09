@@ -119,7 +119,7 @@ def url_client(
     remote = Remote()
     settings = make_settings(url_ingest_enabled=True)
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(
             fetch_document, resolve=resolver({}), transport=transport(remote.handler)
         ),
@@ -232,7 +232,7 @@ def _url_backup_client(
     raw = RawDocumentStore(str(tmp_path / name))
     settings = make_settings(url_ingest_enabled=True)
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(
             fetch_document, resolve=resolver({}), transport=transport(remote.handler)
         ),
@@ -296,7 +296,7 @@ def test_refresh_is_409_while_the_document_is_being_indexed(
     accepted = client.post("/documents/from-url", json={"url": "https://example.com/alpha.txt"})
     assert wait_for_job(client, accepted.json()["job_id"])["state"] == "done"
     asked = len(remote.requests)
-    monkeypatch.setattr("api.routes.documents_write.indexing_now", lambda settings: {"alpha.txt"})
+    monkeypatch.setattr("api.routes.documents_url.indexing_now", lambda settings: {"alpha.txt"})
 
     response = client.post("/documents/alpha.txt/refresh")
 

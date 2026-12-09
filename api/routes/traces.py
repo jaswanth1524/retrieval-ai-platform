@@ -207,10 +207,11 @@ def _what_if_rows(
 
     deadline = time.monotonic() + budget_seconds if budget_seconds > 0 else None
     items: list[TraceWhatIfItemResponse] = []
+    traces = trace_store.get_many([summary.trace_id for summary in summaries])
     for summary in summaries:
         if deadline is not None and time.monotonic() >= deadline:
             return items, True
-        trace = trace_store.get(summary.trace_id)
+        trace = traces.get(summary.trace_id)
         if trace is None or trace.config is None:
             continue
         answered_before = summary.answer_status not in UNANSWERED_STATUSES

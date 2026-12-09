@@ -36,19 +36,24 @@ export function useConnectionMonitor(
       connectionLostRef.current = lost;
       setConnectionLost(lost);
     };
+    // Only the latest check counts: waking a laptop fires "online" and
+    // "visibilitychange" together, and a slow failure landing after a newer success
+    // put the "Can't reach the server" banner back up.
+    let latest = 0;
     const check = async () => {
+      const run = ++latest;
       if (document.visibilityState !== 'hidden') {
         try {
           const health = await api.health();
-          if (!cancelled) {
+          if (!cancelled && run === latest) {
             markLost(false);
             onVersionRef.current?.(health.version);
           }
         } catch {
-          if (!cancelled) markLost(true);
+          if (!cancelled && run === latest) markLost(true);
         }
       }
-      if (!cancelled) schedule();
+      if (!cancelled && run === latest) schedule();
     };
     const goneOffline = () => {
       markLost(true);

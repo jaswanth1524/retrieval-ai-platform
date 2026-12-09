@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, apiErrorMessage } from '../api/client';
+import { ApiClientError, api, apiErrorMessage } from '../api/client';
 import type { BatchJobResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
 import { batchCsv, batchMarkdown, batchQuestions, MAX_BATCH_QUESTIONS } from '../utils/batch';
@@ -8,18 +8,26 @@ import './SummaryDialog.css';
 import './VerifyDialog.css';
 
 const POLL_MS = 2000;
+// Polls that may fail in a row (backing off) before the dialog stops and offers Resume.
+const MAX_POLL_FAILURES = 5;
 const FINISHED = new Set(['done', 'cancelled', 'failed']);
 
 interface BatchDialogProps {
   /** Documents the conversation is scoped to: the questions are asked of those. */
   filenames?: string[];
   onClose: () => void;
+  /** The batch last started here: reopening the dialog follows it again (it goes on
+   *  running on the server after the dialog closes). */
+  resumeBatchId?: string | null;
+  /** A batch was started (its id, for ``resumeBatchId`` next time), or the one kept
+   *  is done with (null: New batch, or the server no longer has it). */
+  onStarted?: (batchId: string | null) => void;
 }
 
 /** A list of questions (an FAQ, a checklist) answered one after another in the
  *  background, each with its sources; read as they come, stopped at any point, and
  *  saved as CSV or Markdown. Closing the dialog doesn't stop the batch on the server. */
-export default function BatchDialog({ filenames, onClose }: BatchDialogProps) {
+export default function BatchDialog({ filenames, onClose, resumeBatchId, onStarted }: BatchDialogProps) {
   const dialogRef = useDialog(true, onClose);
   const [text, setText] = useState('');
   const [job, setJob] = useState<BatchJobResponse | null>(null);
@@ -36,21 +44,56 @@ export default function BatchDialog({ filenames, onClose }: BatchDialogProps) {
       if (timer.current !== null) clearTimeout(timer.current);
     };
   }, []);
+  // Answers are on screen: a batch gone from the server leaves them there.
+  const shownRef = useRef(false);
+  shownRef.current = job !== null;
   const questions = batchQuestions(text);
   const scoped = filenames && filenames.length > 0 ? filenames : undefined;
 
-  const follow = (batchId: string) => {
+  // Lost track after several failed polls in a row: Resume follows it again.
+  const [lost, setLost] = useState<string | null>(null);
+  const follow = (batchId: string, failures = 0, delay = POLL_MS) => {
     timer.current = setTimeout(() => {
       api
         .batch(batchId)
         .then((latest) => {
           if (!alive.current) return;
           setJob(latest);
+          setError(null);
           if (!FINISHED.has(latest.state)) follow(batchId);
         })
-        .catch((err) => alive.current && setError(apiErrorMessage(err, 'Lost track of the batch.')));
-    }, POLL_MS);
+        .catch((err) => {
+          if (!alive.current) return;
+          if (err instanceof ApiClientError && err.statusCode === 404) {
+            // Gone from the server (finished long ago, or a restart): not resumed again.
+            onStarted?.(null);
+            // Reopened onto it with nothing shown yet: the form. Answers on screen stay
+            // (and can still be saved), with the error.
+            if (!shownRef.current) return;
+            setError(apiErrorMessage(err, 'Lost track of the batch.'));
+            return;
+          }
+          // One failed poll (a blip, a restart) used to stop the dialog following for good.
+          if (failures + 1 < MAX_POLL_FAILURES) {
+            follow(batchId, failures + 1, Math.min(POLL_MS * 2 ** (failures + 1), 30_000));
+            return;
+          }
+          setError(apiErrorMessage(err, 'Lost track of the batch.'));
+          setLost(batchId);
+        });
+    }, delay);
   };
+  const resume = (batchId: string) => {
+    setLost(null);
+    setError(null);
+    follow(batchId, 0, 0);
+  };
+  // Reopened: the batch started last time, as it is now.
+  useEffect(() => {
+    if (resumeBatchId) follow(resumeBatchId, 0, 0);
+    // Once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const start = () => {
     setStarting(true);
@@ -60,6 +103,7 @@ export default function BatchDialog({ filenames, onClose }: BatchDialogProps) {
       .then(({ batch_id, total }) => {
         if (!alive.current) return;
         setJob({ batch_id, state: 'queued', total, done: 0, answers: [], created_at: Date.now() / 1000 });
+        onStarted?.(batch_id);
         follow(batch_id);
       })
       .catch((err) => setError(apiErrorMessage(err, 'Could not start the batch.')))
@@ -107,8 +151,10 @@ export default function BatchDialog({ filenames, onClose }: BatchDialogProps) {
               )}
           </>
         ) : (
-          <div role="status" data-testid="batch-progress">
-            <p className="verify-dialog__hint">
+          <div data-testid="batch-progress">
+            {/* Only this line is announced: as the status, the whole list of answers
+                was read out again on every poll. */}
+            <p className="verify-dialog__hint" role="status">
               {job.done} of {job.total} answered · {job.state}
               {job.error ? ` — ${job.error}` : ''}
             </p>
@@ -149,10 +195,33 @@ export default function BatchDialog({ filenames, onClose }: BatchDialogProps) {
               {starting ? 'Starting…' : `Ask ${questions.length || ''} question${questions.length === 1 ? '' : 's'}`}
             </button>
           )}
+          {job !== null && !running && (
+            <button
+              type="button"
+              onClick={() => {
+                setJob(null);
+                setText('');
+                onStarted?.(null);
+              }}
+              data-testid="batch-new"
+            >
+              New batch
+            </button>
+          )}
+          {lost !== null && (
+            <button type="button" onClick={() => resume(lost)} data-testid="batch-resume">
+              Resume
+            </button>
+          )}
           {running && (
             <button
               type="button"
-              onClick={() => void api.cancelBatch(job.batch_id).then((latest) => alive.current && setJob(latest)).catch(() => undefined)}
+              onClick={() =>
+                void api
+                  .cancelBatch(job.batch_id)
+                  .then((latest) => alive.current && setJob(latest))
+                  .catch((err) => alive.current && setError(apiErrorMessage(err, 'Could not stop the batch.')))
+              }
               data-testid="batch-cancel"
             >
               Stop after this question

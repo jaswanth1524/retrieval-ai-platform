@@ -5,6 +5,8 @@ export interface OriginalPreview {
   filename: string;
   url: string | null;
   error: string | null;
+  /** Fetch it again (set with ``error``): a failure used to stick for the document. */
+  retry?: () => void;
 }
 
 // The original's download and blob URL, owned per document (see the effects below).
@@ -17,8 +19,14 @@ interface OriginalFetch {
 /** ``filename``'s stored original (a PDF) as a blob URL for the viewer's frame, fetched
  *  once ``wanted`` (the Original mode) first asks for it; null until then, and for any
  *  other document than ``filename``. */
-export function useOriginalPreview(filename: string, wanted: boolean): OriginalPreview | null {
+export function useOriginalPreview(
+  filename: string,
+  wanted: boolean,
+  workspace?: string,
+): OriginalPreview | null {
   const [originalState, setOriginal] = useState<OriginalPreview | null>(null);
+  // Bumped by retry: the effect below fetches again for the same document.
+  const [attempt, setAttempt] = useState(0);
   const original = originalState?.filename === filename ? originalState : null;
   const originalFetchRef = useRef<OriginalFetch | null>(null);
 
@@ -35,7 +43,7 @@ export function useOriginalPreview(filename: string, wanted: boolean): OriginalP
       fetched?.controller.abort();
       if (fetched?.url) URL.revokeObjectURL(fetched.url);
     },
-    [filename],
+    [filename, workspace],
   );
   useEffect(() => {
     if (!wanted || originalFetchRef.current?.filename === filename) return;
@@ -44,7 +52,7 @@ export function useOriginalPreview(filename: string, wanted: boolean): OriginalP
     const { signal } = fetched.controller;
     setOriginal({ filename, url: null, error: null });
     api
-      .getDocumentOriginal(filename, signal)
+      .getDocumentOriginal(filename, signal, workspace)
       .then((blob) => {
         if (signal.aborted) return;
         // Typed explicitly: the browser shows a PDF only for application/pdf.
@@ -53,9 +61,13 @@ export function useOriginalPreview(filename: string, wanted: boolean): OriginalP
       })
       .catch((err) => {
         if (signal.aborted) return;
+        // Forgotten, so asking again (retry, or Original chosen again) fetches again.
+        if (originalFetchRef.current === fetched) originalFetchRef.current = null;
+        const missing = err instanceof ApiClientError && err.statusCode === 404;
         setOriginal({
           filename,
           url: null,
+          retry: missing ? undefined : () => setAttempt((count) => count + 1),
           error:
             err instanceof ApiClientError && err.statusCode === 404
               ? 'The original file is not stored for this document.'
@@ -64,6 +76,6 @@ export function useOriginalPreview(filename: string, wanted: boolean): OriginalP
                 : 'Could not load the original.',
         });
       });
-  }, [wanted, filename]);
+  }, [wanted, filename, workspace, attempt]);
   return original;
 }

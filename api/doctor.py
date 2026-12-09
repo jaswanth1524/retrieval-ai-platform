@@ -178,6 +178,19 @@ def diagnose(
                 )
             )
 
+    if settings.backup_dir and not settings.backup_deleted_keep_days:
+        aside = _deleted_backups(Path(settings.backup_dir))
+        if aside:
+            found.append(
+                Finding(
+                    "note",
+                    "BACKUP_DELETED_KEEP_DAYS",
+                    f"{aside} deleted workspace(s) still have backups in "
+                    f"{Path(settings.backup_dir) / '.deleted'}: their documents are on disk "
+                    "until removed. Set BACKUP_DELETED_KEEP_DAYS to remove them in time.",
+                )
+            )
+
     for setting, directory in enabled_store_directories(settings):
         try:
             usage = disk_usage(str(directory))
@@ -517,3 +530,12 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
                 )
             )
     return found
+
+
+def _deleted_backups(backup_dir: Path) -> int:
+    """How many deleted workspaces' backups are set aside under ``backup_dir``."""
+
+    try:
+        return sum(1 for path in (backup_dir / ".deleted").iterdir() if path.is_dir())
+    except OSError:
+        return 0

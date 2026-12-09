@@ -7,9 +7,12 @@ import type { DocumentOutlineResponse } from '../api/types';
 export default function ViewerOutline({
   filename,
   onGoTo,
+  workspace,
 }: {
   filename: string;
   onGoTo: (chunkId: string) => void;
+  /** The workspace the document is read in; the one in use when absent. */
+  workspace?: string;
 }) {
   const [outline, setOutline] = useState<DocumentOutlineResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,13 +29,13 @@ export default function ViewerOutline({
     setOutline(null);
     setError(null);
     api
-      .documentOutline(filename, controller.signal)
+      .documentOutline(filename, controller.signal, workspace)
       .then(setOutline)
       .catch((err) => {
         if (!controller.signal.aborted) setError(apiErrorMessage(err, 'Could not read the contents.'));
       });
     return () => controller.abort();
-  }, [filename]);
+  }, [filename, workspace]);
 
   if (error) {
     return (

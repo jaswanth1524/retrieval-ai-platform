@@ -392,8 +392,13 @@ def document_content(
                 repository.chunks_in_ordinal_range(
                     settings, filename, 1, CONTENT_UNPAGED_MAX_CHUNKS
                 )
-                or repository.chunks_for_filename(settings, filename)[:CONTENT_UNPAGED_MAX_CHUNKS]
-            )  # a legacy document with no ordinals to range over
+                # A legacy document with no ordinals to range over: only the first
+                # slice is read (reading it all scrolled every payload of a document
+                # already known to be too big).
+                or repository.chunks_for_filename(
+                    settings, filename, limit=CONTENT_UNPAGED_MAX_CHUNKS
+                )
+            )
         return DocumentContentResponse(
             filename=filename,
             chunks=[content_chunk(payload) for payload in payloads],

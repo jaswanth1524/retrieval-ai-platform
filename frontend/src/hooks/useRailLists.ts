@@ -21,6 +21,7 @@ export function useRailLists(
     items: feedbackItems,
     error: feedbackError,
     load: loadFeedback,
+    refreshing: feedbackRefreshing,
   } = usePanelList<FeedbackItemResponse>(
     rail === 'feedback',
     // The server's cap (FEEDBACK_LIST_MAX_LIMIT): the panel filters what it holds.
@@ -34,6 +35,7 @@ export function useRailLists(
     items: unanswered,
     error: unansweredError,
     load: loadUnanswered,
+    refreshing: unansweredRefreshing,
   } = usePanelList<QueryLogEntryResponse>(
     rail === 'unanswered',
     // The latest asks, and the unanswered ones further back: the Unanswered view is
@@ -55,6 +57,7 @@ export function useRailLists(
     items: traces,
     error: tracesError,
     load: loadTraces,
+    refreshing: tracesRefreshing,
   } = usePanelList<TraceSummaryResponse>(
     rail === 'traces',
     async (signal) =>
@@ -76,5 +79,10 @@ export function useRailLists(
     loadTraces,
     traceAnswerFilter,
     setTraceAnswerFilter,
+    // The open list is being read again (its rows stay shown meanwhile).
+    railRefreshing:
+      (rail === 'feedback' && feedbackRefreshing) ||
+      (rail === 'unanswered' && unansweredRefreshing) ||
+      (rail === 'traces' && tracesRefreshing),
   };
 }

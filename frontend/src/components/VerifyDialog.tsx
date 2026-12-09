@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { VerifyResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
@@ -36,14 +36,21 @@ export default function VerifyDialog({ initialText, filenames, onClose, onOpenSo
   const [checking, setChecking] = useState(false);
   const scoped = filenames && filenames.length > 0 ? filenames : undefined;
 
+  // The check in flight: aborted by a newer one or by closing the dialog (it held one
+  // of the server's question slots to the end, and its answer landed on a closed dialog).
+  const controllerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => controllerRef.current?.abort(), []);
   const check = () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setChecking(true);
     setError(null);
     api
-      .verifyText(text.trim(), scoped)
-      .then(setResult)
-      .catch((err) => setError(apiErrorMessage(err, 'Could not check it.')))
-      .finally(() => setChecking(false));
+      .verifyText(text.trim(), scoped, controller.signal)
+      .then((found) => !controller.signal.aborted && setResult(found))
+      .catch((err) => !controller.signal.aborted && setError(apiErrorMessage(err, 'Could not check it.')))
+      .finally(() => controllerRef.current === controller && setChecking(false));
   };
 
   return (
@@ -71,7 +78,11 @@ export default function VerifyDialog({ initialText, filenames, onClose, onOpenSo
           className="verify-dialog__text"
           value={text}
           maxLength={MAX_QUESTION_CHARS}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            // Its verdicts were about the text as it was: not shown beside other words.
+            setResult(null);
+          }}
           placeholder="Paste a draft, an email or a claim…"
           aria-label="Text to check"
           rows={5}

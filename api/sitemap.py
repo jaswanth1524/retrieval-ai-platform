@@ -9,6 +9,7 @@ they go. Only pages on the sitemap's own host by default, at most SITEMAP_MAX_PA
 
 from __future__ import annotations
 
+import dataclasses
 import email.utils
 import hashlib
 import io
@@ -45,6 +46,8 @@ MAX_LISTED_ENTRIES = 50_000
 # A full indexing queue is waited out this many times, this long each, per page.
 _BACKLOG_RETRIES = 30
 _BACKLOG_WAIT_SECONDS = 10.0
+# An import that waited longer than this for the worker reads the index again first.
+_REREAD_AFTER_SECONDS = 5.0
 
 _pending_lock = threading.Lock()
 # One import at a time, its pages one after another: a sitemap of a hundred pages must
@@ -364,6 +367,9 @@ class PageImport:
     # ``known`` was read when the import began, and an upload (or another import) that
     # took the name since must not be replaced by a page queued minutes later.
     still_ours: Callable[[str, str], Callable[[], None]] | None = None
+    # ``known`` and ``indexed`` read again, for an import that waited behind others:
+    # what they held when it was queued may be minutes old.
+    reread: Callable[[], tuple[dict[str, str | None], Mapping[str, KnownPage]]] | None = None
 
 
 # Problems kept per import (each "url: why"), at most.
@@ -391,6 +397,10 @@ class ImportStatus:
     finished_at: float | None = None
     problems: list[str] = field(default_factory=list)
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    # Its pages have begun to be fetched (it no longer waits behind other imports).
+    begun: bool = False
+    # The collection it imports into (counted in ``_pending`` until it finishes).
+    collection: str = field(default="", repr=False)
 
     @property
     def done(self) -> int:
@@ -442,11 +452,43 @@ def _remember(status: ImportStatus) -> None:
 _pending: dict[str, int] = {}
 
 
+def waiting_page_imports() -> int:
+    """Sitemap imports queued behind another that haven't begun."""
+
+    with _pending_lock:
+        return sum(
+            1 for status in _imports.values() if not status.begun and status.finished_at is None
+        )
+
+
 def importing_into(collection: str) -> bool:
     """A sitemap import for ``collection`` is queued or still fetching pages."""
 
     with _pending_lock:
         return _pending.get(collection, 0) > 0
+
+
+def _release(collection: str) -> None:
+    """One import into ``collection`` is over (called under ``_pending_lock``)."""
+
+    left = _pending.get(collection, 1) - 1
+    if left > 0:
+        _pending[collection] = left
+    else:
+        _pending.pop(collection, None)
+
+
+def cancel_import(status: ImportStatus) -> None:
+    """Stop ``status``'s import before its next page. One still queued behind another
+    import ends now, rather than when the worker reaches it."""
+
+    with _pending_lock:
+        status.cancel.set()
+        if status.begun or status.finished_at is not None:
+            return
+        status.cancelled_pages = status.total
+        status.finished_at = time.time()
+        _release(status.collection)
 
 
 def _collection_of(job: PageImport) -> str:
@@ -464,32 +506,40 @@ def start_page_import(pages: list[str], job: PageImport, url: str = "") -> Impor
         workspace=workspace_of(job.queue.ingest_service.settings),
         total=len(pages),
         started_at=time.time(),
+        collection=collection,
     )
     _remember(status)
     with _pending_lock:
         _pending[collection] = _pending.get(collection, 0) + 1
 
     def run() -> None:
+        with _pending_lock:
+            # Cancelled while it waited: ``cancel_import`` finished it already.
+            if status.finished_at is not None:
+                return
+            status.begun = True
+        waited = time.time() - status.started_at > _REREAD_AFTER_SECONDS
+        current = job
         try:
-            _import_pages(pages, job, status=status)
+            if waited and job.reread is not None and not status.cancel.is_set():
+                try:
+                    known, indexed = job.reread()
+                    current = dataclasses.replace(job, known=known, indexed=indexed)
+                except Exception:  # noqa: BLE001 - what was read when queued still serves
+                    logger.warning("Could not read the index again for a sitemap import.")
+            _import_pages(pages, current, status=status)
         finally:
-            status.finished_at = time.time()
             with _pending_lock:
-                left = _pending.get(collection, 1) - 1
-                if left > 0:
-                    _pending[collection] = left
-                else:
-                    _pending.pop(collection, None)
+                status.finished_at = time.time()
+                _release(collection)
 
     try:
         _executor().submit(run)
     except RuntimeError:  # shutting down
-        status.cancelled_pages = len(pages)
-        status.finished_at = time.time()
         with _pending_lock:
-            _pending[collection] = _pending.get(collection, 1) - 1
-            if _pending[collection] <= 0:
-                _pending.pop(collection, None)
+            status.cancelled_pages = len(pages)
+            status.finished_at = time.time()
+            _release(collection)
     return status
 
 
@@ -520,12 +570,15 @@ def reopen_imports() -> None:
 def _import_pages(
     pages: list[str],
     job: PageImport,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
     status: ImportStatus | None = None,
 ) -> dict[str, int]:
     from api.document_names import refuse_near_duplicate_name
 
     status = status or ImportStatus("", "", "", len(pages), time.time())
+    # Waiting for room ends the moment the import is cancelled (or the server stops):
+    # a plain sleep held shutdown for up to 10 s.
+    pause = sleep if sleep is not None else status.cancel.wait
     settings = job.queue.ingest_service.settings
     for index, url in enumerate(pages):
         if status.cancel.is_set():
@@ -555,7 +608,7 @@ def _import_pages(
             except BacklogFullError:
                 if status.cancel.is_set():
                     break
-                sleep(_BACKLOG_WAIT_SECONDS)
+                pause(_BACKLOG_WAIT_SECONDS)
             except Exception as exc:  # noqa: BLE001 - one page's failure is its own
                 logger.warning("Sitemap page %s was not fetched: %s", loggable_url(url), exc)
                 status.note(url, str(exc)[:200] or type(exc).__name__)

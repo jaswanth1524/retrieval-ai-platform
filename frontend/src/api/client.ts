@@ -902,9 +902,11 @@ export const api = {
   // With no page, the whole document; `around` + `radius` for the chunks either side
   // of a cited one, or `start`/`end` (1-based ordinals, inclusive) for a range.
   // A document's sections and page starts (no text), for the viewer's contents.
-  documentOutline: (filename: string, signal?: AbortSignal) =>
+  documentOutline: (filename: string, signal?: AbortSignal, workspace?: string) =>
     request<DocumentOutlineResponse>(`/documents/${documentPath(filename)}/outline`, {
       signal,
+      // The viewer's own workspace, for a document cited from another ("Also search").
+      workspace,
     }),
 
   getDocumentContent: (filename: string, signal?: AbortSignal, page: ContentPage = {}) => {

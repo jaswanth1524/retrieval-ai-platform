@@ -229,7 +229,7 @@ def test_replace_overrides_a_name_the_remote_server_chose(
         )
 
     monkeypatch.setattr(
-        "api.routes.documents_write.fetch_document",
+        "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
     with TestClient(app) as client:

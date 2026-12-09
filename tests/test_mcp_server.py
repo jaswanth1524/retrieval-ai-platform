@@ -64,6 +64,12 @@ async def test_every_tool_is_listed_as_read_only(server: MCPServer) -> None:
         "document_versions",
         "continue_answer",
         "explain_answer",
+        "job_status",
+        "access",
+        "list_shares",
+        "read_share",
+        "list_traces",
+        "recheck_answer",
     }
     assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools.values())
 

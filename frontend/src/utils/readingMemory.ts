@@ -35,3 +35,33 @@ export function recallReading(workspace: string, filename: string): string | nul
   const place = read()[key(workspace, filename)];
   return place && typeof place.chunkId === 'string' && place.chunkId ? place.chunkId : null;
 }
+
+/** ``remember`` batched: a place is written at most every ``delayMs`` (the latest one),
+ *  and not at all when it is the passage written last. ``flush`` writes a pending one
+ *  now (the viewer closing, the page being left). */
+export function readingWriter(
+  remember: (workspace: string, filename: string, chunkId: string) => void,
+  delayMs = 500,
+) {
+  let pending: [string, string, string] | null = null;
+  let written = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!pending) return;
+    const [workspace, filename, chunkId] = pending;
+    pending = null;
+    const place = key(workspace, filename) + '\u0000' + chunkId;
+    if (place === written) return;
+    written = place;
+    remember(workspace, filename, chunkId);
+  };
+  return {
+    remember(workspace: string, filename: string, chunkId: string) {
+      pending = [workspace, filename, chunkId];
+      timer ??= setTimeout(flush, delayMs);
+    },
+    flush,
+  };
+}

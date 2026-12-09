@@ -16,6 +16,7 @@ from api.parsers.common import (
     cap_section,
     check_zip_expanded_size,
     normalize_text,
+    refuse_zip_xml_dtd,
     render_row,
 )
 
@@ -29,6 +30,9 @@ def _check_docx_expanded_size(filename: str, content: bytes) -> None:
     """Refuse a DOCX whose members would inflate past ``DOCX_MAX_EXPANDED_BYTES``."""
 
     check_zip_expanded_size(filename, content, "DOCX", DOCX_MAX_EXPANDED_BYTES)
+    # python-docx's parser resolves no entities today; refusing a DTD keeps that true
+    # whatever the library does later, as for every other Office and ODF format.
+    refuse_zip_xml_dtd(filename, content, "DOCX")
 
 
 # A macro-enabled document (.docm) is a DOCX whose main part says so; its macros live in

@@ -108,6 +108,7 @@ def expand_with_neighbors(
     settings: AppSettings,
     *,
     narrow: PassageFilter | None = None,
+    separately: bool = False,
 ) -> list[RerankedChunk]:
     """Expand each reranked chunk's generation context with its immediate neighbors.
 
@@ -132,6 +133,10 @@ def expand_with_neighbors(
 
     With ``narrow`` (the question's page range, section or left-out passages), a
     neighbour outside it never comes back as context (``PassageFilter.admits_neighbour``).
+
+    ``separately``: each chunk is widened exactly as it would be alone (no text left out
+    for being another chunk's), still with one fetch per file — for checks that read
+    each passage with its own neighbours, not for a prompt.
     """
 
     radius = int(settings.context_neighbor_radius)
@@ -148,9 +153,15 @@ def expand_with_neighbors(
             if delta != 0 and chunk.chunk_ordinal + delta >= 1
         ]
 
-    emitted: set[tuple[str, int]] = {
-        (chunk.filename, chunk.chunk_ordinal) for chunk in chunks if chunk.chunk_ordinal is not None
-    }
+    emitted: set[tuple[str, int]] = (
+        set()
+        if separately
+        else {
+            (chunk.filename, chunk.chunk_ordinal)
+            for chunk in chunks
+            if chunk.chunk_ordinal is not None
+        }
+    )
 
     # Union every chunk's neighbour ordinals per filename, then one fetch per filename.
     ordinals_by_file: dict[str, set[int]] = {}
@@ -196,6 +207,8 @@ def expand_with_neighbors(
         if chunk.chunk_ordinal is None:
             expanded.append(chunk)
             continue
+        if separately:
+            emitted = {(chunk.filename, chunk.chunk_ordinal)}
         neighbors: list[tuple[int, str]] = []
         for ordinal in wanted_ordinals(chunk):
             key = (chunk.filename, ordinal)

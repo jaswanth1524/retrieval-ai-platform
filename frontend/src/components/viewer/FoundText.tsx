@@ -1,11 +1,22 @@
 import type { ReactNode } from 'react';
 import { matchRanges } from '../../utils/find';
 
-/** A passage with every match of the find query marked. */
-export default function FoundText({ text, query, current = null }: { text: string; query: string; current?: number | null }) {
+/** A passage with every match of the find query marked (``ranges``: those matches,
+ *  when already found). */
+export default function FoundText({
+  text,
+  query = '',
+  ranges,
+  current = null,
+}: {
+  text: string;
+  query?: string;
+  ranges?: Array<[number, number]>;
+  current?: number | null;
+}) {
   const parts: ReactNode[] = [];
   let position = 0;
-  for (const [start, end] of matchRanges(text, query)) {
+  for (const [start, end] of ranges ?? matchRanges(text, query)) {
     parts.push(text.slice(position, start));
     const here = start === current;
     parts.push(

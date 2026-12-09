@@ -40,14 +40,18 @@ export function useToasts(): UseToastsResult {
   // Every live auto-dismiss timer, so unmount can clear them all. Without this a
   // pending timer fires into an unmounted tree.
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const exitTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // How long each auto-dismissing toast lives, for restarting its timer after a hold.
   const durations = useRef(new Map<string, number>());
 
   useEffect(() => {
     const pending = timers.current;
+    const exiting = exitTimers.current;
     return () => {
       pending.forEach(clearTimeout);
       pending.clear();
+      exiting.forEach(clearTimeout);
+      exiting.clear();
     };
   }, []);
 
@@ -70,10 +74,12 @@ export function useToasts(): UseToastsResult {
     setToasts((prev) =>
       prev.map((candidate) => (candidate.id === id ? { ...candidate, leaving: true } : candidate)),
     );
-    setTimeout(
-      () => setToasts((prev) => prev.filter((candidate) => candidate.id !== id || !candidate.leaving)),
-      delay,
-    );
+    // Tracked with the toasts' own timers, so an unmount clears it too.
+    const leaving = setTimeout(() => {
+      exitTimers.current.delete(leaving);
+      setToasts((prev) => prev.filter((candidate) => candidate.id !== id || !candidate.leaving));
+    }, delay);
+    exitTimers.current.add(leaving);
   }, []);
 
   const startTimer = useCallback((id: string, ms: number) => {

@@ -37,6 +37,43 @@ MAX_VERIFY_SENTENCES = 20
 VERIFY_PASSAGES = 3
 
 
+class Widener:
+    """A passage's text with its neighbours (``one``), read once per passage. With
+    ``many``, the passages a check is about to widen are read together
+    (``prefetch``): each widened alone was a Qdrant read, up to a hundred one after
+    another for one /questions/verify."""
+
+    def __init__(
+        self,
+        one: Callable[[RerankedChunk], str],
+        many: Callable[[Sequence[RerankedChunk]], Sequence[str]] | None = None,
+    ) -> None:
+        self._one = one
+        self._many = many
+        self._seen: dict[str, str] = {}
+
+    def __call__(self, chunk: RerankedChunk) -> str:
+        if chunk.chunk_id not in self._seen:
+            self._seen[chunk.chunk_id] = self._one(chunk)
+        return self._seen[chunk.chunk_id]
+
+    def prefetch(self, chunks: Sequence[RerankedChunk]) -> None:
+        if self._many is None:
+            return
+        unseen = list({c.chunk_id: c for c in chunks if c.chunk_id not in self._seen}.values())
+        if len(unseen) < 2:
+            return
+        for chunk, text in zip(unseen, self._many(unseen), strict=True):
+            self._seen[chunk.chunk_id] = text
+
+
+def _prefetch(
+    widen: Callable[[RerankedChunk], str] | None, chunks: Sequence[RerankedChunk]
+) -> None:
+    if isinstance(widen, Widener):
+        widen.prefetch(chunks)
+
+
 @dataclass(frozen=True)
 class SentenceCheck:
     sentence: str
@@ -115,6 +152,7 @@ def check_sentence(
     # No passage states the numbers itself: one whose neighbours do still supports it
     # (looked at only now, so a passage holding the numbers is the one quoted).
     if widen is not None:
+        _prefetch(widen, [check.chunk for check in differing if check.chunk] or chunks)
         for check in differing:
             assert check.chunk is not None
             if not set(check.missing_numbers) - stated(widen(check.chunk), check.chunk):
@@ -230,6 +268,7 @@ def _by_meaning(
     claim = " ".join(_CITATION_RE.sub(" ", check.sentence).split())
     if not claim or not chosen:
         return check
+    _prefetch(widen, chosen)
     texts = [widen(chunk) if widen is not None else chunk.text for chunk in chosen]
     scores = list(meaning(claim, texts))
     if not scores:
