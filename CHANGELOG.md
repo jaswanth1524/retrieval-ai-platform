@@ -1002,6 +1002,74 @@ No change to answers, retrieval order or stored data. **Re-index: none.**
   development (StrictMode mounts twice).
 - `docrag backup drill` no longer waits forever on a stalled server (660 s).
 
+Pass 34: security hardening, fixes and speed-ups across the backend, clients and UI.
+No change to answers, retrieval order or stored data. **Re-index: none.**
+
+### Changed
+- Scheduled backups (and their `.check.json`) and the CLI's resumable downloads are
+  written readable by their owner only (0600). A host process or sidecar reading
+  `BACKUP_DIR` as another user needs its own access now.
+- A DOCX, XLSX, PPTX, ODT, ODS, ODP or EPUB with more than 10,000 entries in its zip is
+  refused before it is opened (opening a 50 MB file of empty entries took ~550 MB and
+  25 s); DOCX refuses an XML DTD as every other Office format already did.
+- `BACKUP_COPY_COMMAND` no longer sees any `*_API_KEY`, nor variables named like a
+  token, secret or password (copy tools' own `AWS_*`, `RCLONE_*`, `AZURE_STORAGE_*`,
+  `B2_*`, `RESTIC_*` and `GOOGLE_APPLICATION_CREDENTIALS` still pass).
+- Verify, recheck and the self-check read the neighbours of the passages a sentence needs
+  together (one fetch per document), not one passage at a time; the text each is read
+  with is the same.
+- A sitemap import past `MAX_WAITING_IMPORTS` waiting ones is refused (429); one that
+  waited reads the index's names again when it starts, and a cancel ends its wait for
+  room at once (it slept up to 10 s, holding shutdown).
+- The migration bundle's snapshot is made over REST with the snapshot timeout (the
+  client's 5 s gave up on a big collection, leaving the snapshot on Qdrant's disk); one a
+  failed request left is deleted.
+- The parse child makes itself the OOM killer's first choice (Linux), so a parser that
+  blows up without `PARSE_MEMORY_LIMIT_MB` is killed rather than the API process.
+- PDF pictures are sized before OCR decodes them; one over 80 megapixels is skipped.
+- `docker-compose.yml` pins Qdrant by digest too, and caps the optional `ollama` service's
+  memory (`OLLAMA_MEM_LIMIT`, default 16g); `ollama` and `ollama-pull` run with every Linux
+  capability dropped.
+- MCP: `job_status` is a read tool (it was only there with `--allow-writes`); `add_file`
+  never sends anything under `/proc`, `/sys` or `/dev`, nor anything but a regular file,
+  nor a file that says it is empty yet reads bytes (a kernel view mounted elsewhere).
+- The traces' what-if reads its traces in one query, not one per trace.
+- The CLI and MCP server warn once when the key would go to another machine over plain
+  http.
+- UI: the batch dialog keeps following a batch through failed polls (offering Resume after
+  five), shows it again when reopened, says when stopping failed, and announces only its
+  progress line; dialogs load each on their own (a dialog's code loading no longer hides
+  an open Inspector), and the batch and verify dialogs are out of the first bundle; Find
+  in the viewer is quicker on a long document; the rail lists keep their rows while
+  refreshed.
+
+### Added
+- `DOCS_ENABLED` (default true): false turns off `/docs` and `/redoc`.
+- `BACKUP_DELETED_KEEP_DAYS` (default 0, kept): days a deleted workspace's set-aside
+  backups are kept; `doctor` notes ones kept.
+- CLI `docrag access` and `docrag shares create`; MCP `access`, `list_shares`,
+  `read_share`, `list_traces` and `recheck_answer`.
+
+### Fixed
+- An answer across workspaces no longer looks the workspaces up on the event loop, nor
+  does creating a workspace write its audit line there.
+- A background migration export removed while it was being downloaded is still sent (it
+  was a 500).
+- The viewer: "Load earlier/later" stayed disabled after jumping to another passage
+  mid-load; the contents, the PDF and the reading place of a document cited from another
+  workspace were read (or kept) in the workspace in use; a PDF that failed to load can be
+  tried again; "Copied" goes back after a moment and is announced; the reading place is
+  saved at most twice a second.
+- Verify clears its verdicts when the text is edited, and a check is cancelled when the
+  dialog closes; Settings shows the key test of the key typed, not an earlier one; the
+  connection banner follows the latest health check.
+- Cancelling a sitemap import still queued behind another ends it at once (it waited for
+  the one ahead to finish).
+- A deleted workspace's change log is dropped (it was kept until the process restarted).
+- The folder watcher forgets files gone from the folder when it doesn't delete them.
+- A legacy document too big to show whole is read only as far as it is shown.
+- `eval.bench` reports a stream error's text.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
