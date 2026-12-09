@@ -1070,6 +1070,95 @@ No change to answers, retrieval order or stored data. **Re-index: none.**
 - A legacy document too big to show whole is read only as far as it is shown.
 - `eval.bench` reports a stream error's text.
 
+Pass 35: a cross-site guard, security and ops hardening, backend and UI fixes, client
+gaps. No change to answers, retrieval order or stored data. **Re-index: none.**
+
+### Upgrading
+- **A server reached by a host name other than `localhost` (or an IP address) needs
+  `ALLOWED_HOSTS`.** The new cross-site guard (`CROSS_SITE_GUARD`, on) refuses a guarded
+  route asked by a name the server doesn't know (400, the detail names the setting).
+  Behind a reverse proxy at `docs.example.com`, set `ALLOWED_HOSTS=["docs.example.com"]`;
+  a name in `CORS_ALLOW_ORIGINS` also counts, and `["*"]` allows any host name (a
+  change's `Origin` must still be the server's own, a CORS origin or a named host). This
+  applies to the CLI and MCP too when they reach the server by such a name. IP addresses,
+  `localhost`, `*.localhost`, the health checks, `/config` and the UI's static files
+  are never affected.
+
+### Security
+- A server with no `API_KEY` could be driven by any web page its user opened: a form on
+  another site could post to `127.0.0.1:8000/documents` (replacing a document), and DNS
+  rebinding could read `/export`. Guarded routes now refuse a host name the server
+  isn't known by, and a change (POST, PUT, PATCH, DELETE) whose `Origin` is another
+  site's or that the browser marks `Sec-Fetch-Site: cross-site` (403). The CLI, MCP and
+  curl send no `Origin`, so only the host name check applies to them.
+- The audit log removes reads (downloads, a read-only key's events) before any change
+  when it is full: 100,000 downloads by a read key pushed out the record of a delete.
+- MCP `add_file` refuses a file whose own type the server doesn't index, whatever
+  `name` it is sent under (`name` could send a key file as `x.txt`); `list_shares` marks
+  its titles as text written by others.
+- CLI: with a profile named (`--profile`, `DOCRAG_PROFILE`), its server gets its own
+  `key_env` key or none, never `DOCRAG_API_KEY` (which was sent to the profile's URL).
+  `--api-key-file PATH` (or `-` for standard input) reads the key; `--api-key` is visible
+  in `ps`.
+- URL fetches refuse the deprecated IPv4-compatible IPv6 form (`::7f00:1` is
+  127.0.0.1), as they already did NAT64 and 6to4.
+- A migration bundle member is refused when it expands past the free disk space or past
+  the size it declares.
+- Wrong-key guesses from IPv6 count by /48 (a /64 each let one site cycle through
+  prefixes for fresh guesses).
+- The query log, traces, audit log, shares, feedback, job and settings databases are
+  created readable by their owner only (0600).
+- `docker-compose.yml`: Qdrant runs with every Linux capability dropped; the API is
+  limited to 512 tasks, processes and threads together (`API_PIDS_LIMIT`). CI pins its Qdrant service by digest and checks out without
+  keeping the token (`persist-credentials: false`) wherever no later step fetches.
+
+### Fixed
+- `/questions/continue` checks the trace's owner as `GET /traces/{id}` does (a read key
+  could continue another key's answer), and the continued trace is recorded under the
+  key that continued it.
+- `POST /questions/batch`: an answer's self-check failing (Qdrant unreachable) is that
+  question's error, not a 500 that lost the answers already made; its rate-limit charge
+  is taken once a question slot is held (a 429 for busy slots still cost the batch).
+- Cancelling a background migration export stops it between blocks; it held the export
+  lock (and kept scheduled backups out) until every workspace was written.
+- Changing a workspace's settings, or calibrating it, no longer makes the next document
+  listing read the whole collection; calibrate merges its bar into the settings in one
+  step (a settings change made meanwhile was lost).
+- Two scheduled backups in the same second both survive (the second took the next free
+  second's name; it replaced the first).
+- Sitemap imports still queued at shutdown finish as cancelled (they showed
+  "cancelling" for good after a restart in the same process).
+- The watched folder forgets the retry of a file deleted while it waited; a document
+  found in the folder unchanged is listed as the watcher's at once.
+- A job's embedding progress is recorded at most once a second (and its last), and a
+  failed progress write no longer fails the indexing.
+- An mbox message is split only at a `From ` line after a blank line (CRLF too): a body
+  line beginning "From " in an unescaped mailbox split the message in two.
+- What-if picks the questions it can ask again in the trace archive's query (it read up
+  to `TRACE_STORE_MAX_ROWS` summaries to keep 100); the sqlite job store no longer
+  counts its table on every new job; a background batch refused for its rate leaves no
+  job behind, and one refused for too many batches costs no tokens; a summary no longer
+  counts each document's passages a second time.
+- UI: after a workspace switch the corpus panel no longer flashes "Upload a document"
+  while a newer listing is on its way.
+- UI: the workspace list is read again (backing off) after a failed first read; a batch
+  is followed in the workspace it was started in (reopened from another, it was
+  forgotten); Start and Resume can't run two poll chains; a folder dropped while the
+  workspace changes is not uploaded to the new one, and "Checking N files…" shows while
+  it is hashed; dialogs scroll on a short screen; the Traces and Unanswered panels start
+  afresh in another workspace; the upload limiter can't run one past its limit; another
+  tab clearing the site's storage clears the collected quotes and recently deleted list
+  here; history sync from other tabs survives a failed read; the phone document viewer
+  keeps clear of the notch and home bar; the command palette moves its highlight off a
+  command that becomes disabled; screen readers hear how many traces, ratings or
+  commands a filter left.
+
+### Added
+- `CROSS_SITE_GUARD` (default `true`) and `ALLOWED_HOSTS` (default `[]`).
+- CLI `docrag metrics [--grep TEXT]` (`GET /metrics`, full key).
+- MCP: `find_duplicates` (read), and with `--allow-writes` `add_sitemap` and
+  `refresh_document`.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
