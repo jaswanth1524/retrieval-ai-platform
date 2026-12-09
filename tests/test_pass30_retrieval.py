@@ -146,9 +146,14 @@ class _RecordingRepository:
     def __init__(self, inner: VectorRepository) -> None:
         self.inner = inner
         self.seen: list[tuple[bool, bool]] = []
+        self.rank_reads = 0
 
     def ensure_ready(self, settings: Any) -> None:
         self.inner.ensure_ready(settings)
+
+    def record_leg_ranks(self, *args: Any) -> None:
+        self.rank_reads += 1
+        self.inner.record_leg_ranks(*args)
 
     def hybrid_search(self, settings: Any, embedding: Any, *args: Any, **kwargs: Any) -> Any:
         self.seen.append((bool(settings.trace_leg_ranks), "leg_ranks" in kwargs))
@@ -158,8 +163,20 @@ class _RecordingRepository:
         return self.inner.fetch_neighbors(settings, filename, ordinals)
 
 
-@pytest.mark.parametrize("blend", [0.0, 0.5])
-def test_the_blend_asks_the_search_for_each_legs_ranks(blend: float) -> None:
+class _SureReranker:
+    def score(self, query: str, documents: Sequence[str]) -> list[float]:
+        return [5.0 for _ in documents]
+
+
+@pytest.mark.parametrize(
+    ("blend", "reranker", "reads"),
+    [(0.0, _UnsureReranker(), 0), (0.5, _UnsureReranker(), 1), (0.5, _SureReranker(), 0)],
+)
+def test_the_blend_reads_the_legs_ranks_only_when_the_reranker_is_unsure(
+    blend: float, reranker: Any, reads: int
+) -> None:
+    # Pass 33: the dense ranks were read with one more Qdrant query on every search;
+    # they change the order only under RERANK_DENSE_BLEND_BELOW, so that is when.
     settings = make_test_settings(
         **in_memory_qdrant("pass30_blend"),
         chunk_size_tokens=20,
@@ -174,13 +191,16 @@ def test_the_blend_asks_the_search_for_each_legs_ranks(blend: float) -> None:
     pipeline = RagPipeline(
         repository=repository,  # type: ignore[arg-type]
         embedding_provider=StaticEmbeddingProvider([make_embedding(1.0)]),
-        reranker=_UnsureReranker(),
+        reranker=reranker,
         generator=FakeGenerator("unused"),
         settings=settings,
     )
     phase = pipeline.retrieve("alpha", for_generation=False)
     assert phase.scored_chunks
-    assert repository.seen == [(blend > 0, blend > 0)]
+    assert repository.seen == [(False, blend > 0)]
+    assert repository.rank_reads == reads
+    if reads:
+        assert phase.leg_ranks  # the blend had the dense ranks to work with
     assert settings.trace_leg_ranks is False  # the shared settings are never changed
 
 

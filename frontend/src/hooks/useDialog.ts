@@ -18,6 +18,60 @@ function tabbable(container: HTMLElement): HTMLElement[] {
   );
 }
 
+// Kept reachable behind a modal: the toasts (an Undo stays clickable), any dialog still
+// open under this one (the viewer opened from the inspector drawer) and a drawer's
+// backdrop (a click there closes it); behind a drawer, the rail too (its button closes
+// the drawer it opened, or opens another).
+const KEEP_REACHABLE = '.toast-row, [aria-modal="true"], .drawer-backdrop';
+const KEEP_BEHIND_DRAWER = '.icon-rail';
+
+/** Everything on the page outside ``container`` (and what ``KEEP_REACHABLE`` names)
+ *  made ``inert``: aria-modal alone left the rail, panels and composer reachable to a
+ *  screen reader's browse mode. A branch holding something kept is walked into, not
+ *  frozen whole. Returns what to undo (only elements this call made inert). */
+function inertBehind(container: HTMLElement): () => void {
+  const kept = container.hasAttribute('data-drawer')
+    ? `${KEEP_REACHABLE}, ${KEEP_BEHIND_DRAWER}`
+    : KEEP_REACHABLE;
+  const keep = [container, ...document.querySelectorAll<HTMLElement>(kept)];
+  const frozen: HTMLElement[] = [];
+  const walk = (parent: Element) => {
+    for (const child of Array.from(parent.children)) {
+      if (!(child instanceof HTMLElement) || child.tagName === 'SCRIPT') continue;
+      if (keep.some((kept) => kept === child)) continue;
+      if (keep.some((kept) => child.contains(kept))) {
+        walk(child);
+      } else if (!child.inert) {
+        child.inert = true;
+        frozen.push(child);
+      }
+    }
+  };
+  walk(document.body);
+  return () => frozen.forEach((element) => (element.inert = false));
+}
+
+// The modal dialogs whose page is frozen, innermost last; only the innermost's freeze
+// is in place at any time.
+const freezes: { id: symbol; container: HTMLElement; thaw: () => void }[] = [];
+
+function freezeFor(id: symbol, container: HTMLElement): void {
+  freezes.at(-1)?.thaw();
+  freezes.push({ id, container, thaw: inertBehind(container) });
+}
+
+function unfreezeFor(id: symbol): void {
+  const index = freezes.findIndex((freeze) => freeze.id === id);
+  if (index < 0) return;
+  const innermost = index === freezes.length - 1;
+  if (innermost) freezes[index].thaw();
+  freezes.splice(index, 1);
+  const top = freezes.at(-1);
+  if (innermost && top && document.contains(top.container)) {
+    top.thaw = inertBehind(top.container);
+  }
+}
+
 // Open dialogs, innermost last. Several can be open at once (the document viewer opened
 // from the inspector drawer), and only the innermost may react to Escape or trap Tab —
 // otherwise one Escape closed both, and the outer trap pulled focus out of the inner.
@@ -55,6 +109,11 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
 
     const container = containerRef.current;
     if (container) tabbable(container)[0]?.focus();
+    // Only a modal one (the docked viewer is a dialog that isn't), and only the
+    // innermost: a dialog opened over another (the viewer from the inspector drawer)
+    // may sit in a branch the outer one froze.
+    const modal = container?.closest('[aria-modal="true"]') ?? null;
+    if (modal instanceof HTMLElement) freezeFor(id, modal);
 
     const handleKey = (event: KeyboardEvent) => {
       if (openDialogs[openDialogs.length - 1] !== id) return;
@@ -89,6 +148,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
 
     document.addEventListener('keydown', handleKey);
     return () => {
+      unfreezeFor(id);
       document.removeEventListener('keydown', handleKey);
       openDialogs.splice(openDialogs.indexOf(id), 1);
       // Only restore if the opener is still in the document — it may have been

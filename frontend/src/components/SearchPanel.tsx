@@ -587,7 +587,8 @@ function SearchPanel({
           <span className="search-panel__where mono">
             {pageLabel(result.page, result.page_end)}
             {result.section ? ` · ${result.section}` : ''}
-            {result.dense_rank !== undefined || result.sparse_rank !== undefined
+            {/* null without Explain: the search reads the legs' ranks only then (pass 33). */}
+            {result.dense_rank != null || result.sparse_rank != null
               ? ` · dense #${result.dense_rank ?? '–'} · BM25 #${result.sparse_rank ?? '–'}`
               : ''}
           </span>

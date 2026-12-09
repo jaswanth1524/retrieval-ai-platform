@@ -184,6 +184,10 @@ def sse_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
         yield _event(data)
 
 
+# The server's drill budget (600 s) and room for its reply.
+DRILL_READ_TIMEOUT_SECONDS = 660.0
+
+
 class DocragClient:
     """Thin wrapper over the endpoints the CLI and the MCP server use."""
 
@@ -1162,6 +1166,20 @@ class DocragClient:
         result: dict[str, Any] = self._json("GET", "/documents/imports")
         return list(result.get("imports", []))
 
+    def sitemap_imports(self) -> list[dict[str, Any]]:
+        """``GET /documents/sitemap-imports``: this workspace's sitemap imports."""
+
+        result: dict[str, Any] = self._json("GET", "/documents/sitemap-imports")
+        return list(result.get("imports", []))
+
+    def cancel_sitemap_import(self, import_id: str) -> dict[str, Any]:
+        """Stop a sitemap import before its next page (``DELETE``)."""
+
+        result: dict[str, Any] = self._json(
+            "DELETE", f"/documents/sitemap-imports/{_quote(import_id)}"
+        )
+        return result
+
     def cancel_import(self, import_id: str) -> dict[str, Any]:
         result: dict[str, Any] = self._json("DELETE", f"/documents/imports/{_quote(import_id)}")
         return result
@@ -1433,7 +1451,9 @@ class DocragClient:
             "POST",
             f"/backups/{_quote(name)}/drill",
             params={"sample": sample},
-            timeout=httpx.Timeout(30.0, read=None),
+            # The server stops a drill after 600 s (DRILL_BUDGET_SECONDS): a stalled
+            # server no longer hangs the command.
+            timeout=httpx.Timeout(30.0, read=DRILL_READ_TIMEOUT_SECONDS),
         )
         return result
 

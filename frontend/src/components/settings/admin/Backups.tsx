@@ -42,13 +42,15 @@ export default function Backups({
   const checkRequest = useRequestSignal();
   const alive = useRef(true);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set again on mount: StrictMode (dev) mounts twice, and a flag only ever cleared
+    // dropped every response, leaving the panel on its skeleton.
+    alive.current = true;
+    return () => {
       alive.current = false;
       if (pollTimer.current !== null) clearTimeout(pollTimer.current);
-    },
-    [],
-  );
+    };
+  }, []);
   const load = useCallback(() => {
     api
       .listBackups()

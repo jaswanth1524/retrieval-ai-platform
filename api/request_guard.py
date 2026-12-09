@@ -13,6 +13,7 @@ headers alone, and counts bytes for a body sent without a ``Content-Length``.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
@@ -65,6 +66,18 @@ MAX_JSON_BODY_BYTES = 1024 * 1024
 # What RATE_LIMIT_PER_MINUTE counts: requests that change something. Reads (the corpus
 # listing, an upload's progress polled every second) never are.
 RATE_LIMITED_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# Where the guard leaves a rate-limited request's charge for more (``charge_rate_limit``).
+RATE_CHARGE_KEY = "docrag.rate_charge"
+
+
+def charge_rate_limit(scope: Scope, cost: float) -> float:
+    """Charge ``cost`` more tokens to the bucket the guard charged this request to: 0.0
+    when allowed (or nothing is limited), else seconds to wait."""
+
+    charge = scope.get(RATE_CHARGE_KEY)
+    if charge is None or cost <= 0:
+        return 0.0
+    return float(charge(cost=cost))
 
 
 def route_path(scope: Scope) -> str:
@@ -185,7 +198,13 @@ class RequestGuardMiddleware:
         self._unwarned = 0
 
     def _rate_limited(
-        self, scope: Scope, settings: AppSettings, grant: KeyGrant | None = None
+        self,
+        scope: Scope,
+        settings: AppSettings,
+        grant: KeyGrant | None = None,
+        cost: float = 1.0,
+        *,
+        extra: bool = False,
     ) -> float:
         """Spend one token: 0.0 when allowed, else seconds to wait. A named key of
         API_KEYS_FILE has a bucket of its own, wherever it comes from (and may have its
@@ -197,11 +216,26 @@ class RequestGuardMiddleware:
             per_minute = grant.rate_per_minute
         if per_minute <= 0:
             return 0.0
+        if extra:
+            # More for a request whose own token the guard already took: at most what
+            # a full bucket holds past it, or a batch bigger than the limit was refused
+            # on every retry.
+            cost = min(cost, per_minute - 1)
+            if cost <= 0:
+                return 0.0
         limiter = self._limiters.setdefault(per_minute, RateLimiter(per_minute))
-        if named and grant is not None:
-            return limiter.take(f"key:{grant.name}")
-        address = _address(scope)
-        return limiter.take(f"{grant.name}@{address}" if grant is not None else address)
+        client = (
+            f"key:{grant.name}"
+            if named and grant is not None
+            else f"{grant.name}@{_address(scope)}"
+            if grant is not None
+            else _address(scope)
+        )
+        wait = limiter.take(client, cost)
+        if extra and wait > 0:
+            # A retry spends the request's own token first: wait for that one too.
+            wait += 60.0 / per_minute
+        return wait
 
     def _refused(self, scope: Scope, reason: str) -> None:
         """Count a refused key, and say so in the log at most once a minute: guessing
@@ -285,6 +319,11 @@ class RequestGuardMiddleware:
             if wait > 0:
                 await _reject_rate_limited(send, wait)
                 return
+            # A route that does more than one request's worth (a batch: a question
+            # each) charges the rest from the same bucket (``charge_rate_limit``).
+            scope[RATE_CHARGE_KEY] = functools.partial(
+                self._rate_limited, scope, settings, grant, extra=True
+            )
 
         limit = body_limit(method, path, settings)
         declared = headers.get(b"content-length")

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLiveTail, withLiveTail } from '../hooks/chat/liveText';
 import type { CitationResponse } from '../api/types';
 import type { StageTiming } from '../hooks/useChat';
 import type { SourceChange } from '../utils/citationFreshness';
@@ -144,7 +145,7 @@ function precedingUserTurns(turns: ChatTurn[]): (ChatTurn | undefined)[] {
 }
 
 function ChatThread({
-  turns,
+  turns: storedTurns,
   pending,
   streamingTurnId = null,
   busy = pending,
@@ -182,6 +183,20 @@ function ChatThread({
   onUseVersion,
   sourceChangeOf,
 }: ChatThreadProps) {
+  // The streaming answer's text that the history hasn't taken yet (liveText): read here,
+  // so a 50 ms flush re-renders the thread and that answer, not the whole app.
+  const tail = useLiveTail();
+  const turns = useMemo(
+    () =>
+      tail.turnId === null
+        ? storedTurns
+        : storedTurns.map((turn) =>
+            turn.id === tail.turnId
+              ? { ...turn, content: withLiveTail(turn.id, turn.content, tail) }
+              : turn,
+          ),
+    [storedTurns, tail],
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   // Whether the view should keep tracking the bottom. A ref, not state, so a scroll
@@ -509,4 +524,6 @@ function ChatThread({
   );
 }
 
-export default ChatThread;
+// Memoized: App re-renders for state the thread doesn't read (panels, the composer's
+// scope, toasts); with stable props those leave it alone.
+export default memo(ChatThread);

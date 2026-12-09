@@ -692,6 +692,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     imports = command("imports", "Background imports in this workspace (zips, backups, rebuilds).")
     imports.add_argument("--cancel", metavar="IMPORT_ID", help="Stop this import.")
+    imports.add_argument(
+        "--sitemaps",
+        action="store_true",
+        help="Sitemap and feed imports instead (with --cancel: stop that one).",
+    )
     settings_parser = command(
         "settings", "A workspace's own settings: get, or set NAME=VALUE (full key to set)."
     )

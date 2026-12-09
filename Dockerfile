@@ -98,4 +98,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --start-interval=5s 
 # must stay one: the filename locks, the ingest sequencer, question slots, the answer
 # and metadata caches and the job registry are all per process.
 ENTRYPOINT ["/usr/local/bin/docrag-entrypoint"]
-CMD ["/app/.venv/bin/uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# A stream or batch still open at shutdown is cut after 45 s, inside compose's 60 s
+# stop_grace_period: waiting on it forever let Docker kill the process before the
+# lifespan's cleanup (backups stopped, queued jobs marked, the process lock freed).
+CMD ["/app/.venv/bin/uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "45"]

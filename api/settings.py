@@ -80,6 +80,10 @@ class AppSettings(BaseSettings):
     # sends none. Without it anyone who can reach Qdrant's port reads or drops the
     # collection directly, around API_KEY entirely.
     qdrant_api_key: SecretStr = SecretStr("")
+    # Seconds the Qdrant client waits on one call before reporting Qdrant unreachable.
+    # 0 (default) keeps the client's own (5 s over gRPC): raise it for a big collection
+    # whose full-payload scrolls or filtered deletes run longer.
+    qdrant_timeout_seconds: int = Field(default=0, ge=0, le=3600)
 
     # Local FastEmbed dense model. Changing it is a new vector space: bump
     # EMBEDDING_MODEL_TAG and re-index (questions are refused until the tag matches).
@@ -511,6 +515,10 @@ class AppSettings(BaseSettings):
     # import a restart cut off runs again at startup. Empty: the system temp directory,
     # and a restart forgets them.
     import_spool_dir: str = ""
+    # Background imports (zips, backups, bundles) waiting for the import thread past
+    # which another is refused with 429 before its file is copied: each waiting one keeps
+    # a spooled copy on disk. 0 = no limit.
+    max_waiting_imports: int = Field(default=8, ge=0)
     # A webhook told when unattended work fails (api/notify.py); empty = off.
     notify_url: str = ""
     # Which events (comma-separated; empty = all): backup_failed, watch_gave_up,
@@ -581,6 +589,9 @@ class AppSettings(BaseSettings):
     raw_document_versions: int = Field(default=0, ge=0, le=50)
     # Oldest ratings are dropped past this many rows (~6 KB each at most).
     feedback_max_rows: PositiveInt = 50_000
+    # Ratings older than this many days are dropped as new ones come in (they carry the
+    # question asked). 0 (default) = kept until FEEDBACK_MAX_ROWS pushes them out.
+    feedback_retention_days: int = Field(default=0, ge=0, le=36_500)
     # Shared answers (api/shares.py; off by default): "Share" on an answer or a
     # conversation stores a frozen copy, opened by link by anyone whose key may use
     # that workspace (POST/GET /shares). Stored in SHARE_STORE_PATH, not in backups.
@@ -602,6 +613,10 @@ class AppSettings(BaseSettings):
     query_log_path: str = "./data/query_log.db"
     # Oldest query-log rows are dropped past this many.
     query_log_max_rows: PositiveInt = 20_000
+    # Logged questions older than this many days are dropped as new ones come in: on a
+    # quiet server the row cap alone kept what people typed for years. 0 (default) = by
+    # QUERY_LOG_MAX_ROWS only.
+    query_log_retention_days: int = Field(default=0, ge=0, le=36_500)
     # Keep the audit events (deletes, uploads, re-indexes, restores...) in this sqlite
     # file, newest AUDIT_LOG_MAX_ROWS, for GET /audit: log lines rotate away. "" = off.
     audit_log_path: str = ""

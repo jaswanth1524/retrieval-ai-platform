@@ -120,6 +120,13 @@ def reopen() -> None:
         _closed = False
 
 
+def waiting_imports() -> int:
+    """Background imports queued that haven't begun."""
+
+    with _lock:
+        return len(_waiting)
+
+
 def start(
     kind: str,
     name: str,

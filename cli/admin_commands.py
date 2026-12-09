@@ -783,8 +783,11 @@ def cmd_migrate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
 
 
 def cmd_imports(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
-    """Background imports (zips, backups, rebuilds, bundles); --cancel stops one."""
+    """Background imports (zips, backups, rebuilds, bundles); --cancel stops one.
+    ``--sitemaps``: the sitemap and feed imports instead."""
 
+    if getattr(args, "sitemaps", False):
+        return _sitemap_imports(client, args, out)
     if args.cancel:
         stopped = client.cancel_import(args.cancel)
         print(json.dumps(stopped) if args.json else f"stopping {args.cancel}", file=out)
@@ -803,6 +806,27 @@ def cmd_imports(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         )
     if not imports:
         print("no background imports", file=out)
+    return 0
+
+
+def _sitemap_imports(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    if args.cancel:
+        stopped = client.cancel_sitemap_import(args.cancel)
+        print(json.dumps(stopped) if args.json else f"stopping {args.cancel}", file=out)
+        return 0
+    imports = client.sitemap_imports()
+    if args.json:
+        print(json.dumps(imports), file=out)
+        return 0
+    for item in imports:
+        print(
+            f"{item.get('id')}  {item.get('state'):10} {item.get('done', 0)}/"
+            f"{item.get('total', 0)} pages: queued {item.get('queued', 0)}, unchanged "
+            f"{item.get('unchanged', 0)}, failed {item.get('failed', 0)}  {item.get('url')}",
+            file=out,
+        )
+    if not imports:
+        print("no sitemap imports", file=out)
     return 0
 
 

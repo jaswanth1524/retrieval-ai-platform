@@ -102,7 +102,7 @@ from api.schemas import (
     RebuildResponse,
 )
 from api.settings import AppSettings
-from api.storage import require_free_space
+from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
 from api.workspaces import workspace_of
 from api.zip_safety import too_many_entries
@@ -209,6 +209,7 @@ def import_backup(
     require_free_space(settings, settings.raw_document_dir)
     if background:
         directory = spool_directory(settings.import_spool_dir)
+        require_import_room(settings)
         require_free_space(settings, directory or tempfile.gettempdir())
         name = file.filename or "backup.zip"
         record = None
@@ -768,6 +769,7 @@ def restore_stored_backup(
             )
     require_free_space(settings, settings.raw_document_dir)
     if background:
+        require_import_room(settings)
         directory = spool_directory(settings.import_spool_dir)
         record = None
         if directory is not None:

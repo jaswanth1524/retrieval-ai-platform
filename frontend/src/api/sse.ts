@@ -72,7 +72,15 @@ export async function readSseStream(
   let dataLines: string[] = [];
   const dispatch = () => {
     if (dataLines.length > 0) {
-      onEvent(JSON.parse(dataLines.join('\n')) as QuestionStreamEvent);
+      let event: QuestionStreamEvent;
+      try {
+        event = JSON.parse(dataLines.join('\n')) as QuestionStreamEvent;
+      } catch {
+        // The parser's own message ("Unexpected token...") was shown as the error turn.
+        dataLines = [];
+        throw new ApiClientError('The server sent a broken part of the answer; ask again.');
+      }
+      onEvent(event);
     }
     dataLines = [];
   };

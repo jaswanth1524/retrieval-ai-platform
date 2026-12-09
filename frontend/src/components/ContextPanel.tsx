@@ -60,7 +60,7 @@ function ContextPanel({
           drawerClosing ? ' context-panel--drawer-closing' : ''
         }`}
         data-testid="context-panel"
-        {...(showingDrawer ? { role: 'dialog', 'aria-modal': true, 'aria-label': title } : {})}
+        {...(showingDrawer ? { role: 'dialog', 'aria-modal': true, 'aria-label': title, 'data-drawer': '' } : {})}
       >
         <header className="context-panel__header">
           <h2 className="context-panel__title">{title}</h2>

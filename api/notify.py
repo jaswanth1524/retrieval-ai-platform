@@ -13,6 +13,7 @@ repeats in between are counted and mentioned by the next one.
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import logging
 import socket
@@ -20,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -73,9 +75,11 @@ def chosen_events(raw: str) -> frozenset[str]:
     return frozenset(names or EVENTS)
 
 
-def _refuse_private(url: str) -> None:
+def _refuse_private(url: str) -> list[str]:
     """Raise unless every address ``url``'s host resolves to is public: a webhook URL
-    is posted to from inside the deployment, like a fetched document's."""
+    is posted to from inside the deployment, like a fetched document's. The addresses
+    checked, which the post then goes to (looked up again, a name could answer with a
+    private one the second time)."""
 
     host = urlsplit(url).hostname or ""
     try:
@@ -92,6 +96,32 @@ def _refuse_private(url: str) -> None:
             f"{host} is a private address ({private[0]}); set NOTIFY_ALLOW_PRIVATE=true "
             "to post to a service on your own network."
         )
+    return addresses
+
+
+def _pinned_post(url: str, address: str, **kwargs: Any) -> httpx.Response:
+    """POST ``url`` to ``address`` (checked public), still presenting its host name (the
+    Host header and TLS SNI, so the certificate is checked against it), with no proxy
+    from the environment: the name isn't resolved a second time."""
+
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    literal = f"[{address}]" if ":" in address else address
+    target = parts._replace(netloc=f"{literal}:{port}").geturl()
+    named = f"[{host}]" if ":" in host else host
+    default_port = 443 if parts.scheme == "https" else 80
+    headers = {
+        **dict(kwargs.pop("headers", None) or {}),
+        "Host": named if port == default_port else f"{named}:{port}",
+    }
+    timeout = kwargs.pop("timeout", _TIMEOUT_SECONDS)
+    kwargs.pop("follow_redirects", None)
+    with httpx.Client(trust_env=False, timeout=timeout) as client:
+        request = client.build_request(
+            "POST", target, headers=headers, extensions={"sni_hostname": host}, **kwargs
+        )
+        return client.send(request, follow_redirects=False)
 
 
 class Notifier:
@@ -99,9 +129,9 @@ class Notifier:
         self,
         settings: AppSettings,
         *,
-        post: Post = httpx.post,
+        post: Post | None = None,
         clock: Callable[[], float] = time.monotonic,
-        check_address: Callable[[str], None] = _refuse_private,
+        check_address: Callable[[str], object] = _refuse_private,
     ) -> None:
         self._url = settings.notify_url.strip()
         self._events = chosen_events(settings.notify_events)
@@ -149,11 +179,16 @@ class Notifier:
 
         text = text[:_MAX_TEXT_CHARS]
         title = f"DocRAG: {event.replace('_', ' ')}"
+        post: Post = self._post or httpx.post
         if not self._allow_private:
-            self._check_address(self._url)
+            checked = self._check_address(self._url)
+            if self._post is None and isinstance(checked, list) and checked:
+                # To the address just checked: a second lookup when posting (and the
+                # environment's proxy) could have taken it somewhere private.
+                post = functools.partial(_pinned_post, address=str(checked[0]))
         try:
             if self._format == "text":
-                response = self._post(
+                response = post(
                     self._url,
                     content=text.encode("utf-8"),
                     headers={"Title": title, "Content-Type": "text/plain; charset=utf-8"},
@@ -161,7 +196,7 @@ class Notifier:
                     follow_redirects=False,
                 )
             else:
-                response = self._post(
+                response = post(
                     self._url,
                     json={"text": f"{title}\n{text}", "event": event, "source": "docrag"},
                     timeout=_TIMEOUT_SECONDS,

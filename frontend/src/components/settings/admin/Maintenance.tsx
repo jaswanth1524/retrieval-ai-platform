@@ -353,13 +353,15 @@ export function MoveServer() {
   const fileRef = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set again on mount: StrictMode (dev) mounts twice, and a flag only ever cleared
+    // dropped every response, leaving the panel on its skeleton.
+    alive.current = true;
+    return () => {
       alive.current = false;
       if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
   const say = (text: string) => alive.current && setMessage(text);
   const finish = () => alive.current && setBusy(null);
 

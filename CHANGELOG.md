@@ -930,6 +930,78 @@ Pass 32: a security fix to the zip entry guard, an opt-in prompt line, and tests
   gpt-5-mini answers 3 more hard-set questions (facts 0.885 → 0.923, none worse);
   qwen2.5 declines 2 it answered before. Unanswerable questions stay refused with both.
 
+Pass 33: efficiency, gaps closed across the backend, clients and UI, and hardening.
+No change to answers, retrieval order or stored data. **Re-index: none.**
+
+### Changed
+- `RERANK_DENSE_BLEND` reads each candidate's dense rank only when the reranker is unsure
+  (its best score under `RERANK_DENSE_BLEND_BELOW`), with one more Qdrant query then.
+  Before, every search, verify sentence and recheck made that second query. A trace (and
+  the Retrieval tab) now shows each passage's dense and sparse ranks only when the blend
+  ran or `TRACE_LEG_RANKS` is on, and `/search` results carry `dense_rank`/`sparse_rank`
+  (null otherwise) with `explain`, as before pass 30; the Search panel shows them then.
+- The self-check that goes out with an answer reads its cited passages, with the
+  neighbour text the prompt gave them, from the request itself: no Qdrant read for a
+  fresh answer (one per workspace on a cached or continued one; one per document
+  before). Verify and recheck read each passage's neighbours once; recheck and Continue
+  read their passages in one query, not one per document.
+- An answer across workspaces reads neighbour text once, for the passages the merge
+  keeps (each workspace widened its whole list before). A decomposed question looks up
+  its tags and searches the raw follow-up once for all its parts.
+- Webhooks (`NOTIFY_URL`) go to the address checked public, not to a second lookup of
+  the name (and not through a proxy from the environment).
+- Audit lines of the upload, URL, refresh and job-retry routes are written off the event
+  loop.
+- The document listing's change log is kept per workspace: a big import in one no
+  longer made every other workspace's listing rescan and its scoped cached answers miss.
+- A batch (`POST /questions/batch`, `/questions/batch/jobs`) counts each of its questions
+  against `RATE_LIMIT_PER_MINUTE` (one request's worth before); a batch bigger than the
+  limit takes a full bucket.
+- The image's uvicorn stops waiting for open streams after 45 s at shutdown (inside
+  compose's 60 s), so the shutdown's cleanup always runs.
+- MCP `add_file` without `DOCRAG_MCP_FILE_ROOT` refuses hidden files and files in hidden
+  folders (`.env`, `~/.ssh`, `~/.docker/config.json`).
+- Compose caps Qdrant's memory (`QDRANT_MEM_LIMIT`, default 4g).
+- UI: the request timeout of delete, retag, re-index all and a viewer page is 120 s
+  (15 s before: a slow server finished the work after the UI said it failed).
+- UI: a streaming answer's text is written into the conversation once a second and
+  shown in between from a live tail only the thread reads: the whole app re-rendered on
+  every 50 ms flush (a 1.5 s answer: 32 app renders, now 5). Hovering a citation no
+  longer re-renders the app either.
+- UI: the page behind a modal dialog is `inert` (screen readers' browse mode reached the
+  rail, panels and composer); toasts, a dialog under it and a drawer's backdrop and the
+  rail behind a drawer stay reachable.
+
+### Added
+- `QDRANT_TIMEOUT_SECONDS` (0 = the client's own default).
+- `MAX_WAITING_IMPORTS` (default 8): a background import past that many waiting is
+  refused with 429 before its file is copied.
+- `QUERY_LOG_RETENTION_DAYS` and `FEEDBACK_RETENTION_DAYS` (0 = off): older rows are
+  dropped as new ones come in.
+- `docrag imports --sitemaps` lists sitemap imports; with `--cancel ID`, stops one.
+- CI: gitleaks secret scan on pull requests.
+
+### Fixed
+- Continue's checks widened a passage with neighbours outside the first answer's
+  narrowing (pages, section, a source left out), so a number from text the prompt never
+  had could read as supported.
+- Asking about the passage basket while an answer was streaming dropped the question
+  silently; the Ask button now waits, and the question stays in the box.
+- A new question stops waiting for follow-up suggestions in other conversations too:
+  that open stream held the server's question slot (a local model has one), so the new
+  question met a 429 countdown.
+- The viewer showed the copy from the workspace it was first opened in when the same
+  document and passage were opened from another workspace.
+- Tab no longer moves into the viewer's PDF preview, where Escape and the dialog's Tab
+  trap stopped working. A click into the PDF (whose keys the browser keeps) shows "Keys
+  go to the PDF now" with a button back to the viewer.
+- An upload answered with no content (204) never settled; a job poll cancelled while
+  its status was being read waited out the next interval; a broken stream frame showed
+  the JSON parser's message.
+- Backups, Maintenance, Answer cache and the batch dialog stayed on their skeletons in
+  development (StrictMode mounts twice).
+- `docrag backup drill` no longer waits forever on a stalled server (660 s).
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

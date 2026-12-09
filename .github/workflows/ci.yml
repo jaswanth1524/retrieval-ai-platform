@@ -543,6 +543,27 @@ jobs:
         with:
           fail-on-severity: high
 
+  secret-scan:
+    # A key, token or password committed by mistake is caught on the pull request that
+    # adds it, before it reaches main (gitleaks over the pull request's commits). A
+    # personal account's repository needs no GITLEAKS_LICENSE.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # It lists the pull request's commits.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Read-only here: no pull request comments.
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
   docker-ocr:
     # The OCR variant adds apt packages and native libraries the default image doesn't
     # have. Built, its OCR engine imported and the image scanned on main, weekly and by

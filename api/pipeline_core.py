@@ -188,6 +188,20 @@ class PipelineCore(TraceRecording):
     # default (never mutated: ``span_workspaces`` assigns its own).
     _spanned: Sequence[tuple[str, AppSettings]] = ()
 
+    def _remember_prompt_passages(self, selected: Sequence[RerankedChunk]) -> None:
+        """The passages this request's answer prompt was given (each with the neighbour
+        text it had), for the self-check that runs before ``done`` goes out: it read
+        each cited passage and its neighbours back from Qdrant. A pipeline serves one
+        request, so these are this answer's."""
+
+        self._prompt_passages = {(chunk.workspace, chunk.chunk_id): chunk for chunk in selected}
+
+    def _prompt_passage(self, workspace: str | None, chunk_id: str) -> RerankedChunk | None:
+        passages: dict[tuple[str | None, str], RerankedChunk] = getattr(
+            self, "_prompt_passages", {}
+        )
+        return passages.get((workspace, chunk_id))
+
     def span_workspaces(self, spanned: Sequence[tuple[str, AppSettings]]) -> None:
         """Answer from these workspaces together (names, "" the default, each with its
         settings: its own relevance bar and limits). This pipeline's settings stay the
@@ -431,6 +445,7 @@ class PipelineCore(TraceRecording):
                 if not wanted & stored:
                     return True
         except Exception:  # noqa: BLE001 - the plain status is still right
+            logger.warning("Couldn't check whether the scope is empty.", exc_info=True)
             return False
         return False
 
@@ -461,28 +476,59 @@ class PipelineCore(TraceRecording):
             )
         return True, found
 
+    def passages_now_of(
+        self, by_file: Mapping[str, Sequence[str]]
+    ) -> dict[str, tuple[bool, dict[str, RerankedChunk]]]:
+        """``passages_now`` for several documents with two reads in all (the listing and
+        one filtered read of every chunk id), where it was two per document."""
+
+        indexed = self._repository.filename_metadata(self._settings)
+        payloads = self._repository.passages_by_chunk_id(
+            self._settings,
+            [chunk_id for name, ids in by_file.items() if name in indexed for chunk_id in ids],
+        )
+        result: dict[str, tuple[bool, dict[str, RerankedChunk]]] = {}
+        for name, ids in by_file.items():
+            if name not in indexed:
+                result[name] = (False, {})
+                continue
+            found: dict[str, RerankedChunk] = {}
+            for chunk_id in ids:
+                payload = payloads.get((name, chunk_id))
+                chunk = _stored_chunk(payload, name) if payload is not None else None
+                if chunk is not None:
+                    found[chunk_id] = replace(chunk, page=chunk.page or 1)
+            result[name] = (True, found)
+        return result
+
     def cited_passages(self, sources: Sequence[SourceCitation]) -> dict[str, RerankedChunk]:
         """The whole passages ``sources`` cite, by chunk id, as indexed now (one read per
-        document). A source's ``text`` is only a 200-character excerpt: the self-check
+        workspace). A source's ``text`` is only a 200-character excerpt: the self-check
         held answers against that, so a claim backed past its first lines read as
         unsupported. A passage that can't be read is left out (its excerpt stands in)."""
 
-        wanted: dict[tuple[str | None, str], list[str]] = {}
-        for source in sources:
-            wanted.setdefault((source.workspace, source.filename), []).append(source.chunk_id)
+        wanted: dict[str | None, set[tuple[str, str]]] = {}
         found: dict[str, RerankedChunk] = {}
-        for (workspace, filename), chunk_ids in wanted.items():
+        for source in sources:
+            # The passage this request's prompt had: no read needed.
+            known = self._prompt_passage(source.workspace, source.chunk_id)
+            if known is not None and known.filename == source.filename:
+                found[source.chunk_id] = known
+                continue
+            wanted.setdefault(source.workspace, set()).add((source.filename, source.chunk_id))
+        # One read per workspace, whichever documents the passages are in.
+        for workspace, keys in wanted.items():
             try:
-                payloads = self._repository.chunks_for_filename(
-                    self._settings_in(workspace),
-                    filename,
-                    PassageFilter(chunk_ids=tuple(dict.fromkeys(chunk_ids))),
+                payloads = self._repository.passages_by_chunk_id(
+                    self._settings_in(workspace), [chunk_id for _, chunk_id in keys]
                 )
             except Exception:  # noqa: BLE001 - the excerpt is still a fair reading
-                logger.warning("Couldn't read the cited passages of %r.", filename, exc_info=True)
+                logger.warning("Couldn't read the cited passages.", exc_info=True)
                 continue
-            for payload in payloads:
-                chunk = _stored_chunk(payload, filename)
+            for key, payload in payloads.items():
+                if key not in keys:
+                    continue  # the same text in a document the answer didn't cite
+                chunk = _stored_chunk(payload, key[0])
                 if chunk is not None:
                     found[chunk.chunk_id] = replace(chunk, workspace=workspace)
         return found
@@ -505,6 +551,11 @@ class PipelineCore(TraceRecording):
         """``chunk``'s text with its neighbours (as a question's prompt would have it),
         or its own text when they can't be read."""
 
+        known = self._prompt_passage(chunk.workspace, chunk.chunk_id)
+        if known is not None:
+            # Exactly the text this request's prompt gave it (its neighbours, or none
+            # when it went in alone), without reading them back.
+            return known.expanded_text or known.text
         settings = self._settings_in(chunk.workspace)
         try:
             if chunk.chunk_ordinal is None:
@@ -518,6 +569,7 @@ class PipelineCore(TraceRecording):
                 chunk = replace(chunk, chunk_ordinal=ordinal)
             widened = expand_with_neighbors([chunk], self._repository, settings, narrow=narrow)
         except Exception:  # noqa: BLE001 - the passage alone is still a fair reading
+            logger.warning("Couldn't read the neighbours of %r.", chunk.chunk_id, exc_info=True)
             return chunk.text
         return (widened[0].expanded_text if widened else None) or chunk.text
 
@@ -600,6 +652,8 @@ class PipelineCore(TraceRecording):
         narrow: PassageFilter | None,
         seed: EmbeddedText | None = None,
         leg_ranks: LegRanks | None = None,
+        embeddings_out: list[EmbeddedText] | None = None,
+        shared: _SharedSearch | None = None,
     ) -> tuple[list[RetrievedChunk], float, float]:
         """Every query embedded and hybrid-searched side by side, the result lists
         RRF-fused when there are several; the candidates, embed_ms and search_ms.
@@ -616,6 +670,8 @@ class PipelineCore(TraceRecording):
         )
         embed_ms = (time.monotonic() - embed_start) * 1000
         check_dense_dimension(len(query_embeddings[0].dense), settings)
+        if embeddings_out is not None:
+            embeddings_out.extend(query_embeddings)
         if tag_variants is not None:
             tags = tag_variants.result()
 
@@ -630,6 +686,14 @@ class PipelineCore(TraceRecording):
             ),
             query_embeddings,
         )
+        if shared is not None:
+            # In the place it would have had as a query of its own (right after the
+            # question), its leg ranks and embedding with it.
+            result_lists.insert(1, shared.points)
+            if embeddings_out is not None:
+                embeddings_out.append(shared.embedding)
+            if leg_ranks is not None:
+                _merge_leg_ranks(leg_ranks, shared.leg_ranks)
         points = (
             result_lists[0]
             if len(result_lists) == 1
@@ -642,6 +706,26 @@ class PipelineCore(TraceRecording):
         candidates = points_to_chunks(points)
         search_ms = (time.monotonic() - search_start) * 1000
         return candidates, embed_ms, search_ms
+
+    def _note_leg_ranks(
+        self,
+        embeddings: Sequence[EmbeddedText],
+        settings: AppSettings,
+        filenames: Sequence[str] | None,
+        tags: Sequence[str] | None,
+        narrow: PassageFilter | None,
+        leg_ranks: LegRanks,
+    ) -> None:
+        """Each searched query's leg ranks read into ``leg_ranks`` (for RERANK_DENSE_BLEND,
+        after a rerank that was unsure). A repository without the read leaves it empty."""
+
+        read = getattr(self._repository, "record_leg_ranks", None)
+        if read is None:
+            return
+        _map_concurrently(
+            lambda embedding: read(settings, embedding, filenames, tags, narrow, leg_ranks),
+            list(embeddings),
+        )
 
     def _retrieve_and_rerank(
         self,
@@ -660,8 +744,14 @@ class PipelineCore(TraceRecording):
         collect_leg_ranks: bool = False,
         parts: tuple[list[str], float] | None = None,
         expand_neighbours: bool = True,
+        tag_lookup: Future[list[str]] | None = None,
+        shared_also: _SharedSearch | None = None,
     ) -> RetrievalPhase:
         """Run retrieve -> rerank -> neighbor-expand.
+
+        ``tag_lookup`` (the stored tag spellings, already asked for) and ``shared_also``
+        (``also_search`` searched once already) let a compound question's parts share
+        that work instead of repeating it per part.
 
         ``parts`` (QUERY_DECOMPOSITION_ENABLED): a compound question's standalone parts,
         each retrieved and reranked on its own (``_retrieve_parts``).
@@ -707,11 +797,12 @@ class PipelineCore(TraceRecording):
                 traced=traced,
                 collect_leg_ranks=collect_leg_ranks,
                 also_search=also_search,
+                expand_neighbours=expand_neighbours,
             )
         self._repository.ensure_ready(effective_settings)
         # Looked up alongside embedding (and, for a sync answer, query expansion), which
         # don't depend on it; only the search below needs the stored spellings.
-        tag_variants = (
+        tag_variants = tag_lookup or (
             submit_in_context(
                 _TAG_LOOKUP_EXECUTOR,
                 functools.partial(self._stored_tag_variants, tags, effective_settings),
@@ -733,25 +824,36 @@ class PipelineCore(TraceRecording):
         # The raw follow-up searched next to its rewrite: a rewrite that lost or changed
         # what the user asked no longer takes the raw question's matches with it.
         extra_query = (also_search or "").strip()
+        shared: _SharedSearch | None = None
         if extra_query and extra_query.casefold() not in {q.casefold() for q in queries}:
-            queries.insert(1, extra_query)
+            if shared_also is not None and shared_also.query == extra_query:
+                shared = shared_also  # searched once for every part: its results fused in
+            else:
+                queries.insert(1, extra_query)
 
         # Which leg found each candidate, for its trace (none is kept without one).
         traced = for_generation if traced is None else traced
-        # RERANK_DENSE_BLEND reads each candidate's dense rank (one more Qdrant query).
+        # RERANK_DENSE_BLEND reads each candidate's dense rank, but only when the reranker
+        # is unsure (its best score under RERANK_DENSE_BLEND_BELOW): that one more Qdrant
+        # query is made after the rerank, not on every search.
         blending = float(effective_settings.rerank_dense_blend) > 0 and seed is None
         leg_ranks: LegRanks | None = (
             {}
             if (traced and self._trace_store is not None) or collect_leg_ranks or blending
             else None
         )
-        search_settings = (
-            effective_settings.model_copy(update={"trace_leg_ranks": True})
-            if blending and not effective_settings.trace_leg_ranks
-            else effective_settings
-        )
+        searched: list[EmbeddedText] = []
         candidates, embed_ms, search_ms = self._search(
-            queries, search_settings, filenames, tags, tag_variants, narrow, seed, leg_ranks
+            queries,
+            effective_settings,
+            filenames,
+            tags,
+            tag_variants,
+            narrow,
+            seed,
+            leg_ranks,
+            embeddings_out=searched,
+            shared=shared,
         )
         if should_stop is not None and should_stop():
             raise QuestionAbandoned
@@ -763,6 +865,22 @@ class PipelineCore(TraceRecording):
             reranker=self._reranker,
             settings=effective_settings,
         )
+        if (
+            blending
+            and leg_ranks is not None
+            and not leg_ranks
+            and outcome.scored
+            and max(chunk.rerank_score for chunk in outcome.scored)
+            < float(effective_settings.rerank_dense_blend_below)
+        ):
+            self._note_leg_ranks(
+                searched,
+                effective_settings,
+                filenames,
+                tag_variants.result() if tag_variants is not None else tags,
+                narrow,
+                leg_ranks,
+            )
         if blending and leg_ranks:
             outcome = blended_when_unsure(
                 outcome,
@@ -806,6 +924,36 @@ class PipelineCore(TraceRecording):
             leg_ranks=leg_ranks or {},
         )
 
+    def _shared_search(
+        self,
+        also_search: str | None,
+        questions: Sequence[str],
+        settings: AppSettings,
+        filenames: Sequence[str] | None,
+        tag_lookup: Future[list[str]] | None,
+        tags: Sequence[str] | None,
+        narrow: PassageFilter | None,
+    ) -> _SharedSearch | None:
+        """``also_search`` embedded and hybrid-searched once, for parts that would each
+        have searched it beside themselves; None when no part would."""
+
+        query = (also_search or "").strip()
+        if not query or all(query.casefold() == part.strip().casefold() for part in questions):
+            return None
+        embedding = embed_query(query, self._embedding_provider)
+        check_dense_dimension(len(embedding.dense), settings)
+        extra: dict[str, Any] = {"narrow": narrow} if narrow is not None else {}
+        ranks: LegRanks = {}
+        extra["leg_ranks"] = ranks
+        points = self._repository.hybrid_search(
+            settings,
+            embedding,
+            filenames,
+            tag_lookup.result() if tag_lookup is not None else tags,
+            **extra,
+        )
+        return _SharedSearch(query, embedding, list(points), ranks)
+
     def _retrieve_parts(
         self,
         parts: tuple[list[str], float],
@@ -818,6 +966,7 @@ class PipelineCore(TraceRecording):
         traced: bool | None,
         collect_leg_ranks: bool,
         also_search: str | None,
+        expand_neighbours: bool = True,
     ) -> RetrievalPhase:
         """A compound question's parts each retrieved and reranked on its own (scored
         against the whole question, a part's passages fell under the bar: the cross-
@@ -828,6 +977,19 @@ class PipelineCore(TraceRecording):
         as it is beside an unsplit rewrite."""
 
         questions, decompose_ms = parts
+        # Asked once for every part: the stored tag spellings, and the raw follow-up's
+        # search (it was looked up and searched again beside each part).
+        tag_lookup = (
+            submit_in_context(
+                _TAG_LOOKUP_EXECUTOR,
+                functools.partial(self._stored_tag_variants, tags, effective_settings),
+            )
+            if tags
+            else None
+        )
+        shared_also = self._shared_search(
+            also_search, questions, effective_settings, filenames, tag_lookup, tags, narrow
+        )
         phases = [
             self._retrieve_and_rerank(
                 part,
@@ -843,6 +1005,8 @@ class PipelineCore(TraceRecording):
                 traced=traced,
                 collect_leg_ranks=collect_leg_ranks,
                 expand_neighbours=False,
+                tag_lookup=tag_lookup,
+                shared_also=shared_also,
             )
             for part in questions
         ]
@@ -857,7 +1021,7 @@ class PipelineCore(TraceRecording):
                         merged.append(chunk)
         merged = merged[: int(effective_settings.rerank_top_k)]
         expanded, context_expansion_ms = self._expand_context(
-            merged, effective_settings, True, narrow=narrow
+            merged, effective_settings, expand_neighbours, narrow=narrow
         )
 
         def unique[T](items: Sequence[T], key: Callable[[T], str]) -> list[T]:
@@ -930,15 +1094,22 @@ class PipelineCore(TraceRecording):
             )
         first = self._spanned[0][0]
         phases: list[RetrievalPhase] = []
+        scopes: dict[str, tuple[PipelineCore, AppSettings]] = {}
+        # Neighbours are read once, after the merge, for the passages it keeps: each
+        # workspace widened its own whole list before, and the merge then cut some.
+        expand = bool(options.get("expand_neighbours", True))
+        inner = {**options, "expand_neighbours": False}
         for name, settings in self._spanned:
             scoped = self.for_settings(settings)
+            scoped_settings = scoped._effective_settings(overrides)
+            scopes[name] = (scoped, scoped_settings)
             phase = scoped._retrieve_and_rerank(
                 question,
-                scoped._effective_settings(overrides),
+                scoped_settings,
                 filenames,
                 tags,
                 should_stop,
-                **options,
+                **inner,
             )
             phases.append(_in_workspace(phase, name, prefixed=name != first))
         strong = [phase for phase in phases if not phase.below_min_score]
@@ -947,6 +1118,7 @@ class PipelineCore(TraceRecording):
             (chunk for phase in chosen for chunk in phase.context_chunks),
             key=lambda chunk: -chunk.rerank_score,
         )[: int(effective_settings.rerank_top_k)]
+        merged, expansion_ms = self._expand_spanned(merged, scopes, expand, options)
         leg_ranks: dict[str, list[int | None]] = {}
         for phase in phases:
             leg_ranks.update(phase.leg_ranks)
@@ -961,13 +1133,41 @@ class PipelineCore(TraceRecording):
             rerank_ms=sum(phase.rerank_ms for phase in phases),
             rerank_wait_ms=sum(phase.rerank_wait_ms for phase in phases),
             query_expansion_ms=max((phase.query_expansion_ms for phase in phases), default=0.0),
-            context_expansion_ms=sum(phase.context_expansion_ms for phase in phases),
+            context_expansion_ms=expansion_ms,
             diversity_dropped_ids=frozenset().union(*(p.diversity_dropped_ids for p in phases)),
             relative_cut_ids=frozenset().union(*(p.relative_cut_ids for p in phases)),
             query_variants=phases[0].query_variants if phases else [],
             below_min_score=not strong,
             leg_ranks=leg_ranks,
         )
+
+    @staticmethod
+    def _expand_spanned(
+        merged: list[RerankedChunk],
+        scopes: Mapping[str, tuple[PipelineCore, AppSettings]],
+        expand: bool,
+        options: Mapping[str, Any],
+    ) -> tuple[list[RerankedChunk], float]:
+        """An answer across workspaces' merged passages widened with their neighbours,
+        each from its own workspace's collection, as ``_retrieve_and_rerank`` would have
+        (the same rule: for an answer, not for picked passages, within the narrowing)."""
+
+        for_generation = bool(options.get("for_generation", True))
+        narrow = options.get("narrow")
+        picked_only = for_generation and narrow is not None and bool(narrow.chunk_ids)
+        widen = for_generation and not picked_only and expand
+        if not widen:
+            return merged, 0.0
+        by_point: dict[str, RerankedChunk] = {}
+        total_ms = 0.0
+        for name, (scoped, settings) in scopes.items():
+            group = [chunk for chunk in merged if chunk.workspace == name]
+            if not group:
+                continue
+            widened, took_ms = scoped._expand_context(group, settings, True, narrow=narrow)
+            total_ms += took_ms
+            by_point.update((chunk.point_id, chunk) for chunk in widened)
+        return [by_point.get(chunk.point_id, chunk) for chunk in merged], total_ms
 
     def retrieve(
         self,
@@ -1384,6 +1584,7 @@ class PipelineCore(TraceRecording):
             )
             prompt_question, fitted = self._fit_prompt(run, effective_settings, phase)
             selected = fitted.context_chunks
+            self._remember_prompt_passages(selected)
             generator = self._answer_generator(run, effective_settings)
 
             # Nothing to answer from: the canned answer makes no LLM call, so it must not
@@ -1639,3 +1840,24 @@ def _in_workspace(phase: RetrievalPhase, workspace: str, *, prefixed: bool) -> R
         relative_cut_ids=frozenset(pid(i) for i in phase.relative_cut_ids),
         leg_ranks={pid(k): v for k, v in phase.leg_ranks.items()},
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class _SharedSearch:
+    """A query searched once for several retrievals (a compound question's parts)."""
+
+    query: str
+    embedding: EmbeddedText
+    points: list[Any]
+    leg_ranks: LegRanks
+
+
+def _merge_leg_ranks(into: LegRanks, ranks: LegRanks) -> None:
+    """``ranks`` noted in ``into``, keeping each point's best rank per leg."""
+
+    for point, (dense, sparse) in ranks.items():
+        current = into.setdefault(point, [None, None])
+        for index, rank in ((0, dense), (1, sparse)):
+            held = current[index]
+            if rank is not None and (held is None or rank < held):
+                current[index] = rank

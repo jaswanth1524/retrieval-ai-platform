@@ -73,3 +73,32 @@ describe('pass 26: upload progress', () => {
     expect(FakeXhr.last.aborted).toBe(true);
   });
 });
+
+describe('pass 33: uploads and job polls', () => {
+  it('settles an upload the server answered with no content', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    const result = api.uploadDocument(big(), undefined, undefined, undefined, vi.fn());
+    FakeXhr.last.status = 204;
+    FakeXhr.last.responseText = '';
+    FakeXhr.last.onload?.();
+    await expect(result).resolves.toBeUndefined();
+  });
+
+  it('stops a job poll cancelled while its status was being read, without waiting', async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        controller.abort();
+        return new Response(JSON.stringify({ job_id: 'j1', state: 'queued', chunks_done: 0 }), {
+          status: 200,
+        });
+      }),
+    );
+    const started = Date.now();
+    const error = await api.pollDocumentJob('j1', undefined, controller.signal).catch((err) => err);
+    expect(error).toBeInstanceOf(ApiClientError);
+    expect((error as ApiClientError).kind).toBe('aborted');
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+});
