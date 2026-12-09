@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { matchRanges } from '../utils/find';
 import { isShortcutModifier } from '../utils/platform';
-import { ApiClientError, api, apiErrorMessage, getWorkspace } from '../api/client';
+import { api, apiErrorMessage, getWorkspace } from '../api/client';
 import type { ContentPage } from '../api/client';
 import { rememberReading } from '../utils/readingMemory';
 import type { DocumentChunkResponse, DocumentContentResponse } from '../api/types';
@@ -17,6 +17,7 @@ import SkeletonRows from './SkeletonRows';
 import Icon from './Icon';
 import FindBar from './viewer/FindBar';
 import FoundText from './viewer/FoundText';
+import { useOriginalPreview } from '../hooks/viewer/useOriginalPreview';
 import OriginalPane from './viewer/OriginalPane';
 
 interface DocumentViewerProps {
@@ -54,19 +55,6 @@ interface DocumentViewerProps {
 }
 
 type ViewerMode = 'passages' | 'original';
-
-interface OriginalPreview {
-  filename: string;
-  url: string | null;
-  error: string | null;
-}
-
-// The original's download and blob URL, owned per document (see the effects below).
-interface OriginalFetch {
-  filename: string;
-  controller: AbortController;
-  url: string | null;
-}
 
 // Chunks either side of the cited target fetched on open, and fetched per Load
 // earlier/later. The server pages by ordinal (GET /documents/{f}/content?around=), so a
@@ -137,9 +125,7 @@ function DocumentViewer({
   });
   const mode: ViewerMode = modeFor.filename === filename ? modeFor.mode : 'passages';
   const setMode = (next: ViewerMode) => setModeFor({ filename, mode: next });
-  const [originalState, setOriginal] = useState<OriginalPreview | null>(null);
-  const original = originalState?.filename === filename ? originalState : null;
-  const originalFetchRef = useRef<OriginalFetch | null>(null);
+  const original = useOriginalPreview(filename, mode === 'original');
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -182,9 +168,18 @@ function DocumentViewer({
 
   // (Re)load around the target when the document or the cited chunk changes — unless
   // that chunk is already on screen (a second citation into the same open document).
+  // The workspace the passages on screen were read in: the same document (and chunk id)
+  // in another workspace is another copy, read again rather than kept.
+  const loadedWorkspaceRef = useRef(workspace);
   useEffect(() => {
     const current = loadedRef.current;
-    if (current && current.chunks.some((chunk) => chunk.chunk_id === chunkId)) {
+    const sameWorkspace = loadedWorkspaceRef.current === workspace;
+    loadedWorkspaceRef.current = workspace;
+    if (
+      current &&
+      sameWorkspace &&
+      current.chunks.some((chunk) => chunk.chunk_id === chunkId)
+    ) {
       // Found on screen, so it exists: a "passage changed" note left by an earlier
       // citation whose chunk was missing no longer applies to this one.
       if (current.targetFound === false) setLoaded({ ...current, targetFound: true });
@@ -215,7 +210,7 @@ function DocumentViewer({
     const started = controllerRef.current;
     return () => started?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filename, chunkId]);
+  }, [filename, chunkId, workspace]);
 
   // Same hook the command palette and settings modal use. This component declared
   // role="dialog" aria-modal="true" while only handling Escape — no focus moved in on
@@ -366,49 +361,6 @@ function DocumentViewer({
     });
   };
 
-  // The original is fetched the first time it is asked for, once per document: the
-  // browser's PDF viewer shows it from a blob URL, since an <iframe src> to the API
-  // couldn't send the X-API-Key header. The download and the URL belong to the document,
-  // not the mode: switching to Passages and back shows the same copy (revoking it there
-  // left the frame pointing at a dead URL), and only another document or closing the
-  // viewer cancels the download and frees the URL.
-  useEffect(
-    () => () => {
-      const fetched = originalFetchRef.current;
-      originalFetchRef.current = null;
-      fetched?.controller.abort();
-      if (fetched?.url) URL.revokeObjectURL(fetched.url);
-    },
-    [filename],
-  );
-  useEffect(() => {
-    if (mode !== 'original' || originalFetchRef.current?.filename === filename) return;
-    const fetched: OriginalFetch = { filename, controller: new AbortController(), url: null };
-    originalFetchRef.current = fetched;
-    const { signal } = fetched.controller;
-    setOriginal({ filename, url: null, error: null });
-    api
-      .getDocumentOriginal(filename, signal)
-      .then((blob) => {
-        if (signal.aborted) return;
-        // Typed explicitly: the browser shows a PDF only for application/pdf.
-        fetched.url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-        setOriginal({ filename, url: fetched.url, error: null });
-      })
-      .catch((err) => {
-        if (signal.aborted) return;
-        setOriginal({
-          filename,
-          url: null,
-          error:
-            err instanceof ApiClientError && err.statusCode === 404
-              ? 'The original file is not stored for this document.'
-              : err instanceof ApiClientError
-                ? err.message
-                : 'Could not load the original.',
-        });
-      });
-  }, [mode, filename]);
   // Opens at the cited passage's page.
   const targetPage =
     loaded?.chunks.find((chunk) => chunkId !== null && chunk.chunk_id === chunkId)?.page ?? 1;

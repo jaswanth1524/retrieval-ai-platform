@@ -184,6 +184,24 @@ def low_on_space(settings: AppSettings, directory: str | Path | None) -> str | N
     )
 
 
+def require_import_room(settings: AppSettings) -> None:
+    """A 429 when MAX_WAITING_IMPORTS background imports already wait their turn, before
+    another's file is copied (each keeps a spooled copy until it runs)."""
+
+    from api.imports import waiting_imports
+
+    limit = int(settings.max_waiting_imports)
+    if limit and waiting_imports() >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"{limit} background imports are already waiting; try again once one "
+                "has started (GET /documents/imports)."
+            ),
+            headers={"Retry-After": "30"},
+        )
+
+
 def require_free_space(settings: AppSettings, directory: str | Path | None) -> None:
     """A 507 before anything is written to a nearly full disk (MIN_FREE_BYTES): a disk
     that fills mid-write costs a half-written backup or an original that can't be kept."""

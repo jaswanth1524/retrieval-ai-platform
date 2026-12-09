@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -101,8 +102,11 @@ class QueryLogStore(CappedRowLog):
 
     _table = "queries"
 
-    def __init__(self, path: str, max_rows: int) -> None:
+    def __init__(self, path: str, max_rows: int, *, max_age_days: int = 0) -> None:
         super().__init__(path, max_rows)
+        # QUERY_LOG_RETENTION_DAYS: rows older than this go too (0 = by count only).
+        self._max_age_seconds = max_age_days * 86_400
+        self._aged_at = float("-inf")
         with self._connect() as conn:
             conn.execute(_CREATE_TABLE)
             add_missing_columns(conn, "queries", _ADDED_COLUMNS)
@@ -110,6 +114,17 @@ class QueryLogStore(CappedRowLog):
                 "CREATE INDEX IF NOT EXISTS queries_workspace_created_at "
                 "ON queries (workspace, created_at)"
             )
+
+    def _drop_old(self, conn: sqlite3.Connection) -> None:
+        """QUERY_LOG_RETENTION_DAYS: rows past it deleted, at most once an hour (the
+        count trim runs every 100 inserts, which a quiet server may take months to
+        reach)."""
+
+        now = time.time()
+        if not self._max_age_seconds or now - self._aged_at < 3600:
+            return
+        self._aged_at = now
+        conn.execute("DELETE FROM queries WHERE created_at < ?", (now - self._max_age_seconds,))
 
     def add(self, query: LoggedQuery) -> None:
         with self._lock, self._connect() as conn:
@@ -137,6 +152,7 @@ class QueryLogStore(CappedRowLog):
                 ),
             )
             self._added_one(conn)
+            self._drop_old(conn)
 
     def recent(
         self,

@@ -13,6 +13,9 @@ services:
     image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.19.1}
     restart: unless-stopped
     logging: *default-logging
+    # A cap, so a runaway Qdrant can't take all of Docker's memory (the API has its
+    # own). Generous for a document corpus; raise it for millions of passages.
+    mem_limit: ${QDRANT_MEM_LIMIT:-4g}
     security_opt:
       - no-new-privileges:true
     # Loopback only: the API reaches Qdrant over the compose network, and these ports

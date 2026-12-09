@@ -27,13 +27,15 @@ export default function BatchDialog({ filenames, onClose }: BatchDialogProps) {
   const [starting, setStarting] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set again on mount: StrictMode (dev) mounts twice, and a flag only ever cleared
+    // dropped every response, leaving the panel on its skeleton.
+    alive.current = true;
+    return () => {
       alive.current = false;
       if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
   const questions = batchQuestions(text);
   const scoped = filenames && filenames.length > 0 ? filenames : undefined;
 

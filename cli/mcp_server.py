@@ -16,7 +16,8 @@ changes the corpus — unless the server is started with ``--allow-writes`` (or
 ``rate_answer``, ``tag_document``, ``reindex``, ``retry_job`` and ``job_status``: those
 (but rate_answer) need the full key, and let an agent change the corpus (add_url,
 add_note and add_file replace a document only when asked to, with ``replace``;
-``DOCRAG_MCP_FILE_ROOT`` limits which local files add_file may send). Deleting is
+``DOCRAG_MCP_FILE_ROOT`` limits which local files add_file may send; without it, no
+hidden file or file in a hidden folder goes). Deleting is
 separate: only ``--allow-deletes`` (or ``DOCRAG_MCP_ALLOW_DELETES=1``) adds
 ``delete_document``, which needs the full key and the name repeated in
 ``confirm_filename``.
@@ -933,7 +934,8 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
         server's accepted types). path is the file's absolute path; name stores it under
         another document name ("reports/q1.pdf"). A document already indexed under that
         name is kept unless replace is true. With DOCRAG_MCP_FILE_ROOT set, only files
-        under that folder can be sent."""
+        under that folder can be sent; without it, no hidden file or file in a hidden
+        folder."""
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             chosen = _readable_file(path)
@@ -1002,7 +1004,9 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
 def _readable_file(path: str) -> Path:
     """``path`` as a regular file this process may send, or a ToolError saying why not:
     relative paths are refused (an agent's working directory is no one's guess), and with
-    DOCRAG_MCP_FILE_ROOT set only files under that folder go out."""
+    DOCRAG_MCP_FILE_ROOT set only files under that folder go out. Without it, no hidden
+    file or file in a hidden folder does (.env, ~/.ssh, ~/.docker/config.json): those
+    hold keys, and an agent misled by a document could be asked to send one."""
 
     chosen = Path(path).expanduser()
     if not chosen.is_absolute():
@@ -1011,6 +1015,16 @@ def _readable_file(path: str) -> Path:
     root = os.environ.get("DOCRAG_MCP_FILE_ROOT", "").strip()
     if root and not resolved.is_relative_to(Path(root).expanduser().resolve()):
         raise ToolError(f"{path} is outside DOCRAG_MCP_FILE_ROOT ({root}); nothing was sent.")
+    hidden = [
+        part
+        for part in (*chosen.parts, *resolved.parts)
+        if part.startswith(".") and part not in (".", "..")
+    ]
+    if not root and hidden:
+        raise ToolError(
+            f"{path} is a hidden file or in a hidden folder; nothing was sent. Set "
+            "DOCRAG_MCP_FILE_ROOT to the folder files may come from to send it."
+        )
     if not resolved.is_file():
         raise ToolError(f"{path} is not a file.")
     return resolved

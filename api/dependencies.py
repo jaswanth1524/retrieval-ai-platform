@@ -606,7 +606,11 @@ def get_feedback_store() -> FeedbackStore | None:
     settings = get_app_settings()
     if not settings.feedback_enabled:
         return None
-    return FeedbackStore(settings.feedback_store_path, max_rows=int(settings.feedback_max_rows))
+    return FeedbackStore(
+        settings.feedback_store_path,
+        max_rows=int(settings.feedback_max_rows),
+        max_age_days=int(settings.feedback_retention_days),
+    )
 
 
 @lru_cache
@@ -646,7 +650,11 @@ def get_query_log_store() -> QueryLogStore | None:
     settings = get_app_settings()
     if not settings.query_log_enabled:
         return None
-    return QueryLogStore(settings.query_log_path, int(settings.query_log_max_rows))
+    return QueryLogStore(
+        settings.query_log_path,
+        int(settings.query_log_max_rows),
+        max_age_days=int(settings.query_log_retention_days),
+    )
 
 
 @lru_cache

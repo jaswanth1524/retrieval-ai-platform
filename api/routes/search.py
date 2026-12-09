@@ -22,6 +22,7 @@ from api.qdrant_schema import EmbeddingModelMismatchError
 from api.reranking import RerankedChunk
 from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep
 from api.routes.questions import (
+    _remembered,
     _watch_disconnect,
     check_question_text,
     passage_narrowing,
@@ -209,7 +210,8 @@ def register(app: FastAPI) -> None:
                 clean_text(request.text),
                 search,
                 stop.is_set,
-                pipeline.neighbour_text,
+                # A passage found for several sentences is widened once (a Qdrant read).
+                _remembered(pipeline.neighbour_text),
             )
         except VerifyAbandoned:
             raise HTTPException(status_code=499, detail="The client left.") from None
@@ -245,7 +247,7 @@ def register(app: FastAPI) -> None:
             by_file: dict[str, list[str]] = {}
             for source in request.sources:
                 by_file.setdefault(source.filename, []).append(source.chunk_id)
-            now = {name: pipeline.passages_now(name, ids) for name, ids in by_file.items()}
+            now = pipeline.passages_now_of(by_file)
             # Only documents a cited passage went from: every indexed one counted made
             # an answer citing five documents search them all together once one changed,
             # and the others crowded out its passages.
@@ -277,7 +279,10 @@ def register(app: FastAPI) -> None:
                 else:
                     cited[source.source_number] = []
             checks, more = recheck(
-                clean_text(request.answer), cited, pipeline.neighbour_text, stop.is_set
+                clean_text(request.answer),
+                cited,
+                _remembered(pipeline.neighbour_text),
+                stop.is_set,
             )
             return states, checks, more
 

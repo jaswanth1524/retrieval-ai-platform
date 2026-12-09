@@ -25,11 +25,14 @@ _sequence = 0
 _current: dict[str, int] = {}
 # The last bump that named no collection: every collection is at least here.
 _floor = 0
-# Which documents each recent bump changed, and in which collection (None: not said,
-# so anything may have), so the document listing can re-read just those instead of the
-# whole collection.
+# Which documents each recent bump changed, kept per collection (None: a bump that named
+# no collection), so the document listing can re-read just those instead of the whole
+# collection. One shared log let a big import in one workspace push every other's
+# history out (their listings then rescanned, their scoped cached answers missed).
 _CHANGE_LOG_SIZE = 256
-_changes: deque[tuple[int, str | None, frozenset[str] | None]] = deque(maxlen=_CHANGE_LOG_SIZE)
+_changes: dict[str | None, deque[tuple[int, frozenset[str] | None]]] = {}
+# The last generation pushed out of each log: changes after it are all still there.
+_evicted: dict[str | None, int] = {}
 
 
 def _generation_of(collection: str | None) -> int:
@@ -63,7 +66,10 @@ def bump_corpus_generation(
         else:
             _current[collection] = _sequence
         names = frozenset(filenames) if filenames is not None else None
-        _changes.append((_sequence, collection, names))
+        log = _changes.setdefault(collection, deque())
+        if len(log) >= _CHANGE_LOG_SIZE:
+            _evicted[collection] = log.popleft()[0]
+        log.append((_sequence, names))
 
 
 def changed_since(generation: int, collection: str | None = None) -> frozenset[str] | None:
@@ -74,15 +80,20 @@ def changed_since(generation: int, collection: str | None = None) -> frozenset[s
         current = _generation_of(collection)
         if generation == current:
             return frozenset()
-        if generation > current or not _changes or _changes[0][0] > generation + 1:
+        if generation > current:
             return None
+        logs = [collection, None] if collection is not None else list(_changes)
+        if any(_evicted.get(log, 0) > generation for log in logs):
+            return None  # some of those changes have left the log
         changed: set[str] = set()
-        for bumped, bumped_collection, names in _changes:
-            if bumped <= generation:
-                continue
-            if collection is not None and bumped_collection not in (None, collection):
-                continue
-            if names is None:
-                return None
-            changed |= names
-        return frozenset(changed)
+        seen = False
+        for log in logs:
+            for bumped, names in _changes.get(log, ()):
+                if bumped <= generation:
+                    continue
+                if names is None:
+                    return None
+                seen = True
+                changed |= names
+        # Moved on with nothing logged for it: not known what changed.
+        return frozenset(changed) if seen else None

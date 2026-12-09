@@ -72,6 +72,14 @@ describe('SearchPanel', () => {
     expect(body).toMatchObject({ explain: true, expect_filename: 'handbook.pdf' });
   });
 
+  it('shows no leg ranks when the server read none (null without Explain)', async () => {
+    stubSearch(200, { results: [{ ...RESULT, dense_rank: null, sparse_rank: null }], timings: {} });
+    setup();
+    await search('leave');
+    expect(await screen.findByText('policy.pdf')).toBeInTheDocument();
+    expect(screen.queryByText(/dense #/)).not.toBeInTheDocument();
+  });
+
   it('groups results by document, remembers the search, and moves with j and k', async () => {
     localStorage.clear();
     const results = [

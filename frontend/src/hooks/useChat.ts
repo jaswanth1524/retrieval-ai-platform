@@ -11,6 +11,7 @@ import type {
 import type { ChatTurn } from '../components/ChatMessage';
 import { newId } from '../utils/id';
 import { useChatPersistence } from './useChatPersistence';
+import { liveText } from './chat/liveText';
 import { useConversationActions } from './useConversationActions';
 import { GENERATING_LABEL, answerStreamHandlers, createDeltaBuffer } from './streamHandlers';
 import { ANSWER_RUN_FIELDS, mergeRegenerated } from '../utils/answerVersions';
@@ -25,6 +26,9 @@ export type { SavedAnswer } from './chat/answers';
 
 /** How often streamed answer text is applied (see createDeltaBuffer's use below). */
 export const STREAM_FLUSH_MS = 50;
+/** How often streamed text is written into the chat history (the thread shows it
+ *  every STREAM_FLUSH_MS through ``liveText``). */
+export const STREAM_COMMIT_MS = 1000;
 export type { ImportItem } from './useConversationActions';
 import {
   EMPTY_SCOPE,
@@ -636,16 +640,41 @@ export function useChat(): UseChatResult {
     // (a space or none, a restart dropped) only at `done`, and the raw pieces read
     // "butbusiness" or repeated the answer until then. The answer stays as it was, with
     // "continuing the answer…", and `done` brings the whole text.
-    const deltas = createDeltaBuffer(
-      continued ? { current: '' } : bufferedDeltaRef,
+    // Pass 33: the history takes the text every STREAM_COMMIT_MS; the thread shows what
+    // came since through ``liveText`` every STREAM_FLUSH_MS (only it re-renders then).
+    const pendingText = continued ? { current: '' } : bufferedDeltaRef;
+    let committed = 0;
+    let tailTimer: number | null = null;
+    const showTail = () => {
+      tailTimer = null;
+      if (!continued) liveText.set(assistantTurnId, committed, pendingText.current);
+    };
+    const commitBuffer = createDeltaBuffer(
+      pendingText,
       (text) => {
         if (continued) return;
+        committed += text.length;
         updateAssistantTurn((turn) => ({ ...turn, content: turn.content + text }), false);
+        showTail();
       },
-      (flush) => window.setTimeout(flush, STREAM_FLUSH_MS),
+      (flush) => window.setTimeout(flush, STREAM_COMMIT_MS),
       (id) => window.clearTimeout(id),
       true,
     );
+    const deltas = {
+      push(text: string) {
+        commitBuffer.push(text);
+        if (tailTimer === null && pendingText.current) {
+          tailTimer = window.setTimeout(showTail, STREAM_FLUSH_MS);
+        }
+      },
+      flush() {
+        if (tailTimer !== null) window.clearTimeout(tailTimer);
+        tailTimer = null;
+        commitBuffer.flush();
+        if (liveText.get().turnId === assistantTurnId) liveText.clear();
+      },
+    };
     const flushDelta = deltas.flush;
 
     // The answer is finished at `done`, though the stream stays open for the suggested
@@ -673,11 +702,11 @@ export function useChat(): UseChatResult {
       setStage(null);
       setStageTiming(null);
     };
-    // A newer question in this conversation makes these suggestions moot (only the last
-    // answer shows its own): stop waiting for them, freeing the server's question slot.
-    trailingRef.current.forEach((trailing) => {
-      if (trailing.conversationId === conversationId) trailing.controller.abort();
-    });
+    // A newer question makes waiting for suggestions moot: in this conversation only the
+    // last answer shows its own, and one still waited for in another conversation held
+    // the server's question slot (one on a local model), so this question met a 429
+    // countdown. Stopped, freeing the slot.
+    trailingRef.current.forEach((trailing) => trailing.controller.abort());
 
     try {
       // A 429 (every question slot busy, or the rate limit) arrives before any frame:

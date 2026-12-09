@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -42,23 +43,29 @@ class RateLimiter:
         self._max_clients = max_clients
         self._clock = clock
         self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # The guard takes from the event loop; a batch route's extra charge may come
+        # from a worker thread.
+        self._lock = threading.Lock()
 
-    def take(self, client: str) -> float:
-        """Spend one token for ``client``: 0.0 when allowed, else the seconds until one
-        is available. Called only from the event loop, so no lock is needed."""
+    def take(self, client: str, cost: float = 1.0) -> float:
+        """Spend ``cost`` tokens for ``client`` (a batch: one per question): 0.0 when
+        allowed, else the seconds until they are available. A cost past the bucket's
+        size takes the whole bucket, so a big batch waits a minute, not forever."""
 
-        now = self._clock()
-        tokens, last = self._buckets.pop(client, (self._capacity, now))
-        tokens = min(self._capacity, tokens + (now - last) * self._refill_per_second)
-        if tokens >= 1.0:
-            self._buckets[client] = (tokens - 1.0, now)
-            wait = 0.0
-        else:
-            self._buckets[client] = (tokens, now)
-            wait = (1.0 - tokens) / self._refill_per_second
-        while len(self._buckets) > self._max_clients:
-            self._buckets.popitem(last=False)
-        return wait
+        cost = min(float(cost), self._capacity)
+        with self._lock:
+            now = self._clock()
+            tokens, last = self._buckets.pop(client, (self._capacity, now))
+            tokens = min(self._capacity, tokens + (now - last) * self._refill_per_second)
+            if tokens >= cost:
+                self._buckets[client] = (tokens - cost, now)
+                wait = 0.0
+            else:
+                self._buckets[client] = (tokens, now)
+                wait = (cost - tokens) / self._refill_per_second
+            while len(self._buckets) > self._max_clients:
+                self._buckets.popitem(last=False)
+            return wait
 
 
 def client_bucket(address: str) -> str:

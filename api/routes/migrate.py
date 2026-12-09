@@ -70,7 +70,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.shares import ShareStore
-from api.storage import require_free_space
+from api.storage import require_free_space, require_import_room
 from api.workspace_settings import WORKSPACE_SETTING_FIELDS, WorkspaceSettingsStore
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import (
@@ -385,6 +385,7 @@ def migrate_export_in_background(
     settings = server.settings
     extras = _extras(shares, audit_log, (include_shares, include_audit))
     directory = _scratch(settings)
+    require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     _forget_old_exports(time.time())
 
@@ -506,6 +507,7 @@ def migrate_import(
             status_code=400, detail=f"The bundle has more than {BUNDLE_MAX_MEMBERS} entries."
         )
     directory = _scratch(settings)
+    require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     # With IMPORT_SPOOL_DIR, copied onto the data volume (the temp copy goes with the
     # request). Without it, the file the web server already received is kept as it is:

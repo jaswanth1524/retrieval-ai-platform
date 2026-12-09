@@ -101,7 +101,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.sitemap import KnownPage, PageImport, read_sitemap, start_page_import
-from api.storage import require_free_space
+from api.storage import require_free_space, require_import_room
 from api.upload import read_upload_within_limit
 from api.url_fetch import (
     FetchedDocument,
@@ -206,7 +206,8 @@ async def upload_document(
             (lambda: filename not in repository.filename_metadata(settings)) if if_absent else None
         ),
     )
-    audit(
+    await run_in_threadpool(
+        audit,
         "document.upload",
         workspace=workspace_of(settings),
         filename=filename,
@@ -604,6 +605,7 @@ def _archive_in_background(
     """Spool the zip, check it, and queue its documents on the import thread."""
 
     directory = spool_directory(settings.import_spool_dir)
+    require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     spool = spool_upload(file.file, "docrag-import-", directory)
     name = file.filename or "archive.zip"
@@ -668,6 +670,7 @@ async def upload_archive_from_url(
     given_tags = normalize_tags(request.tags) if request.tags else None
     await run_in_threadpool(repository.ensure_writable, settings)
     directory = spool_directory(settings.import_spool_dir)
+    require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     # One archive download at a time: each is held whole in memory (up to
     # MAX_IMPORT_BYTES, twice while it is copied out), and four at once came near the
@@ -991,7 +994,8 @@ async def upload_document_from_url(
             None if replacing else free_or_from(repository, settings, fetched.filename, url)
         ),
     )
-    audit(
+    await run_in_threadpool(
+        audit,
         "document.upload_from_url",
         workspace=workspace_of(settings),
         filename=fetched.filename,
@@ -1130,8 +1134,12 @@ async def refresh_document_from_url(
             repository=repository,
         )
     )
-    audit(
-        "document.refresh", workspace=workspace_of(settings), filename=name, job_id=accepted.job_id
+    await run_in_threadpool(
+        audit,
+        "document.refresh",
+        workspace=workspace_of(settings),
+        filename=name,
+        job_id=accepted.job_id,
     )
     return accepted
 

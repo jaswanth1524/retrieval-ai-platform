@@ -29,6 +29,9 @@ interface CollectedPanelProps {
   /** Changed to put focus in the basket's question box (passages were just added to
    *  ask about). */
   focusQuestionKey?: number;
+  /** An answer is on its way (or the server can't take one): asking now was dropped
+   *  silently, the question with it. Kept in the box until it can be sent. */
+  askDisabled?: boolean;
 }
 
 function stamp(): string {
@@ -48,6 +51,7 @@ function CollectedPanel({
   onAskAbout,
   onScopeTo,
   focusQuestionKey = 0,
+  askDisabled = false,
 }: CollectedPanelProps) {
   const questionRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -75,7 +79,7 @@ function CollectedPanel({
               className="unanswered-panel__controls"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!question.trim() || usable.length === 0) return;
+                if (askDisabled || !question.trim() || usable.length === 0) return;
                 onAskAbout(question.trim(), usable.map((passage) => passage.chunkId));
                 setQuestion('');
               }}
@@ -91,7 +95,8 @@ function CollectedPanel({
               />
               <button
                 type="submit"
-                disabled={usable.length === 0 || !question.trim()}
+                disabled={askDisabled || usable.length === 0 || !question.trim()}
+                title={askDisabled ? 'Wait for the answer on its way to finish' : undefined}
                 data-testid="basket-ask"
               >
                 Ask

@@ -149,7 +149,8 @@ async def retry_document_job(
         )
     else:
         accepted = await _fetch_again(job, repository, settings, queue, raw_store)
-    audit(
+    await run_in_threadpool(
+        audit,
         "job.retry",
         workspace=workspace,
         job_id=job_id,

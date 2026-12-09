@@ -143,7 +143,7 @@ function Inspector({
         className={`inspector${overlay ? ' inspector--overlay' : ''}`}
         data-testid="inspector"
         aria-label="Inspector"
-        {...(overlay ? { role: 'dialog', 'aria-modal': true } : {})}
+        {...(overlay ? { role: 'dialog', 'aria-modal': true, 'data-drawer': '' } : {})}
       >
         <div className="inspector__tabs" role="tablist" aria-label="Inspector views">
           {tabs.map((name) => (

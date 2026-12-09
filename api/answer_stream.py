@@ -4,6 +4,7 @@ top layer of ``RagPipeline``, over ``api/pipeline_core.py``.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -28,6 +29,7 @@ from api.answer_run import (
     _reply_known,
     _Streamed,
     _top_rerank_score,
+    filter_from_record,
     replay_cached,
     timings_dict,
     trace_status,
@@ -76,7 +78,7 @@ from api.prompting import (
     estimate_prompt_tokens,
     might_be_compound,
 )
-from api.repository import PassageFilter, VectorRepository
+from api.repository import VectorRepository
 from api.request_id import current_request_id
 from api.reranking import (
     RerankedChunk,
@@ -87,6 +89,8 @@ from api.tracing import (
     QueryTrace,
 )
 from api.workspaces import workspace_of
+
+logger = logging.getLogger(__name__)
 
 
 class StreamingAnswers(PipelineCore):
@@ -193,18 +197,14 @@ class StreamingAnswers(PipelineCore):
             (c for c in trace.candidates if c.source_number is not None),
             key=lambda c: c.source_number or 0,
         )
-        wanted: dict[str, list[str]] = {}
-        for candidate in prompt_sources:
-            wanted.setdefault(candidate.filename, []).append(candidate.chunk_id)
-        payloads: dict[str, dict[str, object]] = {}
-        for filename, chunk_ids in wanted.items():
-            for payload in self._repository.chunks_for_filename(
-                settings, filename, PassageFilter(chunk_ids=tuple(chunk_ids))
-            ):
-                payloads[str(payload.get("chunk_id"))] = payload
+        # One read for every passage, whichever documents they are in (it was one
+        # scroll per document).
+        payloads = self._repository.passages_by_chunk_id(
+            settings, [candidate.chunk_id for candidate in prompt_sources]
+        )
         chunks: list[RerankedChunk] = []
         for candidate in prompt_sources:
-            found = payloads.get(candidate.chunk_id)
+            found = payloads.get((candidate.filename, candidate.chunk_id))
             if found is None:
                 # Numbered sources the answer cites by number: one gone shifts them all.
                 raise ContinueRefused(
@@ -649,6 +649,7 @@ class StreamingAnswers(PipelineCore):
         the reader left before generation."""
 
         selected = fitted.context_chunks
+        self._remember_prompt_passages(selected)
         all_sources = source_citations(selected)
         yield {
             "type": "sources",
@@ -908,9 +909,19 @@ def _with_neighbour_text(
     expanded_ids = {c.point_id for c in trace.candidates if c.neighbor_expanded}
     if not expanded_ids:
         return chunks
+    # Widened within the first answer's narrowing (pages, sections): a neighbour its
+    # prompt never had can't back a number.
+    config = getattr(trace, "config", None)
+    record = config.narrowing if config is not None else None
     try:
-        widened = expand_with_neighbors(chunks, repository, settings)
+        widened = expand_with_neighbors(
+            [chunk for chunk in chunks if chunk.point_id in expanded_ids],
+            repository,
+            settings,
+            narrow=filter_from_record(record) if record else None,
+        )
     except Exception:  # noqa: BLE001 - the checks then read the passage alone
+        logger.warning("Could not read the neighbours of a continued answer.", exc_info=True)
         return chunks
     by_id = {chunk.point_id: chunk for chunk in widened}
     return [

@@ -199,6 +199,24 @@
   padding: var(--sp-4);
 }
 
+.document-viewer__pdf-keys {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-sm);
+  background: var(--card);
+  border-bottom: 1px solid var(--rule);
+}
+
+.document-viewer__pdf-keys-back {
+  font: inherit;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
 .document-viewer__pdf-frame {
   flex: 1;
   width: 100%;

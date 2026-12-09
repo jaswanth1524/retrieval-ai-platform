@@ -8,6 +8,7 @@ import type {
   LlmProvider,
   PublicConfigResponse,
   QuestionOverrides,
+  SearchResultResponse,
 } from './api/types';
 import ChatHeader from './components/ChatHeader';
 import type { ChatMode } from './components/ChatHeader';
@@ -20,14 +21,14 @@ import ContextPanel from './components/ContextPanel';
 import ConversationList from './components/ConversationList';
 import WorkspaceBar from './components/corpus/WorkspaceBar';
 import IconRail from './components/IconRail';
+import AppDialogs from './components/app/AppDialogs';
 import LazyChunkBoundary from './components/LazyChunkBoundary';
-import Presence from './components/Presence';
 import RailPanels from './components/RailPanels';
 import { PanelLoading } from './components/SkeletonRows';
 import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
-import SourcePreview from './components/SourcePreview';
+import HoveredSourcePreview from './components/HoveredSourcePreview';
 import ToastRow from './components/ToastRow';
 import type { SearchRequestFromElsewhere } from './components/SearchPanel';
 import { clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
@@ -92,8 +93,6 @@ import { takeHistoryReminder } from './utils/historyBackup';
 import { otherUsableProviders } from './utils/providers';
 import RecentlyDeleted from './components/RecentlyDeleted';
 import SelectionActions from './components/SelectionActions';
-import VerifyDialog from './components/VerifyDialog';
-import BatchDialog from './components/BatchDialog';
 import { sliceWhole } from './utils/text';
 import {
   ADVANCED_OPTIONS_STORAGE_KEY,
@@ -116,13 +115,6 @@ import {
 // (App's effect below), not on first open: the upload shortcut clicks its file input.
 const loadCorpusPanel = () => import('./components/CorpusPanel');
 const CorpusPanel = lazy(loadCorpusPanel);
-const CommandPalette = lazy(() => import('./components/CommandPalette'));
-const DocumentViewer = lazy(() => import('./components/DocumentViewer'));
-const Inspector = lazy(() => import('./components/Inspector'));
-const SettingsModal = lazy(() => import('./components/SettingsModal'));
-const SummaryDialog = lazy(() => import('./components/SummaryDialog'));
-const ShortcutsDialog = lazy(() => import('./components/ShortcutsDialog'));
-const SharedView = lazy(() => import('./components/SharedView'));
 
 // The document viewer docked beside the conversation ("true"), kept per browser.
 const VIEWER_DOCK_STORAGE_KEY = 'docrag-viewer-docked';
@@ -191,7 +183,7 @@ function App() {
     setRail(panel);
     if (panelCollapsed) setPanelDrawerOpen(true);
   });
-  const { hoveredCitation, setHoveredCitation, handleCitationHover, handleCitationLeave } =
+  const { hoveredCitationStore, setHoveredCitation, handleCitationHover, handleCitationLeave } =
     useCitationPreview();
   // Source document viewer: which document/chunk a clicked citation opens (null = closed).
   // chunkId null: opened from the corpus panel's Read, at the document's first passage.
@@ -1283,6 +1275,109 @@ function App() {
   const askAboutBasket = useStableHandler((question: string, chunkIds: string[]) => {
     askAboutPassages(question, chunkIds);
   });
+  // Stable props for the memoized panels: an inline arrow, object or array re-rendered
+  // them on every streaming flush (20 a second) while an answer came in.
+  const collectSearchResults = useStableHandler((results: SearchResultResponse[]) =>
+    collectPassages(
+      results.map((result) => ({
+        chunkId: result.chunk_id,
+        filename: result.filename,
+        page: result.page,
+        pageEnd: result.page_end ?? null,
+        section: result.section,
+        snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
+      })),
+    ),
+  );
+  const railBadges = useMemo(
+    () => (reviewCount > 0 ? { review: reviewCount } : undefined),
+    [reviewCount],
+  );
+  const composerWorkspaceNames = useMemo(
+    () =>
+      config?.workspaces_enabled && workspaces.length > 0
+        ? ['', ...workspaces.filter(Boolean)]
+        : undefined,
+    [config?.workspaces_enabled, workspaces],
+  );
+  const recallQuestion = useMemo(() => {
+    for (let index = turns.length - 1; index >= 0; index -= 1) {
+      const turn = turns[index];
+      if (turn.role === 'user' && !turn.task) return turn.content;
+    }
+    return undefined;
+  }, [turns]);
+
+  // Handlers of the dialogs (AppDialogs).
+  const importShare = (share: Parameters<typeof turnsFromShare>[0]) => {
+    const { imported } = importConversations([
+      { raw: { turns: turnsFromShare(share) }, title: share.title },
+    ]);
+    pushToast(
+      imported > 0
+        ? { tone: 'good', title: 'Conversation imported', body: share.title }
+        : {
+            tone: 'warn',
+            title: 'Could not import it',
+            body: 'The history is full: delete a conversation and try again.',
+          },
+    );
+    return imported > 0;
+  };
+  // Followed as the backup download's restore is: progress cards in the corpus panel,
+  // the listing refreshed as they finish.
+  const followRestoredJobs = (jobs: Parameters<typeof trackJobs>[0]) => {
+    showPanel('corpus');
+    void trackJobs(jobs).catch(noteAuthFailure);
+  };
+  const settingsSaved = () => {
+    pushToast({ tone: 'good', title: 'Settings saved' });
+    // A newly entered API key only takes effect on the next request; without this
+    // refetch the "API key required" state and empty corpus stayed until a manual reload.
+    refreshDocuments().catch((err) => {
+      noteAuthFailure(err);
+    });
+    // A different key may unlock more (or less), workspaces included.
+    void refreshAccess();
+    if (workspacesEnabled) void reloadWorkspaces();
+  };
+  const changeNotifyOnAnswer = (value: boolean) => {
+    setNotifyOnAnswer(value);
+    writeStored(NOTIFY_STORAGE_KEY, value ? 'true' : null);
+  };
+  const viewerProps = (shownView: NonNullable<typeof sourceView>) => {
+    // A passage read in another workspace (an answer across workspaces): the actions
+    // that act in the workspace in use would act on the wrong document.
+    const elsewhere = shownView.workspace !== undefined;
+    return {
+      filename: shownView.filename,
+      chunkId: shownView.chunkId,
+      resume: shownView.resume,
+      highlights: shownView.highlights,
+      workspace: shownView.workspace,
+      onClose: closeSourceView,
+      onAskAboutPassage: summarizeDisabled || elsewhere ? undefined : askAboutViewedPassage,
+      onFindSimilar: elsewhere ? undefined : findSimilarPassages,
+      onCopyLink: elsewhere ? undefined : copyPassageLink,
+      onGoTo: goToViewedPassage,
+      onCollect: elsewhere ? undefined : collectViewedPassage,
+      onDownloadOriginal:
+        !elsewhere && config?.raw_documents_enabled && documents[shownView.filename]?.reindexable
+          ? downloadViewedOriginal
+          : undefined,
+      canPreviewOriginal:
+        !elsewhere &&
+        canPreviewOriginal(
+          shownView.filename,
+          Boolean(config?.raw_documents_enabled),
+          documents[shownView.filename],
+        ),
+      docked: viewerDocked,
+      onToggleDock: roomyEnoughForInspector ? toggleViewerDock : undefined,
+      onBack: viewerTrail.back,
+      onForward: viewerTrail.forward,
+    };
+  };
 
   return (
     <div className={viewerDocked ? 'app-shell app-shell--viewer-docked' : 'app-shell'}>
@@ -1334,7 +1429,7 @@ function App() {
         onOpenSettings={openSettings}
         settingsAvailable={configLoaded}
         hidden={hiddenRailPanels}
-        badges={reviewCount > 0 ? { review: reviewCount } : undefined}
+        badges={railBadges}
       />
       <ContextPanel
         title={PANEL_META[rail].title}
@@ -1468,17 +1563,7 @@ function App() {
             onAuthFailure: noteAuthFailure,
             onAskAboutPassages: askAboutPassages,
             askDisabled: summarizeDisabled,
-            onCollect: (results) =>
-              collectPassages(
-                results.map((result) => ({
-                  chunkId: result.chunk_id,
-                  filename: result.filename,
-                  page: result.page,
-                  pageEnd: result.page_end ?? null,
-                  section: result.section,
-                  snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
-                })),
-              ),
+            onCollect: collectSearchResults,
           }}
           traces={{
             traces,
@@ -1525,6 +1610,7 @@ function App() {
             onRemovePassages: (ids) => setBasket(removeFromBasket(ids)),
             onClearBasket: () => setBasket(clearBasket()),
             onAskAbout: askAboutBasket,
+            askDisabled: summarizeDisabled,
             onScopeTo: askAbout,
             focusQuestionKey: basketFocusKey,
           }}
@@ -1634,7 +1720,7 @@ function App() {
               onUpload={readOnly ? undefined : startUpload}
               focusTurn={focusTurn}
             />
-            {hoveredCitation && <SourcePreview citation={hoveredCitation} />}
+            <HoveredSourcePreview store={hoveredCitationStore} />
           </>
         )}
         {/* Outside the branch above, at a fixed position among main's children: a toast
@@ -1649,7 +1735,7 @@ function App() {
         {apiStatus !== 'error' && (
           <Composer
             onSubmit={askQuestion}
-            recallQuestion={[...turns].reverse().find((turn) => turn.role === 'user' && !turn.task)?.content}
+            recallQuestion={recallQuestion}
             // Typing is fine while the app boots; only sending waits for it.
             disabled={apiStatus === 'unauthorized' || noDocs}
             sendHeld={booting || connectionLost || (pending && !streamingHere)}
@@ -1679,7 +1765,7 @@ function App() {
             onUploadedAfterChange={setUploadedAfter}
             uploadedBefore={scope.uploadedBefore}
             onUploadedBeforeChange={setUploadedBefore}
-            workspaceNames={config?.workspaces_enabled && workspaces.length > 0 ? ['', ...workspaces.filter(Boolean)] : undefined}
+            workspaceNames={composerWorkspaceNames}
             currentWorkspace={workspace}
             spannedWorkspaces={scopeWorkspaces}
             onSpannedWorkspacesChange={setScopeWorkspaces}
@@ -1698,164 +1784,72 @@ function App() {
           />
         )}
       </main>
-      <LazyChunkBoundary
-        onDismiss={() => {
+      <AppDialogs
+        onChunkError={() => {
           closeInspector();
           setPaletteOpen(false);
           setSettingsOpen(false);
           setSourceView(null);
         }}
-      >
-        <Suspense fallback={null}>
-          <Presence when={inspectorOpen && apiStatus !== 'error' && !viewerDocked}>
-            {() => (
-            <Inspector
-              engineerMode={mode === 'engineer'}
-              tab={inspectorTab}
-              onTabChange={setInspectorTab}
-              onClose={closeInspector}
-              sources={inspectedTurn?.sources ?? NO_SOURCES}
-              traceId={inspectedTraceId ?? null}
-              traceReady={inspectedTraceReady}
-              onOpenSource={handleOpenSource}
-              overlay={tooNarrowForInspector}
-              sourcesEmptyMessage={notFoundSourcesMessage(inspectedTurn)}
-            />
-            )}
-          </Presence>
-          {/* Presence: each dialog fades out instead of vanishing. */}
-          <Presence when={paletteOpen}>
-            {() => <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
-          </Presence>
-          <Presence when={shortcutsOpen}>
-            {() => <ShortcutsDialog commands={commands} onClose={() => setShortcutsOpen(false)} />}
-          </Presence>
-          <Presence when={batchOpen}>
-            {() => <BatchDialog filenames={selectedFilenames} onClose={() => setBatchOpen(false)} />}
-          </Presence>
-          <Presence when={verifyText !== null}>
-            {() => (
-              <VerifyDialog
-                initialText={verifyText ?? ''}
-                filenames={selectedFilenames}
-                onClose={() => setVerifyText(null)}
-                onOpenSource={(filename, chunkId, quotes) => {
-                  setVerifyText(null);
-                  handleOpenSource(filename, chunkId, quotes);
-                }}
-              />
-            )}
-          </Presence>
-          {openShareId && (
-            <SharedView
-              shareId={openShareId}
-              onClose={closeShare}
-              onImport={(share) => {
-                const { imported } = importConversations([
-                  { raw: { turns: turnsFromShare(share) }, title: share.title },
-                ]);
-                pushToast(
-                  imported > 0
-                    ? { tone: 'good', title: 'Conversation imported', body: share.title }
-                    : {
-                        tone: 'warn',
-                        title: 'Could not import it',
-                        body: 'The history is full: delete a conversation and try again.',
-                      },
-                );
-                return imported > 0;
-              }}
-            />
-          )}
-          <Presence when={summaryFilenames}>
-            {(filenames) => (
-              <SummaryDialog
-                filenames={filenames}
-                onRun={(instruction, pages) => runSummary(filenames, instruction, pages)}
-                onClose={() => setSummaryFilenames(null)}
-              />
-            )}
-          </Presence>
-          <Presence when={settingsOpen ? config : null}>
-            {(shownConfig) => (
-            <SettingsModal
-              config={shownConfig}
-              serverVersion={serverVersion}
-              readiness={readiness}
-              showAdmin={access === 'full' || access === 'open'}
-              keyName={keyName}
-              keyWorkspaces={keyWorkspaces}
-              onRestored={(jobs) => {
-                // Followed as the backup download's restore is: progress cards in the
-                // corpus panel, the listing refreshed as they finish.
-                showPanel('corpus');
-                void trackJobs(jobs).catch(noteAuthFailure);
-              }}
-              overrides={advancedOptions}
-              onOverridesChange={updateAdvancedOptions}
-              onClose={() => setSettingsOpen(false)}
-              onSaved={() => {
-                pushToast({ tone: 'good', title: 'Settings saved' });
-                // A newly entered API key only takes effect on the next request; without
-                // this refetch the "API key required" state and empty corpus stayed until
-                // a manual reload.
-                refreshDocuments().catch((err) => {
-                  noteAuthFailure(err);
-                });
-                // A different key may unlock more (or less), workspaces included.
-                void refreshAccess();
-                if (workspacesEnabled) void reloadWorkspaces();
-              }}
-              disabled={pending}
-              notifyOnAnswer={notifyOnAnswer}
-              onNotifyOnAnswerChange={(value) => {
-                setNotifyOnAnswer(value);
-                writeStored(NOTIFY_STORAGE_KEY, value ? 'true' : null);
-              }}
-            />
-            )}
-          </Presence>
-          <Presence when={sourceView}>
-            {(shownView) => {
-              const elsewhere = shownView.workspace !== undefined;
-              return (
-            <DocumentViewer
-              filename={shownView.filename}
-              chunkId={shownView.chunkId}
-              resume={shownView.resume}
-              highlights={shownView.highlights}
-              workspace={shownView.workspace}
-              onClose={closeSourceView}
-              // A passage read in another workspace (an answer across workspaces): the
-              // actions that act in the workspace in use would act on the wrong document.
-              onAskAboutPassage={summarizeDisabled || elsewhere ? undefined : askAboutViewedPassage}
-              onFindSimilar={elsewhere ? undefined : findSimilarPassages}
-              onCopyLink={elsewhere ? undefined : copyPassageLink}
-              onGoTo={goToViewedPassage}
-              onCollect={elsewhere ? undefined : collectViewedPassage}
-              onDownloadOriginal={
-                !elsewhere && config?.raw_documents_enabled && documents[shownView.filename]?.reindexable
-                  ? downloadViewedOriginal
-                  : undefined
-              }
-              canPreviewOriginal={
-                !elsewhere &&
-                canPreviewOriginal(
-                  shownView.filename,
-                  Boolean(config?.raw_documents_enabled),
-                  documents[shownView.filename],
-                )
-              }
-              docked={viewerDocked}
-              onToggleDock={roomyEnoughForInspector ? toggleViewerDock : undefined}
-              onBack={viewerTrail.back}
-              onForward={viewerTrail.forward}
-            />
-              );
-            }}
-          </Presence>
-        </Suspense>
-      </LazyChunkBoundary>
+        inspector={
+          inspectorOpen &&
+          apiStatus !== 'error' &&
+          !viewerDocked && {
+            engineerMode: mode === 'engineer',
+            tab: inspectorTab,
+            onTabChange: setInspectorTab,
+            onClose: closeInspector,
+            sources: inspectedTurn?.sources ?? NO_SOURCES,
+            traceId: inspectedTraceId ?? null,
+            traceReady: inspectedTraceReady,
+            onOpenSource: handleOpenSource,
+            overlay: tooNarrowForInspector,
+            sourcesEmptyMessage: notFoundSourcesMessage(inspectedTurn),
+          }
+        }
+        palette={paletteOpen && { commands, onClose: () => setPaletteOpen(false) }}
+        shortcuts={shortcutsOpen && { commands, onClose: () => setShortcutsOpen(false) }}
+        batch={batchOpen && { filenames: selectedFilenames, onClose: () => setBatchOpen(false) }}
+        verify={
+          verifyText !== null && {
+            initialText: verifyText,
+            filenames: selectedFilenames,
+            onClose: () => setVerifyText(null),
+            onOpenSource: (filename, chunkId, quotes) => {
+              setVerifyText(null);
+              handleOpenSource(filename, chunkId, quotes);
+            },
+          }
+        }
+        share={openShareId ? { shareId: openShareId, onClose: closeShare, onImport: importShare } : null}
+        summary={
+          summaryFilenames && {
+            filenames: summaryFilenames,
+            onRun: (instruction, pages) => runSummary(summaryFilenames, instruction, pages),
+            onClose: () => setSummaryFilenames(null),
+          }
+        }
+        settings={
+          settingsOpen &&
+          config && {
+            config,
+            serverVersion,
+            readiness,
+            showAdmin: access === 'full' || access === 'open',
+            keyName,
+            keyWorkspaces,
+            onRestored: followRestoredJobs,
+            overrides: advancedOptions,
+            onOverridesChange: updateAdvancedOptions,
+            onClose: () => setSettingsOpen(false),
+            onSaved: settingsSaved,
+            disabled: pending,
+            notifyOnAnswer,
+            onNotifyOnAnswerChange: changeNotifyOnAnswer,
+          }
+        }
+        viewer={sourceView && viewerProps(sourceView)}
+      />
       <SelectionActions
         onAsk={askAboutSelection}
         onSearch={searchForSelection}

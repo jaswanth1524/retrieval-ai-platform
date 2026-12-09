@@ -79,7 +79,7 @@ import type {
 } from './types';
 import { readStored, writeStored } from '../utils/safeStorage';
 
-import { ApiClientError } from './errors';
+import { ApiClientError, cancelledError, networkError } from './errors';
 import { readSseStream } from './sse';
 
 export { ApiClientError };
@@ -230,9 +230,9 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
       });
     } catch (err) {
       if (limit.signal.aborted) {
-        throw new ApiClientError('Request timed out or was cancelled.');
+        throw cancelledError(callerSignal);
       }
-      throw new ApiClientError(`API request failed: ${(err as Error).message}`);
+      throw networkError((err as Error).message);
     }
     if (!response.ok) {
       const detail = await extractErrorDetail(response);
@@ -246,7 +246,7 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
       return (await response.json()) as T;
     } catch {
       if (limit.signal.aborted) {
-        throw new ApiClientError('Request timed out or was cancelled.');
+        throw cancelledError(callerSignal);
       }
       throw new ApiClientError('API response was not valid JSON.');
     }
@@ -292,7 +292,7 @@ function sendWithProgress<T>(
   },
 ): Promise<T> {
   const { timeoutMs, signal, workspace = getWorkspace(), onSent } = options;
-  const cancelled = () => new ApiClientError('Request timed out or was cancelled.');
+  const cancelled = () => cancelledError(signal);
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
       reject(cancelled());
@@ -311,15 +311,28 @@ function sendWithProgress<T>(
     };
     xhr.onload = () => {
       settle();
-      const response = new Response(xhr.responseText, {
-        status: xhr.status,
-        headers: { 'Retry-After': xhr.getResponseHeader('Retry-After') ?? '' },
-      });
-      if (!response.ok) {
+      const ok = xhr.status >= 200 && xhr.status < 300;
+      if (!ok) {
+        // Only an error status is wrapped in a Response (to read its detail): one with a
+        // null-body status (204, 304) and a body throws, and the promise never settled.
+        let response: Response;
+        try {
+          response = new Response(xhr.responseText, {
+            status: xhr.status,
+            headers: { 'Retry-After': xhr.getResponseHeader('Retry-After') ?? '' },
+          });
+        } catch {
+          reject(new ApiClientError(`The server answered ${xhr.status}.`, xhr.status));
+          return;
+        }
         void extractErrorDetail(response.clone()).then((detail) => {
           noteWorkspaceMissing(workspace, xhr.status, detail);
           reject(new ApiClientError(detail, xhr.status, retryAfterSeconds(response)));
         });
+        return;
+      }
+      if (xhr.status === 204 || !xhr.responseText) {
+        resolve(undefined as T);
         return;
       }
       try {
@@ -330,7 +343,7 @@ function sendWithProgress<T>(
     };
     xhr.onerror = () => {
       settle();
-      reject(new ApiClientError('API request failed: the connection was lost.'));
+      reject(networkError('the connection was lost.'));
     };
     xhr.ontimeout = xhr.onabort = () => {
       settle();
@@ -403,8 +416,8 @@ async function downloadBlob(
         signal: limit.signal,
       });
     } catch (err) {
-      if (limit.signal.aborted) throw new ApiClientError('Request timed out or was cancelled.');
-      throw new ApiClientError(`API request failed: ${(err as Error).message}`);
+      if (limit.signal.aborted) throw cancelledError(signal);
+      throw networkError((err as Error).message);
     }
     if (!response.ok) {
       const detail = await extractErrorDetail(response);
@@ -615,9 +628,9 @@ export const api = {
         response = await fetch(`${BASE_URL}/health/ready`, { signal: limit.signal });
       } catch (err) {
         if (limit.signal.aborted) {
-          throw new ApiClientError('Request timed out or was cancelled.');
+          throw cancelledError(signal);
         }
-        throw new ApiClientError(`API request failed: ${(err as Error).message}`);
+        throw networkError((err as Error).message);
       }
       if (!response.ok && response.status !== 503) {
         throw new ApiClientError(await extractErrorDetail(response), response.status);
@@ -842,7 +855,14 @@ export const api = {
 
   // Re-indexes every document chunked by an older chunker that has a stored original.
   reindexStaleDocuments: (signal?: AbortSignal, workspace?: string) =>
-    request<DocumentReindexAllResponse>('/documents/reindex', { method: 'POST', signal, workspace }),
+    // Long: it lists every document's chunker version before answering. With 15 s a slow
+    // server finished the work after the client had already reported a failure.
+    request<DocumentReindexAllResponse>('/documents/reindex', {
+      method: 'POST',
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
+      signal,
+      workspace,
+    }),
 
   // Replaces a document's tags (an empty list clears them). Payload-only on the server.
   setDocumentTags: (filename: string, tags: string[], signal?: AbortSignal, workspace?: string) =>
@@ -850,6 +870,8 @@ export const api = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tags }),
+      // Rewrites the payload of every passage of the document.
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
       workspace,
     }),
@@ -868,6 +890,9 @@ export const api = {
   deleteDocument: (filename: string, signal?: AbortSignal, workspace?: string) =>
     request<DocumentDeleteResponse>(`/documents/${documentPath(filename)}`, {
       method: 'DELETE',
+      // A big document's points (and its stored original) take a while: a retry after a
+      // client-side timeout met a 404 for a delete that had gone through.
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
       workspace,
     }),
@@ -894,7 +919,8 @@ export const api = {
     const suffix = encoded ? `?${encoded}` : '';
     return request<DocumentContentResponse>(
       `/documents/${documentPath(filename)}/content${suffix}`,
-      { signal, workspace: page.workspace },
+      // A whole document (up to 2000 passages) on a busy server ran past 15 s.
+      { signal, workspace: page.workspace, timeoutMs: LONG_RUNNING_TIMEOUT_MS },
     );
   },
 
@@ -1357,12 +1383,18 @@ export const api = {
       const waitMs = intervalMs;
       intervalMs = Math.min(Math.round(intervalMs * 1.5), JOB_POLL_MAX_MS);
       await new Promise((resolve, reject) => {
+        // Cancelled during the status read just made: an abort listener added now
+        // never fires, and the cancel waited out the whole interval (up to 5 s).
+        if (signal?.aborted) {
+          reject(new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted'));
+          return;
+        }
         // `{ once: true }` only removes the listener if it FIRES. When the timeout wins
         // — which is every tick of a normal ingest — the listener stays attached, so a
         // long upload accumulated one dead listener per second on the caller's signal.
         const onAbort = () => {
           clearTimeout(timeoutId);
-          reject(new ApiClientError('Upload cancelled.'));
+          reject(new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted'));
         };
         const timeoutId = setTimeout(() => {
           signal?.removeEventListener('abort', onAbort);
@@ -1417,9 +1449,9 @@ export const api = {
         });
       } catch (err) {
         if (limit.signal.aborted) {
-          throw new ApiClientError('Request timed out or was cancelled.');
+          throw cancelledError(signal);
         }
-        throw new ApiClientError(`API request failed: ${(err as Error).message}`);
+        throw networkError((err as Error).message);
       }
 
       if (!response.ok) {
@@ -1515,9 +1547,9 @@ export const api = {
         // A backend `error` event already threw the right thing — don't re-wrap it.
         if (err instanceof ApiClientError) throw err;
         if (limit.signal.aborted) {
-          throw new ApiClientError('Request timed out or was cancelled.');
+          throw cancelledError(signal);
         }
-        throw new ApiClientError(`API request failed: ${(err as Error).message}`);
+        throw networkError((err as Error).message);
       }
       // A connection that closes cleanly without `done` (a proxy timeout, a server
       // restart) used to resolve as success — an answer with no error and no retry.

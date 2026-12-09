@@ -123,8 +123,10 @@ class FeedbackStore:
     across threads, and requests can arrive concurrently.
     """
 
-    def __init__(self, path: str, max_rows: int | None = None) -> None:
+    def __init__(self, path: str, max_rows: int | None = None, *, max_age_days: int = 0) -> None:
         self._path = path
+        # FEEDBACK_RETENTION_DAYS: ratings older than this go too (0 = by count only).
+        self._max_age_seconds = max_age_days * 86_400
         # Oldest rows are pruned past this on insert. POST /feedback is open whenever
         # API_KEY is unset, so without a cap any caller could grow the file forever.
         self._max_rows = max_rows
@@ -154,6 +156,11 @@ class FeedbackStore:
         one's (and a restore into one workspace could empty another).
         """
 
+        if self._max_age_seconds:
+            conn.execute(
+                "DELETE FROM feedback WHERE created_at < ?",
+                (time.time() - self._max_age_seconds,),
+            )
         if self._max_rows is None:
             return
         # Counted first: the old NOT IN subquery ordered the whole table on every insert,

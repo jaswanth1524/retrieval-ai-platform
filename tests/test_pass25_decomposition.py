@@ -51,7 +51,10 @@ def test_a_split_follow_up_searches_the_raw_question_and_is_not_expanded(
     real = PipelineCore._search
 
     def watching(self: PipelineCore, queries: Sequence[str], *args: Any, **kwargs: Any) -> Any:
-        searched.append(list(queries))
+        # Pass 33: the raw follow-up is searched once and its results shared by every
+        # part (``shared``), still fused right after the part.
+        shared = kwargs.get("shared")
+        searched.append([*queries, *([shared.query] if shared is not None else [])])
         return real(self, queries, *args, **kwargs)
 
     monkeypatch.setattr(PipelineCore, "_search", watching)

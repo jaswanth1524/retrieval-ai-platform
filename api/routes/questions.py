@@ -48,7 +48,9 @@ from api.pipeline import (
     check_rerank_top_k,
     timings_dict,
 )
+from api.rate_limit import retry_after_seconds
 from api.repository import PassageFilter
+from api.request_guard import charge_rate_limit
 from api.reranking import RerankedChunk
 from api.routes.deps import (
     DocumentSummarizerDep,
@@ -353,6 +355,19 @@ def with_answer_checks(
     )
     if checks is not None:
         event["verification"] = checks
+
+
+def charge_batch(http_request: Request, questions: Sequence[str]) -> None:
+    """429 unless RATE_LIMIT_PER_MINUTE has room for every question of a batch: the
+    guard charged the request one token, and a batch of 20 is 20 model calls."""
+
+    wait = charge_rate_limit(http_request.scope, len(questions) - 1)
+    if wait > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests: a batch counts each of its questions.",
+            headers={"Retry-After": str(retry_after_seconds(wait))},
+        )
 
 
 def check_question_text(question: str) -> None:
@@ -696,6 +711,7 @@ async def answer_questions(
     check_rerank_top_k(request.rerank_top_k, settings)
     for question in request.questions:
         check_question_text(question)
+    charge_batch(http_request, request.questions)
     overrides = question_overrides(request)
     release = question_slot(slots)
     stop = threading.Event()
@@ -752,6 +768,7 @@ async def answer_questions(
 )
 def start_batch_job(
     request: BatchQuestionRequest,
+    http_request: Request,
     pipeline: RagPipelineDep,
     slots: QuestionSlotsDep,
     settings: SettingsDep,
@@ -761,6 +778,7 @@ def start_batch_job(
     check_rerank_top_k(request.rerank_top_k, settings)
     for question in request.questions:
         check_question_text(question)
+    charge_batch(http_request, request.questions)
     overrides = question_overrides(request)
     job = batch_job_store().add(
         str(settings.qdrant_collection), list(request.questions), owner=grant.name

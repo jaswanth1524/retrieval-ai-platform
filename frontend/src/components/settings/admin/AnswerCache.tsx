@@ -10,12 +10,14 @@ export default function AnswerCache({ version = 0 }: { version?: number }) {
   const [clearing, setClearing] = useState(false);
   // Settings closed before a read came back: its answer goes nowhere.
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set again on mount: StrictMode (dev) mounts twice, and a flag only ever cleared
+    // dropped every response, leaving the panel on its skeleton.
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const load = useCallback(() => {
     api
       .answerCache()

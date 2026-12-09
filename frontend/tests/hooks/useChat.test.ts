@@ -6,10 +6,12 @@ import {
   busyRetrySeconds,
   historyForQuestion,
   mergeConversations,
+  STREAM_COMMIT_MS,
   STREAM_FLUSH_MS,
   useChat,
 } from '../../src/hooks/useChat';
 import { MAX_CONVERSATIONS, sanitizeTurn } from '../../src/hooks/chatPersistence';
+import { liveText } from '../../src/hooks/chat/liveText';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import { ApiClientError, api, setWorkspace } from '../../src/api/client';
 import type { QuestionStreamHandlers } from '../../src/api/client';
@@ -131,12 +133,23 @@ describe('useChat', () => {
     expect(result.current.pending).toBe(true);
     expect(result.current.turns).toHaveLength(2);
     expect(result.current.turns[0]).toMatchObject({ role: 'user', content: 'How do I run it?' });
-    // The first text shows at once; the rest is coalesced and applied every
-    // STREAM_FLUSH_MS rather than one render per delta.
+    // The first text shows at once; the rest is coalesced: shown every STREAM_FLUSH_MS
+    // through the live tail (the thread alone reads it), written into the history every
+    // STREAM_COMMIT_MS (pass 33: every flush re-rendered the whole app).
     expect(result.current.turns[1]).toMatchObject({ role: 'assistant', content: 'Run ' });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, STREAM_FLUSH_MS + 20));
     });
+    expect(result.current.turns[1]).toMatchObject({ content: 'Run ' });
+    expect(liveText.get()).toMatchObject({
+      turnId: result.current.turns[1].id,
+      base: 'Run '.length,
+      text: 'docker compose up.',
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, STREAM_COMMIT_MS));
+    });
+    expect(liveText.get().text).toBe('');
     expect(result.current.turns[1]).toMatchObject({
       role: 'assistant',
       content: 'Run docker compose up.',
@@ -1793,6 +1806,33 @@ describe('useChat removeFromScopes', () => {
 });
 
 describe('useChat follow-up suggestions', () => {
+  it('stops waiting for suggestions in another conversation when a question goes out', async () => {
+    // Pass 33: only the same conversation's were stopped, and the other's open stream
+    // held the server's (local model's one) question slot: this question met a 429.
+    askQuestionStreamMock.mockImplementationOnce(
+      (_q, _p, _o, _f, _h, handlers: QuestionStreamHandlers) => {
+        handlers.onSources?.([], 'trace-1');
+        handlers.onDone?.('First answer.', [], ZERO_TIMINGS, 'trace-1');
+        return new Promise<void>(() => {});
+      },
+    );
+    askQuestionStreamMock.mockImplementationOnce(
+      (_q, _p, _o, _f, _h, handlers: QuestionStreamHandlers) => {
+        handlers.onDone?.('Second answer.', [], ZERO_TIMINGS, 'trace-2');
+        return Promise.resolve();
+      },
+    );
+    const { result } = renderHook(() => useChat());
+    act(() => {
+      void result.current.ask('First?');
+    });
+    act(() => result.current.newConversation());
+    await act(async () => {
+      await result.current.ask('Elsewhere?');
+    });
+    expect((askQuestionStreamMock.mock.calls[0][6] as AbortSignal).aborted).toBe(true);
+  });
+
   it('finishes the answer at done, and attaches suggestions arriving later to that answer', async () => {
     let sendFollowups!: (questions: string[]) => void;
     let closeStream!: () => void;

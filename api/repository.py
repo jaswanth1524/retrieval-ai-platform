@@ -487,8 +487,9 @@ class VectorRepository:
     def passages_by_chunk_id(
         self, settings: AppSettings, chunk_ids: Sequence[str]
     ) -> dict[tuple[str, str], dict[str, object]]:
-        """The indexed payloads (page, section, text) of the passages with these chunk
-        ids, by (filename, chunk_id); ids the index doesn't hold are left out."""
+        """The indexed payloads (page, section, ordinal, text) of the passages with these
+        chunk ids, by (filename, chunk_id); ids the index doesn't hold are left out. One
+        filtered read, whichever documents they are in."""
 
         if not chunk_ids:
             return {}
@@ -503,7 +504,15 @@ class VectorRepository:
                     )
                 ]
             ),
-            with_payload=["filename", "chunk_id", "page", "page_end", "section", "text"],
+            with_payload=[
+                "filename",
+                "chunk_id",
+                "chunk_ordinal",
+                "page",
+                "page_end",
+                "section",
+                "text",
+            ],
         ):
             payload = point.payload or {}
             found[(str(payload.get("filename")), str(payload.get("chunk_id")))] = payload
@@ -1253,6 +1262,23 @@ class VectorRepository:
         if leg_ranks is not None:
             _note_leg_ranks(leg_ranks, legs[0], legs[1])
         return reciprocal_rank_fusion(legs, k=int(settings.rrf_k), limit=int(settings.fused_top_n))
+
+    def record_leg_ranks(
+        self,
+        settings: AppSettings,
+        query_embedding: EmbeddedText,
+        filenames: Sequence[str] | None,
+        tags: Sequence[str] | None,
+        narrow: PassageFilter | None,
+        leg_ranks: LegRanks,
+    ) -> None:
+        """Each leg's ranking for ``query_embedding`` over the same scope as
+        ``hybrid_search``, into ``leg_ranks`` (best effort: a failure leaves it as is)."""
+
+        self.ensure_ready(settings)
+        self._record_leg_ranks(
+            settings, query_embedding, _scope_filter(filenames, tags, narrow), leg_ranks
+        )
 
     def _record_leg_ranks(
         self,
