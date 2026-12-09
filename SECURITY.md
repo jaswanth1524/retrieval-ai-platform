@@ -22,8 +22,9 @@ Please report it privately through the repository's **Security** tab
   passwords, sessions or sign-in.
 - **Uploads are untrusted.** Type and name are checked before the body is read; sizes are
   capped (`MAX_UPLOAD_BYTES`, a pending-bytes budget); zip-based formats (DOCX, EPUB,
-  XLSX, PPTX) are refused past an expanded-size limit; XML DTDs in EPUB, XLSX and PPTX
-  are refused (in any XML encoding); OCR renders a page within a pixel budget; a workbook is capped in cells (`MAX_SPREADSHEET_CELLS`); nothing is ever
+  XLSX, PPTX, ODT, ODS, ODP) are refused past an expanded-size limit; XML DTDs in them
+  are refused (in any XML encoding); OCR renders a page within a pixel budget; a workbook is capped in cells (`MAX_SPREADSHEET_CELLS`); a document whose text
+  grows past 32 times its size (a table header repeated on every row) is refused; nothing is ever
   extracted to disk; filenames are reduced to a base name. A backup restore reads only
   the members it expects, each through a capped read, and skips one it can't read.
 - **Request bodies** are size-capped before FastAPI reads them, and client-sent lists
@@ -63,7 +64,9 @@ Please report it privately through the repository's **Security** tab
   the index.
 - **Containers.** The compose file runs the API read-only, as a non-root user, with no
   Linux capabilities and `no-new-privileges`; Qdrant and the API listen on 127.0.0.1
-  unless `API_BIND` says otherwise. Qdrant's anonymous telemetry is turned off.
+  unless `API_BIND` says otherwise. Qdrant's anonymous telemetry is turned off, and so is
+  its CORS: with it on (Qdrant's default) any web page could read or drop the
+  collection through the loopback port.
 
 ## What is left to you
 
@@ -74,8 +77,14 @@ Please report it privately through the repository's **Security** tab
   delete every document. Keep it on localhost or a trusted network, or set a key.
   Localhost alone used to be reachable from web pages too (a form posting to it, DNS
   rebinding reading it); `CROSS_SITE_GUARD` (on) refuses requests by a host name the
-  server isn't known by and changes sent from another site. Leave it on; behind a
-  reverse proxy, name the proxy's host in `ALLOWED_HOSTS`.
+  server isn't known by, changes sent from another site, and another site's reads that
+  aren't someone following a link (exports even then). Leave it on; behind a reverse
+  proxy, name the proxy's host in `ALLOWED_HOSTS`. `ALLOWED_HOSTS=["*"]` turns the
+  host check, and with it DNS-rebinding protection, off (the server logs a warning).
+- **Qdrant's own key.** Qdrant listens on 127.0.0.1:6333 with no key, so any program
+  on the machine can read or drop the index. To require one, set `QDRANT_API_KEY` in
+  `.env` and uncomment `QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}` in
+  `docker-compose.yml`; the API then sends it.
 - **Hosted LLMs.** With `LLM_PROVIDER=openai`, `anthropic` or `openai_compatible`, the
   question, the conversation history sent with it and the retrieved passages go to that
   provider (a summary sends the documents' text). Ingestion and embeddings stay local
@@ -113,8 +122,10 @@ Please report it privately through the repository's **Security** tab
   sitemaps (and with `--allow-deletes`, delete), so a document's text that talks the
   model into a call can change the index. `add_file` sends files from the machine the
   MCP server runs on: set `DOCRAG_MCP_FILE_ROOT` to the one folder it may read (without
-  it, any file the user can read that the server indexes as a document, other than
-  hidden ones and system files).
+  it, any file the user can read that the server indexes as a document). Never sent,
+  either way: hidden files and folders, system files, an AI client's settings file
+  (`claude_desktop_config.json`, `mcp.json`, JSON in a Claude, Cursor, Windsurf or Zed
+  folder) and any file holding `DOCRAG_API_KEY`.
 - **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
   removes both from the server. Scheduled backups include the earlier versions, and a
@@ -129,5 +140,6 @@ Please report it privately through the repository's **Security** tab
   audits the runtime dependencies and scans the image on every push and weekly, and
   reviews the dependencies a pull request adds; a release is built only from a commit on
   `main` that passed CI, and both architectures' images must pass the scan first.
-- **Rate limits** are off by default; turn on `RATE_LIMIT_PER_MINUTE` when the instance
-  is reachable by people you don't fully trust.
+- **Rate limits** are off by default, except wrong-key guesses
+  (`FAILED_KEY_ATTEMPTS_PER_MINUTE`, 30 per client); turn on `RATE_LIMIT_PER_MINUTE`
+  when the instance is reachable by people you don't fully trust.

@@ -1159,6 +1159,88 @@ gaps. No change to answers, retrieval order or stored data. **Re-index: none.**
 - MCP: `find_duplicates` (read), and with `--allow-writes` `add_sitemap` and
   `refresh_document`.
 
+Pass 36: Qdrant's browser exposure, a parse blow-up guard, workspace and import fixes,
+client and UI fixes. No change to answers, retrieval order or stored data.
+**Re-index: none.**
+
+### Upgrading
+- `docker-compose.yml` turns Qdrant's CORS off (`QDRANT__SERVICE__ENABLE_CORS: "false"`).
+  Nothing in DocRAG used it; a tool of your own calling Qdrant from a browser page
+  would need it back.
+- `docrag chat` reading questions from a pipe or file exits 1 when any of them failed
+  (it went on, and exited 0).
+
+### Security
+- Qdrant's loopback port answered browsers from any origin, with no key by default: any
+  web page could read every passage or drop the collection, around the API's key and
+  pass 35's cross-site guard. CORS is off in the compose file; SECURITY.md shows how to
+  require `QDRANT_API_KEY` too.
+- A read the browser marks cross-site is refused unless it is a top-level page load
+  (`<img src=".../admin/migrate/export">` wrote a bundle on every view of another
+  site's page), and an export (`/export`, `/traces/export`, a migration export, a
+  backup download) is refused from another site even then. A `CORS_ALLOW_ORIGINS`
+  origin's fetch still passes. `ALLOWED_HOSTS=["*"]` now logs at startup that it turns
+  DNS-rebinding protection off.
+- A document whose text expands past 32 times its size (and 64 MB) is refused: a 1 MB
+  CSV with a 64 KB header cell rendered about 1 GB, repeated on every row, and sent it
+  whole to the API process. Measured: real documents expand 1.1-1.9 times, a wide
+  sparse CSV 15 times.
+- The audit log trims downloads first, no longer every row a read key wrote: a read
+  key's own share delete could be pushed out by its downloads.
+- MCP `add_file` refuses hidden files and folders under `DOCRAG_MCP_FILE_ROOT` too, an
+  AI client's settings file (`claude_desktop_config.json`, `mcp.json`, JSON in a Claude,
+  Cursor, Windsurf or Zed folder), any file holding `DOCRAG_API_KEY`, and everything
+  when the server lists no indexed types.
+- CLI: a profile's key goes only to the profile's own server; `--url` or `DOCRAG_URL`
+  pointing elsewhere gets the key given for it, or none. `--api-key-file -` reads one
+  line, leaving the rest of standard input to `chat` and `verify -`. The chat history
+  file is owner-only.
+- `GET /watch` shows a key limited to some workspaces only their watched folders, and
+  `POST /watch/scan` scans only those. The score report counts a named key's own traces,
+  as the trace list does, and needs the full key when decided by ratings.
+- Webhooks try each checked address (IPv4 first) and give a hung lookup up after 10 s;
+  a `NOTIFY_URL` with a bad port is a clear error, not a 500.
+
+### Fixed
+- A workspace can't be deleted while a migration bundle is being unpacked (it lost what
+  the bundle had restored into it), and the restored workspace's cached answers are
+  dropped as soon as its index is back, not after its originals are stored.
+- Cancelling a background import still waiting behind another ends it at once: its slot
+  is freed, its spooled file removed, its workspace deletable.
+- A restore, rebuild or URL retry that keeps a newer document is a refusal, not a
+  failure: no `ingest_failed` notice and no failure metric.
+- A second `POST /admin/rebuild` while one runs is a 409 (every original was queued
+  twice). Two re-indexes (or version restores) of one document at once: the second is a
+  409, decided in the same step that admits the first.
+- A URL refresh, a version restore and a URL retry check the free disk space first (the
+  scheduled refresh waits for room): a disk too full for the new original left the
+  document with none.
+- Readiness could fail with a 500 while a backup pass noted a status; a workspace
+  deleted mid-pass is no longer backed up again or counted as failing.
+- A job cancelled while queued is recorded as cancelled (the stale re-indexer backed off
+  an hour from it); repair lists documents that became busy as left; a finished batch
+  never reads `done` with no finish time; a shutdown during startup no longer runs the
+  lost-index check; a watched folder that fails to start no longer leaves the ones
+  started before it running; a document outline lists at most 1000 pages.
+- UI: "Ask within these sources" is not offered on an answer across workspaces (it put
+  another workspace's passages in this one's basket); a quote saved from a passage of
+  another workspace is saved as that workspace's; editing the text in "Check text"
+  drops a check still running; closing the viewer stops a "Show all" download; a key
+  limited to a deleted workspace no longer switches workspaces in a loop; a lost
+  connection or a timeout reads in plain words, not the browser's; a conversation file
+  that can't be read says so; a fault applying a finished answer is logged, not lost.
+- Accessibility: Escape that ends an input method's composition doesn't close the
+  dialog; a closed "Recently deleted" no longer lets Tab leave the drawer; the batch
+  dialog keeps focus on its progress line after Start; "Check text" announces a summary,
+  not every sentence; on a narrow screen the rail's buttons say whether their drawer is
+  open (`aria-expanded`); ⌘/Ctrl shortcuts work on non-Latin keyboard layouts; drawers
+  keep clear of a phone's notch; the trace diff and shared answers name drop reasons and
+  statuses in words, a new one too.
+
+### Added
+- CLI `docrag feedback rate TRACE_ID up|down [--source N]` (`POST /feedback`).
+- MCP `create_share` (with `--allow-writes`): a link to a traced answer.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
