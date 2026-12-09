@@ -205,6 +205,10 @@ class IngestRequest:
     absent: Callable[[], bool] | None = None
     # False: a failure is reported some other way (a URL refresh's own event).
     report_failure: bool = True
+    # A re-index or a version restore: admitted only while nothing else of the name is
+    # in flight (409 otherwise), in one step — two sent at once both passed the
+    # "already being indexed" check before either was admitted.
+    alone: bool = False
     # False for a re-index of the stored original: it never counts as the newest
     # version of the document, so an upload admitted before it but applied after isn't
     # refused as superseded (the re-index's own precondition refuses it instead, when
@@ -388,6 +392,7 @@ def backlog_full_error() -> HTTPException:
 
 
 _TAKEN = "'{}' is already indexed; nothing was changed."
+_BUSY = "'{}' is already being indexed; wait for that job to finish."
 
 
 def admit_or_refuse(key: str) -> int:
@@ -424,6 +429,7 @@ class IngestQueue:
         watched_from: str | None = None,
         absent: Callable[[], bool] | None = None,
         report_failure: bool = True,
+        alone: bool = False,
     ) -> DocumentJobAcceptedResponse:
         """``enqueue_ingest`` with this queue's collaborators (``IngestRequest``'s fields
         as keywords)."""
@@ -446,6 +452,7 @@ class IngestQueue:
                 watched_from=watched_from,
                 absent=absent,
                 report_failure=report_failure,
+                alone=alone,
                 # A re-index puts back what is already stored: never the newest version.
                 ordered=kind != "reindex",
             ),
@@ -473,7 +480,7 @@ def enqueue_ingest(
         raise backlog_full_error()
     key = document_key(ingest_service.settings, filename)
     try:
-        if request.absent is None:
+        if request.absent is None and not request.alone:
             sequence = admit_or_refuse(key)
         else:
             try:
@@ -481,7 +488,8 @@ def enqueue_ingest(
             except ClosedForWorkError as exc:
                 raise WorkspaceClosingError(exc.group) from None
             if admitted is None:
-                raise HTTPException(status_code=409, detail=_TAKEN.format(filename))
+                busy = _BUSY if request.absent is None else _TAKEN
+                raise HTTPException(status_code=409, detail=busy.format(filename))
             sequence = admitted
     except HTTPException:
         backlog.release(size)
@@ -585,7 +593,13 @@ def finish_ingest_future(
         # Cancelled by DELETE /documents/jobs/{id}, or dropped by shutdown.
         error = JOB_CANCELLED_ERROR if cancelled else INTERRUPTED_JOB_ERROR
         try:
-            job_store.update(job_id, state="failed", error=error)
+            if cancelled:
+                # As a running job's cancel: the stale re-indexer reads error_type
+                # "cancelled" as asked for, not as a failure to back off from.
+                ingest_jobs_total.labels(outcome="failed", error_type="cancelled").inc()
+                job_store.update(job_id, state="failed", error=error, error_type="cancelled")
+            else:
+                job_store.update(job_id, state="failed", error=error)
         except Exception:
             logger.exception("Could not mark cancelled ingest job %s as failed.", job_id)
         return

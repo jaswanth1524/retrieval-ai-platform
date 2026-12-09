@@ -42,6 +42,10 @@ interface IconRailProps {
   hidden?: RailPanel[];
   /** A count shown on an entry (answers still to review). */
   badges?: Partial<Record<RailPanel, number>>;
+  /** Narrow screens: the panel is a drawer, open or not. A button then says whether it
+   *  opened it (aria-expanded), not "pressed" while nothing is shown. */
+  drawer?: boolean;
+  drawerOpen?: boolean;
 }
 
 function IconRail({
@@ -53,6 +57,8 @@ function IconRail({
   settingsAvailable = true,
   hidden = [],
   badges = {},
+  drawer = false,
+  drawerOpen = false,
 }: IconRailProps) {
   return (
     <nav className="icon-rail" aria-label="Primary">
@@ -67,7 +73,9 @@ function IconRail({
           type="button"
           title={item.label}
           aria-label={badges[item.key] ? `${item.label} (${badges[item.key]})` : item.label}
-          aria-pressed={active === item.key}
+          {...(drawer
+            ? { 'aria-expanded': drawerOpen && active === item.key, 'aria-controls': 'context-panel' }
+            : { 'aria-pressed': active === item.key })}
           className={`icon-rail__button${active === item.key ? ' icon-rail__button--active' : ''}`}
           onClick={() => onSelect(item.key)}
           data-testid={`rail-${item.key}`}

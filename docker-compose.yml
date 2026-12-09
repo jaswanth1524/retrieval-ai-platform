@@ -32,6 +32,10 @@ services:
       # Qdrant reports anonymous usage statistics unless told not to; DocRAG makes no
       # calls home (bundled fonts, LiteLLM's local cost map), so neither does its store.
       QDRANT__TELEMETRY_DISABLED: "true"
+      # Qdrant answers browsers from any origin by default, so any web page could read
+      # or drop the collection through the loopback port above (no key by default). The
+      # API talks to it server to server and needs no CORS.
+      QDRANT__SERVICE__ENABLE_CORS: "false"
       # To require a key (set QDRANT_API_KEY in .env too, so the API sends it):
       # QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
     volumes:

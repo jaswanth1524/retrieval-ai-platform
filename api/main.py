@@ -170,6 +170,19 @@ def warn_on_risky_reranker_config(settings: AppSettings) -> None:
         )
 
 
+def warn_on_open_host_check(settings: AppSettings) -> None:
+    """Log at startup when ALLOWED_HOSTS=["*"] lets any Host name through: the guard's
+    DNS-rebinding check is then off (a page on the attacker's name, rebound to this
+    address, reads as this server's own)."""
+
+    if settings.cross_site_guard and "*" in {name.strip() for name in settings.allowed_hosts}:
+        logger.warning(
+            'ALLOWED_HOSTS=["*"] accepts any host name, which turns off DNS-rebinding '
+            "protection: a web page can read this server through a name it controls. List "
+            "the names this server is reached by instead."
+        )
+
+
 class WarmupEmbeddingProvider(Protocol):
     """Minimal embedding surface the warmup step needs."""
 
@@ -727,7 +740,13 @@ def watch_for_lost_index(
     resumed is filling the index, and a rebuild started beside it raced it."""
 
     if resumed is not None:
-        resumed.wait(RESUME_WAIT_SECONDS)
+        # In steps, so a shutdown during startup ends this before it can start a rebuild.
+        deadline = time.monotonic() + RESUME_WAIT_SECONDS
+        while not resumed.wait(min(1.0, max(0.0, deadline - time.monotonic()))):
+            if stop.is_set() or time.monotonic() >= deadline:
+                break
+    if stop.is_set():
+        return
     reported: set[str] = set()
     check_for_lost_index(settings, reported)
     while not stop.wait(LOST_INDEX_CHECK_SECONDS):
@@ -911,10 +930,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     refresher = None
     backup = None
     try:
-        watchers = [
-            start_folder_watcher(settings.model_copy(update=folder.settings_update()))
-            for folder in watch_folders(settings)
-        ]
+        # One at a time: if a later folder fails to start, the earlier ones are still
+        # in ``watchers`` and stopped below.
+        for folder in watch_folders(settings):
+            watchers.append(
+                start_folder_watcher(settings.model_copy(update=folder.settings_update()))
+            )
         watcher = watchers[0] if watchers else None
         # For GET /watch and POST /watch/scan.
         app.state.watcher = watcher
@@ -998,6 +1019,7 @@ def create_app() -> FastAPI:
     )
     configure_logging(settings.log_level, settings.log_format)
     warn_on_risky_reranker_config(settings)
+    warn_on_open_host_check(settings)
     warn_on_unconfigured_provider(settings)
     # Inside CORS (add_middleware wraps outward), so its 401/413 answers still carry CORS
     # headers for a separately-hosted frontend.

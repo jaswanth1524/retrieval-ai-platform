@@ -1,4 +1,5 @@
 import type { TimingsResponse, TraceCandidateResponse, TraceDetailResponse } from '../../api/types';
+import { dropReasonLabel } from '../../utils/dropReasons';
 
 interface RetrievalTabProps {
   trace: TraceDetailResponse;
@@ -9,18 +10,6 @@ interface RetrievalTabProps {
     highlights?: string[],
     workspace?: string | null,
   ) => void;
-}
-
-// Reasons whose raw name reads poorly; any other (including one a newer server adds)
-// is shown with its underscores replaced.
-const DROP_REASON_LABELS: Record<string, string> = {
-  context_limit: 'beyond context limit',
-  context_budget: 'over context budget',
-  relative_cut: 'far below the best',
-};
-
-function dropReasonLabel(reason: string): string {
-  return DROP_REASON_LABELS[reason] ?? reason.replace(/_/g, ' ');
 }
 
 /** How far each candidate moved between vector rank and rerank rank.

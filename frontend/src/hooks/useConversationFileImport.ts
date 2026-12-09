@@ -72,7 +72,15 @@ export function useConversationFileImport({
       });
       return;
     }
-    const parsed = parseConversationFile(await file.text());
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      // Moved or deleted since it was picked, or a cloud file not downloaded.
+      pushToast({ tone: 'warn', title: 'Couldn’t import that file', body: 'It could not be read.' });
+      return;
+    }
+    const parsed = parseConversationFile(text);
     if (parsed.kind === 'many') {
       const items = parsed.items;
       // Asked first: making room removes conversations (to Recently deleted). A toast

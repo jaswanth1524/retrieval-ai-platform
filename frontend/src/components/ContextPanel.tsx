@@ -59,6 +59,7 @@ function ContextPanel({
         className={`context-panel${drawerShown ? ' context-panel--drawer-open' : ''}${
           drawerClosing ? ' context-panel--drawer-closing' : ''
         }`}
+        id="context-panel"
         data-testid="context-panel"
         {...(showingDrawer ? { role: 'dialog', 'aria-modal': true, 'aria-label': title, 'data-drawer': '' } : {})}
       >

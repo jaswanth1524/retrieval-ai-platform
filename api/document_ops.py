@@ -233,7 +233,7 @@ def still_absent(
 
     def check() -> None:
         if repository.content_identity(settings, name) is not None:
-            raise IngestionError(
+            raise IngestRefusedError(
                 f"'{name}' was added while its URL was being fetched again; it was not replaced."
             )
 
@@ -461,6 +461,7 @@ def reindex_from_original(
         # A re-index is the same document: where it came from carries over.
         source=source_of(meta) if meta is not None else None,
         kind="reindex",
+        alone=True,
     )
     audit(
         "document.reindex", workspace=workspace_of(settings), filename=name, job_id=accepted.job_id

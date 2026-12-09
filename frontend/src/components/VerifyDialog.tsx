@@ -23,6 +23,13 @@ interface VerifyDialogProps {
   onOpenSource: (filename: string, chunkId: string, quotes?: string[]) => void;
 }
 
+/** "5 sentences checked, 2 not found": what a screen reader hears when a check ends. */
+function verifySummary(result: VerifyResponse): string {
+  const total = result.sentences.length;
+  const missing = result.sentences.filter((sentence) => sentence.status === 'unsupported').length;
+  return `${total} ${total === 1 ? 'sentence' : 'sentences'} checked, ${missing} not found.`;
+}
+
 /** "Check this text against the documents": each sentence of a draft, an email or a
  *  pasted claim, with the passage that supports it or the note that none does. No model
  *  is asked (POST /questions/verify), so it is quick — and since a sentence can match a
@@ -80,7 +87,11 @@ export default function VerifyDialog({ initialText, filenames, onClose, onOpenSo
           maxLength={MAX_QUESTION_CHARS}
           onChange={(event) => {
             setText(event.target.value);
-            // Its verdicts were about the text as it was: not shown beside other words.
+            // Its verdicts were about the text as it was: not shown beside other words,
+            // nor those of a check still running on the old text.
+            controllerRef.current?.abort();
+            controllerRef.current = null;
+            setChecking(false);
             setResult(null);
           }}
           placeholder="Paste a draft, an email or a claim…"
@@ -95,8 +106,12 @@ export default function VerifyDialog({ initialText, filenames, onClose, onOpenSo
             {error}
           </p>
         )}
+        {/* A summary read out, not every sentence and quote of the list. */}
+        <p className="visually-hidden" role="status">
+          {result && !result.empty_scope ? verifySummary(result) : ''}
+        </p>
         {result && (
-          <div role="status" data-testid="verify-results">
+          <div data-testid="verify-results">
             {result.empty_scope ? (
               <p className="verify-dialog__hint">The scoped documents aren’t indexed any more.</p>
             ) : (

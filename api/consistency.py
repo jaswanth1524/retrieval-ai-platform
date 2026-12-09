@@ -174,7 +174,10 @@ def repair(
             skip=lambda name: name not in wanted,
         )
         outcome.reindex_jobs.extend(queued.jobs)
-        outcome.left.extend([*queued.deferred, *queued.failed, *queued.no_original])
+        # Busy ones too: a job for it started between the report and this repair.
+        outcome.left.extend(
+            [*queued.deferred, *queued.in_progress, *queued.failed, *queued.no_original]
+        )
     return outcome
 
 

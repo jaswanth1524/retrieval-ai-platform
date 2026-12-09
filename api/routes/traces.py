@@ -360,6 +360,8 @@ def recheck_query_log(
     dependencies=[Depends(require_api_key)],
 )
 def trace_score_report(
+    owner: TraceOwnerDep,
+    grant: TraceGrantDep,
     trace_store: TraceStoreDep,
     settings: SettingsDep,
     feedback: FeedbackStoreDep,
@@ -378,7 +380,15 @@ def trace_score_report(
         ),
     ] = "model",
 ) -> ScoreReportResponse:
-    return _score_report(trace_store, settings, feedback, labels, since=since, bar=bar)
+    # The ratings are the full key's to read (GET /feedback); counts made from them too.
+    if labels == "feedback" and grant.level == "read":
+        raise HTTPException(status_code=403, detail=READ_ONLY_FEEDBACK_ERROR)
+    return _score_report(trace_store, settings, feedback, labels, since=since, bar=bar, owner=owner)
+
+
+READ_ONLY_FEEDBACK_ERROR = (
+    "A report decided by people's ratings needs the full API key, as the ratings do."
+)
 
 
 def _score_report(
@@ -389,6 +399,7 @@ def _score_report(
     *,
     since: float | None = None,
     bar: float | None = None,
+    owner: str | None = None,
 ) -> ScoreReportResponse:
     # Every archived trace, not the list's newest hundred: 20 a side is the floor
     # for a suggestion, and a thin sample makes a noisy one.
@@ -406,8 +417,9 @@ def _score_report(
             if row.trace_id and row.citation_source_number is None and row.kind == "question":
                 ratings.setdefault(row.trace_id, row.rating)
     report = score_report(
+        # A named key's own traces only, as the trace list (``owner``).
         trace_store.list_summaries(
-            workspace_of(settings), limit=int(settings.trace_store_max_rows)
+            workspace_of(settings), limit=int(settings.trace_store_max_rows), key_name=owner
         ),
         float(settings.rerank_min_score),
         reranker_model=settings.reranker_model,

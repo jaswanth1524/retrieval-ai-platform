@@ -415,6 +415,8 @@ def cmd_traces(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
 
 
 def cmd_feedback(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    if getattr(args, "action", "list") == "rate":
+        return _rate(client, args, out)
     rows = client.feedback(limit=args.limit)
     if args.json:
         print(json.dumps(rows), file=out)
@@ -422,6 +424,32 @@ def cmd_feedback(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     for row in rows:
         thumb = "+" if row.get("rating") == "up" else "-"
         print(f"{thumb} {row.get('kind', 'question'):9} {row.get('question')}", file=out)
+    return 0
+
+
+def _rate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """``feedback rate TRACE_ID up|down``: a rating for a traced answer, with its
+    question, answer and cited documents read from the trace; 2 without both."""
+
+    if not args.trace_id or not args.rating:
+        print("error: feedback rate needs a trace id and up or down", file=sys.stderr)
+        return 2
+    trace = client.trace(args.trace_id)
+    cited = {
+        str(candidate.get("filename"))
+        for candidate in trace.get("candidates") or []
+        if candidate.get("cited")
+    }
+    client.rate(
+        str(trace.get("question") or ""),
+        str(trace.get("answer") or ""),
+        args.rating,
+        trace_id=args.trace_id,
+        cited_filenames=sorted(cited),
+        citation_source_number=args.source,
+        kind="summary" if trace.get("kind") == "summary" else "question",
+    )
+    print(f"recorded a thumbs {args.rating} for {args.trace_id}", file=out)
     return 0
 
 

@@ -290,6 +290,12 @@ class ScheduledBackup(BackgroundLoop):
         # The newest attempt, and each workspace's own last attempt.
         self.last: BackupStatus | None = None
         self.by_workspace: dict[str, BackupStatus] = {}
+        # ``by_workspace`` is written on the backup thread and read and pruned on
+        # request threads (readiness, a workspace delete).
+        self._status_lock = threading.Lock()
+        # Workspaces deleted since this pass listed them: neither backed up (its folder
+        # recreated after being set aside) nor noted (counted again as failing).
+        self._forgotten: set[str] = set()
         # What checking each backup found, by file path (verify_backup); also kept on
         # disk beside it (save_check), which ``check_for`` falls back to.
         self.checks: dict[str, BackupCheck] = {}
@@ -337,11 +343,16 @@ class ScheduledBackup(BackgroundLoop):
         """The workspaces whose last backup attempt failed: one failing every pass
         would hide behind another's success in ``last``."""
 
-        return sorted(name for name, status in self.by_workspace.items() if not status.ok)
+        with self._status_lock:
+            statuses = list(self.by_workspace.items())
+        return sorted(name for name, status in statuses if not status.ok)
 
     def _note(self, status: BackupStatus) -> None:
-        self.last = status
-        self.by_workspace[status.workspace] = status
+        with self._status_lock:
+            if status.workspace in self._forgotten:
+                return
+            self.last = status
+            self.by_workspace[status.workspace] = status
         if not status.ok:
             notify(
                 "backup_failed",
@@ -369,8 +380,14 @@ class ScheduledBackup(BackgroundLoop):
             logger.warning("Could not list the workspaces to back up.", exc_info=True)
             self._note(BackupStatus(self._clock(), "default", False, error=str(exc)[:200]))
             return written
+        with self._status_lock:
+            # Listed now, so it exists (again: a workspace created under a deleted name).
+            self._forgotten -= {workspace_of(t.settings) or "default" for t in targets}
         for target in targets:
             name = workspace_of(target.settings) or "default"
+            with self._status_lock:
+                if name in self._forgotten:
+                    continue  # deleted since the list was read
             directory = self._root / name
             self._remove_abandoned_parts(directory)
             with self._forced_lock:
@@ -597,7 +614,9 @@ class ScheduledBackup(BackgroundLoop):
         longer where a workspace created later under the same name would list them,
         restore the old one's documents from them, or count them as its own latest."""
 
-        self.by_workspace.pop(name, None)
+        with self._status_lock:
+            self.by_workspace.pop(name or "default", None)
+            self._forgotten.add(name or "default")
         directory = self._root / (name or "default")
         if not directory.is_dir():
             return

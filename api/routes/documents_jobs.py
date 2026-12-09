@@ -22,6 +22,7 @@ from api.document_ops import (
     retry_refusal,
 )
 from api.imports import BackgroundImport
+from api.imports import cancel as cancel_import_run
 from api.imports import imports_of as background_imports_of
 from api.imports import status_of as background_status_of
 from api.ingest_jobs import (
@@ -54,6 +55,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.sitemap import ImportStatus, cancel_import, import_status, imports_of
+from api.storage import require_free_space
 from api.url_fetch import (
     fetch_document,
 )
@@ -173,6 +175,7 @@ async def _fetch_again(
     if not settings.url_ingest_enabled:
         raise HTTPException(status_code=409, detail="URL ingest is not enabled.")
     assert job.source_url is not None
+    require_free_space(settings, settings.raw_document_dir)
     await run_in_threadpool(repository.ensure_writable, settings)
     meta = await run_in_threadpool(repository.document_metadata, settings, job.filename)
     refuse_if_replaced(job, meta)
@@ -328,7 +331,7 @@ def cancel_background_import(import_id: str, settings: SettingsDep) -> Backgroun
     status = _own_background(import_id, settings)
     if status.finished_at is not None:
         raise HTTPException(status_code=409, detail="That import has already finished.")
-    status.cancel.set()
+    cancel_import_run(status)
     audit("import.cancel", workspace=workspace_of(settings), import_id=import_id, name=status.name)
     return _background_response(status)
 

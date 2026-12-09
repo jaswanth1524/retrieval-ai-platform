@@ -1493,8 +1493,8 @@ export const api = {
             } else if (event.type === 'sources') handlers.onSources?.(event.sources, event.trace_id);
             else if (event.type === 'delta') handlers.onDelta?.(event.text);
             else if (event.type === 'done') {
-              sawDone = true;
-              handlers.onDone?.(
+              try {
+                handlers.onDone?.(
                 event.answer,
                 event.sources,
                 event.timings,
@@ -1540,6 +1540,13 @@ export const api = {
                     : {}),
                 },
               );
+              } catch (handlerError) {
+                // Logged, not swallowed: past ``done`` a failure is never the stream's
+                // (an error turn would be wrong), but a bug applying it must show.
+                console.error('Could not apply the finished answer.', handlerError);
+              }
+              // The answer is complete: a connection reset after this isn't an error.
+              sawDone = true;
             } else if (event.type === 'followups') {
               if (Array.isArray(event.questions)) {
                 handlers.onFollowups?.(event.questions.filter((item) => typeof item === 'string'));

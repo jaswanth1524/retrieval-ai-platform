@@ -36,7 +36,7 @@ export function useCollected(pushToast: UseToastsResult['push']) {
       saveQuote({
         id: newId(),
         ...quote,
-        workspace: getWorkspace() ?? '',
+        workspace: quote.workspace ?? getWorkspace() ?? '',
         savedAt: Date.now(),
       }),
     );

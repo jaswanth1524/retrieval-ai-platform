@@ -102,6 +102,8 @@
 
   .context-panel--drawer-open {
     display: flex;
+    /* Under a notched phone's status bar otherwise (viewport-fit=cover). */
+    padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
     position: fixed;
     top: 0;

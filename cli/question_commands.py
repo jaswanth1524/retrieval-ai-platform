@@ -397,8 +397,10 @@ def _start_line_editing() -> Callable[[], None] | None:
 
     def save() -> None:
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            # Owner-only, as the CLI's other files: every question asked is in it.
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             readline.write_history_file(path)
+            path.chmod(0o600)
         except OSError:
             pass  # a read-only home: editing still worked
 
@@ -417,6 +419,9 @@ def _chat_loop(
     prompt: str,
     line_editing: Callable[[], None] | None,
 ) -> int:
+    # Read from a pipe or file, a failed question makes the run's exit code 1 (as `ask`),
+    # so a script sees a wrong key or a server that's down.
+    failed = False
     while True:
         if line_editing is not None:
             try:
@@ -430,7 +435,7 @@ def _chat_loop(
             line = sys.stdin.readline()
         question = line.strip()
         if not line or not question or question in ("/quit", "/exit"):
-            return 0
+            return 1 if failed and line_editing is None else 0
         if question == "/new":
             history = []
             print("(new conversation)", file=out)
@@ -445,6 +450,7 @@ def _chat_loop(
         except DocragError as exc:
             code = f" ({exc.status_code})" if exc.status_code else ""
             print(f"error{code}: {exc}", file=sys.stderr)
+            failed = True
             continue
         if result.done.get("answer_status") in REFUSED_STATUSES:
             continue

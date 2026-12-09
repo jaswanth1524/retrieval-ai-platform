@@ -237,9 +237,11 @@ def test_mcp_add_file_sends_no_hidden_file_without_a_root(monkeypatch: Any, tmp_
     assert _readable_file(str(plain)) == plain.resolve()
     # A ".." on the way is not a hidden folder.
     assert _readable_file(str(tmp_path / "sub" / ".." / "notes.md")) == plain.resolve()
-    # A root the operator chose is theirs to decide: a hidden file under it may go.
+    # Under a root too (pass 36): a root of $HOME still holds ~/.docker and .env files.
     monkeypatch.setenv("DOCRAG_MCP_FILE_ROOT", str(tmp_path))
-    assert _readable_file(str(dotenv)) == dotenv.resolve()
+    with pytest.raises(ToolError, match="hidden"):
+        _readable_file(str(dotenv))
+    assert _readable_file(str(plain)) == plain.resolve()
 
 
 def test_old_logged_questions_and_ratings_go_after_their_retention_days(tmp_path: Any) -> None:

@@ -59,7 +59,8 @@ describe('pass 33 frontend fixes', () => {
     expect(cancelledError(new AbortController().signal).kind).toBe('timeout');
     expect(cancelledError(undefined).kind).toBe('timeout');
     expect(networkError('offline').kind).toBe('network');
-    expect(networkError('offline').message).toBe('API request failed: offline');
+    expect(networkError('offline').reason).toBe('offline');
+    expect(networkError('offline').message).not.toContain('offline');
     expect(new ApiClientError('Not found', 404).kind).toBeUndefined();
   });
 

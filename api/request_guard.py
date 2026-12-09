@@ -217,8 +217,18 @@ def _known_host(host: str, settings: AppSettings) -> bool:
     return host in {_host_name(urlsplit(origin).netloc) for origin in settings.cors_allow_origins}
 
 
+# Reads that write a bundle or hand over everything: refused from another site even as
+# a top-level page load (a link can't be a reason to start one).
+_EXPORT_EXACT = frozenset({"/export", "/traces/export"})
+_EXPORT_PREFIXES = ("/admin/migrate/export", "/backups/")
+
+
+def _is_export(path: str) -> bool:
+    return path in _EXPORT_EXACT or path.startswith(_EXPORT_PREFIXES)
+
+
 def cross_site_refusal(
-    method: str, headers: dict[bytes, bytes], settings: AppSettings
+    method: str, headers: dict[bytes, bytes], settings: AppSettings, path: str = ""
 ) -> tuple[int, str] | None:
     """Why a browser-made request from another site is refused (status, detail), or
     None. A ``Host`` this server isn't known by is DNS rebinding (an attacker's name
@@ -235,7 +245,7 @@ def cross_site_refusal(
             'to ALLOWED_HOSTS (e.g. ALLOWED_HOSTS=["' + host + '"]).',
         )
     if method not in RATE_LIMITED_METHODS:
-        return None
+        return _cross_site_read(path, headers, settings)
     detail = (
         "Refused a change sent from another site. If this page is yours, add its origin "
         "to CORS_ALLOW_ORIGINS or its host to ALLOWED_HOSTS."
@@ -258,6 +268,30 @@ def cross_site_refusal(
     if origin_host and origin_host in {_host_name(name) for name in settings.allowed_hosts}:
         return None
     return 403, detail
+
+
+def _cross_site_read(
+    path: str, headers: dict[bytes, bytes], settings: AppSettings
+) -> tuple[int, str] | None:
+    """A read the browser marks cross-site that isn't someone following a link (an
+    ``<img>``, a ``fetch``, an iframe): another site making this server work, e.g.
+    ``<img src=".../admin/migrate/export">`` writing a bundle on every page view. An
+    export is refused from another site even as a page load. A CORS_ALLOW_ORIGINS
+    origin's fetch passes."""
+
+    if headers.get(b"sec-fetch-site", b"").lower() != b"cross-site":
+        return None
+    origin = headers.get(b"origin")
+    if origin is not None and origin.decode("latin-1").strip() in settings.cors_allow_origins:
+        return None
+    navigating = headers.get(b"sec-fetch-mode", b"").lower() == b"navigate"
+    if navigating and not _is_export(path):
+        return None
+    return (
+        403,
+        "Refused a request made by another site. Open this address directly, or add the "
+        "page's origin to CORS_ALLOW_ORIGINS.",
+    )
 
 
 # At most one "refused for its key" log line in this long.
@@ -365,7 +399,7 @@ class RequestGuardMiddleware:
         raw_headers = scope.get("headers", [])
         headers = {key.lower(): value for key, value in raw_headers}
         if settings.cross_site_guard:
-            refusal = cross_site_refusal(method, headers, settings)
+            refusal = cross_site_refusal(method, headers, settings, path)
             if refusal is not None:
                 status, detail = refusal
                 self._refused(

@@ -16,7 +16,6 @@ from __future__ import annotations
 import functools
 import ipaddress
 import logging
-import socket
 import threading
 import time
 from collections.abc import Callable
@@ -27,7 +26,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from api.settings import AppSettings
-from api.url_fetch import is_public_address
+from api.url_fetch import UrlFetchError, is_public_address, resolve_host, resolve_within
 
 logger = logging.getLogger(__name__)
 
@@ -81,22 +80,39 @@ def _refuse_private(url: str) -> list[str]:
     checked, which the post then goes to (looked up again, a name could answer with a
     private one the second time)."""
 
-    host = urlsplit(url).hostname or ""
+    host, port = _host_and_port(url)
     try:
         addresses = [str(ipaddress.ip_address(host))]
     except ValueError:
+        # Given up after the post's own timeout: a hung resolver held the one sender.
         try:
-            found = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise NotifyError(f"cannot resolve {host!r}: {exc.strerror or exc}") from exc
-        addresses = [str(info[4][0]) for info in found]
+            addresses = resolve_within(resolve_host, host, port, _TIMEOUT_SECONDS)
+        except UrlFetchError as exc:
+            raise NotifyError(f"cannot resolve {host!r}") from exc
+        if not addresses:
+            raise NotifyError(f"cannot resolve {host!r}") from None
     private = [address for address in addresses if not is_public_address(address)]
     if private:
         raise NotifyError(
             f"{host} is a private address ({private[0]}); set NOTIFY_ALLOW_PRIVATE=true "
             "to post to a service on your own network."
         )
-    return addresses
+    # IPv4 first, as a fetched document's: an AAAA record on a server without IPv6
+    # routing dropped every notice.
+    return sorted(addresses, key=lambda address: ":" in address)
+
+
+def _host_and_port(url: str) -> tuple[str, int]:
+    """``url``'s host and port, or NotifyError for one that has neither usable."""
+
+    try:
+        parts = urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise NotifyError(f"NOTIFY_URL is not a usable URL ({exc})") from exc
+    if not parts.hostname:
+        raise NotifyError("NOTIFY_URL has no host")
+    return parts.hostname, port
 
 
 def _pinned_post(url: str, address: str, **kwargs: Any) -> httpx.Response:
@@ -173,37 +189,46 @@ class Notifier:
             self.send(event, text)
         except NotifyError as exc:
             logger.warning("Could not send the %s notification: %s", event, exc)
+        except Exception:  # noqa: BLE001 - lost in the executor's future otherwise
+            logger.warning("Could not send the %s notification.", event, exc_info=True)
 
     def send(self, event: str, text: str) -> None:
         """Post now, on this thread; raises ``NotifyError`` with the reason."""
 
         text = text[:_MAX_TEXT_CHARS]
         title = f"DocRAG: {event.replace('_', ' ')}"
-        post: Post = self._post or httpx.post
+        _host_and_port(self._url)  # a bad NOTIFY_URL is a NotifyError, not a 500
+        posts: list[Post] = [self._post or httpx.post]
         if not self._allow_private:
             checked = self._check_address(self._url)
             if self._post is None and isinstance(checked, list) and checked:
-                # To the address just checked: a second lookup when posting (and the
-                # environment's proxy) could have taken it somewhere private.
-                post = functools.partial(_pinned_post, address=str(checked[0]))
-        try:
-            if self._format == "text":
-                response = post(
-                    self._url,
-                    content=text.encode("utf-8"),
-                    headers={"Title": title, "Content-Type": "text/plain; charset=utf-8"},
-                    timeout=_TIMEOUT_SECONDS,
-                    follow_redirects=False,
-                )
-            else:
-                response = post(
-                    self._url,
-                    json={"text": f"{title}\n{text}", "event": event, "source": "docrag"},
-                    timeout=_TIMEOUT_SECONDS,
-                    follow_redirects=False,
-                )
-        except httpx.HTTPError as exc:
-            raise NotifyError(f"posting to {self._host()} failed ({type(exc).__name__})") from exc
+                # To the addresses just checked, in turn: a second lookup when posting
+                # (and the environment's proxy) could have taken it somewhere private.
+                posts = [
+                    functools.partial(_pinned_post, address=str(address)) for address in checked
+                ]
+        if self._format == "text":
+            body: dict[str, Any] = {
+                "content": text.encode("utf-8"),
+                "headers": {"Title": title, "Content-Type": "text/plain; charset=utf-8"},
+            }
+        else:
+            body = {"json": {"text": f"{title}\n{text}", "event": event, "source": "docrag"}}
+        for index, post in enumerate(posts):
+            try:
+                response = post(self._url, **body, timeout=_TIMEOUT_SECONDS, follow_redirects=False)
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                # An address that can't be reached (often the IPv6 one): the next.
+                if index + 1 < len(posts):
+                    continue
+                raise NotifyError(
+                    f"posting to {self._host()} failed ({type(exc).__name__})"
+                ) from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise NotifyError(
+                    f"posting to {self._host()} failed ({type(exc).__name__})"
+                ) from exc
         if response.status_code >= 300:
             raise NotifyError(f"{self._host()} answered {response.status_code}")
 

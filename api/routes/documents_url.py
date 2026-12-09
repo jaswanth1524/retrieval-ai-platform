@@ -478,6 +478,9 @@ async def refresh_document_from_url(
         raise HTTPException(
             status_code=404, detail=f"'{name}' was uploaded, not fetched from a URL."
         )
+    # As a first fetch: the new original is saved after indexing, and a disk too full
+    # for it left the document with no original at all.
+    require_free_space(settings, settings.raw_document_dir)
     if name in await run_in_threadpool(indexing_now, settings):
         # A second click would fetch again and queue a job that can only fail as
         # "changed while it was being fetched" once the first one lands.

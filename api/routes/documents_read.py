@@ -349,7 +349,11 @@ def document_outline(
                 truncated = True
             last_section = section
         if page != last_page:
-            pages.append(entry)
+            # Capped as the sections are: a 50,000-page PDF listed every page.
+            if len(pages) < OUTLINE_MAX_SECTIONS:
+                pages.append(entry)
+            else:
+                truncated = True
             last_page = page
     return DocumentOutlineResponse(
         filename=filename,
