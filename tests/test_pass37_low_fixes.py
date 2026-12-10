@@ -45,3 +45,21 @@ def test_a_key_swapped_in_place_with_its_timestamp_kept_is_revoked(tmp_path: Pat
     assert key_ring(str(path)).match(b"key-one") is None
     assert key_ring(str(path)).match(b"key-two") is not None
     clear_key_file_cache()
+
+
+def test_lowering_the_share_ttl_shortens_links_already_made(tmp_path: Path) -> None:
+    from api.shares import ShareStore
+
+    now = [1000.0]
+    turns = [{"question": "q", "answer": "a", "sources": []}]
+    path = str(tmp_path / "shares.db")
+    made = ShareStore(path, max_per_workspace=10, ttl_seconds=30 * 86400, clock=lambda: now[0])
+    share = made.add(workspace="", created_by="full", title="t", turns=turns)
+    now[0] += 2 * 86400
+
+    # Read under the lowered TTL (nothing written, so nothing purged yet): expired.
+    lowered = ShareStore(path, max_per_workspace=10, ttl_seconds=86400, clock=lambda: now[0])
+    assert lowered.get(share.id) is None
+    assert lowered.list("") == []
+    # Raising it never lengthens past the stamped expiry, nor cuts it short.
+    assert made.get(share.id) is not None
