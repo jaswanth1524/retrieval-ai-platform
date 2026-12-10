@@ -161,7 +161,8 @@ function SettingsModal({
 
   const save = () => {
     onOverridesChange(draftOverrides);
-    setApiKey(apiKeyDraft.trim());
+    // Only a changed key: setting it forgets every listing's ETag and the cached traces.
+    if (apiKeyDraft.trim() !== getApiKey()) setApiKey(apiKeyDraft.trim());
     setSingleKeyShortcuts(singleKeysDraft);
     onNotifyOnAnswerChange?.(notifyDraft);
     onSaved();

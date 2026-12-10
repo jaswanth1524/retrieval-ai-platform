@@ -112,6 +112,14 @@ export function getApiKey(): string {
 }
 
 const apiKeyListeners = new Set<() => void>();
+// Bumped on every setApiKey: what was read under one key is stale under the next.
+let apiKeyVersion = 0;
+
+/** How many times the API key has been set this page; a dependency for what one key
+ *  read (lists, traces), so it is read again under the new one. */
+export function getApiKeyVersion(): number {
+  return apiKeyVersion;
+}
 
 /** ``listener`` runs whenever the API key is set (caches of what one key may read);
  *  returns the unsubscribe. */
@@ -125,6 +133,7 @@ export function setApiKey(key: string): void {
   // Another key may see other documents (or a key that failed saw none): every next
   // listing comes in full.
   forgetListing();
+  apiKeyVersion += 1;
   apiKeyListeners.forEach((listener) => listener());
 }
 

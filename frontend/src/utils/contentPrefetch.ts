@@ -1,4 +1,4 @@
-import { api, getWorkspace } from '../api/client';
+import { api, getWorkspace, onApiKeyChange } from '../api/client';
 import type { DocumentContentResponse } from '../api/types';
 
 // Chunks either side of a cited chunk the viewer opens on (DocumentViewer).
@@ -14,6 +14,8 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+// Read under the last key: another one may not see these pages.
+onApiKeyChange(() => entries.clear());
 
 // The workspace too: two workspaces can hold a document of one name (and a chunk id is
 // derived from the name and text), and a switch must not show the other one's page.

@@ -8,6 +8,7 @@ import type {
 import type { RailPanel } from '../components/IconRail';
 import { QUERY_LOG_FETCH_LIMIT, mergeQueryLogs } from '../utils/questions';
 import { ANSWER_FILTER_STATUSES, type AnswerFilter } from '../utils/traceFilters';
+import { useApiKeyVersion } from './useApiKeyVersion';
 import { usePanelList } from './usePanelList';
 
 /** The rail panels' server lists — ratings, asked questions, traces — each loaded while
@@ -17,6 +18,9 @@ export function useRailLists(
   workspace: string,
   onError: (err: unknown) => void,
 ) {
+  // Another key may not read what the last one listed: each list is another list then.
+  const keyVersion = useApiKeyVersion();
+  const listKey = `${workspace}\u0000${keyVersion}`;
   const {
     items: feedbackItems,
     error: feedbackError,
@@ -28,7 +32,7 @@ export function useRailLists(
     async (signal) => (await api.listFeedback(500, signal)).feedback,
     onError,
     'Could not load feedback.',
-    workspace,
+    listKey,
   );
 
   const {
@@ -49,7 +53,7 @@ export function useRailLists(
     },
     onError,
     'Could not load the asked questions.',
-    workspace,
+    listKey,
   );
 
   const [traceAnswerFilter, setTraceAnswerFilter] = useState<AnswerFilter>('any');
@@ -64,10 +68,10 @@ export function useRailLists(
       (await api.listTraces(signal, ANSWER_FILTER_STATUSES[traceAnswerFilter])).traces,
     onError,
     'Could not load traces.',
-    `${workspace}\u0000${traceAnswerFilter}`,
-    // Only another workspace blanks it: the answer filter re-reads the list in place
-    // (blanking it lost the scroll position).
-    workspace,
+    `${listKey}\u0000${traceAnswerFilter}`,
+    // Only another workspace (or key) blanks it: the answer filter re-reads the list
+    // in place (blanking it lost the scroll position).
+    listKey,
   );
 
   return {

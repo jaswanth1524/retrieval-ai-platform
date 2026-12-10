@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLeaveGuard } from './hooks/useLeaveGuard';
 import { useViewerTrail } from './hooks/useViewerTrail';
-import { api, apiErrorMessage, getWorkspace } from './api/client';
+import { api, apiErrorMessage, getWorkspace, onApiKeyChange } from './api/client';
 import type {
   CitationResponse,
   DocumentChunkResponse,
@@ -370,7 +370,9 @@ function App() {
       setSearchResetKey((key) => key + 1);
     },
   });
-  // Read by the link handler (an effect that outlives one render's handler).
+  // Search results found under one API key stay off screen under the next.
+  useEffect(() => onApiKeyChange(() => setSearchResetKey((key) => key + 1)), []);
+  // Read by the key-workspace effect below (it outlives one render's handler).
   const chooseWorkspaceRef = useRef(chooseWorkspace);
   chooseWorkspaceRef.current = chooseWorkspace;
   // A named key limited to some workspaces (API_KEYS_FILE) that may not use the one in
