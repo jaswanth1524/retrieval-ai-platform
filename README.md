@@ -283,7 +283,7 @@ cancel, backup import, workspace create/delete) is logged on `api.audit` — wit
 (`full`, `read`, `open`, or `system` for the folder watcher) and the client address. It
 is kept at any `LOG_LEVEL`. With named keys (`API_KEYS_FILE`) each event also carries the key's name (`key_name`).
 
-To scrape the metrics with Prometheus when `API_KEY` is set (`/metrics` needs the full key; `http_headers` needs a recent Prometheus — on an older one, put the header on a proxy in front):
+To scrape the metrics with Prometheus when `API_KEY` is set, give it `METRICS_KEY`: a key that opens `/metrics` and nothing else, and is still answered while its address is past the wrong-key limit (the full key works too, but a scraper shouldn't hold it). `http_headers` needs a recent Prometheus — on an older one, put the header on a proxy in front:
 
 ```yaml
 scrape_configs:
@@ -292,7 +292,7 @@ scrape_configs:
       - targets: ["docrag-host:8000"]
     http_headers:
       X-API-Key:
-        secrets: ["<your API_KEY>"]
+        secrets: ["<your METRICS_KEY>"]
 ```
 
 ## Command line and MCP
