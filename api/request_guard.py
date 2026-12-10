@@ -303,6 +303,12 @@ def _address(scope: Scope) -> str:
     return client_bucket(str(client[0])) if client else "unknown"
 
 
+def _guess_bucket(scope: Scope) -> str:
+    # Wrong-key guesses count by /48 for IPv6: one site's allocation.
+    client = scope.get("client")
+    return client_bucket(str(client[0]), 48) if client else "unknown"
+
+
 class RequestGuardMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -374,8 +380,19 @@ class RequestGuardMiddleware:
         if per_minute <= 0:
             return 0.0
         limiter = self._failed_key_limiters.setdefault(per_minute, RateLimiter(per_minute))
-        client = scope.get("client")
-        return limiter.take(client_bucket(str(client[0]), 48) if client else "unknown")
+        return limiter.take(_guess_bucket(scope))
+
+    def _locked_out(self, scope: Scope, settings: AppSettings) -> float:
+        """Seconds until this client may try a key again, spending nothing: 0.0 unless
+        its wrong-key tokens are spent. Checked before the key is compared, so a client
+        past FAILED_KEY_ATTEMPTS_PER_MINUTE gets no further guesses judged — the right
+        key included — until the bucket refills."""
+
+        per_minute = int(settings.failed_key_attempts_per_minute)
+        limiter = self._failed_key_limiters.get(per_minute)
+        if per_minute <= 0 or limiter is None:
+            return 0.0
+        return limiter.wait_for(_guess_bucket(scope))
 
     def _settings(self, scope: Scope) -> AppSettings:
         # Through the app's dependency overrides, so tests (and anything else that
@@ -419,6 +436,11 @@ class RequestGuardMiddleware:
             # first; one header, so both checks judge the same key.
             if sum(1 for key, _ in raw_headers if key.lower() == b"x-api-key") > 1:
                 await _reject(send, 400, "Send a single X-API-Key header.")
+                return
+            locked = self._locked_out(scope, settings)
+            if locked > 0:
+                self._refused(scope, "locked_out")
+                await _reject_rate_limited(send, locked)
                 return
             grant = key_grant(settings, headers.get(b"x-api-key"))
             if grant is None:
