@@ -63,3 +63,17 @@ def test_lowering_the_share_ttl_shortens_links_already_made(tmp_path: Path) -> N
     assert lowered.list("") == []
     # Raising it never lengthens past the stamped expiry, nor cuts it short.
     assert made.get(share.id) is not None
+
+
+def test_the_cli_shows_a_documents_control_characters_instead_of_running_them() -> None:
+    from cli.common import terminal_safe
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    screen = Terminal()
+    terminal_safe(screen).write("see \x1b]52;c;ZXZpbA==\x07 here\n\tok")
+    assert screen.getvalue() == "see �]52;c;ZXZpbA==� here\n\tok"
+    piped = io.StringIO()
+    assert terminal_safe(piped) is piped  # JSON and files keep the server's text

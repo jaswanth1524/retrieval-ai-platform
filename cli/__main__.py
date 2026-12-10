@@ -73,6 +73,7 @@ from cli.common import EXIT_NOT_ANSWERED as EXIT_NOT_ANSWERED
 from cli.common import _follow_import as _follow_import
 from cli.common import _job_error as _job_error
 from cli.common import _wait_limit as _wait_limit
+from cli.common import terminal_safe
 from cli.completion import completion_script
 from cli.config import Profile, ProfileError, load_profile, resolve
 from cli.document_commands import _MAX_TAG_CHARS as _MAX_TAG_CHARS
@@ -840,6 +841,9 @@ def main(
 ) -> int:
     _tolerate_unencodable_output()  # first: argparse's own errors echo the arguments
     args = build_parser().parse_args(argv)
+    if out is None:
+        # Document text reaches the terminal: its control characters are shown, not run.
+        sys.stdout, sys.stderr = terminal_safe(sys.stdout), terminal_safe(sys.stderr)
     stream = out or sys.stdout
     if args.command == "completion":
         # Needs no server: the script is made from this parser.
