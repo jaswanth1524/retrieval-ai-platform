@@ -331,25 +331,25 @@ def register(app: FastAPI) -> None:
         slots: QuestionSlotsDep,
         spanner: WorkspaceSpannerDep,
     ) -> SearchResponse:
-        searched_as = None
-        if request.history and request.like_chunk_id is None:
-            # A follow-up: rewritten with its conversation, as an answer's retrieval is.
-            rewritten = pipeline.retrieval_query(request.query, history_messages(request.history))
-            if rewritten != request.query:
-                searched_as = rewritten
-        if request.workspaces:
-            # Checked before the slot is taken: a refused name costs no search.
-            spanned = spanner(request.workspaces)
-            release = question_slot(slots, count_metric=False)
-            try:
+        # Workspaces are checked before the slot is taken: a refused name costs no search
+        # (and no follow-up rewrite, which is an LLM call).
+        spanned = spanner(request.workspaces) if request.workspaces else None
+        release = question_slot(slots, count_metric=False)
+        try:
+            searched_as = None
+            if request.history and request.like_chunk_id is None:
+                # A follow-up: rewritten with its conversation, as an answer's retrieval
+                # is. Inside the slot: the rewrite waits for the LLM like an answer does.
+                rewritten = pipeline.retrieval_query(
+                    request.query, history_messages(request.history)
+                )
+                if rewritten != request.query:
+                    searched_as = rewritten
+            if spanned is not None:
                 across = request.model_copy(update={"query": searched_as or request.query})
                 return _search_across(across, pipeline, spanned).model_copy(
                     update={"searched_as": searched_as}
                 )
-            finally:
-                release()
-        release = question_slot(slots, count_metric=False)
-        try:
             overrides = AnswerOverrides(rerank_top_k=request.rerank_top_k)
             if request.like_chunk_id is not None:
                 similar = pipeline.retrieve_similar(

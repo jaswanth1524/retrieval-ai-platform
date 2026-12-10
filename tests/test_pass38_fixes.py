@@ -7,6 +7,12 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
+
+from api.dependencies import clear_dependency_caches
+from tests.routes_http.support import hermetic_app
+from tests.routes_http.support import make_settings as route_settings
 
 
 def test_a_dot_segment_never_reaches_another_route() -> None:
@@ -40,3 +46,33 @@ def test_a_dns_name_starting_with_127_is_not_loopback(
     assert capsys.readouterr().err == ""
     cli_client._warn_if_plain_http("http://127.docs.example.com")
     assert "unencrypted" in capsys.readouterr().err
+
+
+def test_a_follow_up_search_into_a_refused_workspace_makes_no_llm_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.pipeline_core import PipelineCore
+
+    rewrites: list[str] = []
+    monkeypatch.setattr(
+        PipelineCore,
+        "retrieval_query",
+        lambda self, query, history: rewrites.append(query) or query,
+    )
+    clear_dependency_caches()
+    settings = route_settings(workspaces_enabled=True)
+    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
+        refused = client.post(
+            "/search",
+            json={
+                "query": "and for contractors?",
+                "workspaces": ["missing"],
+                "history": [
+                    {"role": "user", "content": "How much leave?"},
+                    {"role": "assistant", "content": "25 days."},
+                ],
+            },
+        )
+        assert refused.status_code in (403, 404)
+    assert rewrites == []
+    clear_dependency_caches()
