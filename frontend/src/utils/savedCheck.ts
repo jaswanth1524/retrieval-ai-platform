@@ -49,7 +49,6 @@ export function judgeSaved(item: SavedAnswer, response: SearchResponse): SavedCh
   return response.results.some((result) => cited.has(result.chunk_id)) ? 'found' : 'moved';
 }
 
-/** POST /questions/recheck's body for a saved answer: its text and cited passages. */
 /** Whether an answer was drawn from several workspaces ("Also search"): its sources
  *  name theirs. A recheck or a share reads one workspace's passages, so neither applies
  *  to it (a recheck of a part of its sources would misjudge the sentences citing the
@@ -58,6 +57,7 @@ export function spansWorkspaces(sources: readonly { workspace?: string | null }[
   return sources.some((source) => typeof source.workspace === 'string');
 }
 
+/** POST /questions/recheck's body for a saved answer: its text and cited passages. */
 export function recheckRequest(item: SavedAnswer): RecheckRequest {
   return {
     answer: item.turn.content.slice(0, 8000),

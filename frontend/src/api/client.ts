@@ -84,14 +84,14 @@ import { readSseStream } from './sse';
 
 export { ApiClientError };
 
-/** The API's own message for a failed call (already client-safe), else ``fallback``
- *  for anything that isn't an API error (a bug, a network stack's raw text). */
 /** A document's name in a URL path: each part encoded, the `/` between folders kept
  * (a name may carry them: `reports/2024/q1.pdf`). */
 export function documentPath(name: string): string {
   return name.split('/').map(encodeURIComponent).join('/')
 }
 
+/** The API's own message for a failed call (already client-safe), else ``fallback``
+ *  for anything that isn't an API error (a bug, a network stack's raw text). */
 export function apiErrorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiClientError ? err.message : fallback;
 }
