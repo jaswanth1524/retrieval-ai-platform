@@ -197,3 +197,9 @@ def test_a_refresh_that_downloads_the_bytes_indexed_queues_nothing() -> None:
     assert not _same_as_indexed(with_etag, meta)
     # Under an older chunker the job re-indexes it.
     assert not _same_as_indexed(fetched, dataclasses.replace(meta, chunker_version=1))
+
+
+def test_x_workspace_default_is_the_default_workspace() -> None:
+    settings = route_settings(workspaces_enabled=True)
+    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
+        assert client.get("/documents", headers={"X-Workspace": "default"}).status_code == 200

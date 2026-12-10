@@ -51,6 +51,7 @@ from api.url_refresh_state import (
     SqliteRefreshStateStore,
 )
 from api.workspace_settings import WorkspaceSettingsStore
+from api.workspaces import RESERVED_NAMES as RESERVED_WORKSPACE_NAMES
 from api.workspaces import (
     WORKSPACE_HEADER,
     WorkspaceError,
@@ -415,6 +416,18 @@ def get_request_settings(
     """
 
     grant = key_grant(settings, supplied_key_bytes(x_api_key))
+    if (
+        x_workspace
+        and x_workspace.strip() in RESERVED_WORKSPACE_NAMES
+        and not (
+            settings.workspaces_enabled
+            and workspace_exists(client, settings.qdrant_collection, x_workspace.strip())
+        )
+    ):
+        # "default" is what every client calls the default workspace (only one made
+        # before the name was reserved is its own): a 404 for it was a client's guess
+        # gone wrong.
+        x_workspace = None
     if not x_workspace or not x_workspace.strip():
         if grant is not None:
             check_workspace_access(grant, "")
