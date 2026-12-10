@@ -11,6 +11,7 @@ import logging
 import tempfile
 import threading
 from collections.abc import Callable
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -18,6 +19,7 @@ from fastapi.responses import Response
 
 from api.audit import audit
 from api.dependencies import (
+    get_url_refresh_state_store,
     require_full_key,
 )
 from api.document_names import (
@@ -74,6 +76,8 @@ from api.url_fetch import (
     fetch_document,
     loggable_url,
 )
+from api.url_refresh import record_check
+from api.url_refresh_state import RefreshStateStore
 from api.workspaces import workspace_of
 from api.zip_safety import too_many_entries
 
@@ -170,7 +174,12 @@ async def add_from_sitemap(
     def fetch_listing(url: str) -> FetchedDocument:
         # A name only so the fetch takes any content type (XML isn't one DocRAG indexes);
         # the listing is read here, never indexed.
-        return fetch_document(url, settings, filename="sitemap.txt")
+        return fetch_document(
+            url,
+            settings,
+            filename="sitemap.txt",
+            same_host_redirects=request.same_host_redirects,
+        )
 
     if not _url_fetch_slots.acquire(blocking=False):
         raise HTTPException(
@@ -202,7 +211,14 @@ async def add_from_sitemap(
         url: str, has_room: Callable[[int], bool], etag: str | None, modified: str | None
     ) -> FetchedDocument:
         return in_folder(
-            fetch_document(url, settings, has_room=has_room, etag=etag, last_modified=modified),
+            fetch_document(
+                url,
+                settings,
+                has_room=has_room,
+                etag=etag,
+                last_modified=modified,
+                same_host_redirects=request.same_host_redirects,
+            ),
             folder,
         )
 
@@ -276,7 +292,12 @@ async def upload_archive_from_url(
         fetched = await _fetch_for_ingest(
             queue,
             functools.partial(
-                fetch_document, request.url, settings, has_room=lambda size: True, archive=True
+                fetch_document,
+                request.url,
+                settings,
+                has_room=lambda size: True,
+                archive=True,
+                same_host_redirects=request.same_host_redirects,
             ),
             # Spooled and imported in the background, waiting for room as it goes: a
             # full indexing queue is no reason to refuse the download.
@@ -368,6 +389,7 @@ async def upload_document_from_url(
             settings,
             filename=request.filename,
             has_room=queue.backlog.has_room,
+            same_host_redirects=request.same_host_redirects,
         ),
     )
     fetched = in_folder(fetched, folder)
@@ -467,6 +489,7 @@ async def refresh_document_from_url(
     settings: SettingsDep,
     queue: IngestQueueDep,
     raw_store: RawDocumentStoreDep,
+    refresh_state: Annotated[RefreshStateStore, Depends(get_url_refresh_state_store)],
 ) -> DocumentJobAcceptedResponse | Response:
     if not settings.url_ingest_enabled:
         raise HTTPException(status_code=404, detail="URL ingest is not enabled.")
@@ -502,6 +525,8 @@ async def refresh_document_from_url(
         ),
     )
     if fetched.not_modified:
+        # A check like the scheduled one's: its next pass waits from here.
+        await run_in_threadpool(record_check, refresh_state, settings, name, meta, "unchanged")
         return Response(
             content=DocumentRefreshResponse(filename=name).model_dump_json(),
             status_code=200,
@@ -519,6 +544,7 @@ async def refresh_document_from_url(
             repository=repository,
         )
     )
+    await run_in_threadpool(record_check, refresh_state, settings, name, meta, "queued")
     await run_in_threadpool(
         audit,
         "document.refresh",

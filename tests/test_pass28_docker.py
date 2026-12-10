@@ -109,7 +109,9 @@ def test_compose_receives_uploads_on_the_data_volume() -> None:
     assert pull == {"condition": "service_completed_successfully", "required": False}
     dockerfile = (REPO / "Dockerfile").read_text()
     assert "mkdir -p /app/data/tmp /app/data/imports" in dockerfile
-    assert 'ENTRYPOINT ["/usr/local/bin/docrag-entrypoint"]' in dockerfile
+    assert (
+        'ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/docrag-entrypoint"]' in dockerfile
+    )
 
 
 def _entrypoint(env: dict[str, str]) -> subprocess.CompletedProcess[str]:

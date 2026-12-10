@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { apiErrorMessage } from '../../api/client';
 import { isImeComposing } from '../../utils/keyboard';
 
 interface TagEditorProps {
@@ -39,7 +40,7 @@ export default function TagEditor({ filename, tags, disabled, onSave }: TagEdito
       await onSave(filename, next);
       close();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save tags.');
+      setError(apiErrorMessage(err, 'Could not save tags.'));
     } finally {
       setSaving(false);
     }

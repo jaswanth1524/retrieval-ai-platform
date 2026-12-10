@@ -66,10 +66,11 @@ Please report it privately through the repository's **Security** tab
   query string (`source_urls`), which may hold a signed token; the full URL stays only in
   the index.
 - **Containers.** The compose file runs the API read-only, as a non-root user, with no
-  Linux capabilities and `no-new-privileges`; Qdrant and the API listen on 127.0.0.1
-  unless `API_BIND` says otherwise. Qdrant's anonymous telemetry is turned off, and so is
-  its CORS: with it on (Qdrant's default) any web page could read or drop the
-  collection through the loopback port.
+  Linux capabilities and `no-new-privileges`, under `tini`; Qdrant runs its unprivileged
+  image (uid 1000) unless `QDRANT_IMAGE` names another, and Qdrant and Ollama have task
+  limits. Qdrant and the API listen on 127.0.0.1 unless `API_BIND` says otherwise.
+  Qdrant's anonymous telemetry is turned off, and so is its CORS: with it on (Qdrant's
+  default) any web page could read or drop the collection through the loopback port.
 
 ## What is left to you
 
@@ -81,8 +82,13 @@ Please report it privately through the repository's **Security** tab
   Localhost alone used to be reachable from web pages too (a form posting to it, DNS
   rebinding reading it); `CROSS_SITE_GUARD` (on) refuses requests by a host name the
   server isn't known by, changes sent from another site, and another site's reads that
-  aren't someone following a link (exports even then). Leave it on; behind a reverse
-  proxy, name the proxy's host in `ALLOWED_HOSTS`. `ALLOWED_HOSTS=["*"]` turns the
+  aren't someone following a link (exports even then). A page on another port of the
+  same host or a sibling subdomain ("same-site") can't make an export either, but its
+  other reads aren't refused: keep untrusted pages off this host's other ports. A
+  change's `Origin` passes as an `ALLOWED_HOSTS` name only on that entry's port. Leave it
+  on; behind a reverse proxy, name the proxy's host in `ALLOWED_HOSTS` and the proxy in
+  `FORWARDED_ALLOW_IPS` (otherwise every client shares the proxy's address, for the
+  rate limits and the wrong-key lockout alike). `ALLOWED_HOSTS=["*"]` turns the
   host check, and with it DNS-rebinding protection, off (the server logs a warning).
 - **Qdrant's own key.** Qdrant listens on 127.0.0.1:6333 with no key, so any program
   on the machine can read or drop the index. To require one, set `QDRANT_API_KEY` in
@@ -132,7 +138,11 @@ Please report it privately through the repository's **Security** tab
   other secrets such as `OPENAI_API_KEY`: `DOCRAG_MCP_FILE_ROOT` is the real limit).
   `add_url` and `add_sitemap` make the server fetch a URL the agent chose, and a URL can
   carry data out in its path or query: set `DOCRAG_MCP_URL_HOSTS` (comma-separated hosts,
-  subdomains included) when agents read documents you don't trust.
+  subdomains included) when agents read documents you don't trust. With it set, the
+  fetch also follows no redirect off the URL's host (`same_host_redirects`), so an open
+  redirect on an allowed host can't send it elsewhere.
+  Names and ids with `.` or `..` parts are refused before anything is sent (they would
+  have reached other routes: `delete_document("../backups/…")`).
 - **Paid providers.** A question may switch provider per request, but unless
   `ALLOWED_REQUEST_PROVIDERS` lists it, only to `LLM_PROVIDER` or a self-hosted one: a
   key for OpenAI or Anthropic on the server doesn't let every reader (anyone, without
@@ -142,7 +152,9 @@ Please report it privately through the repository's **Security** tab
   (`PARSE_MEMORY_LIMIT_MB`, 2048 there): a hostile file fails alone instead of drawing
   the container's OOM killer.
 - **Metrics.** `GET /metrics` takes a full key for every workspace, or `METRICS_KEY`, a
-  scrape-only key accepted there and nowhere else: give Prometheus that one.
+  scrape-only key accepted there and nowhere else: give Prometheus that one. It must
+  differ from the shared keys, and it is answered while its address is locked out for
+  wrong keys, so make it long (`docrag new-key`).
 - **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
   removes both from the server. Scheduled backups include the earlier versions, and a

@@ -140,7 +140,7 @@ def test_a_failed_backup_and_a_file_the_watcher_gave_up_on_are_reported(
     backup._note(BackupStatus(1.0, "default", True))
     backup._note(BackupStatus(2.0, "legal", False, error="disk full"))
     assert sent == [
-        ("backup_failed", "The scheduled backup of workspace 'legal' failed: disk full")
+        ("backup_failed", "The scheduled backup of workspace 'legal' failed: see the server log")
     ]
 
 

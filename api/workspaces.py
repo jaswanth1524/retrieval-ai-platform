@@ -58,6 +58,23 @@ class WorkspaceError(ValueError):
 RESERVED_NAMES = frozenset({"default"})
 
 
+# Where a workspace literally named "default" (made before the name was reserved) keeps
+# its backups: not BACKUP_DIR/default, which is the default workspace's. The "_" is
+# outside the name pattern, so no workspace can be called this.
+LEGACY_DEFAULT_LABEL = "_default"
+
+
+def storage_label(name: str) -> str:
+    """The folder name of workspace ``name``'s backups: "default" for the default
+    workspace ("") and its own name for the others — except a legacy workspace named
+    "default", whose backups used to land in (and be listed, pruned, restored and
+    deleted with) the default workspace's."""
+
+    if not name:
+        return "default"
+    return LEGACY_DEFAULT_LABEL if name in RESERVED_NAMES else name
+
+
 def validate_name(name: str, *, new: bool = False) -> str:
     """``name`` stripped, or a ``WorkspaceError``. With ``new`` (creating one), the
     reserved names are refused too; one that already exists can still be used."""

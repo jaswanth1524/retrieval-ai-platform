@@ -225,6 +225,11 @@
       "title": "Keep Paths",
       "type": "boolean"
      },
+     "same_host_redirects": {
+      "default": false,
+      "title": "Same Host Redirects",
+      "type": "boolean"
+     },
      "tags": {
       "anyOf": [
        {
@@ -5237,6 +5242,11 @@
       "title": "Same Host",
       "type": "boolean"
      },
+     "same_host_redirects": {
+      "default": false,
+      "title": "Same Host Redirects",
+      "type": "boolean"
+     },
      "tags": {
       "anyOf": [
        {
@@ -6995,6 +7005,11 @@
      "replace": {
       "default": false,
       "title": "Replace",
+      "type": "boolean"
+     },
+     "same_host_redirects": {
+      "default": false,
+      "title": "Same Host Redirects",
       "type": "boolean"
      },
      "tags": {
@@ -14168,7 +14183,7 @@
       "description": "Successful Response"
      },
      "409": {
-      "description": "The workspace still holds documents or originals."
+      "description": "The workspace still holds documents or originals, or is a legacy workspace named 'default'."
      },
      "422": {
       "content": {

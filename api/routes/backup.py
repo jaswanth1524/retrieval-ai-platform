@@ -40,6 +40,7 @@ from api.documents import (
 from api.export import build_export
 from api.feedback import FeedbackStore
 from api.imports import (
+    ENQUEUE_ATTEMPTS,
     BackgroundImport,
     adopt_upload,
     remember,
@@ -105,7 +106,7 @@ from api.schemas import (
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
-from api.workspaces import workspace_of
+from api.workspaces import storage_label, workspace_of
 from api.zip_safety import too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
@@ -327,6 +328,8 @@ def _restore_in_background(
             )
         for filename in outcome.missing_originals:
             status.note(f"{filename}: the backup holds no original of it")
+        for filename in left_out:
+            status.note(f"{filename}: not queued (the indexing queue stayed full)")
 
     started = start_import(
         "restore",
@@ -399,19 +402,36 @@ def _restore(
         # After the name checks: a dry run rejects what the restore would.
         if dry_run:
             return DocumentJobAcceptedResponse(job_id="", filename=filename, state="queued")
-        accepted = queue.enqueue(
-            filename=filename,
-            content=content,
-            raw_store=raw_store,
-            uploaded_at=uploaded_at,
-            # A restore never overwrites: a document uploaded while it waited for room
-            # (a background restore can wait hours) is newer than the backup's copy.
-            precondition=lambda name=filename: _still_absent(repository, settings, name),  # type: ignore[misc]
-            tags=tags,
-            source=source,
-            watched_from=watched_from,
-            kind="import",
-        )
+        for attempt in range(ENQUEUE_ATTEMPTS):
+            try:
+                accepted = queue.enqueue(
+                    filename=filename,
+                    content=content,
+                    raw_store=raw_store,
+                    uploaded_at=uploaded_at,
+                    # A restore never overwrites: a document uploaded while it waited for
+                    # room (a background restore can wait hours) is newer than the
+                    # backup's copy.
+                    precondition=lambda name=filename: _still_absent(  # type: ignore[misc]
+                        repository, settings, name
+                    ),
+                    tags=tags,
+                    source=source,
+                    watched_from=watched_from,
+                    kind="import",
+                )
+            except HTTPException as exc:
+                # Room went to an upload between the check and the reservation: a
+                # background restore waits for it again (cancelled: deferred).
+                if (
+                    exc.status_code == 503
+                    and status is not None
+                    and attempt < ENQUEUE_ATTEMPTS - 1
+                    and wait_for_room(queue.backlog.has_spare_room, len(content), status)
+                ):
+                    continue
+                raise
+            break
         if status is not None:
             status.queued += 1
         return accepted
@@ -496,7 +516,7 @@ def _restore(
 def _backup_dir(settings: AppSettings) -> Path:
     if not settings.backup_dir:
         raise HTTPException(status_code=404, detail="Scheduled backups are off (BACKUP_DIR).")
-    return Path(settings.backup_dir) / (workspace_of(settings) or "default")
+    return Path(settings.backup_dir) / storage_label(workspace_of(settings))
 
 
 def _stored_backup(settings: AppSettings, name: str) -> Path:

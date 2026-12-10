@@ -1,9 +1,9 @@
-/** An API call that failed: the server's own (client-safe) message, its status when it
- *  answered, and its Retry-After when it gave one. */
 /** Why a request got no answer at all: it ran out of time, the caller cancelled it, or
  *  the network failed. Absent when the server answered (``statusCode`` says how). */
 export type ApiErrorKind = 'timeout' | 'aborted' | 'network';
 
+/** An API call that failed: the server's own (client-safe) message, its status when it
+ *  answered, and its Retry-After when it gave one. */
 export class ApiClientError extends Error {
   statusCode?: number;
   /** Seconds from the response's Retry-After header (a 503 the server expects to clear). */

@@ -41,13 +41,16 @@ RUN /app/.venv/bin/python -m compileall -q api
 # ---- runtime stage: plain Python, no uv or build tooling ----
 FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258 AS runtime
 WORKDIR /app
-# OCR's opencv links against libGL/glib, absent from slim; only installed with it.
+# tini reaps leftover processes (a parse child whose parent died) when the image runs
+# without compose's `init: true` (plain docker run, Kubernetes). OCR's opencv links
+# against libGL/glib, absent from slim; only installed with it.
 ARG UV_EXTRAS=""
-RUN if printf '%s\n' $UV_EXTRAS | grep -qx ocr; then \
-        apt-get update \
-        && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
-        && rm -rf /var/lib/apt/lists/*; \
-    fi
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tini \
+    && if printf '%s\n' $UV_EXTRAS | grep -qx ocr; then \
+        apt-get install -y --no-install-recommends libgl1 libglib2.0-0; \
+    fi \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=python-build /app/.venv ./.venv
 COPY --from=python-build /app/api ./api
 # api/version.py reads the version from here; without it the image reports 0.0.0 (in
@@ -99,7 +102,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --start-interval=5s 
 # Run the venv's uvicorn directly (there is no uv in this image). One worker, and it
 # must stay one: the filename locks, the ingest sequencer, question slots, the answer
 # and metadata caches and the job registry are all per process.
-ENTRYPOINT ["/usr/local/bin/docrag-entrypoint"]
+# -s: a subreaper even when it isn't PID 1 (compose's own init is, with init: true).
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/docrag-entrypoint"]
 # A stream or batch still open at shutdown is cut after 45 s, inside compose's 60 s
 # stop_grace_period: waiting on it forever let Docker kill the process before the
 # lifespan's cleanup (backups stopped, queued jobs marked, the process lock freed).

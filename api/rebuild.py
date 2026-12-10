@@ -12,12 +12,13 @@ indexed as a plain upload.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from fastapi import HTTPException
 
 from api.document_names import indexing_now
 from api.documents import DocumentError, normalize_tags
-from api.imports import BackgroundImport, wait_for_room
+from api.imports import ENQUEUE_ATTEMPTS, BackgroundImport, wait_for_room
 from api.ingest_jobs import IngestQueue
 from api.ingestion import IngestRefusedError
 from api.raw_documents import RawDocumentStore
@@ -49,6 +50,27 @@ def _tags(details: dict[str, object]) -> tuple[str, ...]:
         return ()
 
 
+def _queue_one(
+    queue: IngestQueue,
+    name: str,
+    content: bytes,
+    details: dict[str, object],
+    still_absent: Callable[[str], None],
+) -> None:
+    queue.enqueue(
+        filename=name,
+        content=content,
+        # Already stored, byte-identical: a re-save that failed would delete it.
+        raw_store=None,
+        uploaded_at=_uploaded_at(details.get("uploaded_at")),
+        precondition=lambda: still_absent(name),
+        tags=_tags(details),
+        source=_source(details),
+        watched_from=_watched_from(details, name),
+        kind="rebuild",
+    )
+
+
 def rebuild(
     names: list[str],
     repository: VectorRepository,
@@ -77,25 +99,23 @@ def rebuild(
             status.skipped += 1
             continue
         details = raw_store.details(name)
-        try:
-            queue.enqueue(
-                filename=name,
-                content=content,
-                # Already stored, byte-identical: a re-save that failed would delete it.
-                raw_store=None,
-                uploaded_at=_uploaded_at(details.get("uploaded_at")),
-                precondition=lambda name=name: still_absent(name),  # type: ignore[misc]
-                tags=_tags(details),
-                source=_source(details),
-                watched_from=_watched_from(details, name),
-                kind="rebuild",
-            )
-        except HTTPException as exc:
-            # The queue filled between the check and the reservation (an upload got
-            # in), or the workspace is being deleted.
-            status.failed += 1
-            status.note(f"{name}: {exc.detail}")
-            if exc.status_code != 503:
-                return
-            continue
-        status.queued += 1
+        for attempt in range(ENQUEUE_ATTEMPTS):
+            try:
+                _queue_one(queue, name, content, details, still_absent)
+            except HTTPException as exc:
+                # The queue filled between the check and the reservation (an upload got
+                # in): wait for room again, a few times. Anything else (the workspace is
+                # being deleted) ends the rebuild.
+                if (
+                    exc.status_code == 503
+                    and attempt < ENQUEUE_ATTEMPTS - 1
+                    and wait_for_room(queue.backlog.has_spare_room, len(content), status)
+                ):
+                    continue
+                status.failed += 1
+                status.note(f"{name}: {exc.detail}")
+                if exc.status_code != 503:
+                    return
+                break
+            status.queued += 1
+            break

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiClientError } from '../../src/api/client';
 import CorpusPanel, { type DocumentMeta, type UploadItem } from '../../src/components/CorpusPanel';
 
 function makeFile(name: string, sizeBytes: number): File {
@@ -415,7 +416,7 @@ describe('CorpusPanel', () => {
     setup({
       filenames: ['a.txt'],
       documents: { 'a.txt': meta() },
-      onDelete: vi.fn().mockRejectedValue(new Error('No indexed document named a.txt.')),
+      onDelete: vi.fn().mockRejectedValue(new ApiClientError('No indexed document named a.txt.', 404)),
     });
 
     await userEvent.click(screen.getByLabelText('Delete a.txt'));
@@ -550,7 +551,7 @@ describe('CorpusPanel', () => {
   });
 
   it('keeps the tag editor open with the error when saving fails', async () => {
-    const onSetTags = vi.fn().mockRejectedValue(new Error('Tags must be 1-40 printable characters.'));
+    const onSetTags = vi.fn().mockRejectedValue(new ApiClientError('Tags must be 1-40 printable characters.', 422));
     setup({ filenames: ['a.txt'], documents: { 'a.txt': meta() }, onSetTags });
 
     await userEvent.click(screen.getByLabelText('Edit tags for a.txt'));

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ApiClientError, api, apiErrorMessage, onApiKeyChange } from '../api/client';
+import { ApiClientError, api, apiErrorMessage, getApiKeyVersion, onApiKeyChange } from '../api/client';
+import { useApiKeyVersion } from './useApiKeyVersion';
 import type { TraceDetailResponse } from '../api/types';
 
 /** What the inspector knows about one turn's trace.
@@ -73,6 +74,8 @@ export function useTrace(traceId: string | null, ready = true, workspace?: strin
   }));
   const setState = (state: TraceState) => setKeyed({ id: traceId, state });
   const [attempt, setAttempt] = useState(0);
+  // A trace shown under one key is read again under the next (which may not see it).
+  const keyVersion = useApiKeyVersion();
 
   useEffect(() => {
     if (traceId === null) {
@@ -97,10 +100,13 @@ export function useTrace(traceId: string | null, ready = true, workspace?: strin
     // previously selected turn can never overwrite the current one.
     const controller = new AbortController();
     setState({ status: 'loading' });
+    const readUnder = getApiKeyVersion();
     api
       .getTrace(traceId, controller.signal, workspace)
       .then((trace) => {
-        remember(key, trace);
+        // Not kept when the key changed meanwhile: the cache was just cleared of what
+        // the old key could read, and this would put one back.
+        if (getApiKeyVersion() === readUnder) remember(key, trace);
         if (!controller.signal.aborted) setState({ status: 'ready', trace });
       })
       .catch((err: unknown) => {
@@ -119,7 +125,7 @@ export function useTrace(traceId: string | null, ready = true, workspace?: strin
     return () => controller.abort();
     // setState only closes over traceId, which is already a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceId, ready, attempt, workspace]);
+  }, [traceId, ready, attempt, workspace, keyVersion]);
 
   return keyed.id === traceId ? keyed.state : initialState(traceId, ready, workspace);
 }

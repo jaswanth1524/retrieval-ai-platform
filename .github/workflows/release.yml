@@ -91,6 +91,13 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match pyproject.toml version $version"
             exit 1
           fi
+          # The CLI is published from the same tag: a forgotten bump attached the old
+          # version's wheels and failed the PyPI upload after the image was public.
+          cli_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' cli/pyproject.toml | head -1)
+          if [ "v$cli_version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match cli/pyproject.toml version $cli_version"
+            exit 1
+          fi
 
       - name: CHANGELOG has this version
         # The release notes are that section; without it the release went out with none.
@@ -121,10 +128,11 @@ jobs:
           images: ${{ env.IMAGE }}
           # `latest` follows the newest release: DOCRAG_PULL_POLICY=always with no version
           # pulled the never-published `local` tag and failed with "manifest unknown".
+          # A pre-release tag (v0.3.0-rc.1) never moves it.
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       # Built and scanned locally first, so a known-fixable CRITICAL issue is found before
       # anything is published. The push below reuses these layers from the cache.
@@ -215,7 +223,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build the amd64 OCR image for scanning
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -244,6 +252,18 @@ jobs:
             --cache-from type=gha,scope=release-ocr --load -t docrag:scan-ocr-arm64 .
           docker run --rm --platform linux/arm64 --entrypoint /app/.venv/bin/python docrag:scan-ocr-arm64 \
             -c 'import api.main, rapidocr_onnxruntime; print("arm64 OCR imports ok")'
+
+      - name: Scan the arm64 OCR image before pushing (fixable CRITICAL fails the release)
+        # Both architectures must pass the scan first (SECURITY.md); arm64-only wheels
+        # and system libraries differ from amd64's.
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          version: v0.69.3
+          image-ref: docrag:scan-ocr-arm64
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
 
       - id: build-ocr
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -297,7 +317,11 @@ jobs:
             echo
             echo "Image: \`${IMAGE}:${version}\` (\`${{ steps.build.outputs.digest }}\`), signed with cosign."
           } >> notes.md
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          # A tag with a "-" (v0.3.0-rc.1) is a pre-release, not the newest release.
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            "${prerelease[@]}"
 
   cli:
     # The docrag command and docrag-mcp server, as a wheel and sdist attached to the
@@ -313,6 +337,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          # The uv that builds and publishes the CLI, pinned like the actions are.
+          version: "0.8.11"
       - name: Build the CLI
         run: uv build ./cli --out-dir dist-cli
       - name: Attach it to the release
@@ -343,5 +370,8 @@ jobs:
           name: dist-cli
           path: dist-cli/
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          # The uv that builds and publishes the CLI, pinned like the actions are.
+          version: "0.8.11"
       - name: Publish to PyPI
         run: uv publish --trusted-publishing always dist-cli/*

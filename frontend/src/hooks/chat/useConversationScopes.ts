@@ -85,12 +85,14 @@ export function useConversationScopes(
   // merge with IndexedDB's full ones (older turns and passage text lost).
   const historyLoadedRef = useRef(historyLoaded);
   historyLoadedRef.current = historyLoaded;
-  const heldPruneRef = useRef<[string[], string[] | undefined] | null>(null);
+  // With the workspace it was listed in: applied after a switch, it pruned the new
+  // workspace's conversations by the old one's documents.
+  const heldPruneRef = useRef<[string[], string[] | undefined, string] | null>(null);
 
   const pruneScopes = useCallback(
-    (indexedFilenames: string[], indexedTags?: string[]) => {
+    (indexedFilenames: string[], indexedTags?: string[], workspace = getWorkspace()) => {
       if (!historyLoadedRef.current) {
-        heldPruneRef.current = [indexedFilenames, indexedTags];
+        heldPruneRef.current = [indexedFilenames, indexedTags, workspace];
         return;
       }
       const indexed = new Set(indexedFilenames);
@@ -101,6 +103,7 @@ export function useConversationScopes(
       keepInScopes(
         (name) => indexed.has(name),
         tags ? (tag) => tags.has(tag.toLowerCase()) : undefined,
+        workspace,
       );
     },
     [keepInScopes],
@@ -108,9 +111,9 @@ export function useConversationScopes(
 
   useEffect(() => {
     if (!historyLoaded || heldPruneRef.current === null) return;
-    const [indexedFilenames, indexedTags] = heldPruneRef.current;
+    const [indexedFilenames, indexedTags, workspace] = heldPruneRef.current;
     heldPruneRef.current = null;
-    pruneScopes(indexedFilenames, indexedTags);
+    pruneScopes(indexedFilenames, indexedTags, workspace);
   }, [historyLoaded, pruneScopes]);
 
   const removeFromScopes = useCallback(

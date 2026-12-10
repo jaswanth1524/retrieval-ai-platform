@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import sys
@@ -761,12 +762,16 @@ class DocragClient:
         same_host: bool = True,
         folder: str | None = None,
         dry_run: bool = False,
+        same_host_redirects: bool = False,
     ) -> dict[str, Any]:
         """Have the server add the pages a sitemap or feed lists (fetched and queued in
         the background; the pages it is adding are returned). ``dry_run``: only what
-        each page would be (``pages``)."""
+        each page would be (``pages``). ``same_host_redirects``: no fetch follows a
+        redirect to another host."""
 
         body: dict[str, Any] = {"url": url, "same_host": same_host}
+        if same_host_redirects:
+            body["same_host_redirects"] = True
         if dry_run:
             body["dry_run"] = True
         if tags:
@@ -855,13 +860,17 @@ class DocragClient:
         refresh_minutes: int | None = None,
         replace: bool = False,
         folder: str | None = None,
+        same_host_redirects: bool = False,
     ) -> dict[str, Any]:
         """Have the server fetch and index ``url`` (URL_INGEST_ENABLED), with ``tags``,
         and checked again every ``refresh_minutes`` (0 = never; None = the server's).
         ``replace``: a document of that name from another source is replaced (the
-        server refuses it otherwise)."""
+        server refuses it otherwise). ``same_host_redirects``: the fetch follows no
+        redirect to another host."""
 
         body: dict[str, Any] = {"url": url}
+        if same_host_redirects:
+            body["same_host_redirects"] = True
         if replace:
             body["replace"] = True
         if filename:
@@ -1596,15 +1605,24 @@ def _query(params: Mapping[str, str] | None) -> str:
     return f"?{urlencode(params)}" if params else ""
 
 
+def _path_part(segment: str) -> str:
+    """Refuse a path segment HTTP clients would resolve: ``..`` or ``.`` (and an empty
+    one) would send the request to another route (``../backups/x`` deletes a backup)."""
+
+    if segment in ("", ".", ".."):
+        raise DocragError(f"{segment or 'An empty name'!r} is not a name the server can have.")
+    return segment
+
+
 def _quote(segment: str) -> str:
-    return quote(segment, safe="")
+    return quote(_path_part(segment), safe="")
 
 
 def _quote_name(name: str) -> str:
     """A document's name in a URL path: each part quoted, the ``/`` between folders
-    kept (a name may carry them: reports/2024/q1.pdf)."""
+    kept (a name may carry them: reports/2024/q1.pdf). No part may be ``.`` or ``..``."""
 
-    return quote(name, safe="/")
+    return "/".join(quote(_path_part(part), safe="") for part in name.split("/"))
 
 
 # What an answer's grounding means, for a person (CLI) or an agent (MCP). The server's
@@ -1665,12 +1683,21 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 _warned_plain_http: set[str] = set()
 
 
+def _is_loopback_address(host: str) -> bool:
+    """A loopback IP literal; a DNS name that merely starts with 127. is not one."""
+
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def _warn_if_plain_http(url: str) -> None:
     """Warn (once per server) that the key would cross the network in clear text."""
 
     parsed = httpx.URL(url)
     host = (parsed.host or "").lower()
-    if parsed.scheme != "http" or host in _LOOPBACK_HOSTS or host.startswith("127."):
+    if parsed.scheme != "http" or host in _LOOPBACK_HOSTS or _is_loopback_address(host):
         return
     if host in _warned_plain_http:
         return

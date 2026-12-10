@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { copyText } from '../utils/clipboard';
 import { MAX_QUESTION_CHARS } from '../utils/limits';
 
@@ -39,6 +40,9 @@ interface Selected {
   workspace?: string;
   top: number;
   left: number;
+  /** The modal dialog the selection is in (the document viewer): the bar is put inside
+   *  it, or its focus trap keeps a keyboard user from ever reaching the bar. */
+  modal: Element | null;
 }
 
 /** A small bar over text selected in an answer or a viewer passage: ask about it (into
@@ -103,6 +107,7 @@ export default function SelectionActions({
           // cover the text it is about).
           top: box.top >= barHeight + 12 ? box.top - barHeight - 8 : box.bottom + 8,
           left: Math.max(8, Math.min(box.left, window.innerWidth - BAR_WIDTH - 8)),
+          modal: host.closest('[aria-modal="true"]'),
         });
       });
     };
@@ -133,7 +138,7 @@ export default function SelectionActions({
 
   if (!selected) return null;
   const quote = `> ${selected.text}${selected.source ? `\n— ${selected.source}` : ''}`;
-  return (
+  const bar = (
     <div
       ref={barRef}
       className="selection-actions"
@@ -210,4 +215,7 @@ export default function SelectionActions({
       </span>
     </div>
   );
+  // Still placed against the window (position: fixed): only its place in the document,
+  // and so in the dialog's Tab order, changes.
+  return selected.modal && document.contains(selected.modal) ? createPortal(bar, selected.modal) : bar;
 }

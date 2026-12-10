@@ -1,0 +1,5 @@
+# Made-up keys in a pass 38 test (commit b1af578), not secrets: gitleaks' generic-api-key
+# rule read "scrape-key-0123456789" as one. The test now uses plain fake keys; these
+# fingerprints keep the history that still holds them from failing the scan.
+b1af5788fa3fbc3c9fe68e0bbf53407a678e56f2:tests/test_pass38_fixes.py:generic-api-key:86
+b1af5788fa3fbc3c9fe68e0bbf53407a678e56f2:tests/test_pass38_fixes.py:generic-api-key:96

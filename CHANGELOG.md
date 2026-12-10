@@ -1357,6 +1357,101 @@ the review's low findings. No change to answers, retrieval order or stored data.
   traces cached under one API key stayed shown under another; and a cached trace showed
   "loading" before appearing.
 
+Pass 38: a whole-codebase review: client path segments, the Docker defaults, the
+follow-up search's slot, and workspace, key and scope fixes. No change to answers,
+retrieval order or stored data. **Re-index: none.**
+
+### Upgrading
+- **Docker Compose runs Qdrant's `-unprivileged` image** (uid 1000, same version). A new
+  one-shot `qdrant-storage-owner` service hands the `qdrant_storage` volume to the user
+  the Qdrant image runs as before it starts (a `chown` once; it does nothing
+  afterwards), so an existing volume carries over. A `.env` whose `QDRANT_IMAGE` still
+  names the root image keeps working (the volume is handed back to root); delete that
+  line to get the unprivileged one.
+- `.env.example` no longer sets `PARSE_MEMORY_LIMIT_MB=0` or `QDRANT_IMAGE`: a `.env`
+  copied from it turned compose's 2048 MB parse cap off and froze the Qdrant pin. Check
+  a `.env` made that way and delete both lines unless you chose them.
+- The API image starts under `tini` (`ENTRYPOINT ["/usr/bin/tini", "-s", "--", ...]`),
+  which reaps leftover parse processes without compose's `init: true`. A deployment that
+  overrides the entrypoint is unaffected.
+- `QDRANT_PIDS_LIMIT` and `OLLAMA_PIDS_LIMIT` (compose, default 1024) cap those
+  containers' tasks.
+- `METRICS_KEY` must differ from `API_KEY` and `API_READ_KEY` (startup refuses it).
+- A failed scheduled backup's webhook (`backup_failed`) no longer carries the copy
+  command's output or an exception's text (they can hold bucket paths or signed URLs);
+  the server log has them.
+- A legacy workspace literally named `default` (made before the name was reserved) keeps
+  its scheduled backups in `BACKUP_DIR/_default`; the backups already in
+  `BACKUP_DIR/default` stay the default workspace's. `DELETE /workspaces/default` on
+  such a workspace is now a 409 (keys, shares and backups can't tell it from the default
+  one); export its documents with `X-Workspace: default` and import them elsewhere.
+- Releases: a pre-release tag (`v0.3.0-rc.1`) no longer moves `latest`/`latest-ocr` and
+  is published as a GitHub pre-release; the tag must match `cli/pyproject.toml` too.
+
+### Security
+- The CLI and MCP sent a document name's `..` segments on to the server, and the HTTP
+  client resolved them: MCP `delete_document("../backups/<file>")` (with
+  `--allow-deletes`) deleted a backup, and other names reached shares, jobs, imports and
+  the answer cache. A name or id with an empty, `.` or `..` part is now refused before
+  anything is sent.
+- `/search` with `history` made its follow-up rewrite (an LLM call) before taking a
+  question slot or checking the workspaces asked for: a read key could hold every
+  request thread waiting on the model, and a refused workspace still cost the call.
+- An address past the wrong-key limit also locked out the Prometheus scrape (one proxy,
+  one address for everyone), so the key-guessing alert couldn't fire. `/metrics` with
+  `METRICS_KEY` is answered during a lockout; `doctor` warns when `ALLOWED_HOSTS` names
+  a public host but `FORWARDED_ALLOW_IPS` is unset, and when `METRICS_KEY` is short.
+- A page on another port of this host, or a sibling subdomain (`same-site`), could make
+  the server write an export bundle with an `<img>`; such a request to an export route is
+  refused unless it is a followed link. A change's `Origin` matched an `ALLOWED_HOSTS`
+  name on any port: it must now be that entry's port (or the scheme's default).
+- The arm64 OCR image is scanned before it is published, as SECURITY.md says both
+  architectures are; the CLI's release jobs pin their `uv`.
+- The CLI's plain-http warning skipped any host starting with `127.` (a DNS name such as
+  `127.docs.example.com` included): only loopback addresses are skipped now.
+
+### Added
+- `docrag search --history-file PATH` and MCP `search_passages(history=)`: a follow-up
+  searched as an answer would search it, with the rewrite shown (`searched as: …`).
+- `same_host_redirects` on `POST /documents/from-url`, `/documents/archive-from-url` and
+  `/documents/from-sitemap` (optional, default false): no fetch follows a redirect to
+  another host (the URL's subdomains and parent are allowed). MCP's `add_url` and
+  `add_sitemap` set it whenever `DOCRAG_MCP_URL_HOSTS` limits the hosts, so an open
+  redirect on an allowed host can no longer carry the URL elsewhere.
+
+### Fixed
+- Background sitemap, rebuild and restore imports gave a document up when an upload took
+  the queue's room between their check and the reservation (the sitemap after
+  downloading the page): they wait for room again, and name what they finally leave out.
+- In a batch, a cached answer's self-check could read the previous question's prompt
+  passages.
+- A what-if refused with 409 (a re-check running) had spent its rate-limit tokens;
+  `/query-log/recheck` spent one for up to 100 searches (now one per question).
+- `GET /answer-cache` showed a key limited to some workspaces the server-wide totals.
+- A manual refresh that found the page unchanged (304) wasn't recorded, so the scheduled
+  refresh fetched it again on its next pass.
+- `GET /documents` serializes its listing once (it was serialized for the ETag and again
+  for the response).
+- UI: an edited question dropped "Also search"; "Ask across all documents" and "Ask about
+  these" cleared "Also search" (and the latter the upload dates) for the rest of the
+  conversation.
+- UI: a passage link from another workspace switched the app to it (a new conversation,
+  even mid-answer); it opens in the viewer as a collected passage does.
+- UI: changing the API key left the old key's traces, unanswered questions, feedback,
+  search results and prefetched pages on screen; a trace read under the old key could be
+  cached after the change. Saving Settings without changing the key no longer resets it.
+- UI: delete and tag-edit failures skipped the key banner and read-only mode, and could
+  show a raw error.
+- UI: a corpus listing held while history loaded could prune another workspace's
+  conversation scopes.
+- UI: a batch gone from the server (a restart) left Stop showing; server states are shown
+  as words, with a neutral one for a state the UI doesn't know.
+- UI accessibility: the composer's hint is tied to the question box and an Enter it held
+  back is announced; Inspector's Close is no longer inside its tab list; a closing dialog
+  gives focus back (and the page its input) as its exit starts; the selection toolbar can
+  be reached with Tab inside the document viewer.
+- UI: "Clear history" in the error screen also clears each workspace's recent searches.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

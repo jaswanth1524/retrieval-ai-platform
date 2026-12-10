@@ -28,6 +28,8 @@ from pathlib import PurePosixPath
 from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
+from fastapi import HTTPException
+
 from api.audit import audit
 from api.documents import DocumentError, DocumentSource
 from api.ingest_jobs import IngestQueue
@@ -636,18 +638,31 @@ def _import_pages(
             filename = page_name(url, fetched.filename, job.known)
             if job.raw_store is not None and filename not in job.known:
                 refuse_near_duplicate_name(filename, job.known)
-            accepted = job.queue.enqueue(
-                filename=filename,
-                content=fetched.content,
-                raw_store=job.raw_store,
-                source=DocumentSource(
-                    url, fetched.etag, fetched.last_modified, job.refresh_minutes
-                ),
-                tags=job.tags,
-                dedupe=True,
-                kind="url",
-                precondition=job.still_ours(filename, url) if job.still_ours else None,
-            )
+            for attempt in range(_BACKLOG_RETRIES):
+                try:
+                    accepted = job.queue.enqueue(
+                        filename=filename,
+                        content=fetched.content,
+                        raw_store=job.raw_store,
+                        source=DocumentSource(
+                            url, fetched.etag, fetched.last_modified, job.refresh_minutes
+                        ),
+                        tags=job.tags,
+                        dedupe=True,
+                        kind="url",
+                        precondition=job.still_ours(filename, url) if job.still_ours else None,
+                    )
+                    break
+                except HTTPException as exc:
+                    # Room went to an upload after the page was fetched: wait for it
+                    # rather than throw the downloaded page away.
+                    if (
+                        exc.status_code != 503
+                        or attempt == _BACKLOG_RETRIES - 1
+                        or status.cancel.is_set()
+                    ):
+                        raise
+                    pause(_BACKLOG_WAIT_SECONDS)
         except Exception as exc:  # noqa: BLE001 - a conflict, a full queue, a closing workspace
             logger.warning("Sitemap page %s was not queued: %s", loggable_url(url), exc)
             detail = getattr(exc, "detail", None) or str(exc)

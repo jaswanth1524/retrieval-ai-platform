@@ -6,6 +6,7 @@ import { batchCsv, batchMarkdown, batchQuestions, MAX_BATCH_QUESTIONS } from '..
 import { downloadFile } from '../utils/exportChat';
 import './SummaryDialog.css';
 import './VerifyDialog.css';
+import { batchStateLabel } from '../utils/stateLabels';
 
 const POLL_MS = 2000;
 // Polls that may fail in a row (backing off) before the dialog stops and offers Resume.
@@ -84,6 +85,9 @@ export default function BatchDialog({
             // (and can still be saved), with the error.
             if (!shownRef.current) return;
             setError(apiErrorMessage(err, 'Lost track of the batch.'));
+            // Not running any more as far as anyone can tell: no Stop that would 404
+            // too, and New batch is offered.
+            setJob((current) => (current && !FINISHED.has(current.state) ? { ...current, state: 'failed' } : current));
             return;
           }
           // One failed poll (a blip, a restart) used to stop the dialog following for good.
@@ -180,7 +184,7 @@ export default function BatchDialog({
             {/* Only this line is announced: as the status, the whole list of answers
                 was read out again on every poll. */}
             <p className="verify-dialog__hint" role="status" ref={progressRef} tabIndex={-1}>
-              {job.done} of {job.total} answered · {job.state}
+              {job.done} of {job.total} answered · {batchStateLabel(job.state)}
               {job.error ? ` — ${job.error}` : ''}
             </p>
             <ol className="verify-dialog__list">

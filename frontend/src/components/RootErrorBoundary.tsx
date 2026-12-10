@@ -47,6 +47,11 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, RootErrorBoun
       for (const key of ['docrag-trash', 'docrag-drafts', 'docrag-recent-searches']) {
         localStorage.removeItem(key);
       }
+      // Each workspace's recent searches too (saved quotes are kept: collected, not
+      // conversation).
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('docrag-recent-searches:')) localStorage.removeItem(key);
+      }
     } catch {
       // Nothing more to try; IndexedDB below is the copy that matters.
     }

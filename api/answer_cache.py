@@ -290,6 +290,12 @@ class InflightRuns:
         with self._lock:
             return len(self._runs)
 
+    def count_for(self, collection: str) -> int:
+        """How many of the runs going now are ``collection``'s."""
+
+        with self._lock:
+            return sum(1 for key in self._runs if key_collection(key) == collection)
+
 
 class AnswerCache:
     """Thread-safe LRU with a TTL."""
@@ -370,6 +376,12 @@ class AnswerCache:
                 if key_collection(key) == collection and now - stored_at <= self._ttl
             ]
         return list(reversed(found))
+
+    def count_for(self, collection: str) -> int:
+        """How many entries ``collection`` holds (live or not yet pruned)."""
+
+        with self._lock:
+            return sum(1 for key in self._entries if key_collection(key) == collection)
 
     def drop_collection(self, collection: str) -> int:
         """Forget ``collection``'s entries (DELETE /answer-cache); how many went."""

@@ -121,6 +121,9 @@ class StreamingAnswers(PipelineCore):
         """
 
         started = time.monotonic()
+        # A batch asks one pipeline many questions: a cached answer's self-check must
+        # not read the previous question's prompt passages.
+        self._remember_prompt_passages(())
 
         def replay(hit: CachedAnswer) -> Iterator[StreamEvent]:
             return replay_cached(

@@ -934,9 +934,11 @@ export function useChat(): UseChatResult {
       const asked = source.turns[index].narrowing;
       // Picked passages are the whole scope, as when they were first asked about.
       const picked = Boolean(asked?.chunk_ids?.length);
+      // Picked passages name one workspace's chunks: no "Also search" with them.
+      const { workspaces: _alsoSearch, ...withoutWorkspaces } = options ?? {};
       const editedOptions =
         asked?.chunk_ids || asked?.exclude_chunk_ids
-          ? { ...options, narrowing: asked, ...(picked ? { tags: [] } : {}) }
+          ? { ...(picked ? withoutWorkspaces : options), narrowing: asked, ...(picked ? { tags: [] } : {}) }
           : options;
       // The copy's earlier answers aren't saved again: a saved one stays saved where it
       // was, rather than listed once per edit.

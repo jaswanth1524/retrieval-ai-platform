@@ -333,6 +333,11 @@ def adopt_upload(upload: UploadFile) -> IO[bytes]:
     return held
 
 
+# Tries at queueing one document when room keeps going to uploads between the check
+# and the reservation (a 503 each time): then it is given up on, and noted.
+ENQUEUE_ATTEMPTS = 5
+
+
 def wait_for_room(
     has_room: Callable[[int], bool],
     size: int,
