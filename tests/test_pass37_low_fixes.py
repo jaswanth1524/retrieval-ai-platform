@@ -112,3 +112,22 @@ def test_migrate_verify_refuses_a_manifest_past_the_cap(monkeypatch: pytest.Monk
         bundle.writestr("manifest.json", "{" + " " * 1000 + "}")
     with zipfile.ZipFile(buffer) as bundle, pytest.raises(ValueError, match="over"):
         admin._capped_member(bundle, "manifest.json")
+
+
+def test_readiness_is_answered_from_a_moment_ago(monkeypatch: pytest.MonkeyPatch) -> None:
+    import api.routes.ops
+
+    monkeypatch.setattr(api.routes.ops, "READINESS_CACHE_SECONDS", 60.0)
+    calls = []
+
+    def reachable(_: QdrantClient) -> bool:
+        calls.append(1)
+        return True
+
+    app = hermetic_app(route_settings(), QdrantClient(":memory:"))
+    app.dependency_overrides[get_qdrant_reachability_checker] = lambda: reachable
+    with TestClient(app) as client:
+        first = client.get("/health/ready")
+        second = client.get("/health/ready")
+    assert first.json() == second.json()
+    assert len(calls) == 1

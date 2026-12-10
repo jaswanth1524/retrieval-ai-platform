@@ -79,6 +79,11 @@ def _settings_without_dotenv(monkeypatch: pytest.MonkeyPatch) -> Generator[None]
     """
 
     monkeypatch.setitem(AppSettings.model_config, "env_file", None)
+    # /health/ready reuses its answer for a second; tests that change what it probes
+    # between two calls expect each read fresh (tests of the cache set it themselves).
+    import api.routes.ops
+
+    monkeypatch.setattr(api.routes.ops, "READINESS_CACHE_SECONDS", 0.0)
     get_app_settings.cache_clear()
     yield
     get_app_settings.cache_clear()
