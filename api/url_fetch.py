@@ -495,8 +495,14 @@ def fetch_document(
     etag: str | None = None,
     last_modified: str | None = None,
     archive: bool = False,
+    same_host_redirects: bool = False,
 ) -> FetchedDocument:
     """Download ``url`` within the guards above; blocking (run it off the event loop).
+
+    ``same_host_redirects``: a redirect may only go to the URL's own host, or a host
+    one is a subdomain of the other (example.com and www.example.com): what an agent
+    held to some hosts (MCP's DOCRAG_MCP_URL_HOSTS) asks for can't be sent elsewhere
+    by an open redirect on one of them.
 
     ``has_room(size)`` is asked once the final response's headers are in, with its
     declared length (``MAX_UPLOAD_BYTES`` when it declares none), before any of the
@@ -537,6 +543,7 @@ def fetch_document(
             watchdog,
             _conditional_headers(etag, last_modified),
             archive=archive,
+            same_host_redirects=same_host_redirects,
         )
     except (UrlFetchError, httpx.HTTPError) as exc:
         if not watchdog.fired:
@@ -545,6 +552,21 @@ def fetch_document(
         raise UrlFetchError(f"'{host}' did not finish within URL_INGEST_TIMEOUT_SECONDS.") from exc
     finally:
         watchdog.cancel()
+
+
+def _bare(url: str) -> str:
+    try:
+        return (urlsplit(url.strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def _related_hosts(first: str, other: str) -> bool:
+    """``other`` is ``first``, or one is a subdomain of the other."""
+
+    if not first or not other:
+        return False
+    return other == first or other.endswith("." + first) or first.endswith("." + other)
 
 
 def _fetch(
@@ -561,6 +583,7 @@ def _fetch(
     conditional: dict[str, str] | None = None,
     *,
     archive: bool = False,
+    same_host_redirects: bool = False,
 ) -> FetchedDocument:
     with httpx.Client(follow_redirects=False, transport=transport) as client:
         for _ in range(MAX_REDIRECTS + 1):
@@ -598,6 +621,13 @@ def _fetch(
                         current = urljoin(current, location)
                     except ValueError as exc:
                         raise UrlFetchError("The URL redirected to an invalid URL.") from exc
+                    # The first URL was validated (it was fetched); the new one is on
+                    # the next pass, so a bad Location is still a UrlFetchError.
+                    if same_host_redirects and not _related_hosts(_bare(url), _bare(current)):
+                        raise UrlFetchError(
+                            "The URL redirected to another host, which this request doesn't "
+                            "allow (same_host_redirects)."
+                        )
                     continue
                 if response.status_code == 304 or response.status_code >= 400:
                     raise UrlFetchError(

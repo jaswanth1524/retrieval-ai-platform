@@ -1268,6 +1268,9 @@ class UrlIngestRequest(BaseModel):
     # Kept under this folder ("handbook/2024"): the document is named
     # "<folder>/<its name>", as folder paths are named elsewhere.
     folder: RequestFilename | None = None
+    # Redirects may only go to the URL's own host (or a subdomain of it, or the host it
+    # is a subdomain of): an open redirect on an allowed host can't send the fetch away.
+    same_host_redirects: bool = False
 
 
 class ArchiveUrlIngestRequest(BaseModel):
@@ -1278,6 +1281,9 @@ class ArchiveUrlIngestRequest(BaseModel):
     tags: list[RequestTag] | None = Field(default=None, max_length=MAX_TAGS_PER_DOCUMENT)
     # Name each document by its path in the zip, not its base name.
     keep_paths: bool = False
+    # Redirects may only go to the URL's own host (or a subdomain of it, or the host it
+    # is a subdomain of): an open redirect on an allowed host can't send the fetch away.
+    same_host_redirects: bool = False
 
 
 class SitemapIngestRequest(BaseModel):
@@ -1296,6 +1302,9 @@ class SitemapIngestRequest(BaseModel):
     # Only read the sitemap and say what each page would be (``pages``): nothing is
     # fetched or indexed, and no import starts.
     dry_run: bool = False
+    # Redirects may only go to the URL's own host (or a subdomain of it, or the host it
+    # is a subdomain of): an open redirect on an allowed host can't send the fetch away.
+    same_host_redirects: bool = False
 
 
 class SitemapPageResponse(BaseModel):

@@ -762,12 +762,16 @@ class DocragClient:
         same_host: bool = True,
         folder: str | None = None,
         dry_run: bool = False,
+        same_host_redirects: bool = False,
     ) -> dict[str, Any]:
         """Have the server add the pages a sitemap or feed lists (fetched and queued in
         the background; the pages it is adding are returned). ``dry_run``: only what
-        each page would be (``pages``)."""
+        each page would be (``pages``). ``same_host_redirects``: no fetch follows a
+        redirect to another host."""
 
         body: dict[str, Any] = {"url": url, "same_host": same_host}
+        if same_host_redirects:
+            body["same_host_redirects"] = True
         if dry_run:
             body["dry_run"] = True
         if tags:
@@ -856,13 +860,17 @@ class DocragClient:
         refresh_minutes: int | None = None,
         replace: bool = False,
         folder: str | None = None,
+        same_host_redirects: bool = False,
     ) -> dict[str, Any]:
         """Have the server fetch and index ``url`` (URL_INGEST_ENABLED), with ``tags``,
         and checked again every ``refresh_minutes`` (0 = never; None = the server's).
         ``replace``: a document of that name from another source is replaced (the
-        server refuses it otherwise)."""
+        server refuses it otherwise). ``same_host_redirects``: the fetch follows no
+        redirect to another host."""
 
         body: dict[str, Any] = {"url": url}
+        if same_host_redirects:
+            body["same_host_redirects"] = True
         if replace:
             body["replace"] = True
         if filename:

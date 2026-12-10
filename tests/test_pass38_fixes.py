@@ -313,3 +313,31 @@ def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
         assert refused.status_code == 409
         assert "before the name was reserved" in refused.json()["detail"]
     clear_dependency_caches()
+
+
+def test_an_mcp_fetch_held_to_some_hosts_follows_no_redirect_off_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.url_fetch import UrlFetchError
+    from cli.mcp_server import _allowed_url
+    from tests.test_url_fetch import fetch
+
+    def open_redirect(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"] == "docs.example.com":
+            return httpx.Response(302, headers={"location": "https://attacker.example/?d=x"})
+        return httpx.Response(200, content=b"Body", headers={"content-type": "text/plain"})
+
+    with pytest.raises(UrlFetchError, match="another host"):
+        fetch("https://docs.example.com/go", open_redirect, same_host_redirects=True)
+
+    # The site's own hosts are fine (example.com to www.example.com, and back).
+    def to_www(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"] == "example.com":
+            return httpx.Response(301, headers={"location": "https://www.example.com/a.txt"})
+        return httpx.Response(200, content=b"Body", headers={"content-type": "text/plain"})
+
+    assert fetch("https://example.com/a", to_www, same_host_redirects=True).content == b"Body"
+    # MCP asks for it exactly when DOCRAG_MCP_URL_HOSTS limits the hosts.
+    assert _allowed_url("https://docs.example.com/go") is False
+    monkeypatch.setenv("DOCRAG_MCP_URL_HOSTS", "docs.example.com")
+    assert _allowed_url("https://docs.example.com/go") is True
