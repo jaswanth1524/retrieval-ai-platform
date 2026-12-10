@@ -58,6 +58,7 @@ from api.watch import watched_workspaces
 from api.workspace_settings import WORKSPACE_SETTING_FIELDS, WorkspaceSettingsStore
 from api.workspaces import (
     MAX_WORKSPACES,
+    RESERVED_NAMES,
     WorkspaceError,
     filename_of,
     forget_workspace,
@@ -196,7 +197,12 @@ def _forget_rows(
             "settings",
             workspace_settings.delete_workspace if workspace_settings is not None else None,
         ),
-        ("shares", shares.delete_workspace if shares is not None else None),
+        # A legacy workspace named "default" files its shares under the default
+        # workspace's label: deleting "its" shares deleted the default workspace's.
+        (
+            "shares",
+            shares.delete_workspace if shares is not None and name not in RESERVED_NAMES else None,
+        ),
     ]
     for label, delete in stores:
         if delete is None:
@@ -309,7 +315,12 @@ def put_workspace_settings(
     "/workspaces/{name}",
     response_model=WorkspaceResponse,
     dependencies=[Depends(require_full_key)],
-    responses={409: {"description": "The workspace still holds documents or originals."}},
+    responses={
+        409: {
+            "description": "The workspace still holds documents or originals, or is a "
+            "legacy workspace named 'default'."
+        }
+    },
 )
 def delete_workspace(
     name: str,
@@ -329,6 +340,16 @@ def delete_workspace(
     name = _name(name)
     if not workspace_exists(client, settings.qdrant_collection, name):
         raise HTTPException(status_code=404, detail=f"No workspace named '{name}'.")
+    if name in RESERVED_NAMES:
+        # A workspace made under the name before it was reserved: every client reads
+        # "default" as the default workspace, so a key, a share or a backup naming it
+        # can't tell the two apart, and deleting it acted on the default one's.
+        raise HTTPException(
+            status_code=409,
+            detail=f"'{name}' is a workspace made before the name was reserved for the "
+            "default workspace; it can't be deleted by that name. Its documents can be "
+            "exported (X-Workspace: default) and imported into another workspace.",
+        )
     # The watched folder's workspace: its watcher would fail every pass once the
     # collection is gone (it is never recreated implicitly), until a restart.
     if name in watched_workspaces(settings):

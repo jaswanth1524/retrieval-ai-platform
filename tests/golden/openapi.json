@@ -14168,7 +14168,7 @@
       "description": "Successful Response"
      },
      "409": {
-      "description": "The workspace still holds documents or originals."
+      "description": "The workspace still holds documents or originals, or is a legacy workspace named 'default'."
      },
      "422": {
       "content": {

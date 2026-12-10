@@ -105,7 +105,7 @@ from api.schemas import (
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
-from api.workspaces import workspace_of
+from api.workspaces import storage_label, workspace_of
 from api.zip_safety import too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
@@ -496,7 +496,7 @@ def _restore(
 def _backup_dir(settings: AppSettings) -> Path:
     if not settings.backup_dir:
         raise HTTPException(status_code=404, detail="Scheduled backups are off (BACKUP_DIR).")
-    return Path(settings.backup_dir) / (workspace_of(settings) or "default")
+    return Path(settings.backup_dir) / storage_label(workspace_of(settings))
 
 
 def _stored_backup(settings: AppSettings, name: str) -> Path:

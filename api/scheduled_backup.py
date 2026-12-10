@@ -41,7 +41,7 @@ from api.restore import BackupCheck, DrillReport, verify_backup
 from api.settings import AppSettings
 from api.storage import low_on_space
 from api.workspace_target import WorkspaceTarget
-from api.workspaces import workspace_of
+from api.workspaces import storage_label, workspace_of
 
 logger = logging.getLogger(__name__)
 
@@ -323,13 +323,13 @@ class ScheduledBackup(BackgroundLoop):
     def directory_of(self, settings: AppSettings) -> Path:
         """Where ``settings``' workspace's backups are written."""
 
-        return self._root / (workspace_of(settings) or "default")
+        return self._root / (storage_label(workspace_of(settings)))
 
     def request_now(self, settings: AppSettings) -> None:
         """Back ``settings``' workspace up on a pass started now (POST /backups/run)."""
 
         with self._forced_lock:
-            self._forced.add(workspace_of(settings) or "default")
+            self._forced.add(storage_label(workspace_of(settings)))
         self.wake()
 
     def record_check(self, backup: Path, check: BackupCheck) -> None:
@@ -392,9 +392,9 @@ class ScheduledBackup(BackgroundLoop):
             return written
         with self._status_lock:
             # Listed now, so it exists (again: a workspace created under a deleted name).
-            self._forgotten -= {workspace_of(t.settings) or "default" for t in targets}
+            self._forgotten -= {storage_label(workspace_of(t.settings)) for t in targets}
         for target in targets:
-            name = workspace_of(target.settings) or "default"
+            name = storage_label(workspace_of(target.settings))
             with self._status_lock:
                 if name in self._forgotten:
                     continue  # deleted since the list was read
@@ -625,16 +625,16 @@ class ScheduledBackup(BackgroundLoop):
         restore the old one's documents from them, or count them as its own latest."""
 
         with self._status_lock:
-            self.by_workspace.pop(name or "default", None)
-            self._forgotten.add(name or "default")
-        directory = self._root / (name or "default")
+            self.by_workspace.pop(storage_label(name), None)
+            self._forgotten.add(storage_label(name))
+        directory = self._root / storage_label(name)
         if not directory.is_dir():
             return
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(self._clock()))
         aside = self._root / DELETED_DIRECTORY
         try:
             aside.mkdir(parents=True, exist_ok=True)
-            moved = aside / f"{name or 'default'}-{stamp}"
+            moved = aside / f"{storage_label(name)}-{stamp}"
             directory.rename(moved)
             # Aged from now (BACKUP_DELETED_KEEP_DAYS): a rename keeps the folder's
             # last write time, which may be long past.

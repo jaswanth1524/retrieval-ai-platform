@@ -164,6 +164,14 @@ def test_a_change_from_another_port_of_an_allowed_host_is_refused() -> None:
     assert cross_site_refusal("POST", headers, settings, "/documents/reindex") is None
 
 
+def test_a_legacy_default_workspace_keeps_its_backups_apart() -> None:
+    from api.workspaces import storage_label
+
+    assert storage_label("") == "default"
+    assert storage_label("legal") == "legal"
+    assert storage_label("default") not in ("default", "")
+
+
 def test_the_webhook_never_carries_the_copy_commands_output() -> None:
     from api.scheduled_backup import _webhook_reason
 
@@ -171,3 +179,23 @@ def test_the_webhook_never_carries_the_copy_commands_output() -> None:
     assert "secret" not in _webhook_reason(said)
     assert _webhook_reason(said).startswith("the copy command failed (exit 1)")
     assert _webhook_reason("/srv/backups/legal: Permission denied") == "see the server log"
+
+
+def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
+    from qdrant_client import models
+
+    from api.workspaces import collection_for
+
+    clear_dependency_caches()
+    settings = route_settings(workspaces_enabled=True)
+    qdrant = QdrantClient(":memory:")
+    with TestClient(hermetic_app(settings, qdrant)) as client:
+        # Made before "default" was reserved.
+        qdrant.create_collection(
+            collection_for(str(settings.qdrant_collection), "default"),
+            vectors_config=models.VectorParams(size=4, distance=models.Distance.COSINE),
+        )
+        refused = client.delete("/workspaces/default")
+        assert refused.status_code == 409
+        assert "before the name was reserved" in refused.json()["detail"]
+    clear_dependency_caches()
