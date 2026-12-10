@@ -481,6 +481,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="List them as an answer reads them: an archived document (by name or tag) "
         "after the current one, unless the query asks about the past.",
     )
+    search.add_argument(
+        "--history-file",
+        metavar="PATH",
+        help='A follow-up\'s conversation, as JSON ([{"role": "user", "content": '
+        "...}, ...]): the server rewrites the query with it first (an LLM call), as an "
+        "answer's search is.",
+    )
     _narrowing_flags(search)
 
     read = command("read", "Print a document's indexed passages.")

@@ -579,6 +579,22 @@ def cmd_recheck(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     return 0 if result.get("still_holds") else 1
 
 
+def read_history_file(path: str) -> list[dict[str, str]]:
+    """A conversation for a follow-up: a JSON list of ``{"role", "content"}`` turns
+    (``user`` or ``assistant``); a ValueError says what is wrong with it."""
+
+    turns = json.loads(Path(path).read_text("utf-8"))
+    if not isinstance(turns, list) or not all(
+        isinstance(turn, dict)
+        and turn.get("role") in ("user", "assistant")
+        and isinstance(turn.get("content"), str)
+        for turn in turns
+    ):
+        raise ValueError('expected a JSON list of {"role": "user"|"assistant", "content": "..."}')
+    # Kept as the web UI keeps it, so a long earlier answer isn't a 422.
+    return trim_history(turns)
+
+
 def cmd_search(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     if not (args.query or "").strip() and not args.like:
         print("search needs a query, or --like CHUNK_ID", file=sys.stderr)
@@ -594,18 +610,28 @@ def cmd_search(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
         # A chunk id has the form a passage's id has (hex); anything else is a file.
         target = "expect_filename" if "." in args.expect else "expect_chunk_id"
         options[target] = args.expect
+    history: list[dict[str, str]] | None = None
+    if getattr(args, "history_file", None):
+        try:
+            history = read_history_file(args.history_file)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            print(f"error: {args.history_file}: {exc}", file=sys.stderr)
+            return 2
     response = client.search_response(
         args.query or "",
         filenames=args.file or None,
         top_k=args.top_k,
         tags=args.tag or None,
         options=options,
+        history=history,
     )
     results: list[dict[str, Any]] = response.get("results", [])
     explanation = response.get("explanation")
     if args.json:
-        print(json.dumps(response if options.get("explain") else results), file=out)
+        print(json.dumps(response if options.get("explain") or history else results), file=out)
         return 0
+    if response.get("searched_as"):
+        print(f"(searched as: {response['searched_as']})", file=out)
     if response.get("weak_matches") and results:
         print("(no strong matches; the closest passages:)", file=out)
     for item in results:

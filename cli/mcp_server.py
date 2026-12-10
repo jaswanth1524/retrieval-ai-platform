@@ -450,6 +450,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         workspace: str | None = None,
         like_chunk_id: str | None = None,
         answer_order: bool = False,
+        history: list[dict[str, str]] | None = None,
     ) -> str:
         """Find the passages that best match a query (hybrid search + rerank, no LLM),
         or with like_chunk_id (a passage's chunk_id, from a citation or an earlier
@@ -460,7 +461,12 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         exclude_chunk_ids narrow where to look; uploaded_after/uploaded_before (ISO
         dates, "2024-05-31") keep documents uploaded in that range. answer_order lists
         them as an answer reads them: an archived document (by name or tag) after the
-        current one, unless the query asks about the past."""
+        current one, unless the query asks about the past. history (a follow-up's
+        conversation, oldest first, [{"role": "user"|"assistant", "content": ...}])
+        has the server rewrite the query with it first, as an answer's search is (one
+        LLM call); the rewrite is shown."""
+
+        turns = trim_history(list(history or []))
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             if not query.strip() and not like_chunk_id:
@@ -478,10 +484,14 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
                 options["like_chunk_id"] = like_chunk_id
             if answer_order:
                 options["order"] = "answer"
-            response = client.search_response(query, filenames, top_k, tags, options)
-            return format_passages(
+            response = client.search_response(
+                query, filenames, top_k, tags, options, history=turns or None
+            )
+            found = format_passages(
                 response.get("results", []), weak=bool(response.get("weak_matches"))
             )
+            searched_as = response.get("searched_as")
+            return f"(searched as: {searched_as})\n{found}" if searched_as else found
 
         return await call(work, workspace)
 
