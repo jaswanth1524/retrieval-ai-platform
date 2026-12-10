@@ -119,7 +119,6 @@ def list_duplicates(
 )
 def list_documents(
     http_request: Request,
-    http_response: Response,
     repository: VectorRepositoryDep,
     settings: SettingsDep,
     raw_store: RawDocumentStoreDep,
@@ -186,12 +185,16 @@ def list_documents(
     # The UI lists the corpus every minute (and on every tab focus): a listing it already
     # holds is answered with a 304 instead of every document's details again. The tag is
     # the body's own hash, so any change (a URL refresh's status too) gives a new one.
-    etag = '"' + hashlib.sha256(listing.model_dump_json().encode()).hexdigest()[:32] + '"'
+    # Serialized once: the body hashed for the tag is the body sent (with 50k documents
+    # FastAPI's second serialization of the model cost as much as the first).
+    body = listing.model_dump_json().encode()
+    etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
     headers = {"ETag": etag, "Vary": "X-Workspace, X-API-Key", "Cache-Control": "no-cache"}
     if etag in [tag.strip() for tag in http_request.headers.get("if-none-match", "").split(",")]:
         return Response(status_code=304, headers=headers)  # type: ignore[return-value]
-    http_response.headers.update(headers)
-    return listing
+    return Response(  # type: ignore[return-value]
+        content=body, media_type="application/json", headers=headers
+    )
 
 
 def _page(
