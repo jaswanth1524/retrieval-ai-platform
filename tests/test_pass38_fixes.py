@@ -27,3 +27,16 @@ def test_a_dot_segment_never_reaches_another_route() -> None:
     assert sent == []
     client.delete("reports/2024/q1 .pdf")
     assert sent == ["/documents/reports/2024/q1%20.pdf"]
+
+
+def test_a_dns_name_starting_with_127_is_not_loopback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from cli import client as cli_client
+
+    cli_client._warned_plain_http.clear()
+    cli_client._warn_if_plain_http("http://127.0.0.1:8000")
+    cli_client._warn_if_plain_http("http://[::1]:8000")
+    assert capsys.readouterr().err == ""
+    cli_client._warn_if_plain_http("http://127.docs.example.com")
+    assert "unencrypted" in capsys.readouterr().err

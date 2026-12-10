@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import sys
@@ -1674,12 +1675,21 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 _warned_plain_http: set[str] = set()
 
 
+def _is_loopback_address(host: str) -> bool:
+    """A loopback IP literal; a DNS name that merely starts with 127. is not one."""
+
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def _warn_if_plain_http(url: str) -> None:
     """Warn (once per server) that the key would cross the network in clear text."""
 
     parsed = httpx.URL(url)
     host = (parsed.host or "").lower()
-    if parsed.scheme != "http" or host in _LOOPBACK_HOSTS or host.startswith("127."):
+    if parsed.scheme != "http" or host in _LOOPBACK_HOSTS or _is_loopback_address(host):
         return
     if host in _warned_plain_http:
         return
