@@ -162,3 +162,12 @@ def test_a_change_from_another_port_of_an_allowed_host_is_refused() -> None:
     settings = make_test_settings(allowed_hosts=["docs.example.com:8443"])
     headers = {b"host": b"docs.example.com:8443", b"origin": b"https://docs.example.com:8443"}
     assert cross_site_refusal("POST", headers, settings, "/documents/reindex") is None
+
+
+def test_the_webhook_never_carries_the_copy_commands_output() -> None:
+    from api.scheduled_backup import _webhook_reason
+
+    said = "the copy command failed (exit 1): s3://bucket/x?X-Amz-Signature=secret"
+    assert "secret" not in _webhook_reason(said)
+    assert _webhook_reason(said).startswith("the copy command failed (exit 1)")
+    assert _webhook_reason("/srv/backups/legal: Permission denied") == "see the server log"

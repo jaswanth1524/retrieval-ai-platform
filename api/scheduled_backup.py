@@ -217,6 +217,16 @@ def copy_backup(settings: AppSettings, backup: Path) -> str | None:
     return None
 
 
+def _webhook_reason(error: str | None) -> str:
+    """What a failed backup tells NOTIFY_URL: the copy command's exit, never what it
+    printed (rclone and aws echo bucket paths and signed URLs) nor an exception's text
+    (file paths). The whole error is in the server log."""
+
+    if error and error.startswith("the copy command"):
+        return error.split(": ", 1)[0] + "; see the server log"
+    return "see the server log"
+
+
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -357,7 +367,7 @@ class ScheduledBackup(BackgroundLoop):
             notify(
                 "backup_failed",
                 f"The scheduled backup of workspace '{status.workspace}' failed: "
-                f"{status.error or 'see the server log'}",
+                f"{_webhook_reason(status.error)}",
             )
         backup_last_ok.labels(workspace=status.workspace).set(1 if status.ok else 0)
         if status.ok:
