@@ -7,17 +7,41 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
+  # Once, before Qdrant: the storage volume is handed to the user the Qdrant image runs
+  # as — uid 1000 for the -unprivileged one (a volume the root image made before pass 38),
+  # root for a QDRANT_IMAGE naming the root image. Does nothing when it already is.
+  qdrant-storage-owner:
+    image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.19.1-unprivileged@sha256:801777072776dc81b2a9dd2007b2ed487571f21ecd30efffd15ddb1671f2193d}
+    restart: "no"
+    logging: *default-logging
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        if id -u qdrant >/dev/null 2>&1; then want="$$(id -u qdrant):$$(id -g qdrant)";
+        else want=0:0; fi;
+        [ "$$(stat -c %u:%g /qdrant/storage)" = "$$want" ] || chown -R "$$want" /qdrant/storage
+    # Only what the chown needs (to read every folder and give files away).
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    volumes:
+      - qdrant_storage:/qdrant/storage
+
   qdrant:
     # Pinned by tag and digest: server-side hybrid (prefetch + RRF fusion) depends on the Qdrant version,
-    # and :latest silently changed it under an existing install on every pull.
-    image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.19.1@sha256:12364fe851b9f17356fc88189fc06d1b521262e04659ec7345975b00c9246a10}
+    # and :latest silently changed it under an existing install on every pull. The
+    # -unprivileged variant runs as uid 1000, not root.
+    image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.19.1-unprivileged@sha256:801777072776dc81b2a9dd2007b2ed487571f21ecd30efffd15ddb1671f2193d}
     restart: unless-stopped
     logging: *default-logging
     # A cap, so a runaway Qdrant can't take all of Docker's memory (the API has its
     # own). Generous for a document corpus; raise it for millions of passages.
     mem_limit: ${QDRANT_MEM_LIMIT:-4g}
-    # It runs as root in its image; without capabilities that root can't reach past
-    # its own files (its storage volume is its own).
+    pids_limit: ${QDRANT_PIDS_LIMIT:-1024}
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -40,6 +64,9 @@ services:
       # QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
     volumes:
       - qdrant_storage:/qdrant/storage
+    depends_on:
+      qdrant-storage-owner:
+        condition: service_completed_successfully
     healthcheck:
       # /readyz (open even with an API key) answers 200 once collections are loaded; an
       # open TCP port only proved the process had started.
@@ -198,6 +225,7 @@ services:
     # A cap, so a model too big for the box stops Ollama, not the API or Qdrant beside
     # it. Raise it for a model over ~12 GB.
     mem_limit: ${OLLAMA_MEM_LIMIT:-16g}
+    pids_limit: ${OLLAMA_PIDS_LIMIT:-1024}
     # Ollama needs no Linux capability (checked: serve, pull and generate on CPU).
     cap_drop: [ALL]
     security_opt:
