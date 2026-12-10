@@ -240,7 +240,9 @@ def test_question_endpoint_accepts_valid_overrides_and_limits_sources(
 
 def test_question_endpoint_routes_to_openai_when_selected() -> None:
     clear_dependency_caches()
-    settings = make_settings(openai_api_key="sk-test", openai_model="gpt-test")
+    settings = make_settings(
+        openai_api_key="sk-test", openai_model="gpt-test", allowed_request_providers=["openai"]
+    )
     completion_client = CapturingCompletionClient()
     client, _ = ingested_client(settings, completion_client)
 
@@ -257,7 +259,7 @@ def test_question_endpoint_routes_to_openai_when_selected() -> None:
 
 def test_question_endpoint_openai_selected_without_key_returns_400() -> None:
     clear_dependency_caches()
-    settings = make_settings(openai_api_key=None)
+    settings = make_settings(openai_api_key=None, allowed_request_providers=["openai"])
     completion_client = CapturingCompletionClient()
     client, _ = ingested_client(settings, completion_client)
 
@@ -731,6 +733,12 @@ def test_an_unconfigured_provider_is_refused_before_any_retrieval(
     """It used to embed, search and rerank first, and fail only at generation — on the
     stream, after the sources frame had gone out."""
 
+    from api.dependencies import get_app_settings
+
+    allowed = make_settings(
+        allowed_request_providers=["ollama", "openai", "openai_compatible", "anthropic"]
+    )
+    api_context.app.dependency_overrides[get_app_settings] = lambda: allowed
     assert upload_and_wait(api_context.client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
     embedded_before = len(api_context.embeddings.seen_text_batches)
 
@@ -750,7 +758,7 @@ def test_an_anthropic_temperature_above_one_is_refused_before_any_work(
     from api.generation import GenerationConfigError
     from api.routes.questions import check_request_provider
 
-    keyed = make_settings(anthropic_api_key="sk-ant-test")
+    keyed = make_settings(anthropic_api_key="sk-ant-test", allowed_request_providers=["anthropic"])
     api_context.app.dependency_overrides[get_app_settings] = lambda: keyed
     assert upload_and_wait(api_context.client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
     embedded_before = len(api_context.embeddings.seen_text_batches)
@@ -786,13 +794,27 @@ def test_an_anthropic_temperature_above_one_is_refused_before_any_work(
         check_request_provider(None, anthropic_default.model_copy(update={"llm_temperature": 1.2}))
 
 
-def test_every_provider_is_allowed_per_request_by_default(api_context: ApiTestContext) -> None:
+def test_only_self_hosted_providers_are_allowed_per_request_by_default(
+    api_context: ApiTestContext,
+) -> None:
+    """Pass 37: a paid provider the server has a key for is no longer anyone's to pick:
+    it must be listed in ALLOWED_REQUEST_PROVIDERS (or be LLM_PROVIDER)."""
+
+    from api.routes.questions import allowed_request_providers
+
     assert api_context.client.get("/config").json()["allowed_request_providers"] == [
         "ollama",
-        "openai",
         "openai_compatible",
-        "anthropic",
     ]
+    keyed = make_settings(openai_api_key="sk-test", anthropic_api_key="sk-ant")
+    assert allowed_request_providers(keyed) == ["ollama", "openai_compatible"]
+    default_paid = make_settings(llm_provider="openai", openai_api_key="sk-test")
+    assert allowed_request_providers(default_paid) == ["ollama", "openai", "openai_compatible"]
+    refused = api_context.client.post(
+        "/questions", json={"question": "a", "llm_provider": "openai"}
+    )
+    assert refused.status_code == 400
+    assert "ALLOWED_REQUEST_PROVIDERS" in refused.json()["detail"]
 
 
 class FollowupGenerator:

@@ -420,13 +420,20 @@ def count_answer(status: str, truncated: bool) -> None:
 REQUEST_PROVIDERS: tuple[str, ...] = get_args(RequestProvider)
 
 
+# Billed per token by someone else: a question switches to one only when the operator
+# lists it in ALLOWED_REQUEST_PROVIDERS (or made it LLM_PROVIDER).
+PAID_PROVIDERS = frozenset({"openai", "anthropic"})
+
+
 def allowed_request_providers(settings: AppSettings) -> list[str]:
-    """Providers a question may pick per request: the allowlist plus the default."""
+    """Providers a question may pick per request: the allowlist plus the default. Unset,
+    the self-hosted ones and the default — not a paid provider the server merely has a
+    key for: any reader (anyone, without API_KEY) could send passages there at will."""
 
     allowed = settings.allowed_request_providers
-    if allowed is None:
-        return list(REQUEST_PROVIDERS)
     default = settings.llm_provider.lower().strip()
+    if allowed is None:
+        return [name for name in REQUEST_PROVIDERS if name not in PAID_PROVIDERS or name == default]
     return [name for name in REQUEST_PROVIDERS if name in allowed or name == default]
 
 

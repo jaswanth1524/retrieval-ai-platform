@@ -245,9 +245,10 @@ class AppSettings(BaseSettings):
     # every question with a 400 that blamed the client.
     llm_provider: Literal["ollama", "openai", "openai_compatible", "anthropic"] = "ollama"
     # Providers a question may pick per request (`llm_provider` on /questions*), as a
-    # JSON list, e.g. ["ollama"]. Unset: any configured provider. LLM_PROVIDER itself
-    # is always allowed. Restricting it stops a caller — anyone with the read key, or
-    # anyone at all without API_KEY — from switching to a paid provider at will.
+    # JSON list, e.g. ["ollama", "openai"]. Unset: LLM_PROVIDER and the self-hosted ones
+    # (ollama, openai_compatible) — a paid provider (openai, anthropic) only when listed,
+    # so a caller (anyone with the read key, or anyone at all without API_KEY) can't
+    # switch to one at will. LLM_PROVIDER itself is always allowed.
     allowed_request_providers: (
         list[Literal["ollama", "openai", "openai_compatible", "anthropic"]] | None
     ) = None
