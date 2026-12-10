@@ -988,8 +988,10 @@ export const api = {
   // Trace detail is fetched lazily — only when a debug drawer is actually opened —
   // since the full prompt + candidate list can be tens of KB per question and most
   // turns are never inspected.
-  getTrace: (traceId: string, signal?: AbortSignal) =>
-    request<TraceDetailResponse>(`/traces/${encodeURIComponent(traceId)}`, { signal }),
+  // `workspace`: the one the trace was recorded in, when not the one in use — a trace
+  // is read only from its own workspace.
+  getTrace: (traceId: string, signal?: AbortSignal, workspace?: string) =>
+    request<TraceDetailResponse>(`/traces/${encodeURIComponent(traceId)}`, { signal, workspace }),
 
   // Lists recent query traces (newest first) for the trace history browser.
   listTraces: (signal?: AbortSignal, answerStatuses: readonly string[] = []) =>

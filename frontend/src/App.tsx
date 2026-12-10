@@ -1238,8 +1238,13 @@ function App() {
 
   const openCollected = useStableHandler(
     (filename: string, chunkId: string | null, inWorkspace: string) => {
-      if (inWorkspace !== (getWorkspace() ?? '')) chooseWorkspaceRef.current(inWorkspace);
-      setSourceView({ filename, chunkId });
+      // Read where it was collected, as a citation from another workspace is: switching
+      // to it started a new conversation (and could, mid-answer) just to show a passage.
+      setSourceView({
+        filename,
+        chunkId,
+        ...(inWorkspace !== (getWorkspace() ?? '') ? { workspace: inWorkspace } : {}),
+      });
       setPanelDrawerOpen(false);
     },
   );
@@ -1330,8 +1335,14 @@ function App() {
 
   // Handlers of the dialogs (AppDialogs).
   const importShare = (share: Parameters<typeof turnsFromShare>[0]) => {
+    const filedIn = share.workspace === 'default' ? '' : share.workspace;
     const { imported } = importConversations([
-      { raw: { turns: turnsFromShare(share) }, title: share.title },
+      {
+        raw: { turns: turnsFromShare(share) },
+        title: share.title,
+        // Filed where it was shared from: its citations, Retry and follow-ups go there.
+        workspace: filedIn,
+      },
     ]);
     pushToast(
       imported > 0
@@ -1656,6 +1667,8 @@ function App() {
           workspace,
           workspaces: workspacesEnabled ? workspaces : undefined,
           onSwitchWorkspace: workspacesEnabled ? chooseWorkspace : undefined,
+          workspaceDisabled: pending,
+          defaultAllowed: !keyWorkspaces || keyWorkspaces.includes('default'),
           title: activeConversation?.title ?? 'New chat',
           scopeLabel: currentScopeLabel,
           mode,
@@ -1786,6 +1799,9 @@ function App() {
             sources: inspectedTurn?.sources ?? NO_SOURCES,
             traceId: inspectedTraceId ?? null,
             traceReady: inspectedTraceReady,
+            // A turn of this conversation was traced where it was asked; a trace pinned
+            // from the trace browser, in the workspace that lists it.
+            traceWorkspace: inspectedTurn ? (conversationWorkspace ?? workspace) : workspace,
             onOpenSource: handleOpenSource,
             overlay: tooNarrowForInspector,
             sourcesEmptyMessage: notFoundSourcesMessage(inspectedTurn),
