@@ -265,10 +265,38 @@ def cross_site_refusal(
     if netloc and netloc == host_header.strip().lower():
         return None
     # A named host only: ALLOWED_HOSTS=["*"] lets any Host through, never any Origin.
-    origin_host = _host_name(netloc)
-    if origin_host and origin_host in {_host_name(name) for name in settings.allowed_hosts}:
+    if _origin_is_allowed_host(text, settings):
         return None
     return 403, detail
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin_is_allowed_host(origin: str, settings: AppSettings) -> bool:
+    """``origin`` is an ALLOWED_HOSTS host on that entry's port: the one it names, else
+    its scheme's default. Another port of the same host is another site's page (a dev
+    server, a notebook) and is not let through by the host name alone."""
+
+    parts = urlsplit(origin)
+    if parts.scheme not in _DEFAULT_PORTS or not parts.hostname:
+        return False
+    try:
+        port = parts.port or _DEFAULT_PORTS[parts.scheme]
+    except ValueError:
+        return False
+    host = parts.hostname.rstrip(".")
+    for name in settings.allowed_hosts:
+        if _host_name(name) != host:
+            continue
+        named = urlsplit(f"//{name.strip()}")
+        try:
+            wanted = named.port
+        except ValueError:
+            continue
+        if port == (wanted or _DEFAULT_PORTS[parts.scheme]):
+            return True
+    return False
 
 
 def _cross_site_read(
@@ -277,15 +305,22 @@ def _cross_site_read(
     """A read the browser marks cross-site that isn't someone following a link (an
     ``<img>``, a ``fetch``, an iframe): another site making this server work, e.g.
     ``<img src=".../admin/migrate/export">`` writing a bundle on every page view. An
-    export is refused from another site even as a page load. A CORS_ALLOW_ORIGINS
+    export is refused from another site even as a page load, and from a same-site page
+    (another port, a sibling subdomain) unless followed as a link. A CORS_ALLOW_ORIGINS
     origin's fetch passes."""
 
-    if headers.get(b"sec-fetch-site", b"").lower() != b"cross-site":
+    site = headers.get(b"sec-fetch-site", b"").lower()
+    navigating = headers.get(b"sec-fetch-mode", b"").lower() == b"navigate"
+    if site == b"same-site":
+        # Another port of this host, or a sibling subdomain: its pages may not make
+        # this server write an export bundle either. Other reads stay open to them.
+        if navigating or not _is_export(path):
+            return None
+    elif site != b"cross-site":
         return None
     origin = headers.get(b"origin")
     if origin is not None and origin.decode("latin-1").strip() in settings.cors_allow_origins:
         return None
-    navigating = headers.get(b"sec-fetch-mode", b"").lower() == b"navigate"
     if navigating and not _is_export(path):
         return None
     return (

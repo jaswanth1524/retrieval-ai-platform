@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
+from api.request_guard import cross_site_refusal
 from tests.factories import make_test_settings
 from tests.routes_http.support import hermetic_app
 from tests.routes_http.support import make_settings as route_settings
@@ -123,3 +124,41 @@ def test_doctor_warns_on_a_short_metrics_key_and_a_proxy_left_unnamed() -> None:
         environ={"FORWARDED_ALLOW_IPS": "10.0.0.2"},
     )
     assert "FORWARDED_ALLOW_IPS" not in {f.subject for f in named}
+
+
+def _guard(method: str, path: str, **headers: str) -> tuple[int, str] | None:
+    settings = make_test_settings(allowed_hosts=["docs.example.com"], cors_allow_origins=[])
+    return cross_site_refusal(
+        method,
+        {
+            b"host": b"docs.example.com",
+            **{key.replace("_", "-").encode(): value.encode() for key, value in headers.items()},
+        },
+        settings,
+        path,
+    )
+
+
+def test_a_same_site_page_cannot_make_an_export() -> None:
+    image = _guard(
+        "GET", "/admin/migrate/export", sec_fetch_site="same-site", sec_fetch_mode="no-cors"
+    )
+    assert image is not None and image[0] == 403
+    # A link followed, or any other read, stays open to a sibling site.
+    assert (
+        _guard(
+            "GET", "/admin/migrate/export", sec_fetch_site="same-site", sec_fetch_mode="navigate"
+        )
+        is None
+    )
+    assert _guard("GET", "/documents", sec_fetch_site="same-site", sec_fetch_mode="cors") is None
+
+
+def test_a_change_from_another_port_of_an_allowed_host_is_refused() -> None:
+    assert _guard("POST", "/documents/reindex", origin="https://docs.example.com") is None
+    assert _guard("POST", "/documents/reindex", origin="http://docs.example.com") is None
+    refused = _guard("POST", "/documents/reindex", origin="http://docs.example.com:9999")
+    assert refused is not None and refused[0] == 403
+    settings = make_test_settings(allowed_hosts=["docs.example.com:8443"])
+    headers = {b"host": b"docs.example.com:8443", b"origin": b"https://docs.example.com:8443"}
+    assert cross_site_refusal("POST", headers, settings, "/documents/reindex") is None
