@@ -238,6 +238,18 @@ def test_each_answer_starts_with_no_prompt_passages_of_the_last() -> None:
     assert pipeline._prompt_passage(None, "c1") is None  # noqa: SLF001
 
 
+def test_a_workspace_limited_key_sees_only_its_workspaces_cache_counts() -> None:
+    from api.answer_cache import AnswerCache, InflightRuns
+
+    runs = InflightRuns()
+    # A question's key holds its collection at index 5.
+    runs.claim(("q", (), (), None, None, "docs__legal"))
+    runs.claim(("q", (), (), None, None, "docs__hr"))
+    assert runs.count_for("docs__legal") == 1
+    cache = AnswerCache(10, 60.0)
+    assert cache.count_for("docs__legal") == 0
+
+
 def test_a_what_if_refused_while_a_recheck_runs_costs_no_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

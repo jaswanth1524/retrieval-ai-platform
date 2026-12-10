@@ -519,6 +519,7 @@ def get_trace(
 def answer_cache_entries(
     settings: SettingsDep,
     cache: Annotated[AnswerCache | None, Depends(get_answer_cache)],
+    grant: TraceGrantDep,
 ) -> AnswerCacheResponse:
     if cache is None:
         return AnswerCacheResponse(
@@ -535,10 +536,16 @@ def answer_cache_entries(
             CachedQuestionResponse(question=question, age_seconds=round(age, 1))
             for question, age in cache.entries_for(settings.qdrant_collection)
         ],
-        total_entries=len(cache),
+        # A key limited to some workspaces counts only this one's: the server's
+        # totals would show question activity in workspaces it can't use.
+        total_entries=len(cache)
+        if grant.everywhere
+        else cache.count_for(settings.qdrant_collection),
         max_entries=cache.max_entries,
         ttl_seconds=cache.ttl_seconds,
-        in_flight=len(cache.inflight),
+        in_flight=len(cache.inflight)
+        if grant.everywhere
+        else cache.inflight.count_for(settings.qdrant_collection),
     )
 
 
