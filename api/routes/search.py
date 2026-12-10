@@ -28,6 +28,7 @@ from api.routes.questions import (
     passage_narrowing,
     question_slot,
 )
+from api.routes.responses import history_messages
 from api.schemas import (
     CitationSpanResponse,
     RecheckRequest,
@@ -330,12 +331,21 @@ def register(app: FastAPI) -> None:
         slots: QuestionSlotsDep,
         spanner: WorkspaceSpannerDep,
     ) -> SearchResponse:
+        searched_as = None
+        if request.history and request.like_chunk_id is None:
+            # A follow-up: rewritten with its conversation, as an answer's retrieval is.
+            rewritten = pipeline.retrieval_query(request.query, history_messages(request.history))
+            if rewritten != request.query:
+                searched_as = rewritten
         if request.workspaces:
             # Checked before the slot is taken: a refused name costs no search.
             spanned = spanner(request.workspaces)
             release = question_slot(slots, count_metric=False)
             try:
-                return _search_across(request, pipeline, spanned)
+                across = request.model_copy(update={"query": searched_as or request.query})
+                return _search_across(across, pipeline, spanned).model_copy(
+                    update={"searched_as": searched_as}
+                )
             finally:
                 release()
         release = question_slot(slots, count_metric=False)
@@ -356,12 +366,13 @@ def register(app: FastAPI) -> None:
                 phase = similar
             else:
                 phase = pipeline.retrieve(
-                    request.query,
+                    searched_as or request.query,
                     overrides,
                     filenames=request.filenames,
                     tags=request.tags,
                     for_generation=False,
                     narrow=passage_narrowing(request),
+                    also_search=request.query if searched_as else None,
                     explain=request.explain,
                 )
         finally:
@@ -369,7 +380,9 @@ def register(app: FastAPI) -> None:
         # Highlighted as it was searched: retrieval cleans the query first (ligatures,
         # soft hyphens), so the raw one found the passage but marked nothing in it. A
         # passage search has no query words to mark.
-        query_text = clean_text(request.query) if request.like_chunk_id is None else ""
+        query_text = (
+            clean_text(searched_as or request.query) if request.like_chunk_id is None else ""
+        )
         explanation = None
         if request.explain and (request.expect_chunk_id or request.expect_filename):
             found = explain(
@@ -387,7 +400,7 @@ def register(app: FastAPI) -> None:
             # As _select_passages orders an answer's passages, with its past-question
             # guard: "the 2019 fee" keeps the archived schedule first.
             ordering = without_recency_for_the_past(
-                pipeline.effective_settings(overrides), request.query
+                pipeline.effective_settings(overrides), searched_as or request.query
             )
             chunks = recency_ordered(
                 chunks,
@@ -421,4 +434,5 @@ def register(app: FastAPI) -> None:
             ),
             weak_matches=phase.below_min_score,
             explanation=explanation,
+            searched_as=searched_as,
         )

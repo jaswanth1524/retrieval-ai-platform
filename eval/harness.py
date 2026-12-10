@@ -713,8 +713,8 @@ def run_retrieval_eval(
 
 def server_ranker(client: Any, top_k: int) -> Callable[[RetrievalExample], RankedResult]:
     """Rank an example with a running DocRAG's ``POST /search`` (``cli.client``): the
-    deployment's own models, settings and corpus. A follow-up is searched as typed (the
-    search route has no conversation)."""
+    deployment's own models, settings and corpus. A follow-up is sent with its history,
+    which the server rewrites it with first, as the local mode does."""
 
     def rank(example: RetrievalExample) -> RankedResult:
         started = time.monotonic()
@@ -723,6 +723,7 @@ def server_ranker(client: Any, top_k: int) -> Callable[[RetrievalExample], Ranke
             filenames=sorted(example.filenames) or None,
             top_k=top_k,
             tags=sorted(example.tags) or None,
+            history=list(example.history) or None,
         )
         results = response.get("results", [])
         return RankedResult(
