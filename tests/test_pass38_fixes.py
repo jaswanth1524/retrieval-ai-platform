@@ -5,6 +5,7 @@ refresh checks."""
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import httpx
@@ -235,6 +236,26 @@ def test_each_answer_starts_with_no_prompt_passages_of_the_last() -> None:
     hit = SimpleNamespace(as_grounded=lambda timings: "the cached answer")
     assert pipeline.answer("q", cached=hit) == "the cached answer"  # type: ignore[arg-type,comparison-overlap]
     assert pipeline._prompt_passage(None, "c1") is None  # noqa: SLF001
+
+
+def test_a_what_if_refused_while_a_recheck_runs_costs_no_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import api.routes.traces as traces
+
+    charged: list[int] = []
+    monkeypatch.setattr(traces, "charge_runs", lambda request, runs, counted: charged.append(runs))
+    clear_dependency_caches()
+    lock: threading.Lock = traces._recheck_running  # noqa: SLF001
+    with TestClient(hermetic_app(route_settings(), QdrantClient(":memory:"))) as client:
+        assert lock.acquire(blocking=False)
+        try:
+            refused = client.post("/traces/what-if", json={"rerank_min_score": 0.1})
+        finally:
+            lock.release()
+        assert refused.status_code == 409
+    assert charged == []
+    clear_dependency_caches()
 
 
 def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
