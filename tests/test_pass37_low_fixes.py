@@ -214,3 +214,39 @@ def test_verify_counts_each_sentence_against_the_rate_limit() -> None:
         refused = client.post("/questions/verify", json={"text": text})
     assert refused.status_code == 429
     assert "sentences" in refused.json()["detail"]
+
+
+def test_the_dense_and_sparse_arms_are_scoped_like_the_others() -> None:
+    from eval.harness import rank_for_question
+
+    seen: list[Any] = []
+
+    class Repository:
+        def search_leg(self, settings: Any, embedding: Any, leg: str, query_filter: Any = None):  # type: ignore[no-untyped-def]
+            seen.append(query_filter)
+            return []
+
+    class Embedder:
+        def embed_query(self, text: str) -> Any:
+            from tests.test_ingestion import make_embedding
+
+            return make_embedding()
+
+    rank_for_question(
+        "q",
+        repository=Repository(),
+        embedding_provider=Embedder(),  # type: ignore[arg-type]
+        reranker=None,  # type: ignore[arg-type]
+        settings=route_settings(),
+        filenames=["a.md"],
+        arm="dense",
+    )
+    assert seen[0] is not None and "a.md" in str(seen[0])
+
+
+def test_without_an_llm_the_harness_fails_as_a_provider_does() -> None:
+    from api.llm import GenerationError
+    from eval.harness import _NoGenerator
+
+    with pytest.raises(GenerationError):
+        _NoGenerator().complete([], route_settings())

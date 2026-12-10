@@ -59,7 +59,11 @@ class FakeRepository:
         return self._points
 
     def search_leg(
-        self, settings: AppSettings, query_embedding: EmbeddedText, leg: str
+        self,
+        settings: AppSettings,
+        query_embedding: EmbeddedText,
+        leg: str,
+        query_filter: models.Filter | None = None,
     ) -> list[models.ScoredPoint]:
         # Dense sees the points in order, sparse reversed: the arms must differ.
         return self._points if leg == "dense" else list(reversed(self._points))

@@ -43,7 +43,9 @@ from typing import Any
 
 from api.documents import CHUNKER_VERSION, SUPPORTED_EXTENSIONS
 from api.generation import ChatGenerator, ChatMessage
+from api.llm import GenerationError
 from api.pipeline import RagPipeline, trace_model_name
+from api.repository import _scope_filter
 from api.reranking import Reranker
 from api.retrieval import QueryEmbeddingProvider, embed_query, points_to_chunks
 from api.settings import AppSettings, get_settings
@@ -76,11 +78,20 @@ ARMS: tuple[str, ...] = ("reranked", "fused", "dense", "sparse", "decomposed")
 class _NoGenerator:
     """Stands in when no LLM is configured: retrieval needs one only for query expansion."""
 
+    # GenerationError, as a provider that is down raises: the pipeline's expansion,
+    # decomposition and condense steps fall back on it (a RuntimeError crashed the run).
     def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        raise RuntimeError("Query expansion needs an LLM; pass a generator.")
+        raise GenerationError("Query expansion needs an LLM; pass a generator.")
 
     def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Any:
-        raise RuntimeError("Query expansion needs an LLM; pass a generator.")
+        raise GenerationError("Query expansion needs an LLM; pass a generator.")
+
+
+def _turns(history: Sequence[dict[str, str]]) -> list[ChatMessage]:
+    return [
+        {"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]}
+        for m in history
+    ]
 
 
 class HarnessDataError(ValueError):
@@ -218,15 +229,14 @@ def rank_for_question(
     raw_question = question
     if history:
         pipeline = _pipeline(repository, embedding_provider, reranker, settings, generator)
-        turns: list[ChatMessage] = [
-            {"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]}
-            for m in history
-        ]
-        question = pipeline.retrieval_query(question, turns)
+        question = pipeline.retrieval_query(question, _turns(history))
 
     if arm in ("dense", "sparse"):
         embedding = embed_query(question, embedding_provider)
-        chunks = points_to_chunks(repository.search_leg(settings, embedding, arm))
+        # Scoped as the other arms are: unscoped, the legs were scored on a wider
+        # corpus than the reranker, which skewed comparisons in the reranker's favour.
+        scope = _scope_filter(filenames, tags)
+        chunks = points_to_chunks(repository.search_leg(settings, embedding, arm, scope))
         return RankedResult(
             filenames=[chunk.filename for chunk in chunks],
             chunk_ids=[chunk.chunk_id for chunk in chunks],
@@ -277,11 +287,7 @@ def scored_for_question(
     pipeline = _pipeline(repository, embedding_provider, reranker, settings, generator)
     query = question
     if history:
-        turns: list[ChatMessage] = [
-            {"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]}
-            for m in history
-        ]
-        query = pipeline.retrieval_query(question, turns)
+        query = pipeline.retrieval_query(question, _turns(history))
     phase = pipeline.retrieve(
         query,
         filenames=filenames,
@@ -1235,17 +1241,23 @@ def run_calibrate(examples: Sequence[RetrievalExample], collaborators: Collabora
         collaborators.embedding_provider,
         collaborators.reranker,
         settings,
-        None,
+        # The LLM as configured: query expansion and decomposition need it, as the API's
+        # retrieval does, and a follow-up is rewritten with its history first.
+        collaborators.generator,
     )
     answerable: list[float] = []
     unanswerable: list[float] = []
     for example in examples:
         if not example.labeled or example.task:
             continue
+        question = example.question
+        if example.history:
+            question = pipeline.retrieval_query(question, _turns(example.history))
         phase = pipeline.retrieve(
-            example.question,
+            question,
             filenames=sorted(example.filenames) or None,
             tags=sorted(example.tags) or None,
+            also_search=example.question if question != example.question else None,
         )
         scores = [c.rerank_score for c in phase.scored_chunks]
         top = max(scores, default=float("-inf"))
