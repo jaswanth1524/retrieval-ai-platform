@@ -87,18 +87,15 @@ def test_a_follow_up_search_into_a_refused_workspace_makes_no_llm_call(
 def test_the_scrape_works_while_its_address_is_locked_out() -> None:
     clear_dependency_caches()
     settings = route_settings(
-        api_key="right-key-0123456789",
-        metrics_key="scrape-key-0123456789",
+        api_key="right-key",
+        metrics_key="scrape-key",
         failed_key_attempts_per_minute=2,
     )
     with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
         for _ in range(3):
             client.get("/documents", headers={"X-API-Key": "guess"})
-        assert (
-            client.get("/documents", headers={"X-API-Key": "right-key-0123456789"}).status_code
-            == 429
-        )
-        scraped = client.get("/metrics", headers={"X-API-Key": "scrape-key-0123456789"})
+        assert client.get("/documents", headers={"X-API-Key": "right-key"}).status_code == 429
+        scraped = client.get("/metrics", headers={"X-API-Key": "scrape-key"})
         assert scraped.status_code == 200
         # A wrong guess at /metrics is still locked out.
         assert client.get("/metrics", headers={"X-API-Key": "guess"}).status_code == 429
