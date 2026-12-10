@@ -10,7 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from functools import lru_cache, update_wrapper
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import Depends, Header, HTTPException, status
 from qdrant_client import QdrantClient
@@ -71,13 +71,6 @@ def get_app_settings() -> AppSettings:
     return AppSettings()
 
 
-@lru_cache
-def get_qdrant_client() -> QdrantClient:
-    """Return a cached Qdrant client."""
-
-    return make_qdrant_client(get_app_settings())
-
-
 class _BuiltOnce[T]:
     """A zero-argument factory's result, built once even when several threads ask at
     the same time (``lru_cache`` lets each of them build one): a question arriving
@@ -103,6 +96,36 @@ class _BuiltOnce[T]:
     def cache_clear(self) -> None:
         with self._lock:
             self._built = None
+
+    @property
+    def built(self) -> bool:
+        return self._built is not None
+
+
+class _BuiltOncePerKey[**P, T]:
+    """``_BuiltOnce`` for a factory with arguments: one result per arguments, built
+    once — two first requests at once each built a store (a second SQLite schema
+    upgrade raced the first, and whatever the discarded store recorded was lost)."""
+
+    def __init__(self, factory: Callable[P, T]) -> None:
+        self._cached = lru_cache(maxsize=None)(factory)
+        self._lock = threading.RLock()
+        update_wrapper(self, factory)
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T:
+        with self._lock:
+            return cast(Callable[P, T], self._cached)(*args, **kwargs)
+
+    def cache_clear(self) -> None:
+        with self._lock:
+            self._cached.cache_clear()
+
+
+@_BuiltOnce
+def get_qdrant_client() -> QdrantClient:
+    """Return a cached Qdrant client."""
+
+    return make_qdrant_client(get_app_settings())
 
 
 @_BuiltOnce
@@ -143,7 +166,7 @@ def get_reranker() -> LocalCrossEncoderReranker:
         ) from exc
 
 
-@lru_cache
+@_BuiltOnce
 def get_generator() -> LiteLLMGenerator:
     """Return a cached LiteLLM generator."""
 
@@ -387,7 +410,7 @@ def get_vector_repository(
     return VectorRepository(client)
 
 
-@lru_cache
+@_BuiltOnce
 def get_workspace_settings_store() -> WorkspaceSettingsStore:
     """Each workspace's relevance settings (api/workspace_settings.py)."""
 
@@ -448,7 +471,7 @@ def get_request_settings(
     return with_workspace_settings(settings_for(settings, name), store)
 
 
-@lru_cache
+@_BuiltOnce
 def get_trace_store() -> TraceStore:
     """Return the process-wide per-query debug trace store.
 
@@ -511,7 +534,7 @@ def get_document_summarizer(
     )
 
 
-@lru_cache
+@_BuiltOncePerKey
 def _question_slots_for(limit: int, summary_limit: int) -> QuestionSlots:
     return QuestionSlots(limit, summary_limit)
 
@@ -526,7 +549,7 @@ def get_question_slots(
     )
 
 
-@lru_cache
+@_BuiltOncePerKey
 def _answer_cache_for(max_entries: int, ttl_seconds: float) -> AnswerCache:
     return AnswerCache(max_entries, ttl_seconds)
 
@@ -573,7 +596,7 @@ def get_ingest_service(
     )
 
 
-@lru_cache
+@_BuiltOnce
 def get_ingest_job_store() -> JobStore:
     """Return the process-wide background ingest job status store.
 
@@ -592,7 +615,7 @@ def get_ingest_job_store() -> JobStore:
     return IngestJobStore(max_retained=int(settings.ingest_jobs_max_retained))
 
 
-@lru_cache
+@_BuiltOnce
 def get_raw_document_store() -> RawDocumentStore | None:
     """Return the optional original-bytes store, or None when the feature is off.
 
@@ -605,7 +628,7 @@ def get_raw_document_store() -> RawDocumentStore | None:
     return RawDocumentStore(directory, int(settings.raw_document_versions)) if directory else None
 
 
-@lru_cache
+@_BuiltOncePerKey
 def _workspace_raw_store(directory: str) -> RawDocumentStore:
     return RawDocumentStore(directory, int(get_app_settings().raw_document_versions))
 
@@ -622,9 +645,10 @@ def raw_store_for(settings: AppSettings) -> RawDocumentStore | None:
     None when originals aren't kept."""
 
     base = get_raw_document_store()
-    if base is None or not workspace_of(settings):
+    directory = settings.raw_document_dir
+    if base is None or not directory or not workspace_of(settings):
         return base
-    return _workspace_raw_store(settings.raw_document_dir)
+    return _workspace_raw_store(directory)
 
 
 def get_request_raw_store(
@@ -635,12 +659,13 @@ def get_request_raw_store(
     workspace (so overriding ``get_raw_document_store`` still cascades), a directory of
     its own under ``RAW_DOCUMENT_DIR/workspaces/`` for any other."""
 
-    if base is None or not workspace_of(settings):
+    directory = settings.raw_document_dir
+    if base is None or not directory or not workspace_of(settings):
         return base
-    return _workspace_raw_store(settings.raw_document_dir)
+    return _workspace_raw_store(directory)
 
 
-@lru_cache
+@_BuiltOnce
 def get_feedback_store() -> FeedbackStore | None:
     """Return the optional feedback store, or None when the feature is off.
 
@@ -657,7 +682,7 @@ def get_feedback_store() -> FeedbackStore | None:
     )
 
 
-@lru_cache
+@_BuiltOncePerKey
 def _share_store(path: str, max_per_workspace: int, ttl_days: int) -> ShareStore:
     return ShareStore(path, max_per_workspace=max_per_workspace, ttl_seconds=ttl_days * 86400.0)
 
@@ -677,7 +702,7 @@ def get_share_store(
     )
 
 
-@lru_cache
+@_BuiltOnce
 def get_audit_log() -> AuditLog | None:
     """The optional audit store (AUDIT_LOG_PATH), or None when it is off."""
 
@@ -687,7 +712,7 @@ def get_audit_log() -> AuditLog | None:
     return AuditLog(settings.audit_log_path, int(settings.audit_log_max_rows))
 
 
-@lru_cache
+@_BuiltOnce
 def get_query_log_store() -> QueryLogStore | None:
     """The optional query log (QUERY_LOG_ENABLED), or None when it is off."""
 
@@ -701,7 +726,7 @@ def get_query_log_store() -> QueryLogStore | None:
     )
 
 
-@lru_cache
+@_BuiltOnce
 def get_url_refresh_state_store() -> RefreshStateStore:
     """When each fetched document was last checked by the scheduled refresh: in
     URL_REFRESH_STATE_PATH when set, else in memory. Shared by the refresher and the
@@ -729,7 +754,7 @@ def _trace_sink(
     return sinks[0] if len(sinks) == 1 else CompositeTraceSink(sinks)
 
 
-@lru_cache
+@_BuiltOnce
 def get_ingest_executor() -> ThreadPoolExecutor:
     """Return the process-wide executor background ingest jobs run on.
 
@@ -744,7 +769,7 @@ def get_ingest_executor() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=workers, thread_name_prefix="docrag-ingest")
 
 
-@lru_cache
+@_BuiltOnce
 def get_ingest_backlog() -> IngestBacklog:
     """Return the process-wide byte and job budget for queued/in-progress uploads."""
 
@@ -769,7 +794,7 @@ def shutdown_executors() -> None:
     that job halfway. Its idle workers cost nothing and exit with the interpreter.
     """
 
-    if get_ingest_executor.cache_info().currsize:
+    if get_ingest_executor.built:
         get_ingest_executor().shutdown(wait=False, cancel_futures=True)
         get_ingest_executor.cache_clear()
 

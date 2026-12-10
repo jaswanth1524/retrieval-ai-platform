@@ -281,3 +281,90 @@ def test_a_stream_error_carries_the_status_a_response_would_have() -> None:
 
     assert stream_error_status(TraceNotFoundError("gone")) == 404
     assert stream_error_status(RuntimeError("boom")) is None
+
+
+def test_a_store_built_while_its_database_is_busy_still_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found in the live run: two first requests building the same store at once — one
+    switching the journal mode while the other held the database — got a 500 from
+    ``database is locked`` (SQLite answers that at once for a mode switch)."""
+
+    import sqlite3
+
+    import api.sqlite_store as store
+
+    monkeypatch.setattr(store, "WAL_SWITCH_ATTEMPTS", 2)
+    monkeypatch.setattr(store, "WAL_SWITCH_WAIT_SECONDS", 0.01)
+    path = str(tmp_path / "log.db")
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        store.enable_wal(path)  # raised OperationalError before
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    check = sqlite3.connect(path)
+    assert check.execute("PRAGMA journal_mode").fetchone()[0] != "wal"
+    check.close()
+    store.enable_wal(path)  # free now: switched
+    check = sqlite3.connect(path)
+    assert check.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    check.close()
+
+
+def test_two_first_requests_share_one_store(tmp_path: Path) -> None:
+    """Found in the live run: two first questions at once each built the trace store —
+    the second's schema upgrade failed ("duplicate column name") with a 500, and what
+    a discarded store recorded was lost. The stores are now built once."""
+
+    import threading
+
+    from api.dependencies import get_query_log_store, get_trace_store
+
+    calls: list[int] = []
+    from api import dependencies
+
+    original = dependencies.TraceArchive
+
+    class Slow(original):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            calls.append(1)
+            threading.Event().wait(0.2)
+            super().__init__(*args, **kwargs)
+
+    import pytest as _pytest
+
+    with _pytest.MonkeyPatch.context() as patch:
+        patch.setattr(dependencies, "TraceArchive", Slow)
+        patch.setenv("TRACE_STORE_PATH", str(tmp_path / "traces.db"))
+        clear_dependency_caches()
+        got: list[Any] = []
+        threads = [threading.Thread(target=lambda: got.append(get_trace_store())) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert len(calls) == 1
+    assert all(store is got[0] for store in got)
+    assert get_query_log_store() is get_query_log_store()
+
+
+def test_a_column_another_process_added_meanwhile_is_not_an_error(tmp_path: Path) -> None:
+    import sqlite3
+
+    from api.sqlite_store import add_missing_columns
+
+    conn = sqlite3.connect(tmp_path / "t.db")
+    conn.execute("CREATE TABLE t (a TEXT)")
+    real = conn.execute
+
+    class Racing:
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith("ALTER TABLE"):
+                real(sql, *args)  # the other process, between the look and the add
+            return real(sql, *args)
+
+    added = add_missing_columns(Racing(), "t", [("b", "TEXT")])  # type: ignore[arg-type]
+    assert added == []
+    assert [row[1] for row in conn.execute("PRAGMA table_info(t)")] == ["a", "b"]
