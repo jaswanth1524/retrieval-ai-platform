@@ -250,6 +250,31 @@ def test_a_workspace_limited_key_sees_only_its_workspaces_cache_counts() -> None
     assert cache.count_for("docs__legal") == 0
 
 
+def test_a_manual_check_sets_the_next_scheduled_one() -> None:
+    from api.repository import DocumentMetadata
+    from api.url_refresh import record_check
+    from api.url_refresh_state import MemoryRefreshStateStore
+
+    store = MemoryRefreshStateStore()
+    settings = make_test_settings(url_refresh_interval_minutes=60)
+    fields = {name: None for name in DocumentMetadata.__dataclass_fields__}
+    meta = DocumentMetadata(  # type: ignore[arg-type]
+        **{
+            **fields,
+            "chunk_count": 1,
+            "page_count": 1,
+            "uploaded_at": 0.0,
+            "source_url": "https://docs.example.com/a",
+            "source_refresh_minutes": None,
+            "tags": (),
+        }
+    )
+    record_check(store, settings, "a.html", meta, "unchanged", clock=lambda: 1000.0)
+    state = store.get_all(str(settings.qdrant_collection))["a.html"]
+    assert (state.last_checked, state.last_outcome, state.failures) == (1000.0, "unchanged", 0)
+    assert state.next_due == 1000.0 + 3600.0
+
+
 def test_a_what_if_refused_while_a_recheck_runs_costs_no_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

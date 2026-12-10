@@ -11,6 +11,7 @@ import logging
 import tempfile
 import threading
 from collections.abc import Callable
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -18,6 +19,7 @@ from fastapi.responses import Response
 
 from api.audit import audit
 from api.dependencies import (
+    get_url_refresh_state_store,
     require_full_key,
 )
 from api.document_names import (
@@ -74,6 +76,8 @@ from api.url_fetch import (
     fetch_document,
     loggable_url,
 )
+from api.url_refresh import record_check
+from api.url_refresh_state import RefreshStateStore
 from api.workspaces import workspace_of
 from api.zip_safety import too_many_entries
 
@@ -467,6 +471,7 @@ async def refresh_document_from_url(
     settings: SettingsDep,
     queue: IngestQueueDep,
     raw_store: RawDocumentStoreDep,
+    refresh_state: Annotated[RefreshStateStore, Depends(get_url_refresh_state_store)],
 ) -> DocumentJobAcceptedResponse | Response:
     if not settings.url_ingest_enabled:
         raise HTTPException(status_code=404, detail="URL ingest is not enabled.")
@@ -502,6 +507,8 @@ async def refresh_document_from_url(
         ),
     )
     if fetched.not_modified:
+        # A check like the scheduled one's: its next pass waits from here.
+        await run_in_threadpool(record_check, refresh_state, settings, name, meta, "unchanged")
         return Response(
             content=DocumentRefreshResponse(filename=name).model_dump_json(),
             status_code=200,
@@ -519,6 +526,7 @@ async def refresh_document_from_url(
             repository=repository,
         )
     )
+    await run_in_threadpool(record_check, refresh_state, settings, name, meta, "queued")
     await run_in_threadpool(
         audit,
         "document.refresh",

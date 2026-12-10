@@ -87,6 +87,27 @@ def refresh_due(
     return state.last_checked + wait
 
 
+def record_check(
+    store: RefreshStateStore,
+    settings: AppSettings,
+    name: str,
+    meta: DocumentMetadata,
+    outcome: str,
+    clock: Callable[[], float] = time.time,
+) -> None:
+    """A check made outside the scheduled pass (POST /documents/{name}/refresh): the
+    refresher starts its wait from it, and a failing streak ends, instead of fetching
+    the same URL again on its next pass."""
+
+    checked = RefreshState(clock(), outcome, 0, 0.0)
+    every = float(settings.url_refresh_interval_minutes) * 60.0
+    store.record(
+        settings.qdrant_collection,
+        name,
+        dataclasses.replace(checked, next_due=refresh_due(meta, checked, every) or 0.0),
+    )
+
+
 # Fetches a pass may make per URL_REFRESH_BATCH, counting the unchanged ones: a 304
 # costs a request and no indexing, so a large URL corpus can still be checked in time.
 CHECKS_PER_BATCH = 10
