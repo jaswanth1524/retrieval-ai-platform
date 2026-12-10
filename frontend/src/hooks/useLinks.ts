@@ -28,7 +28,6 @@ interface LinksOptions {
   sourceView: SourceView | null;
   setSourceView: Dispatch<SetStateAction<SourceView | null>>;
   setPanelDrawerOpen: Dispatch<SetStateAction<boolean>>;
-  chooseWorkspaceRef: { current: (name: string) => void };
   switchConversationFromList: (id: string, turnId?: string) => void;
   pushToast: UseToastsResult['push'];
 }
@@ -46,7 +45,6 @@ export function useLinks({
   sourceView,
   setSourceView,
   setPanelDrawerOpen,
-  chooseWorkspaceRef,
   switchConversationFromList,
   pushToast,
 }: LinksOptions) {
@@ -64,10 +62,14 @@ export function useLinks({
       if (passage && !serverReady) return;
       if (passage) {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        if ((passage.workspace ?? '') !== (getWorkspace() ?? '')) {
-          chooseWorkspaceRef.current(passage.workspace ?? '');
-        }
-        setSourceView({ filename: passage.filename, chunkId: passage.chunkId ?? null });
+        // Read in its own workspace, as a collected passage is: switching to it started
+        // a new conversation (even mid-answer) just to show a passage.
+        const inWorkspace = passage.workspace ?? '';
+        setSourceView({
+          filename: passage.filename,
+          chunkId: passage.chunkId ?? null,
+          ...(inWorkspace !== (getWorkspace() ?? '') ? { workspace: inWorkspace } : {}),
+        });
         setPanelDrawerOpen(false);
         return;
       }
@@ -89,7 +91,7 @@ export function useLinks({
     window.addEventListener('hashchange', open);
     return () => window.removeEventListener('hashchange', open);
     // The setters and the ref never change identity: listed only to satisfy the rule.
-  }, [historyReady, serverReady, pushToast, switchConversationFromList, setSourceView, setPanelDrawerOpen, chooseWorkspaceRef]);
+  }, [historyReady, serverReady, pushToast, switchConversationFromList, setSourceView, setPanelDrawerOpen]);
   const copyPassageLink = useCallback(() => {
     if (!sourceView) return;
     const url = passageLinkUrl(

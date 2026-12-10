@@ -506,7 +506,6 @@ function App() {
     sourceView,
     setSourceView,
     setPanelDrawerOpen,
-    chooseWorkspaceRef,
     switchConversationFromList,
     pushToast,
   });
