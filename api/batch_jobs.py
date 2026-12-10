@@ -167,8 +167,7 @@ def run_batch_job(
                 release = take_slot()
                 if release is not None:
                     break
-                if release is None:
-                    job.cancel.wait(_SLOT_POLL_SECONDS)
+                job.cancel.wait(_SLOT_POLL_SECONDS)
             if release is None:
                 break
             try:
