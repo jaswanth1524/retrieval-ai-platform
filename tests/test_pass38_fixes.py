@@ -5,8 +5,11 @@ refresh checks."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
@@ -179,6 +182,44 @@ def test_the_webhook_never_carries_the_copy_commands_output() -> None:
     assert "secret" not in _webhook_reason(said)
     assert _webhook_reason(said).startswith("the copy command failed (exit 1)")
     assert _webhook_reason("/srv/backups/legal: Permission denied") == "see the server log"
+
+
+class _Backlog:
+    def has_spare_room(self, size: int) -> bool:
+        return True
+
+
+class _RacingQueue:
+    """Refuses the first ``refusals`` reservations as full (an upload took the room)."""
+
+    def __init__(self, refusals: int) -> None:
+        self.refusals = refusals
+        self.backlog = _Backlog()
+        self.queued: list[str] = []
+
+    def enqueue(self, **values: Any) -> None:
+        if self.refusals:
+            self.refusals -= 1
+            raise HTTPException(503, "Queue full.")
+        self.queued.append(values["filename"])
+
+
+def test_a_rebuild_that_loses_the_race_for_room_waits_and_queues() -> None:
+    from api.imports import ENQUEUE_ATTEMPTS
+    from api.rebuild import rebuild
+    from tests.test_pass31_rebuild import _Repository, _status, _Store
+
+    store = _Store({"a.md": b"x"}, {"a.md": 1})
+    queue = _RacingQueue(refusals=2)
+    status = _status()
+    rebuild(["a.md"], _Repository(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
+    assert queue.queued == ["a.md"]
+    assert (status.queued, status.failed) == (1, 0)
+    # A queue that never makes room: given up on, and noted.
+    queue = _RacingQueue(refusals=ENQUEUE_ATTEMPTS)
+    status = _status()
+    rebuild(["a.md"], _Repository(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
+    assert (status.queued, status.failed) == (0, 1)
 
 
 def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
