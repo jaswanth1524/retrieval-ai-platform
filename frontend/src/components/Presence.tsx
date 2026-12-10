@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { PresenceClosing } from '../hooks/presenceClosing';
 import { usePresence } from '../hooks/usePresence';
 
 interface PresenceProps<T> {
@@ -15,7 +16,7 @@ function Presence<T>({ when, children }: PresenceProps<T>) {
   if (!mounted || !value) return null;
   return (
     <div className={closing ? 'presence presence--closing' : 'presence'} inert={closing}>
-      {children(value as NonNullable<T>)}
+      <PresenceClosing.Provider value={closing}>{children(value as NonNullable<T>)}</PresenceClosing.Provider>
     </div>
   );
 }

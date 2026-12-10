@@ -149,24 +149,27 @@ function Inspector({
         aria-label="Inspector"
         {...(overlay ? { role: 'dialog', 'aria-modal': true, 'data-drawer': '' } : {})}
       >
-        <div className="inspector__tabs" role="tablist" aria-label="Inspector views">
-          {tabs.map((name) => (
-            <button
-              key={name}
-              id={tabId(name)}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === name}
-              aria-controls={panelId}
-              tabIndex={activeTab === name ? 0 : -1}
-              className={`inspector__tab${activeTab === name ? ' inspector__tab--active' : ''}`}
-              onClick={() => onTabChange(name)}
-              onKeyDown={handleTabKey}
-              data-testid={`inspector-tab-${name}`}
-            >
-              {name}
-            </button>
-          ))}
+        <div className="inspector__tabs">
+          {/* Close sits outside the tab list: inside it, it counted as one of the tabs. */}
+          <div className="inspector__tablist" role="tablist" aria-label="Inspector views">
+            {tabs.map((name) => (
+              <button
+                key={name}
+                id={tabId(name)}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === name}
+                aria-controls={panelId}
+                tabIndex={activeTab === name ? 0 : -1}
+                className={`inspector__tab${activeTab === name ? ' inspector__tab--active' : ''}`}
+                onClick={() => onTabChange(name)}
+                onKeyDown={handleTabKey}
+                data-testid={`inspector-tab-${name}`}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
           <span className="inspector__tab-spacer" />
           <button
             type="button"

@@ -556,3 +556,8 @@
   padding-left: 18px;
   font-size: 12px;
 }
+
+/* The tabs lay out in .inspector__tabs' row as before; the list is only a grouping. */
+.inspector__tablist {
+  display: contents;
+}

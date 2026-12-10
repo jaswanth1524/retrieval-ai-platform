@@ -24,6 +24,9 @@ import { isProviderAllowed, isProviderUsable } from '../utils/providers';
 import Icon from './Icon';
 import { modalDialogOpen } from '../utils/openDialog';
 
+// Why the question can't be sent now (another conversation is answering, the server is down).
+const QUESTION_HINT_ID = 'docrag-question-hint';
+
 // The most of the window the question box grows to before it scrolls.
 const COMPOSER_MAX_HEIGHT_SHARE = 0.4;
 
@@ -310,6 +313,9 @@ function Composer({
   // The textarea stays editable while an answer streams (it can take a minute or two);
   // only sending is held until it finishes.
   const [sendQueued, setSendQueued] = useState(false);
+  // An Enter that sent nothing (another conversation is answering): said aloud, or a
+  // screen reader user hears nothing happen.
+  const [heldNotice, setHeldNotice] = useState('');
   // A question waiting to be sent goes with the page: leaving asks first.
   useLeaveGuard(sendQueued);
   const submit = () => {
@@ -317,8 +323,10 @@ function Composer({
     if (!trimmed || disabled || pending) return;
     if (sendHeld) {
       if (sendQueueable) setSendQueued(true);
+      else setHeldNotice(hint ?? 'Your question can’t be sent yet.');
       return;
     }
+    setHeldNotice('');
     setSendQueued(false);
     fillingTemplateRef.current = false;
     onSubmit(trimmed);
@@ -400,12 +408,12 @@ function Composer({
   return (
     <div className="composer" ref={wrapRef}>
       {hint && (
-        <p className="composer__hint" data-testid="question-hint">
+        <p className="composer__hint" id={QUESTION_HINT_ID} data-testid="question-hint">
           {hint}
         </p>
       )}
       <p className="visually-hidden" role="status">
-        {sendQueued ? 'Your question will be sent as soon as DocRAG is ready.' : ''}
+        {sendQueued ? 'Your question will be sent as soon as DocRAG is ready.' : sendHeld ? heldNotice : ''}
       </p>
       {sendQueued && (
         <p className="composer__hint" data-testid="question-queued" aria-hidden="true">
@@ -494,6 +502,7 @@ function Composer({
           onKeyDown={handleKeyDown}
           placeholder="Ask a question about your documents…"
           aria-label="Ask a question about your documents"
+          aria-describedby={hint ? QUESTION_HINT_ID : undefined}
           disabled={disabled}
           rows={2}
           maxLength={MAX_QUESTION_CHARS}

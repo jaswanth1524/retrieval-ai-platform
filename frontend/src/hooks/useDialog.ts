@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
+import { PresenceClosing } from './presenceClosing';
 import type { RefObject } from 'react';
 
 const FOCUSABLE =
@@ -114,15 +115,18 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
   const containerRef = useRef<T>(null);
   // Captured at open time, because by close time the opener may no longer be focused.
   const openerRef = useRef<HTMLElement | null>(null);
-  // Read through a ref so the effect depends on `open` alone. Callers pass inline
+  // Read through a ref so the effect depends on `live` alone. Callers pass inline
   // arrows; with onClose in the deps every parent re-render (upload polling, streaming,
   // toasts) ran the cleanup — refocusing the opener — then refocused the first control,
   // yanking focus out of whatever field the user was typing in.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // Closed the moment its Presence starts the exit, not when the fade ends.
+  const leaving = useContext(PresenceClosing);
+  const live = open && !leaving;
 
   useEffect(() => {
-    if (!open) return;
+    if (!live) return;
     const id = Symbol('dialog');
     openDialogs.push(id);
     openerRef.current = document.activeElement as HTMLElement | null;
@@ -179,7 +183,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>(
       const opener = openerRef.current;
       if (opener && document.contains(opener)) opener.focus();
     };
-  }, [open]);
+  }, [live]);
 
   return containerRef;
 }
