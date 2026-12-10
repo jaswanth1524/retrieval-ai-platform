@@ -643,8 +643,19 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       setUploads((prev) => prev.filter((item) => item.id !== id));
     };
 
+    // A revoked key (401) or a read-only one (403) turns the app to its key banner or
+    // read-only mode, as every other change does; the caller still shows the error.
+    const authChecked = async <T,>(request: () => Promise<T>): Promise<T> => {
+      try {
+        return await request();
+      } catch (err) {
+        deps.current.onAuthFailure(err);
+        throw err;
+      }
+    };
+
     const handleDeleteDocument = async (filename: string, workspace = getWorkspace()) => {
-      await api.deleteDocument(filename, undefined, workspace);
+      await authChecked(() => api.deleteDocument(filename, undefined, workspace));
       // A deleted document can never remain in a search scope — of that workspace's
       // conversations: another may hold a document of the same name.
       deps.current.removeFromScopes([filename], workspace);
@@ -671,7 +682,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     };
 
     const handleSetTags = async (filename: string, tags: string[], workspace = getWorkspace()) => {
-      const result = await api.setDocumentTags(filename, tags, undefined, workspace);
+      const result = await authChecked(() => api.setDocumentTags(filename, tags, undefined, workspace));
       // Deleted while the request was out: don't bring back a record for it, whose
       // tags would linger in the scope popover. Nor one into another workspace's list.
       if (!isCurrent(workspace) || !indexedRef.current.includes(filename)) return;

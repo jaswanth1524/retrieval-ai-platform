@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, RefObject } from 'react';
-import { api } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 import type { SavedAnswer } from '../hooks/useChat';
 import { useStableHandler } from '../hooks/useStableHandler';
 import { formatRelativeTime } from '../utils/relativeTime';
@@ -239,7 +239,7 @@ function CorpusPanel({
       await onDelete(filename);
     } catch (err) {
       refocusIndexRef.current = null;
-      setDeleteError(err instanceof Error ? err.message : 'Failed to delete document.');
+      setDeleteError(apiErrorMessage(err, 'Failed to delete document.'));
     } finally {
       setDeleting(null);
       setConfirming(null);
