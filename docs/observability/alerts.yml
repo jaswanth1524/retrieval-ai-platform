@@ -9,7 +9,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Scheduled backup of workspace {{ $labels.workspace }} is failing"
-          description: "The last BACKUP_DIR attempt failed; GET /health/ready names the error."
+          description: "The last BACKUP_DIR attempt failed; GET /health/ready names the error (with a key set it only says one failed: the server log has the error)."
 
       - alert: DocragBackupStale
         # Two intervals at the default BACKUP_INTERVAL_HOURS=24.

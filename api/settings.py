@@ -336,7 +336,8 @@ class AppSettings(BaseSettings):
     # Requests per minute each client may make that change something (POST, PATCH,
     # DELETE on the API: questions, searches, uploads, feedback...) or that present a
     # wrong API key; past it, 429 + Retry-After (api/rate_limit.py). Reads and job polls
-    # are never limited. 0 = off.
+    # aren't limited, but for the whole-file downloads (the exports, a stored original,
+    # a backup or migration bundle). 0 = off.
     rate_limit_per_minute: int = Field(default=0, ge=0)
     # Wrong API keys each client may present per minute, whatever RATE_LIMIT_PER_MINUTE
     # says (off by default, which left key guessing unlimited); past it, 429. 0 = off.
