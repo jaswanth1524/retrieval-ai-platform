@@ -250,3 +250,26 @@ def test_without_an_llm_the_harness_fails_as_a_provider_does() -> None:
 
     with pytest.raises(GenerationError):
         _NoGenerator().complete([], route_settings())
+
+
+def test_the_robots_fallback_reads_a_gzipped_robots_txt() -> None:
+    from api.sitemap import read_sitemap
+    from api.url_fetch import FetchedDocument
+
+    robots = gzip.compress(b"Sitemap: https://example.com/s.xml\n")
+    sitemap = (
+        b'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        b"<url><loc>https://example.com/p</loc></url></urlset>"
+    )
+    pages = {
+        "https://example.com/": b"<html>not a sitemap</html>",
+        "https://example.com/robots.txt": robots,
+        "https://example.com/s.xml": sitemap,
+    }
+    found = read_sitemap(
+        "https://example.com/",
+        lambda url: FetchedDocument("x", pages[url], url),
+        same_host=True,
+        limit=10,
+    )
+    assert "https://example.com/p" in str(found)

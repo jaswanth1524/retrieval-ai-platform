@@ -240,7 +240,7 @@ def read_sitemap(
             # A site's address: its robots.txt says where the sitemaps are.
             robots = fetch(urljoin(listing.final_url, "/robots.txt"))
             entries = []
-            children = _robots_sitemaps(robots.content, robots.final_url)
+            children = _robots_sitemaps(_gunzipped(robots.content), robots.final_url)
             if not children:
                 raise
     if same_host:
