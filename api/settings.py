@@ -1041,6 +1041,14 @@ class AppSettings(BaseSettings):
             self.api_key.get_secret_value()
         ):
             raise ValueError("API_READ_KEY must differ from API_KEY.")
+        metrics = self.metrics_key.get_secret_value()
+        if metrics and metrics in (
+            self.api_key.get_secret_value(),
+            self.api_read_key.get_secret_value(),
+        ):
+            # A shared key would make every holder of it a scraper too, and a read key
+            # holder able to see /metrics, which SECURITY.md says it can't.
+            raise ValueError("METRICS_KEY must differ from API_KEY and API_READ_KEY.")
         return self
 
     @field_validator("llm_provider", mode="before")

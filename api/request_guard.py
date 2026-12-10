@@ -438,12 +438,18 @@ class RequestGuardMiddleware:
             if sum(1 for key, _ in raw_headers if key.lower() == b"x-api-key") > 1:
                 await _reject(send, 400, "Send a single X-API-Key header.")
                 return
-            locked = self._locked_out(scope, settings)
+            scraping = path == "/metrics" and metrics_key_matches(
+                settings, headers.get(b"x-api-key")
+            )
+            # The scrape keeps working while an address is locked out: behind one proxy
+            # every client shares that address, and the alert for the guessing is read
+            # through this scrape. METRICS_KEY opens /metrics alone (doctor wants it long).
+            locked = 0.0 if scraping else self._locked_out(scope, settings)
             if locked > 0:
                 self._refused(scope, "locked_out")
                 await _reject_rate_limited(send, locked)
                 return
-            if path == "/metrics" and metrics_key_matches(settings, headers.get(b"x-api-key")):
+            if scraping:
                 # METRICS_KEY: a scraper's key, good for this one route and no other.
                 set_actor("metrics", str(client[0]) if client else "unknown", "metrics")
             else:

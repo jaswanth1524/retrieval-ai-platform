@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
+from tests.factories import make_test_settings
 from tests.routes_http.support import hermetic_app
 from tests.routes_http.support import make_settings as route_settings
 
@@ -76,3 +77,49 @@ def test_a_follow_up_search_into_a_refused_workspace_makes_no_llm_call(
         assert refused.status_code in (403, 404)
     assert rewrites == []
     clear_dependency_caches()
+
+
+def test_the_scrape_works_while_its_address_is_locked_out() -> None:
+    clear_dependency_caches()
+    settings = route_settings(
+        api_key="right-key-0123456789",
+        metrics_key="scrape-key-0123456789",
+        failed_key_attempts_per_minute=2,
+    )
+    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
+        for _ in range(3):
+            client.get("/documents", headers={"X-API-Key": "guess"})
+        assert (
+            client.get("/documents", headers={"X-API-Key": "right-key-0123456789"}).status_code
+            == 429
+        )
+        scraped = client.get("/metrics", headers={"X-API-Key": "scrape-key-0123456789"})
+        assert scraped.status_code == 200
+        # A wrong guess at /metrics is still locked out.
+        assert client.get("/metrics", headers={"X-API-Key": "guess"}).status_code == 429
+    clear_dependency_caches()
+
+
+def test_metrics_key_must_differ_from_the_shared_keys() -> None:
+    with pytest.raises(ValueError, match="METRICS_KEY must differ"):
+        make_test_settings(api_key="same-key", metrics_key="same-key")
+    with pytest.raises(ValueError, match="METRICS_KEY must differ"):
+        make_test_settings(api_key="full", api_read_key="read", metrics_key="read")
+
+
+def test_doctor_warns_on_a_short_metrics_key_and_a_proxy_left_unnamed() -> None:
+    from api.doctor import diagnose
+
+    found = diagnose(
+        make_test_settings(
+            api_key="k" * 32, metrics_key="short", allowed_hosts=["docs.example.com"]
+        ),
+        environ={},
+    )
+    subjects = {f.subject for f in found}
+    assert {"API_KEY_LENGTH", "FORWARDED_ALLOW_IPS"} <= subjects
+    named = diagnose(
+        make_test_settings(api_key="k" * 32, allowed_hosts=["docs.example.com"]),
+        environ={"FORWARDED_ALLOW_IPS": "10.0.0.2"},
+    )
+    assert "FORWARDED_ALLOW_IPS" not in {f.subject for f in named}

@@ -387,6 +387,31 @@ def _is_local_host(host: str) -> bool:
         return False
 
 
+def _bare_host(name: str) -> str:
+    """An ALLOWED_HOSTS entry without its port or brackets, lowercased."""
+
+    name = name.strip().lower()
+    if name.startswith("["):
+        return name[1 : name.find("]")] if "]" in name else name[1:]
+    return name.rsplit(":", 1)[0] if name.count(":") == 1 else name
+
+
+# Names no public DNS answers for (RFC 2606/6761, and mDNS): not a proxied site.
+_PRIVATE_SUFFIXES = (".test", ".local", ".localhost", ".internal", ".lan", ".home.arpa")
+
+
+def _is_public_name(host: str) -> bool:
+    """A host name the public reaches a server by (so a proxy is likely in front)."""
+
+    host = host.rstrip(".")
+    if host in ("", "*") or _is_local_host(host) or host.endswith(_PRIVATE_SUFFIXES):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return True
+
+
 def _exposure_findings(settings: AppSettings, env: Mapping[str, str]) -> list[Finding]:
     """Settings that quietly open the server up."""
 
@@ -400,13 +425,26 @@ def _exposure_findings(settings: AppSettings, env: Mapping[str, str]) -> list[Fi
                 "rate limits and the audit log's addresses can be faked. Name your proxy.",
             )
         )
-    shared = (settings.api_key, settings.api_read_key)
+    elif not env.get("FORWARDED_ALLOW_IPS", "").strip() and any(
+        _is_public_name(_bare_host(name)) for name in settings.allowed_hosts
+    ):
+        found.append(
+            Finding(
+                "warning",
+                "FORWARDED_ALLOW_IPS",
+                "ALLOWED_HOSTS names a public host, so a reverse proxy is likely, but "
+                "FORWARDED_ALLOW_IPS is unset: every client then shares the proxy's address, "
+                "so one client's wrong keys lock everyone out. Name your proxy.",
+            )
+        )
+    shared = (settings.api_key, settings.api_read_key, settings.metrics_key)
     if any(0 < len(key.get_secret_value()) < _SHORT_KEY_CHARS for key in shared):
         found.append(
             Finding(
                 "warning",
                 "API_KEY_LENGTH",
-                f"API_KEY or API_READ_KEY is shorter than {_SHORT_KEY_CHARS} characters: "
+                f"API_KEY, API_READ_KEY or METRICS_KEY is shorter than {_SHORT_KEY_CHARS} "
+                "characters: "
                 "short enough to guess. `docrag new-key` prints a long random one.",
             )
         )
