@@ -1596,15 +1596,24 @@ def _query(params: Mapping[str, str] | None) -> str:
     return f"?{urlencode(params)}" if params else ""
 
 
+def _path_part(segment: str) -> str:
+    """Refuse a path segment HTTP clients would resolve: ``..`` or ``.`` (and an empty
+    one) would send the request to another route (``../backups/x`` deletes a backup)."""
+
+    if segment in ("", ".", ".."):
+        raise DocragError(f"{segment or 'An empty name'!r} is not a name the server can have.")
+    return segment
+
+
 def _quote(segment: str) -> str:
-    return quote(segment, safe="")
+    return quote(_path_part(segment), safe="")
 
 
 def _quote_name(name: str) -> str:
     """A document's name in a URL path: each part quoted, the ``/`` between folders
-    kept (a name may carry them: reports/2024/q1.pdf)."""
+    kept (a name may carry them: reports/2024/q1.pdf). No part may be ``.`` or ``..``."""
 
-    return quote(name, safe="/")
+    return "/".join(quote(_path_part(part), safe="") for part in name.split("/"))
 
 
 # What an answer's grounding means, for a person (CLI) or an agent (MCP). The server's
