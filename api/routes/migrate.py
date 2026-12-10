@@ -468,6 +468,8 @@ def migrate_export_download(import_id: str) -> FileResponse:
     sent = _held_copy(found[0])
     if sent is None:
         raise HTTPException(status_code=404, detail=_NO_BUNDLE)
+    # The whole server in one file: recorded, as a backup or original download is.
+    audit("admin.migrate_download", workspace="", import_id=import_id)
     # X-Content-SHA256 lets the client check what it put together from Range requests.
     return FileResponse(
         sent,

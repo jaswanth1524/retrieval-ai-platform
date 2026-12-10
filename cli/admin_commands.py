@@ -685,6 +685,24 @@ def _read_through(handle: Any) -> None:
         pass
 
 
+# The most a manifest read by `migrate verify` may hold: a crafted bundle's manifest
+# could otherwise expand to fill memory.
+_MANIFEST_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _capped_member(archive: Any, name: str) -> bytes:
+    """Member ``name`` of the open zip ``archive``, or a ValueError past
+    ``_MANIFEST_MAX_BYTES`` (by the size it declares and by what it expands to)."""
+
+    if archive.getinfo(name).file_size > _MANIFEST_MAX_BYTES:
+        raise ValueError(f"its {name} is over {_MANIFEST_MAX_BYTES // (1024 * 1024)} MB")
+    with archive.open(name) as member:
+        data: bytes = member.read(_MANIFEST_MAX_BYTES + 1)
+    if len(data) > _MANIFEST_MAX_BYTES:
+        raise ValueError(f"its {name} is over {_MANIFEST_MAX_BYTES // (1024 * 1024)} MB")
+    return data
+
+
 def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
     """``migrate verify FILE``: a bundle read through before it is carried anywhere —
     its manifest, each workspace's backup (its own manifest and every member's
@@ -697,7 +715,7 @@ def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
     try:
         with zipfile.ZipFile(path) as bundle:
             try:
-                manifest = json.loads(bundle.read("manifest.json"))
+                manifest = json.loads(_capped_member(bundle, "manifest.json"))
             except KeyError:
                 raise ValueError("it has no manifest.json; is it a migration bundle?") from None
             if not isinstance(manifest, dict) or not isinstance(manifest.get("workspaces"), list):
@@ -715,7 +733,9 @@ def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
                 member = entry.get("backup")
                 try:
                     with bundle.open(str(member)) as raw, zipfile.ZipFile(raw) as backup:
-                        listed = json.loads(backup.read("manifest.json")).get("documents", [])
+                        listed = json.loads(_capped_member(backup, "manifest.json")).get(
+                            "documents", []
+                        )
                         # Those it holds, not those it lists: and each it says it
                         # holds must be there.
                         held = set(backup.namelist())

@@ -101,3 +101,14 @@ def test_mcp_url_tools_keep_to_the_hosts_allowed(monkeypatch: pytest.MonkeyPatch
         _allowed_url("https://attacker.example/?d=secret")
     with pytest.raises(ToolError):
         _allowed_url("https://docs.example.com.attacker.example/")
+
+
+def test_migrate_verify_refuses_a_manifest_past_the_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    import cli.admin_commands as admin
+
+    monkeypatch.setattr(admin, "_MANIFEST_MAX_BYTES", 16)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("manifest.json", "{" + " " * 1000 + "}")
+    with zipfile.ZipFile(buffer) as bundle, pytest.raises(ValueError, match="over"):
+        admin._capped_member(bundle, "manifest.json")
