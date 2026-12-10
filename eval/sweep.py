@@ -5,10 +5,13 @@ every combination of the swept settings is then replayed over the scored candida
 (``pipeline.select_passages``) — no model runs again, so a grid of dozens of
 combinations costs about as much as one retrieval run.
 
-Only settings applied *after* the rerank can be swept: the relevance bar, the relative
-floor, the weak-match fallback, top-K, the recency boost and the diversity filter. What
-decides which candidates are scored — the RRF k, the retrieval limits, the candidate
-count, the models — is fixed by the run (the RRF k is a non-negotiable 60 anyway).
+Settings applied *after* the rerank are replayed: the relevance bar, the relative floor,
+the weak-match fallback, top-K, the recency boost and the diversity filter. Two that
+decide which candidates are scored — ``fused_top_n`` and ``rerank_candidates`` — can be
+swept too, at the cost of one retrieval run per value (``RETRIEVAL_SWEEPABLE``). The RRF
+k (a non-negotiable 60), the retrieval limits and the models stay fixed by the run;
+``context_neighbor_max_chars`` widens only what the model reads, never a ranking, so a
+retrieval sweep can't measure it.
 """
 
 from __future__ import annotations
@@ -33,6 +36,13 @@ SWEEPABLE: dict[str, Callable[[str], Any]] = {
 }
 
 
+# Settings that change which candidates are scored: each value is a retrieval run.
+RETRIEVAL_SWEEPABLE: dict[str, Callable[[str], Any]] = {
+    "fused_top_n": int,
+    "rerank_candidates": int,
+}
+
+
 class SweepGridError(ValueError):
     """A grid that names a setting the sweep can't vary, or a value it can't read."""
 
@@ -44,12 +54,11 @@ def parse_grid(specs: Sequence[str]) -> dict[str, list[Any]]:
     for spec in specs:
         name, _, values = spec.partition("=")
         name = name.strip().lower()
-        if name not in SWEEPABLE:
-            raise SweepGridError(f"Can't sweep '{name}'; one of: {', '.join(sorted(SWEEPABLE))}.")
+        readers = {**SWEEPABLE, **RETRIEVAL_SWEEPABLE}
+        if name not in readers:
+            raise SweepGridError(f"Can't sweep '{name}'; one of: {', '.join(sorted(readers))}.")
         try:
-            parsed = [
-                SWEEPABLE[name](value.strip()) for value in values.split(",") if value.strip()
-            ]
+            parsed = [readers[name](value.strip()) for value in values.split(",") if value.strip()]
         except ValueError as exc:
             raise SweepGridError(f"Bad value for {name}: {exc}") from exc
         if not parsed:

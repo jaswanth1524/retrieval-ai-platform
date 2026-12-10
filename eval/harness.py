@@ -313,30 +313,39 @@ def run_sweep(
     settings = collaborators.settings
     current = {name: getattr(settings, name) for name in grid}
     full_grid = {name: sorted({*values, current[name]}) for name, values in grid.items()}
+    # Settings deciding which candidates are scored: a retrieval run per combination of
+    # them; the rest replayed over each run's scored candidates.
+    retrieval_grid = {k: v for k, v in full_grid.items() if k in sweep.RETRIEVAL_SWEEPABLE}
+    replay_grid = {k: v for k, v in full_grid.items() if k not in sweep.RETRIEVAL_SWEEPABLE}
     passage_ids = resolve_passages(examples, collaborators.repository, settings)
-    scored = [
-        scored_for_question(
-            example.question,
-            history=example.history,
-            repository=collaborators.repository,
-            embedding_provider=collaborators.embedding_provider,
-            reranker=collaborators.reranker,
-            settings=settings,
-            generator=getattr(collaborators, "generator", None),
-            filenames=sorted(example.filenames) or None,
-            tags=sorted(example.tags) or None,
-        )
-        for example in examples
-    ]
     rows = []
-    for combo in sweep.combinations(full_grid):
-        rows.append(
-            {
-                "settings": combo,
-                "current": combo == current,
-                "aggregate": sweep.score_combo(examples, scored, passage_ids, settings, combo, ks),
-            }
-        )
+    for retrieval_combo in sweep.combinations(retrieval_grid):
+        run_settings = settings.model_copy(update=retrieval_combo)
+        scored = [
+            scored_for_question(
+                example.question,
+                history=example.history,
+                repository=collaborators.repository,
+                embedding_provider=collaborators.embedding_provider,
+                reranker=collaborators.reranker,
+                settings=run_settings,
+                generator=getattr(collaborators, "generator", None),
+                filenames=sorted(example.filenames) or None,
+                tags=sorted(example.tags) or None,
+            )
+            for example in examples
+        ]
+        for replay_combo in sweep.combinations(replay_grid):
+            combo = {**retrieval_combo, **replay_combo}
+            rows.append(
+                {
+                    "settings": combo,
+                    "current": combo == current,
+                    "aggregate": sweep.score_combo(
+                        examples, scored, passage_ids, run_settings, replay_combo, ks
+                    ),
+                }
+            )
 
     def order(row: Mapping[str, Any]) -> tuple[float, float]:
         value = sweep.metric(row["aggregate"], rank_by)
