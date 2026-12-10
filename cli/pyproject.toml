@@ -28,7 +28,7 @@ docrag = "cli.__main__:main"
 docrag-mcp = "cli.mcp_server:main"
 
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling==1.33.0"]  # pinned: the release builds with an OIDC publish token nearby
 build-backend = "hatchling.build"
 
 # This directory is the `cli` package itself: ship its modules under that name.

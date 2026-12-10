@@ -301,16 +301,13 @@ jobs:
 
   cli:
     # The docrag command and docrag-mcp server, as a wheel and sdist attached to the
-    # GitHub release (pip install from its URL) and, when the repository variable
-    # PUBLISH_CLI is "true", published to PyPI as docrag-cli by trusted publishing —
-    # which the owner sets up on PyPI first (project docrag-cli, this workflow); there
-    # is no token in the repository.
+    # GitHub release (pip install from its URL). Built here, without the PyPI token:
+    # the build backend runs code, so it never runs where the token is.
     needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write # attach the files to the release
-      id-token: write # PyPI trusted publishing
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -322,6 +319,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" dist-cli/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-cli
+          path: dist-cli/
+          retention-days: 1
+
+  cli-pypi:
+    # When the repository variable PUBLISH_CLI is "true", the files built above go to
+    # PyPI as docrag-cli by trusted publishing — which the owner sets up on PyPI first
+    # (project docrag-cli, this workflow, environment pypi); there is no token in the
+    # repository. Only this job holds the OIDC token, and it builds nothing.
+    needs: cli
+    if: vars.PUBLISH_CLI == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write # PyPI trusted publishing
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist-cli
+          path: dist-cli/
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
       - name: Publish to PyPI
-        if: vars.PUBLISH_CLI == 'true'
         run: uv publish --trusted-publishing always dist-cli/*
