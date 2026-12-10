@@ -26,6 +26,9 @@ export function usePanelList<T>(
   onError: (err: unknown) => void,
   fallbackMessage: string,
   reloadKey?: unknown,
+  /** What, changed, makes it another list (cleared at once); default ``reloadKey``. A
+   *  filter is a reload of the same list: it stays shown while read again. */
+  clearKey: unknown = reloadKey,
 ): PanelList<T> {
   const [items, setItems] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,16 +65,16 @@ export function usePanelList<T>(
   });
 
   // Another workspace's list is another list: the old one goes at once.
-  const shownKeyRef = useRef(reloadKey);
+  const shownKeyRef = useRef(clearKey);
   useEffect(() => {
     if (!active) return;
-    if (!Object.is(shownKeyRef.current, reloadKey)) {
-      shownKeyRef.current = reloadKey;
+    if (!Object.is(shownKeyRef.current, clearKey)) {
+      shownKeyRef.current = clearKey;
       setItems(null);
     }
     loadRef.current();
     return () => requestRef.current?.abort();
-  }, [active, reloadKey]);
+  }, [active, reloadKey, clearKey]);
 
   return { items, error, load: loadRef.current, refreshing };
 }

@@ -111,11 +111,21 @@ export function getApiKey(): string {
   return readStored(API_KEY_STORAGE_KEY) ?? '';
 }
 
+const apiKeyListeners = new Set<() => void>();
+
+/** ``listener`` runs whenever the API key is set (caches of what one key may read);
+ *  returns the unsubscribe. */
+export function onApiKeyChange(listener: () => void): () => void {
+  apiKeyListeners.add(listener);
+  return () => apiKeyListeners.delete(listener);
+}
+
 export function setApiKey(key: string): void {
   writeStored(API_KEY_STORAGE_KEY, key || null);
   // Another key may see other documents (or a key that failed saw none): every next
   // listing comes in full.
   forgetListing();
+  apiKeyListeners.forEach((listener) => listener());
 }
 
 // The workspace this browser works in (WORKSPACES_ENABLED); '' is the default one,
@@ -1553,7 +1563,14 @@ export const api = {
               if (Array.isArray(event.questions)) {
                 handlers.onFollowups?.(event.questions.filter((item) => typeof item === 'string'));
               }
-            } else if (event.type === 'error') throw new ApiClientError(event.detail);
+            } else if (event.type === 'error') {
+              // With the status a response would have had: a Continue whose trace is
+              // gone (404) stops offering itself, as it does before the stream starts.
+              throw new ApiClientError(
+                event.detail,
+                typeof event.status_code === 'number' ? event.status_code : undefined,
+              );
+            }
           },
           resetIdleTimeout,
         );

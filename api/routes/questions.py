@@ -25,6 +25,7 @@ from api.dependencies import (
     require_api_key,
 )
 from api.document_names import stored_filename
+from api.documents import DocumentNotFoundError
 from api.errors import public_error_message, question_error_type
 from api.generation import GenerationConfigError, GroundedAnswer
 from api.keys import KeyGrant
@@ -48,6 +49,7 @@ from api.pipeline import (
     check_rerank_top_k,
     timings_dict,
 )
+from api.qdrant_schema import WorkspaceGoneError
 from api.rate_limit import retry_after_seconds
 from api.repository import PassageFilter
 from api.request_guard import charge_rate_limit
@@ -94,6 +96,7 @@ from api.sse import (
 )
 from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
+from api.tracing import TraceNotFoundError
 from api.verify import Widener, self_check
 
 logger = logging.getLogger(__name__)
@@ -351,6 +354,17 @@ def with_answer_checks(
         event["verification"] = checks
 
 
+def stream_error_status(exc: BaseException) -> int | None:
+    """The HTTP status ``exc`` gets as a response, for the ones a client acts on (gone,
+    refused); None for the rest."""
+
+    if isinstance(exc, (HTTPException, ContinueRefused)):
+        return int(exc.status_code)
+    if isinstance(exc, (TraceNotFoundError, WorkspaceGoneError, DocumentNotFoundError)):
+        return 404
+    return None
+
+
 def charge_batch(http_request: Request, questions: Sequence[str]) -> None:
     """429 unless RATE_LIMIT_PER_MINUTE has room for every question of a batch: the
     guard charged the request one token, and a batch of 20 is 20 model calls."""
@@ -548,7 +562,13 @@ def sse_response(
         except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             on_error(exc)
             logger.warning("Streamed %s failed: %s", what, exc, exc_info=True)
-            yield sse_event({"type": "error", "detail": public_error_message(exc)})
+            frame: dict[str, Any] = {"type": "error", "detail": public_error_message(exc)}
+            status_code = stream_error_status(exc)
+            if status_code is not None:
+                # The status the same failure gets before the stream starts: a client
+                # tells "that trace is gone" (404) from a failure worth retrying.
+                frame["status_code"] = status_code
+            yield sse_event(frame)
         finally:
             # Sets `stop` when this generator is closed early (the client left).
             keepalive.close()

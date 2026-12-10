@@ -50,7 +50,24 @@ export type QuestionStreamEvent =
       usage?: UsageResponse | null;
     }
   | { type: 'followups'; questions: string[] }
-  | { type: 'error'; detail: string };
+  | { type: 'error'; detail: string; status_code?: number };
+
+/** What an `error` frame says when it says nothing (an empty bubble otherwise). */
+export const STREAM_ERROR_FALLBACK = 'The server stopped with an error; ask again.';
+
+/** ``parsed`` as a frame this client can apply, or null to drop it: not an object with a
+ *  string `type` (a `null` frame read as a lost connection), or a `delta` without text
+ *  (which wrote "undefined" into the answer). An `error` without a detail gets one. */
+function streamEvent(parsed: unknown): QuestionStreamEvent | null {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const event = parsed as { type?: unknown; text?: unknown; detail?: unknown };
+  if (typeof event.type !== 'string') return null;
+  if (event.type === 'delta' && typeof event.text !== 'string') return null;
+  if (event.type === 'error' && (typeof event.detail !== 'string' || !event.detail.trim())) {
+    return { ...(parsed as QuestionStreamEvent), detail: STREAM_ERROR_FALLBACK } as QuestionStreamEvent;
+  }
+  return parsed as QuestionStreamEvent;
+}
 
 /** Read a ``text/event-stream`` response, calling ``onEvent`` per frame and
  *  ``onChunk`` per network chunk (the caller's idle timer). */
@@ -72,15 +89,16 @@ export async function readSseStream(
   let dataLines: string[] = [];
   const dispatch = () => {
     if (dataLines.length > 0) {
-      let event: QuestionStreamEvent;
+      let parsed: unknown;
       try {
-        event = JSON.parse(dataLines.join('\n')) as QuestionStreamEvent;
+        parsed = JSON.parse(dataLines.join('\n'));
       } catch {
         // The parser's own message ("Unexpected token...") was shown as the error turn.
         dataLines = [];
         throw new ApiClientError('The server sent a broken part of the answer; ask again.');
       }
-      onEvent(event);
+      const event = streamEvent(parsed);
+      if (event !== null) onEvent(event);
     }
     dataLines = [];
   };

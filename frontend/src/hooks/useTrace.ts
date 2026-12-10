@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiClientError, api, apiErrorMessage } from '../api/client';
+import { ApiClientError, api, apiErrorMessage, onApiKeyChange } from '../api/client';
 import type { TraceDetailResponse } from '../api/types';
 
 /** What the inspector knows about one turn's trace.
@@ -30,6 +30,8 @@ const STILL_GENERATING = 'The trace will be available once this answer finishes 
 const MAX_CACHED = 40;
 // Keyed by workspace and id: a trace is read from the workspace it was recorded in.
 const cache = new Map<string, TraceDetailResponse>();
+// Another key may not read them: a more restricted key kept seeing traces it can't fetch.
+onApiKeyChange(() => cache.clear());
 
 function cacheKey(traceId: string, workspace: string | undefined): string {
   return `${workspace ?? ''}\u0000${traceId}`;
@@ -67,7 +69,7 @@ export function useTrace(traceId: string | null, ready = true, workspace?: strin
   // the previous one would otherwise paint for a frame before the effect below reset it.
   const [keyed, setKeyed] = useState<{ id: string | null; state: TraceState }>(() => ({
     id: traceId,
-    state: initialState(traceId, ready),
+    state: initialState(traceId, ready, workspace),
   }));
   const setState = (state: TraceState) => setKeyed({ id: traceId, state });
   const [attempt, setAttempt] = useState(0);
@@ -119,12 +121,12 @@ export function useTrace(traceId: string | null, ready = true, workspace?: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [traceId, ready, attempt, workspace]);
 
-  return keyed.id === traceId ? keyed.state : initialState(traceId, ready);
+  return keyed.id === traceId ? keyed.state : initialState(traceId, ready, workspace);
 }
 
-function initialState(traceId: string | null, ready: boolean): TraceState {
+function initialState(traceId: string | null, ready: boolean, workspace: string | undefined): TraceState {
   if (traceId === null) return { status: 'unavailable', reason: NO_TRACE_ID };
-  const cached = cache.get(traceId);
+  const cached = cache.get(cacheKey(traceId, workspace));
   if (cached) return { status: 'ready', trace: cached };
   return ready ? { status: 'loading' } : { status: 'pending', reason: STILL_GENERATING };
 }
