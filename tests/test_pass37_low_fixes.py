@@ -77,3 +77,12 @@ def test_the_cli_shows_a_documents_control_characters_instead_of_running_them() 
     assert screen.getvalue() == "see �]52;c;ZXZpbA==� here\n\tok"
     piped = io.StringIO()
     assert terminal_safe(piped) is piped  # JSON and files keep the server's text
+
+
+def test_the_metrics_key_opens_metrics_and_nothing_else() -> None:
+    settings = route_settings(api_key="full-key", metrics_key="scrape-key")
+    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
+        assert client.get("/metrics", headers={"X-API-Key": "scrape-key"}).status_code == 200
+        assert client.get("/metrics", headers={"X-API-Key": "full-key"}).status_code == 200
+        assert client.get("/metrics").status_code == 401
+        assert client.get("/documents", headers={"X-API-Key": "scrape-key"}).status_code == 401

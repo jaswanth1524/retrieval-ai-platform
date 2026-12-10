@@ -916,6 +916,10 @@ class AppSettings(BaseSettings):
     # or read feedback/metrics — those need API_KEY (403 for the read key). For sharing
     # the UI with people who should use the corpus but not change it.
     api_read_key: SecretStr = SecretStr("")
+    # Optional scrape-only key: accepted for GET /metrics and nothing else, so Prometheus
+    # needn't be given a key that can delete or export the corpus. Only used while a key
+    # check is on (API_KEY or API_KEYS_FILE); /metrics also takes a full, all-workspace key.
+    metrics_key: SecretStr = SecretStr("")
     # Named keys (api/keys.py): a TOML file of [[key]] tables, each a name, the key's
     # SHA-256, a level ("full" or "read") and the workspaces it may use (["*"]: all).
     # Read again when it changes. Set alone or with API_KEY: either turns the key check

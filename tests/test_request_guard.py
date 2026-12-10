@@ -292,13 +292,15 @@ def test_every_full_key_route_is_guarded_before_its_body_is_read() -> None:
     from fastapi.routing import APIRoute
     from qdrant_client import QdrantClient
 
-    from api.dependencies import require_full_key
+    from api.dependencies import require_full_key, require_metrics_access
     from api.request_guard import needs_full_key
     from tests.routes_http.support import hermetic_app, make_settings
 
     def requires_full_key(dependant: Dependant) -> bool:
         return any(
-            dep.call is require_full_key or requires_full_key(dep) for dep in dependant.dependencies
+            # /metrics takes a full key too, or the scrape-only METRICS_KEY (pass 37).
+            dep.call in (require_full_key, require_metrics_access) or requires_full_key(dep)
+            for dep in dependant.dependencies
         )
 
     examples = {"filename": "a.pdf", "job_id": "j1", "version": "123", "name": "legal"}

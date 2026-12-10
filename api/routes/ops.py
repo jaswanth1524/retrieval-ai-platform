@@ -12,9 +12,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from api.dependencies import (
     get_app_settings,
     key_grant,
-    require_all_workspaces,
     require_api_key,
-    require_full_key,
+    require_metrics_access,
     supplied_key_bytes,
 )
 from api.documents import SUPPORTED_EXTENSIONS
@@ -195,8 +194,9 @@ def register(app: FastAPI) -> None:
     # `outcome`, see api/metrics.py), but the counters still disclose usage volume and
     # rough corpus growth, and an operator who bothered to set a key did not intend to
     # publish those. A Prometheus scraper needs the header threaded into its scrape
-    # config; /health and /health/ready stay open for liveness either way.
-    @app.get("/metrics", dependencies=[Depends(require_full_key), Depends(require_all_workspaces)])
+    # config — METRICS_KEY, which opens nothing else; /health and /health/ready stay
+    # open for liveness either way.
+    @app.get("/metrics", dependencies=[Depends(require_metrics_access)])
     def metrics() -> Response:
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

@@ -31,6 +31,7 @@ from api.dependencies import (
     READ_ONLY_KEY_ERROR,
     get_app_settings,
     key_grant,
+    metrics_key_matches,
     remember_grant,
 )
 from api.keys import RESERVED_NAMES, KeyGrant, note_used
@@ -442,26 +443,32 @@ class RequestGuardMiddleware:
                 self._refused(scope, "locked_out")
                 await _reject_rate_limited(send, locked)
                 return
-            grant = key_grant(settings, headers.get(b"x-api-key"))
-            if grant is None:
-                self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
-                # Counted on every method: guessing the key is the attempt to limit —
-                # by its own limit too, so a server without RATE_LIMIT_PER_MINUTE isn't
-                # open to unlimited guesses.
-                wait = max(self._rate_limited(scope, settings), self._failed_key(scope, settings))
-                if wait > 0:
-                    await _reject_rate_limited(send, wait)
+            if path == "/metrics" and metrics_key_matches(settings, headers.get(b"x-api-key")):
+                # METRICS_KEY: a scraper's key, good for this one route and no other.
+                set_actor("metrics", str(client[0]) if client else "unknown", "metrics")
+            else:
+                grant = key_grant(settings, headers.get(b"x-api-key"))
+                if grant is None:
+                    self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
+                    # Counted on every method: guessing the key is the attempt to limit —
+                    # by its own limit too, so a server without RATE_LIMIT_PER_MINUTE isn't
+                    # open to unlimited guesses.
+                    wait = max(
+                        self._rate_limited(scope, settings), self._failed_key(scope, settings)
+                    )
+                    if wait > 0:
+                        await _reject_rate_limited(send, wait)
+                        return
+                    await _reject(send, 401, "Missing or invalid API key.")
                     return
-                await _reject(send, 401, "Missing or invalid API key.")
-                return
-            if grant.level == "read" and needs_full_key(method, path):
-                self._refused(scope, "read_only")
-                await _reject(send, 403, READ_ONLY_KEY_ERROR)
-                return
-            set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
-            remember_grant(settings, headers.get(b"x-api-key"), grant)
-            if grant.name not in RESERVED_NAMES:
-                note_used(grant.name)
+                if grant.level == "read" and needs_full_key(method, path):
+                    self._refused(scope, "read_only")
+                    await _reject(send, 403, READ_ONLY_KEY_ERROR)
+                    return
+                set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
+                remember_grant(settings, headers.get(b"x-api-key"), grant)
+                if grant.name not in RESERVED_NAMES:
+                    note_used(grant.name)
 
         if is_rate_limited(method, path):
             wait = self._rate_limited(scope, settings, grant)

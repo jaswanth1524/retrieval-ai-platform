@@ -242,6 +242,37 @@ def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
     return named
 
 
+def metrics_key_matches(settings: AppSettings, supplied: bytes | None) -> bool:
+    """Whether ``supplied`` is METRICS_KEY: a Prometheus scraper's key, for GET
+    /metrics only (it never matches when the setting is empty)."""
+
+    key = settings.metrics_key.get_secret_value()
+    return bool(key) and supplied is not None and _same_key(supplied, key)
+
+
+def require_metrics_access(
+    settings: Annotated[AppSettings, Depends(get_app_settings)],
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> None:
+    """/metrics: METRICS_KEY, or a full key that may use every workspace — so a scraper
+    needn't hold a key that can delete or export the corpus."""
+
+    if not settings.auth_required:
+        return
+    supplied = supplied_key_bytes(x_api_key)
+    if metrics_key_matches(settings, supplied):
+        return
+    grant = key_grant(settings, supplied)
+    if grant is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing or invalid API key."
+        )
+    if grant.level == "read":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY_KEY_ERROR)
+    if not grant.everywhere:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ALL_WORKSPACES_ERROR)
+
+
 def key_access(settings: AppSettings, supplied: bytes | None) -> KeyAccess:
     """What ``supplied`` unlocks: "full", "read" or "none" (see ``key_grant``)."""
 
