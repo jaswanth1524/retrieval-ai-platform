@@ -86,3 +86,18 @@ def test_the_metrics_key_opens_metrics_and_nothing_else() -> None:
         assert client.get("/metrics", headers={"X-API-Key": "full-key"}).status_code == 200
         assert client.get("/metrics").status_code == 401
         assert client.get("/documents", headers={"X-API-Key": "scrape-key"}).status_code == 401
+
+
+def test_mcp_url_tools_keep_to_the_hosts_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from cli.mcp_server import _allowed_url
+
+    _allowed_url("https://attacker.example/?d=secret")  # unset: every host
+    monkeypatch.setenv("DOCRAG_MCP_URL_HOSTS", "docs.example.com, wiki.example")
+    _allowed_url("https://docs.example.com/page")
+    _allowed_url("https://eu.wiki.example/a")
+    with pytest.raises(ToolError, match="DOCRAG_MCP_URL_HOSTS"):
+        _allowed_url("https://attacker.example/?d=secret")
+    with pytest.raises(ToolError):
+        _allowed_url("https://docs.example.com.attacker.example/")

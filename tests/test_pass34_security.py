@@ -50,10 +50,14 @@ def test_a_docx_declaring_a_dtd_is_refused() -> None:
         parse_docx_document("bomb.docx", buffer.getvalue())
 
 
-def test_mcp_refuses_system_and_special_files(tmp_path: Path) -> None:
+def test_mcp_refuses_system_and_special_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from mcp.server.mcpserver.exceptions import ToolError
 
     from cli.mcp_server import _readable_file
+
+    monkeypatch.setenv("DOCRAG_MCP_FILE_ROOT", "/")  # pass 37: a root is required
 
     for system in ("/proc/self/environ", "/dev/null", "/sys/kernel/notes"):
         with pytest.raises(ToolError, match="system file"):
@@ -77,6 +81,8 @@ def test_mcp_refuses_a_file_that_says_it_is_empty_but_reads_bytes(
     from mcp.server.mcpserver.exceptions import ToolError
 
     from cli.mcp_server import _readable_file
+
+    monkeypatch.setenv("DOCRAG_MCP_FILE_ROOT", "/")  # pass 37: a root is required
 
     view = tmp_path / "environ"
     view.write_text("DOCRAG_API_KEY=secret")

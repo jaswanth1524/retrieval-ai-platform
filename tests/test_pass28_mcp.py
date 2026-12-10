@@ -121,6 +121,7 @@ async def test_add_file_sends_a_local_file_and_never_replaces_unasked(
     note = tmp_path / "docs" / "beta.md"
     note.parent.mkdir()
     note.write_text("# Beta\nBeta is the second letter.")
+    monkeypatch.setenv("DOCRAG_MCP_FILE_ROOT", str(tmp_path))
     queued = text_of(await writer.call_tool("add_file", {"path": str(note)}))
     assert queued.startswith("Queued beta.md as job ")
     headers = {"X-API-Key": "full-key"}
