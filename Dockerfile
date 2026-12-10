@@ -6,7 +6,9 @@
 FROM --platform=$BUILDPLATFORM node:22-slim@sha256:43ac6c60b8f89723f746e8a92ce91abd5017e627ce1ddfe4238355d3a30b772c AS frontend-build
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+# No dependency install scripts: the build needs none (esbuild and rollup ship their
+# binaries as optional packages), and one would run with the build's access.
+RUN npm ci --ignore-scripts
 COPY frontend/ ./
 RUN npm run build
 

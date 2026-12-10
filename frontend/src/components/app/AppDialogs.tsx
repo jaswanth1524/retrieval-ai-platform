@@ -77,7 +77,7 @@ export default function AppDialogs({
       <Suspense fallback={null}>
         <Presence when={verify}>{(props) => (props ? <VerifyDialog {...props} /> : null)}</Presence>
       </Suspense>
-      <Suspense fallback={null}>{share && <SharedView {...share} />}</Suspense>
+      <Suspense fallback={null}>{share && <SharedView key={share.shareId} {...share} />}</Suspense>
       <Suspense fallback={null}>
         <Presence when={summary}>{(props) => (props ? <SummaryDialog {...props} /> : null)}</Presence>
       </Suspense>

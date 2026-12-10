@@ -31,6 +31,7 @@ from api.dependencies import (
     READ_ONLY_KEY_ERROR,
     get_app_settings,
     key_grant,
+    metrics_key_matches,
     remember_grant,
 )
 from api.keys import RESERVED_NAMES, KeyGrant, note_used
@@ -303,6 +304,12 @@ def _address(scope: Scope) -> str:
     return client_bucket(str(client[0])) if client else "unknown"
 
 
+def _guess_bucket(scope: Scope) -> str:
+    # Wrong-key guesses count by /48 for IPv6: one site's allocation.
+    client = scope.get("client")
+    return client_bucket(str(client[0]), 48) if client else "unknown"
+
+
 class RequestGuardMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -374,8 +381,19 @@ class RequestGuardMiddleware:
         if per_minute <= 0:
             return 0.0
         limiter = self._failed_key_limiters.setdefault(per_minute, RateLimiter(per_minute))
-        client = scope.get("client")
-        return limiter.take(client_bucket(str(client[0]), 48) if client else "unknown")
+        return limiter.take(_guess_bucket(scope))
+
+    def _locked_out(self, scope: Scope, settings: AppSettings) -> float:
+        """Seconds until this client may try a key again, spending nothing: 0.0 unless
+        its wrong-key tokens are spent. Checked before the key is compared, so a client
+        past FAILED_KEY_ATTEMPTS_PER_MINUTE gets no further guesses judged — the right
+        key included — until the bucket refills."""
+
+        per_minute = int(settings.failed_key_attempts_per_minute)
+        limiter = self._failed_key_limiters.get(per_minute)
+        if per_minute <= 0 or limiter is None:
+            return 0.0
+        return limiter.wait_for(_guess_bucket(scope))
 
     def _settings(self, scope: Scope) -> AppSettings:
         # Through the app's dependency overrides, so tests (and anything else that
@@ -420,26 +438,37 @@ class RequestGuardMiddleware:
             if sum(1 for key, _ in raw_headers if key.lower() == b"x-api-key") > 1:
                 await _reject(send, 400, "Send a single X-API-Key header.")
                 return
-            grant = key_grant(settings, headers.get(b"x-api-key"))
-            if grant is None:
-                self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
-                # Counted on every method: guessing the key is the attempt to limit —
-                # by its own limit too, so a server without RATE_LIMIT_PER_MINUTE isn't
-                # open to unlimited guesses.
-                wait = max(self._rate_limited(scope, settings), self._failed_key(scope, settings))
-                if wait > 0:
-                    await _reject_rate_limited(send, wait)
+            locked = self._locked_out(scope, settings)
+            if locked > 0:
+                self._refused(scope, "locked_out")
+                await _reject_rate_limited(send, locked)
+                return
+            if path == "/metrics" and metrics_key_matches(settings, headers.get(b"x-api-key")):
+                # METRICS_KEY: a scraper's key, good for this one route and no other.
+                set_actor("metrics", str(client[0]) if client else "unknown", "metrics")
+            else:
+                grant = key_grant(settings, headers.get(b"x-api-key"))
+                if grant is None:
+                    self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
+                    # Counted on every method: guessing the key is the attempt to limit —
+                    # by its own limit too, so a server without RATE_LIMIT_PER_MINUTE isn't
+                    # open to unlimited guesses.
+                    wait = max(
+                        self._rate_limited(scope, settings), self._failed_key(scope, settings)
+                    )
+                    if wait > 0:
+                        await _reject_rate_limited(send, wait)
+                        return
+                    await _reject(send, 401, "Missing or invalid API key.")
                     return
-                await _reject(send, 401, "Missing or invalid API key.")
-                return
-            if grant.level == "read" and needs_full_key(method, path):
-                self._refused(scope, "read_only")
-                await _reject(send, 403, READ_ONLY_KEY_ERROR)
-                return
-            set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
-            remember_grant(settings, headers.get(b"x-api-key"), grant)
-            if grant.name not in RESERVED_NAMES:
-                note_used(grant.name)
+                if grant.level == "read" and needs_full_key(method, path):
+                    self._refused(scope, "read_only")
+                    await _reject(send, 403, READ_ONLY_KEY_ERROR)
+                    return
+                set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
+                remember_grant(settings, headers.get(b"x-api-key"), grant)
+                if grant.name not in RESERVED_NAMES:
+                    note_used(grant.name)
 
         if is_rate_limited(method, path):
             wait = self._rate_limited(scope, settings, grant)

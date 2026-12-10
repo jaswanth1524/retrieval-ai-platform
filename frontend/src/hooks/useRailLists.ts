@@ -65,6 +65,9 @@ export function useRailLists(
     onError,
     'Could not load traces.',
     `${workspace}\u0000${traceAnswerFilter}`,
+    // Only another workspace blanks it: the answer filter re-reads the list in place
+    // (blanking it lost the scroll position).
+    workspace,
   );
 
   return {

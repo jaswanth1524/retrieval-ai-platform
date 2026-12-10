@@ -43,7 +43,9 @@ from typing import Any
 
 from api.documents import CHUNKER_VERSION, SUPPORTED_EXTENSIONS
 from api.generation import ChatGenerator, ChatMessage
+from api.llm import GenerationError
 from api.pipeline import RagPipeline, trace_model_name
+from api.repository import _scope_filter
 from api.reranking import Reranker
 from api.retrieval import QueryEmbeddingProvider, embed_query, points_to_chunks
 from api.settings import AppSettings, get_settings
@@ -76,11 +78,20 @@ ARMS: tuple[str, ...] = ("reranked", "fused", "dense", "sparse", "decomposed")
 class _NoGenerator:
     """Stands in when no LLM is configured: retrieval needs one only for query expansion."""
 
+    # GenerationError, as a provider that is down raises: the pipeline's expansion,
+    # decomposition and condense steps fall back on it (a RuntimeError crashed the run).
     def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        raise RuntimeError("Query expansion needs an LLM; pass a generator.")
+        raise GenerationError("Query expansion needs an LLM; pass a generator.")
 
     def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Any:
-        raise RuntimeError("Query expansion needs an LLM; pass a generator.")
+        raise GenerationError("Query expansion needs an LLM; pass a generator.")
+
+
+def _turns(history: Sequence[dict[str, str]]) -> list[ChatMessage]:
+    return [
+        {"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]}
+        for m in history
+    ]
 
 
 class HarnessDataError(ValueError):
@@ -218,15 +229,14 @@ def rank_for_question(
     raw_question = question
     if history:
         pipeline = _pipeline(repository, embedding_provider, reranker, settings, generator)
-        turns: list[ChatMessage] = [
-            {"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]}
-            for m in history
-        ]
-        question = pipeline.retrieval_query(question, turns)
+        question = pipeline.retrieval_query(question, _turns(history))
 
     if arm in ("dense", "sparse"):
         embedding = embed_query(question, embedding_provider)
-        chunks = points_to_chunks(repository.search_leg(settings, embedding, arm))
+        # Scoped as the other arms are: unscoped, the legs were scored on a wider
+        # corpus than the reranker, which skewed comparisons in the reranker's favour.
+        scope = _scope_filter(filenames, tags)
+        chunks = points_to_chunks(repository.search_leg(settings, embedding, arm, scope))
         return RankedResult(
             filenames=[chunk.filename for chunk in chunks],
             chunk_ids=[chunk.chunk_id for chunk in chunks],
@@ -277,11 +287,7 @@ def scored_for_question(
     pipeline = _pipeline(repository, embedding_provider, reranker, settings, generator)
     query = question
     if history:
-        turns: list[ChatMessage] = [
-            {"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]}
-            for m in history
-        ]
-        query = pipeline.retrieval_query(question, turns)
+        query = pipeline.retrieval_query(question, _turns(history))
     phase = pipeline.retrieve(
         query,
         filenames=filenames,
@@ -307,30 +313,39 @@ def run_sweep(
     settings = collaborators.settings
     current = {name: getattr(settings, name) for name in grid}
     full_grid = {name: sorted({*values, current[name]}) for name, values in grid.items()}
+    # Settings deciding which candidates are scored: a retrieval run per combination of
+    # them; the rest replayed over each run's scored candidates.
+    retrieval_grid = {k: v for k, v in full_grid.items() if k in sweep.RETRIEVAL_SWEEPABLE}
+    replay_grid = {k: v for k, v in full_grid.items() if k not in sweep.RETRIEVAL_SWEEPABLE}
     passage_ids = resolve_passages(examples, collaborators.repository, settings)
-    scored = [
-        scored_for_question(
-            example.question,
-            history=example.history,
-            repository=collaborators.repository,
-            embedding_provider=collaborators.embedding_provider,
-            reranker=collaborators.reranker,
-            settings=settings,
-            generator=getattr(collaborators, "generator", None),
-            filenames=sorted(example.filenames) or None,
-            tags=sorted(example.tags) or None,
-        )
-        for example in examples
-    ]
     rows = []
-    for combo in sweep.combinations(full_grid):
-        rows.append(
-            {
-                "settings": combo,
-                "current": combo == current,
-                "aggregate": sweep.score_combo(examples, scored, passage_ids, settings, combo, ks),
-            }
-        )
+    for retrieval_combo in sweep.combinations(retrieval_grid):
+        run_settings = settings.model_copy(update=retrieval_combo)
+        scored = [
+            scored_for_question(
+                example.question,
+                history=example.history,
+                repository=collaborators.repository,
+                embedding_provider=collaborators.embedding_provider,
+                reranker=collaborators.reranker,
+                settings=run_settings,
+                generator=getattr(collaborators, "generator", None),
+                filenames=sorted(example.filenames) or None,
+                tags=sorted(example.tags) or None,
+            )
+            for example in examples
+        ]
+        for replay_combo in sweep.combinations(replay_grid):
+            combo = {**retrieval_combo, **replay_combo}
+            rows.append(
+                {
+                    "settings": combo,
+                    "current": combo == current,
+                    "aggregate": sweep.score_combo(
+                        examples, scored, passage_ids, run_settings, replay_combo, ks
+                    ),
+                }
+            )
 
     def order(row: Mapping[str, Any]) -> tuple[float, float]:
         value = sweep.metric(row["aggregate"], rank_by)
@@ -707,8 +722,8 @@ def run_retrieval_eval(
 
 def server_ranker(client: Any, top_k: int) -> Callable[[RetrievalExample], RankedResult]:
     """Rank an example with a running DocRAG's ``POST /search`` (``cli.client``): the
-    deployment's own models, settings and corpus. A follow-up is searched as typed (the
-    search route has no conversation)."""
+    deployment's own models, settings and corpus. A follow-up is sent with its history,
+    which the server rewrites it with first, as the local mode does."""
 
     def rank(example: RetrievalExample) -> RankedResult:
         started = time.monotonic()
@@ -717,6 +732,7 @@ def server_ranker(client: Any, top_k: int) -> Callable[[RetrievalExample], Ranke
             filenames=sorted(example.filenames) or None,
             top_k=top_k,
             tags=sorted(example.tags) or None,
+            history=list(example.history) or None,
         )
         results = response.get("results", [])
         return RankedResult(
@@ -1235,17 +1251,23 @@ def run_calibrate(examples: Sequence[RetrievalExample], collaborators: Collabora
         collaborators.embedding_provider,
         collaborators.reranker,
         settings,
-        None,
+        # The LLM as configured: query expansion and decomposition need it, as the API's
+        # retrieval does, and a follow-up is rewritten with its history first.
+        collaborators.generator,
     )
     answerable: list[float] = []
     unanswerable: list[float] = []
     for example in examples:
         if not example.labeled or example.task:
             continue
+        question = example.question
+        if example.history:
+            question = pipeline.retrieval_query(question, _turns(example.history))
         phase = pipeline.retrieve(
-            example.question,
+            question,
             filenames=sorted(example.filenames) or None,
             tags=sorted(example.tags) or None,
+            also_search=example.question if question != example.question else None,
         )
         scores = [c.rerank_score for c in phase.scored_chunks]
         top = max(scores, default=float("-inf"))

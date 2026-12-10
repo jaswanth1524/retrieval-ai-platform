@@ -120,7 +120,7 @@ def test_mcp_add_file_refuses_client_settings_and_files_holding_the_key(
 
     from cli.mcp_server import _readable_file, _refuse_key_inside, _refuse_unsupported
 
-    monkeypatch.delenv("DOCRAG_MCP_FILE_ROOT", raising=False)
+    monkeypatch.setenv("DOCRAG_MCP_FILE_ROOT", "/")  # pass 37: a root is required
     folder = tmp_path / "Application Support" / "Claude"
     folder.mkdir(parents=True)
     config = folder / "claude_desktop_config.json"

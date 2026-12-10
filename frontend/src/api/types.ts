@@ -253,6 +253,8 @@ export interface SearchResponse {
    *  closest passages (typical of a one- or two-word search). Absent from older servers. */
   weak_matches?: boolean;
   explanation?: SearchExplanationResponse | null;
+  /** With `history`: the standalone query a follow-up was rewritten into. */
+  searched_as?: string | null;
 }
 
 export interface FeedbackItemResponse {

@@ -1514,6 +1514,13 @@ class SearchRequest(PassageNarrowing):
         "archived document by name or tag lower), unless the query asks about the past. "
         "Not with workspaces.",
     )
+    history: list[HistoryMessageRequest] | None = Field(
+        default=None,
+        max_length=REQUEST_HISTORY_MAX_MESSAGES,
+        description="The conversation a follow-up belongs to, oldest first: the query is "
+        "rewritten into a standalone one first (an LLM call, as /questions makes) and both "
+        "are searched. Not with like_chunk_id.",
+    )
 
     @model_validator(mode="after")
     def _query_or_passage(self) -> SearchRequest:
@@ -1680,6 +1687,8 @@ class SearchResponse(BaseModel):
     weak_matches: bool = False
     # With `explain` and an expected passage: where it was lost.
     explanation: SearchExplanationResponse | None = None
+    # With `history`: the standalone query the follow-up was rewritten into.
+    searched_as: str | None = None
 
 
 class ArchiveSkipResponse(BaseModel):

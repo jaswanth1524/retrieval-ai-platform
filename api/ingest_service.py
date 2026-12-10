@@ -220,6 +220,7 @@ class IngestService:
                 before_first_write=start_writing,
                 tags=tags,
                 watched_from=watched_from or self._watched_from,
+                carry_refresh=source is not None and source.carry_refresh,
             )
         finally:
             # Even a failed ingest may have written points; cached answers could
@@ -305,13 +306,22 @@ class IngestService:
             # or another refresh interval: only those change, or every refresh would
             # re-embed the document. No answer reads them, so the listing is patched
             # and the answer cache kept (a re-stamping CDN used to empty it each time).
+            # A carried interval is the one stored now (read under this lock), not the
+            # one read before the fetch: a PATCH meanwhile stays.
+            minutes = (
+                meta.source_refresh_minutes
+                if source is not None and source.carry_refresh
+                else source.refresh_minutes
+                if source is not None
+                else None
+            )
             if source is not None and (
                 meta.source_etag,
                 meta.source_last_modified,
                 meta.source_refresh_minutes,
-            ) != (source.etag, source.last_modified, source.refresh_minutes):
+            ) != (source.etag, source.last_modified, minutes):
                 self._repository.set_source_details(
-                    settings, name, source.etag, source.last_modified, source.refresh_minutes
+                    settings, name, source.etag, source.last_modified, minutes
                 )
                 self._repository.refresh_listed(settings, [name])
             # The upload time is read by answers (RECENCY_BOOST_WEIGHT, uploaded_after).

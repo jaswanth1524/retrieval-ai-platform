@@ -4520,6 +4520,22 @@
       ],
       "title": "Filenames"
      },
+     "history": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/HistoryMessageRequest"
+        },
+        "maxItems": 12,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The conversation a follow-up belongs to, oldest first: the query is rewritten into a standalone one first (an LLM call, as /questions makes) and both are searched. Not with like_chunk_id.",
+      "title": "History"
+     },
      "like_chunk_id": {
       "anyOf": [
        {
@@ -4679,6 +4695,17 @@
       },
       "title": "Results",
       "type": "array"
+     },
+     "searched_as": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Searched As"
      },
      "timings": {
       "$ref": "#/components/schemas/SearchTimingsResponse"

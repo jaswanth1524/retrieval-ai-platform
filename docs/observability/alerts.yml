@@ -9,7 +9,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Scheduled backup of workspace {{ $labels.workspace }} is failing"
-          description: "The last BACKUP_DIR attempt failed; GET /health/ready names the error."
+          description: "The last BACKUP_DIR attempt failed; GET /health/ready names the error (with a key set it only says one failed: the server log has the error)."
 
       - alert: DocragBackupStale
         # Two intervals at the default BACKUP_INTERVAL_HOURS=24.
@@ -104,3 +104,12 @@ groups:
         annotations:
           summary: "Over 10% of answers state numbers their sources don't contain"
           description: "Check a few in Needs review; a weaker model or a cut prompt is the usual cause."
+
+      - alert: DocragKeyGuessing
+        # Wrong or missing keys, and clients held back for them (pass 37's lockout): a
+        # few a minute is a mistyped key; this many is someone trying keys.
+        expr: sum(increase(docrag_auth_failures_total{reason=~"invalid|locked_out"}[10m])) > 50
+        labels: {severity: warning}
+        annotations:
+          summary: "Many requests with a wrong API key"
+          description: "The server log names the address (one line a minute); FAILED_KEY_ATTEMPTS_PER_MINUTE holds each client back. Check FORWARDED_ALLOW_IPS if every address looks the same."

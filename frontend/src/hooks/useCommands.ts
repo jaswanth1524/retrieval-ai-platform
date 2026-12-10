@@ -40,6 +40,12 @@ export interface CommandState {
 // the commands, and the corpus panel's filter is the way through a corpus that size.
 export const PALETTE_MAX_DOCUMENTS = 300;
 
+// Why a command is greyed out, said beside it.
+const NO_TURNS = 'This conversation has no messages yet';
+const NO_ANSWER = 'No answer here yet';
+const WAIT_FOR_ANSWER = 'Wait for the answer being written';
+const NO_SUMMARIES = 'Not available until the server is ready (or with this key)';
+
 /** What the commands do. Read when a command runs, so they needn't be stable. */
 export interface CommandActions {
   newConversation: () => void;
@@ -159,6 +165,7 @@ export function useCommands(
         shortcut: '⌘,',
         run: () => run.current.openSettings(),
         disabled: !configLoaded,
+        disabledReason: 'Still connecting to the server',
       },
       {
         id: 'toggle-inspector',
@@ -180,6 +187,7 @@ export function useCommands(
         glyph: '☰',
         label: 'Ask a batch of questions',
         disabled: summarizeDisabled,
+        disabledReason: NO_SUMMARIES,
         run: () => run.current.askBatch?.(),
       },
       {
@@ -207,6 +215,7 @@ export function useCommands(
         label: 'Export conversation as Markdown',
         run: () => run.current.exportMarkdown(),
         disabled: !hasTurns,
+        disabledReason: NO_TURNS,
       },
       {
         id: 'export-html',
@@ -214,6 +223,7 @@ export function useCommands(
         label: 'Export conversation as a web page (HTML)',
         run: () => run.current.exportHtml?.(),
         disabled: !hasTurns,
+        disabledReason: NO_TURNS,
       },
       {
         id: 'export-json',
@@ -221,6 +231,7 @@ export function useCommands(
         label: 'Export conversation as JSON',
         run: () => run.current.exportJson(),
         disabled: !hasTurns,
+        disabledReason: NO_TURNS,
       },
       {
         id: 'export-sources',
@@ -228,6 +239,7 @@ export function useCommands(
         label: 'Export cited sources (CSV)',
         run: () => run.current.exportCitedSources?.(),
         disabled: !hasAnswer,
+        disabledReason: NO_ANSWER,
       },
       {
         id: 'print',
@@ -235,6 +247,7 @@ export function useCommands(
         label: 'Print conversation',
         run: () => run.current.printConversation?.(),
         disabled: !hasTurns,
+        disabledReason: NO_TURNS,
       },
       ...(sharing
         ? [
@@ -244,6 +257,7 @@ export function useCommands(
               label: 'Share this conversation by link',
               run: () => run.current.shareConversation?.(),
               disabled: !hasAnswer,
+              disabledReason: NO_ANSWER,
             },
           ]
         : []),
@@ -253,6 +267,7 @@ export function useCommands(
         label: 'Export all conversations (JSON)',
         run: () => run.current.exportAllConversations?.(),
         disabled: conversations.every((conversation) => conversation.turnCount === 0),
+        disabledReason: 'No conversation has any messages yet',
       },
       {
         id: 'copy-answer',
@@ -260,6 +275,7 @@ export function useCommands(
         label: 'Copy the last answer',
         run: () => run.current.copyLastAnswer?.(),
         disabled: !hasAnswer,
+        disabledReason: NO_ANSWER,
       },
       ...(scopedFilenames?.length === 1 || scopedFilenames?.length === 2
         ? [
@@ -272,6 +288,7 @@ export function useCommands(
                   : `Compare ${scopedFilenames[0]} and ${scopedFilenames[1]}`,
               run: () => run.current.summarize?.(scopedFilenames),
               disabled: answerInFlight || summarizeDisabled,
+              disabledReason: summarizeDisabled ? NO_SUMMARIES : WAIT_FOR_ANSWER,
             },
           ]
         : []),
@@ -309,6 +326,7 @@ export function useCommands(
               label: 'Restore documents from a backup (zip)',
               run: () => run.current.restoreBackup(),
               disabled: restoring,
+              disabledReason: 'A restore is already running',
             },
             {
               id: 'export-corpus',
@@ -344,6 +362,7 @@ export function useCommands(
         label: 'Clear this conversation',
         run: () => run.current.clear(),
         disabled: pending || !hasTurns,
+        disabledReason: pending ? WAIT_FOR_ANSWER : NO_TURNS,
       },
       ...(documents && documents.length <= PALETTE_MAX_DOCUMENTS
         ? documents.flatMap((filename) => [
@@ -359,6 +378,7 @@ export function useCommands(
               label: `Summarize: ${filename}`,
               run: () => run.current.summarize?.([filename]),
               disabled: answerInFlight || summarizeDisabled,
+              disabledReason: summarizeDisabled ? NO_SUMMARIES : WAIT_FOR_ANSWER,
             },
           ])
         : []),

@@ -1,6 +1,7 @@
+/* Height: the dialog's own cap, which allows for the backdrop's top offset (a taller one
+   put the buttons below the edge of a phone's screen). */
 .shared-view {
   width: 720px;
-  max-height: calc(100dvh - 32px);
   overflow-y: auto;
 }
 

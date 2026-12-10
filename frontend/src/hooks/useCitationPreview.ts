@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { CitationResponse } from '../api/types';
 import { CITATION_PREFETCH_DWELL_MS } from '../appHelpers';
 import { prefetchCitationContent } from '../utils/contentPrefetch';
+import { modalDialogOpen } from '../utils/openDialog';
 
 /** The hovered citation, held outside React state: as App state every pointer move on
  *  or off a citation re-rendered the whole app. Only the preview layer subscribes. */
@@ -74,8 +75,16 @@ export function useHoveredCitation(store: HoveredCitationStore): CitationRespons
     if (!hovered) return;
     // Captured, and stopped there: this Escape is the preview's alone. Reaching the
     // composer too, it also stopped the answer being written.
+    // A preview shown inside a dialog (the Inspector's overlay) keeps its Escape.
+    const inDialog = modalDialogOpen();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (!inDialog && modalDialogOpen()) {
+        // A dialog opened over it (⌘K while still hovering): this Escape is the
+        // dialog's, which took a second press when the preview kept it.
+        store.set(null);
+        return;
+      }
       event.stopPropagation();
       event.preventDefault();
       store.set(null);

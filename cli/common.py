@@ -4,11 +4,49 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any, TextIO
+import re
+from typing import Any, TextIO, cast
 
 from cli.client import (
     DocragClient,
 )
+
+# C0 and C1 controls but tab and newline: what a terminal acts on rather than shows.
+_TERMINAL_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+class TerminalSafe:
+    """A terminal stream that shows control characters as U+FFFD: answers, passages and
+    names are document text, and a document holding ``ESC]52;…`` could set the
+    clipboard, hide a link's target or overwrite a citation line. Wraps only a
+    terminal — piped output (JSON, files) is left exactly as the server sent it."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        self._stream.write(_TERMINAL_CONTROLS.sub("\ufffd", text))
+        return len(text)
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def terminal_safe(stream: TextIO) -> TextIO:
+    """``stream`` wrapped by :class:`TerminalSafe` when it is a terminal."""
+
+    if isinstance(stream, TerminalSafe):
+        return stream
+    try:
+        tty = stream.isatty()
+    except (AttributeError, ValueError):
+        return stream
+    return cast(TextIO, TerminalSafe(stream)) if tty else stream
+
 
 # `ask --strict`: the documents don't answer the question (a script can tell).
 EXIT_NOT_ANSWERED = 3

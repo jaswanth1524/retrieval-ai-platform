@@ -118,8 +118,9 @@ def test_wrong_keys_are_limited_even_with_the_rate_limit_off() -> None:
             client.get("/documents", headers={"X-API-Key": "guess"}).status_code for _ in range(5)
         ]
         assert codes == [401, 401, 401, 429, 429]
-        # The right key is never held back.
-        assert client.get("/documents", headers={"X-API-Key": "right-key"}).status_code == 200
+        # Pass 37: past the limit no key is checked, the right one included, or the
+        # limit only changed the status code of a wrong guess.
+        assert client.get("/documents", headers={"X-API-Key": "right-key"}).status_code == 429
     clear_dependency_caches()
 
 

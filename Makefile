@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -165,3 +165,13 @@ bench:
 eval-report:
 	uv run python -m eval.harness report $(EVAL_OUT) --output eval-report.html \
 		$(if $(wildcard eval-ragas.json),--ragas eval-ragas.json,)
+
+# Check a released image's cosign signature (keyless: signed by release.yml on a v* tag
+# of this repository) before running it, e.g. make verify-image DOCRAG_VERSION=0.2.0.
+DOCRAG_IMAGE ?= ghcr.io/jaswanth1524/retrieval-ai-platform
+DOCRAG_REPO ?= jaswanth1524/retrieval-ai-platform
+verify-image:
+	@test -n "$(DOCRAG_VERSION)" || { echo "set DOCRAG_VERSION (e.g. 0.2.0)"; exit 2; }
+	cosign verify "$(DOCRAG_IMAGE):$(DOCRAG_VERSION)" \
+		--certificate-oidc-issuer https://token.actions.githubusercontent.com \
+		--certificate-identity-regexp '^https://github\.com/$(DOCRAG_REPO)/\.github/workflows/release\.yml@refs/tags/v'

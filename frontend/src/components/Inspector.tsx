@@ -29,6 +29,9 @@ interface InspectorProps {
    *  why fetching before this flips true reliably 404s. Defaults true: a trace pinned
    *  from the trace browser is always for an already-completed turn. */
   traceReady?: boolean;
+  /** The workspace the inspected trace was recorded in ('' = the default); the one in
+   *  use when absent. */
+  traceWorkspace?: string;
   onOpenSource?: (
     filename: string,
     chunkId: string,
@@ -49,12 +52,13 @@ function Inspector({
   sources,
   traceId,
   traceReady = true,
+  traceWorkspace,
   onOpenSource,
   overlay = false,
   sourcesEmptyMessage,
 }: InspectorProps) {
   const tabs = engineerMode ? ENGINEER_TABS : READER_TABS;
-  const state = useTrace(traceId, traceReady);
+  const state = useTrace(traceId, traceReady, traceWorkspace);
   const panelRef = useDialog<HTMLElement>(overlay, onClose);
   const idPrefix = useId();
   const tabId = (name: InspectorTab) => `${idPrefix}-tab-${name}`;

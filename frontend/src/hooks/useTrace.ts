@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiClientError, api, apiErrorMessage } from '../api/client';
+import { ApiClientError, api, apiErrorMessage, onApiKeyChange } from '../api/client';
 import type { TraceDetailResponse } from '../api/types';
 
 /** What the inspector knows about one turn's trace.
@@ -28,10 +28,17 @@ const STILL_GENERATING = 'The trace will be available once this answer finishes 
 // page. Capped because a long session inspects many turns and each trace carries the
 // full prompt plus every candidate — tens of KB apiece.
 const MAX_CACHED = 40;
+// Keyed by workspace and id: a trace is read from the workspace it was recorded in.
 const cache = new Map<string, TraceDetailResponse>();
+// Another key may not read them: a more restricted key kept seeing traces it can't fetch.
+onApiKeyChange(() => cache.clear());
 
-function remember(traceId: string, trace: TraceDetailResponse): void {
-  cache.set(traceId, trace);
+function cacheKey(traceId: string, workspace: string | undefined): string {
+  return `${workspace ?? ''}\u0000${traceId}`;
+}
+
+function remember(key: string, trace: TraceDetailResponse): void {
+  cache.set(key, trace);
   while (cache.size > MAX_CACHED) {
     const oldest = cache.keys().next();
     if (oldest.done) break;
@@ -53,12 +60,16 @@ function remember(traceId: string, trace: TraceDetailResponse): void {
  * (~19s of gap); a mocked SSE stream that resolves sources/delta/done synchronously
  * can never reproduce this race.
  */
-export function useTrace(traceId: string | null, ready = true): TraceState {
+/** ``workspace``: the one the trace was recorded in ('' = the default; undefined = the
+ *  one in use). A conversation opened from another workspace switches to it in a
+ *  parent's effect, after this one ran — read with the workspace in use, its traces
+ *  404'd and stayed "no longer on the server". */
+export function useTrace(traceId: string | null, ready = true, workspace?: string): TraceState {
   // Keyed by the trace it describes: when the inspected turn changes, the state from
   // the previous one would otherwise paint for a frame before the effect below reset it.
   const [keyed, setKeyed] = useState<{ id: string | null; state: TraceState }>(() => ({
     id: traceId,
-    state: initialState(traceId, ready),
+    state: initialState(traceId, ready, workspace),
   }));
   const setState = (state: TraceState) => setKeyed({ id: traceId, state });
   const [attempt, setAttempt] = useState(0);
@@ -68,7 +79,8 @@ export function useTrace(traceId: string | null, ready = true): TraceState {
       setState({ status: 'unavailable', reason: NO_TRACE_ID });
       return;
     }
-    const hit = cache.get(traceId);
+    const key = cacheKey(traceId, workspace);
+    const hit = cache.get(key);
     if (hit) {
       setState({ status: 'ready', trace: hit });
       return;
@@ -86,9 +98,9 @@ export function useTrace(traceId: string | null, ready = true): TraceState {
     const controller = new AbortController();
     setState({ status: 'loading' });
     api
-      .getTrace(traceId, controller.signal)
+      .getTrace(traceId, controller.signal, workspace)
       .then((trace) => {
-        remember(traceId, trace);
+        remember(key, trace);
         if (!controller.signal.aborted) setState({ status: 'ready', trace });
       })
       .catch((err: unknown) => {
@@ -107,14 +119,14 @@ export function useTrace(traceId: string | null, ready = true): TraceState {
     return () => controller.abort();
     // setState only closes over traceId, which is already a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceId, ready, attempt]);
+  }, [traceId, ready, attempt, workspace]);
 
-  return keyed.id === traceId ? keyed.state : initialState(traceId, ready);
+  return keyed.id === traceId ? keyed.state : initialState(traceId, ready, workspace);
 }
 
-function initialState(traceId: string | null, ready: boolean): TraceState {
+function initialState(traceId: string | null, ready: boolean, workspace: string | undefined): TraceState {
   if (traceId === null) return { status: 'unavailable', reason: NO_TRACE_ID };
-  const cached = cache.get(traceId);
+  const cached = cache.get(cacheKey(traceId, workspace));
   if (cached) return { status: 'ready', trace: cached };
   return ready ? { status: 'loading' } : { status: 'pending', reason: STILL_GENERATING };
 }

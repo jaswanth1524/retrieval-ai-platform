@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { announceAnswering, onOtherTabAnswering } from '../utils/chatChannel';
 
 // While answering, a tab says so this often; another tab's word older than the grace
-// below no longer counts (that tab was closed, or its answer ended unannounced).
+// below no longer counts (its answer ended unannounced). Long, since a hidden tab's
+// timers run about once a minute (Chrome's throttling): 12 s let the notice lapse while
+// that tab was still answering, and both tabs wrote into one conversation. A tab that
+// closes says so on `pagehide`.
 export const ANSWERING_HEARTBEAT_MS = 5000;
-const ANSWERING_GRACE_MS = 12_000;
+const ANSWERING_GRACE_MS = 90_000;
 
 type Word = { conversationId: string; turnId: string | null; at: number };
 
@@ -67,12 +70,17 @@ export function useOtherTabAnswers(
     if (answeringHere === null) return;
     const turn = answeringTurnHere;
     announceAnswering(answeringHere, turn);
-    const timer = window.setInterval(
-      () => announceAnswering(answeringHere, turn),
-      ANSWERING_HEARTBEAT_MS,
-    );
+    const announce = () => announceAnswering(answeringHere, turn);
+    const timer = window.setInterval(announce, ANSWERING_HEARTBEAT_MS);
+    // Hidden or shown again: said at once, not after a throttled timer's next run.
+    const onVisibility = () => announce();
+    const onPageHide = () => announceAnswering(null);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
       announceAnswering(null);
     };
   }, [answeringHere, answeringTurnHere]);

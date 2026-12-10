@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator, Sequence
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import StringConstraints
 
@@ -39,7 +39,7 @@ from api.routes.deps import (
     TraceOwnerDep,
     TraceStoreDep,
 )
-from api.routes.questions import question_slot
+from api.routes.questions import charge_runs, question_slot
 from api.routes.responses import trace_detail_response, trace_summary_response
 from api.schemas import (
     REQUEST_FILENAME_MAX_CHARS,
@@ -616,6 +616,7 @@ def rerun_trace(
 )
 def what_if(
     request: TraceWhatIfRequest,
+    http_request: Request,
     trace_store: TraceStoreDep,
     settings: SettingsDep,
     pipeline: RagPipelineDep,
@@ -637,6 +638,8 @@ def what_if(
         )
         if is_replayable(summary)
     ][: request.limit]
+    # A retrieval and rerank per saved question: counted as a batch counts its questions.
+    charge_runs(http_request, len(summaries), "a what-if counts each question it re-runs")
     if not _recheck_running.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A re-check is already running.")
     try:

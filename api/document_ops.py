@@ -141,6 +141,7 @@ def enqueue_refreshed(
             fetched.etag,
             fetched.last_modified,
             expected.source_refresh_minutes if expected is not None else refresh_minutes,
+            carry_refresh=expected is not None,
         ),
         tags=tags,
         dedupe=True,
@@ -278,12 +279,15 @@ def source_of(meta: DocumentMetadata, *, validators: bool = True) -> DocumentSou
     if not meta.source_url:
         return None
     if not validators:
-        return DocumentSource(meta.source_url, refresh_minutes=meta.source_refresh_minutes)
+        return DocumentSource(
+            meta.source_url, refresh_minutes=meta.source_refresh_minutes, carry_refresh=True
+        )
     return DocumentSource(
         meta.source_url,
         meta.source_etag,
         meta.source_last_modified,
         meta.source_refresh_minutes,
+        carry_refresh=True,
     )
 
 
@@ -368,11 +372,17 @@ def reindex_stale(
                     precondition=original_still_stored(store, name, identity),
                     source=source_of(meta),
                     kind="reindex",
+                    # Admitted only if nothing of the name is in flight, in one step: the
+                    # check above runs before the original is read, and the background
+                    # pass and a click could both pass it and index the document twice.
+                    alone=True,
                 )
             )
         except HTTPException as exc:
             if exc.status_code == 503:
                 deferred.append(name)
+            elif exc.status_code == 409:
+                in_progress.append(name)
             else:
                 failed.append(name)
         except Exception:

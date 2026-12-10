@@ -75,7 +75,11 @@ export function answerStreamHandlers(
   let streamedText = false;
   return {
     onStage: (serverStage, progress, reading) => {
-      actions.enterStage(actions.stageLabel(serverStage, progress), reading?.etaMs ?? null);
+      const label = actions.stageLabel(serverStage, progress);
+      // A stage this client doesn't know, once text is streaming, is still part of the
+      // writing: its generic label ("retrieving…") under a half-written answer was wrong.
+      const unknown = label === actions.stageLabel('');
+      actions.enterStage(streamedText && unknown ? writing : label, reading?.etaMs ?? null);
     },
     onSources: (sources, traceId) => {
       // Sources land the moment retrieval finishes, which is when generation starts; a

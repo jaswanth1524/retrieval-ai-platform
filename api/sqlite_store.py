@@ -4,13 +4,21 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import Lock
+
+logger = logging.getLogger(__name__)
+
+# Turning WAL on: tries, and the wait for the lock on each (then that times the try).
+WAL_SWITCH_ATTEMPTS = 5
+WAL_SWITCH_WAIT_SECONDS = 0.2
 
 _NOT_NULL_RE = re.compile(r"\bNOT\s+NULL\b", re.I)
 _DEFAULT_RE = re.compile(r"\bDEFAULT\b", re.I)
@@ -42,7 +50,13 @@ def add_missing_columns(
     added: list[str] = []
     for name, declaration in columns:
         if name not in present:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+            except sqlite3.OperationalError as exc:
+                # Another process (a second worker starting) added it since the look.
+                if "duplicate column name" not in str(exc):
+                    raise
+                continue
             added.append(name)
     return added
 
@@ -60,9 +74,25 @@ def enable_wal(path: str) -> None:
     if path != ":memory:":
         with contextlib.suppress(FileExistsError):
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    connection = sqlite3.connect(path)
+    # Switching the journal mode needs the database to itself, and SQLite answers "locked"
+    # at once rather than waiting: two requests building the same store on a fresh
+    # server (both the first to need it) failed one of them with a 500. Already WAL
+    # (every start after the first) needs no switch; otherwise a few short retries, and
+    # failing those it stays in rollback mode until the next start (WAL only speeds it).
+    connection = sqlite3.connect(path, timeout=WAL_SWITCH_WAIT_SECONDS)
     try:
-        connection.execute("PRAGMA journal_mode=WAL")
+        for attempt in range(WAL_SWITCH_ATTEMPTS):
+            try:
+                mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+                if str(mode).lower() == "wal":
+                    return
+                connection.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) and "busy" not in str(exc):
+                    raise
+                time.sleep(WAL_SWITCH_WAIT_SECONDS * (attempt + 1))
+        logger.warning("%s is busy and stays in rollback-journal mode until the next start.", path)
     finally:
         connection.close()
 

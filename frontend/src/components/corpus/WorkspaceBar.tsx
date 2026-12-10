@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import ConfirmInline from '../ConfirmInline';
+import { useWorkspaceBrowse, WORKSPACE_BROWSE_COMMIT_MS, workspaceOptions } from '../../hooks/useWorkspaceBrowse';
 import { isImeComposing } from '../../utils/keyboard';
 import { WORKSPACE_NAME_PATTERN } from '../../utils/limits';
 
@@ -22,23 +23,8 @@ interface WorkspaceBarProps {
   canCreate?: boolean;
 }
 
-/** How long the select waits, after the last key that moved it, before switching. */
-export const WORKSPACE_BROWSE_COMMIT_MS = 600;
-
-// Keys that move a closed <select>'s value one option at a time: Windows and Linux
-// browsers fire `change` on each, so arrowing past two workspaces switched twice
-// (re-listing the corpus and possibly opening a new chat each time). Letters too: they
-// jump to the matching option.
-const BROWSE_KEYS = new Set([
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
+// Kept here too: tests and callers import it from the bar.
+export { WORKSPACE_BROWSE_COMMIT_MS };
 
 /** Which corpus the panel, questions and searches use (WORKSPACES_ENABLED). */
 export default function WorkspaceBar({
@@ -57,14 +43,9 @@ export default function WorkspaceBar({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A workspace picked with the keyboard but not switched to yet (see BROWSE_KEYS):
-  // shown in the select (it is controlled — without this React snapped it back to
-  // `current` and the arrows could never get past the next option), switched to on
-  // Enter, on blur, or once the keys stop.
-  const [pending, setPending] = useState<string | null>(null);
-  const browsingRef = useRef(false);
-  const browseTimerRef = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(browseTimerRef.current), []);
+  // A workspace picked with the keyboard is switched to once the keys stop (see
+  // useWorkspaceBrowse).
+  const browse = useWorkspaceBrowse(current, onSwitch, () => setConfirmingDelete(false));
   const errorId = useId();
   const selectRef = useRef<HTMLSelectElement>(null);
   const newRef = useRef<HTMLButtonElement>(null);
@@ -80,10 +61,7 @@ export default function WorkspaceBar({
     (target ?? newRef.current ?? selectRef.current)?.focus();
   }, [refocus, busy]);
 
-  // The workspace in use is always an option: missing from the list (created while the
-  // list couldn't be read, or deleted elsewhere), the select showed "Default" while
-  // requests went to it.
-  const options = current && !workspaces.includes(current) ? [...workspaces, current] : workspaces;
+  const options = workspaceOptions(current, workspaces);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -95,13 +73,6 @@ export default function WorkspaceBar({
     } finally {
       setBusy(false);
     }
-  };
-
-  const commitSwitch = (value: string) => {
-    window.clearTimeout(browseTimerRef.current);
-    browseTimerRef.current = undefined;
-    setPending(null);
-    if (value !== current) onSwitch(value);
   };
 
   const cancelCreate = () => {
@@ -119,37 +90,11 @@ export default function WorkspaceBar({
         ref={selectRef}
         id="workspace-select"
         className="corpus-panel__workspace-select"
-        value={pending ?? current}
-        onPointerDown={() => {
-          browsingRef.current = false;
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && pending !== null) {
-            commitSwitch(pending);
-            return;
-          }
-          const typeahead =
-            event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-          if (BROWSE_KEYS.has(event.key) || typeahead) browsingRef.current = true;
-        }}
-        onChange={(event) => {
-          setConfirmingDelete(false);
-          const value = event.target.value;
-          if (!browsingRef.current) {
-            commitSwitch(value);
-            return;
-          }
-          setPending(value);
-          window.clearTimeout(browseTimerRef.current);
-          browseTimerRef.current = window.setTimeout(
-            () => commitSwitch(value),
-            WORKSPACE_BROWSE_COMMIT_MS,
-          );
-        }}
-        onBlur={() => {
-          browsingRef.current = false;
-          if (pending !== null) commitSwitch(pending);
-        }}
+        value={browse.value}
+        onPointerDown={browse.onPointerDown}
+        onKeyDown={browse.onKeyDown}
+        onChange={browse.onChange}
+        onBlur={browse.onBlur}
         disabled={disabled || busy}
         aria-describedby={error && !creating ? errorId : undefined}
         data-testid="workspace-select"

@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { useWorkspaceBrowse, workspaceOptions } from '../hooks/useWorkspaceBrowse';
 import { shortcutLabel } from '../utils/platform';
 import ConfirmInline from './ConfirmInline';
 import './ChatHeader.css';
@@ -30,7 +31,14 @@ interface ChatHeaderProps {
   workspace?: string;
   workspaces?: string[];
   onSwitchWorkspace?: (name: string) => void;
+  /** Locks the workspace select (while any answer streams, as the workspace bar does);
+   *  `disabled` when absent. */
+  workspaceDisabled?: boolean;
+  /** The key may use the default workspace (a named key may not): offer it. */
+  defaultAllowed?: boolean;
 }
+
+const NO_SWITCH = () => {};
 
 function ChatHeader({
   title,
@@ -49,10 +57,15 @@ function ChatHeader({
   workspace = '',
   workspaces,
   onSwitchWorkspace,
+  workspaceDisabled,
+  defaultAllowed = true,
 }: ChatHeaderProps) {
   // App keys this component by conversation, so a pending confirm can't carry over to
   // a different conversation.
   const [confirmingClear, setConfirmingClear] = useState(false);
+  // Arrowing through the closed select switches once the keys stop, not per option
+  // (each switch started a new conversation), as the workspace bar does.
+  const browse = useWorkspaceBrowse(workspace, onSwitchWorkspace ?? NO_SWITCH);
 
   // Arrow keys move between the two modes, as in any radio group; only the checked one
   // is in the tab order.
@@ -71,13 +84,16 @@ function ChatHeader({
         <label className="chat-header__workspace" title="The workspace this conversation asks in">
           <span className="visually-hidden">Workspace</span>
           <select
-            value={workspace}
-            onChange={(event) => onSwitchWorkspace(event.target.value)}
-            disabled={disabled}
+            value={browse.value}
+            onPointerDown={browse.onPointerDown}
+            onKeyDown={browse.onKeyDown}
+            onChange={browse.onChange}
+            onBlur={browse.onBlur}
+            disabled={workspaceDisabled ?? disabled}
             data-testid="chat-header-workspace"
           >
-            <option value="">default</option>
-            {workspaces.map((name) => (
+            {(defaultAllowed || workspace === '') && <option value="">default</option>}
+            {workspaceOptions(workspace, workspaces).map((name) => (
               <option key={name} value={name}>
                 {name}
               </option>

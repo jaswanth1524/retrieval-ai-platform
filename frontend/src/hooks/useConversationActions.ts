@@ -24,17 +24,22 @@ import type { ChatStorageV2, Conversation } from './chatPersistence';
 export interface ImportItem {
   raw: unknown;
   title?: string;
+  /** The workspace it was asked in ('' = the default), when known: a shared link's.
+   *  Absent, it joins the workspace in use. */
+  workspace?: string;
 }
 
 /** A conversation built from an export (a conversation object, or its turns alone), or
  *  null when it holds no valid turn. Fresh ids, so importing a file twice can't clash;
  *  ``keepDates`` keeps the export's own dates (else it is new, as of ``now``). An
- *  export carries no workspace: it joins the one it is imported into. */
+ *  export carries no workspace: it joins the one it is imported into, unless
+ *  ``inWorkspace`` names one (a shared link's, whose citations are read there). */
 function importedConversation(
   raw: unknown,
   title: string | undefined,
   now: number,
   keepDates: boolean,
+  inWorkspace?: string,
 ): Conversation | null {
   const candidate = Array.isArray(raw) ? { turns: raw } : raw;
   if (!candidate || typeof candidate !== 'object') return null;
@@ -61,7 +66,7 @@ function importedConversation(
   if (keepDates) conversation.editedAt = now;
   const labels = cleanLabels(record.labels);
   if (labels.length > 0) conversation.labels = labels;
-  const workspace = getWorkspace();
+  const workspace = inWorkspace ?? getWorkspace();
   if (workspace) conversation.workspace = workspace;
   return conversation;
 }
@@ -89,7 +94,7 @@ export function useConversationActions(
   const importPreview = useCallback((items: readonly ImportItem[]) => {
     const now = Date.now();
     const valid = items.filter(
-      (item) => importedConversation(item.raw, item.title, now, true) !== null,
+      (item) => importedConversation(item.raw, item.title, now, true, item.workspace) !== null,
     ).length;
     const room = Math.max(MAX_CONVERSATIONS - storageRef.current.conversations.length, 0);
     // How many conversations making room could put in Recently deleted.
@@ -100,7 +105,7 @@ export function useConversationActions(
     (items: readonly ImportItem[], options?: { makeRoom?: boolean }) => {
       const now = Date.now();
       const built = items
-        .map((item) => importedConversation(item.raw, item.title, now, true))
+        .map((item) => importedConversation(item.raw, item.title, now, true, item.workspace))
         .filter((conversation): conversation is Conversation => conversation !== null)
         .sort(byRecentUse);
       // One "Import all" of 100 conversations used to push every older conversation out

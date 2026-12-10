@@ -26,6 +26,10 @@ from collections.abc import Callable
 # ever gives that client a full bucket back: memory stays bounded under a flood of
 # addresses.
 MAX_TRACKED_CLIENTS = 10_000
+# How many of the oldest clients one admission looks past for one that isn't empty
+# before forgetting the oldest anyway: an emptied bucket (a client locked out of wrong
+# keys) isn't handed a full one back just because many other addresses came by.
+EVICTION_SCAN = 64
 
 
 class RateLimiter:
@@ -63,9 +67,35 @@ class RateLimiter:
             else:
                 self._buckets[client] = (tokens, now)
                 wait = (cost - tokens) / self._refill_per_second
-            while len(self._buckets) > self._max_clients:
-                self._buckets.popitem(last=False)
+            self._evict(now)
             return wait
+
+    def wait_for(self, client: str, cost: float = 1.0) -> float:
+        """Seconds until ``client`` has ``cost`` tokens, spending nothing: 0.0 when it
+        has them now (or isn't tracked: a full bucket)."""
+
+        cost = min(float(cost), self._capacity)
+        with self._lock:
+            entry = self._buckets.get(client)
+            if entry is None:
+                return 0.0
+            tokens, last = entry
+            tokens = min(self._capacity, tokens + (self._clock() - last) * self._refill_per_second)
+            return 0.0 if tokens >= cost else (cost - tokens) / self._refill_per_second
+
+    def _evict(self, now: float) -> None:
+        # Under the lock. The least recently seen client goes, unless it is still short
+        # of a token: then the first among the EVICTION_SCAN oldest that isn't, and the
+        # oldest anyway when all of those are empty, so memory stays bounded.
+        while len(self._buckets) > self._max_clients:
+            victim = next(iter(self._buckets))
+            for index, (client, (tokens, last)) in enumerate(self._buckets.items()):
+                if index >= EVICTION_SCAN:
+                    break
+                if tokens + (now - last) * self._refill_per_second >= 1.0:
+                    victim = client
+                    break
+            del self._buckets[victim]
 
 
 def client_bucket(address: str, ipv6_prefix: int = 64) -> str:

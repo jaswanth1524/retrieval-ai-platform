@@ -95,10 +95,24 @@ class ShareStore:
         return sqlite_transaction(self._path)
 
     def _purge(self, conn: sqlite3.Connection) -> None:
+        now = self._clock()
         conn.execute(
-            "DELETE FROM shares WHERE expires_at IS NOT NULL AND expires_at <= ?",
-            (self._clock(),),
+            "DELETE FROM shares WHERE (expires_at IS NOT NULL AND expires_at <= ?) "
+            "OR (? > 0 AND created_at + ? <= ?)",
+            (now, self._ttl, self._ttl, now),
         )
+
+    def _current(self, share: Share) -> Share:
+        """``share`` with its expiry under today's ``SHARE_TTL_DAYS``: the expiry is
+        stamped when a link is made, so lowering the setting left every existing link
+        open for the old term."""
+
+        if self._ttl <= 0:
+            return share
+        cap = share.created_at + self._ttl
+        if share.expires_at is not None and share.expires_at <= cap:
+            return share
+        return Share(**{**share.__dict__, "expires_at": cap})
 
     def add(
         self, *, workspace: str, created_by: str, title: str, turns: list[dict[str, Any]]
@@ -147,7 +161,7 @@ class ShareStore:
             ).fetchone()
         if row is None:
             return None
-        share = _share(row[:7])
+        share = self._current(_share(row[:7]))
         if share.expires_at is not None and share.expires_at <= self._clock():
             return None
         try:
@@ -161,11 +175,9 @@ class ShareStore:
         ``created_by`` made, when given)."""
 
         where, params = (
-            "workspace = ? AND (expires_at IS NULL OR expires_at > ?)",
-            [
-                workspace or "default",
-                self._clock(),
-            ],
+            "workspace = ? AND (expires_at IS NULL OR expires_at > ?) "
+            "AND (? <= 0 OR created_at + ? > ?)",
+            [workspace or "default", self._clock(), self._ttl, self._ttl, self._clock()],
         )
         if created_by is not None:
             where += " AND created_by = ?"
@@ -176,7 +188,7 @@ class ShareStore:
                 f"FROM shares WHERE {where} ORDER BY created_at DESC",
                 params,
             ).fetchall()
-        return [_share(row) for row in rows]
+        return [self._current(_share(row)) for row in rows]
 
     def export_lines(self) -> Iterator[str]:
         """Every live share with its turns, one JSON line each (a migration

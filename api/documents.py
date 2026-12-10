@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import PurePosixPath
-from typing import ClassVar
+from typing import ClassVar, NamedTuple
 from zipfile import ZipFile
 
 from pypdf import PdfReader
@@ -403,6 +403,21 @@ class DocumentSource:
     # How often the scheduled refresh checks it, in minutes: None = the server's
     # URL_REFRESH_INTERVAL_MINUTES, 0 = never.
     refresh_minutes: int | None = None
+    # The interval is the document's own, read before a fetch or a queue wait: the
+    # write takes whatever it holds then, under the filename lock, so a
+    # PATCH .../refresh-settings landing meanwhile isn't undone. ``refresh_minutes``
+    # is used only when the document is gone or now comes from another URL.
+    carry_refresh: bool = False
+
+
+class CarriedDetails(NamedTuple):
+    """What a new version of an indexed document keeps from the one it replaces, read
+    under its filename lock (``VectorRepository.carried_details``)."""
+
+    tags: tuple[str, ...] = ()
+    watched_from: str | None = None
+    source_url: str | None = None
+    source_refresh_minutes: int | None = None
 
 
 @dataclass(frozen=True)

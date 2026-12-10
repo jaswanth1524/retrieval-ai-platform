@@ -25,6 +25,7 @@ from api.dependencies import (
     require_api_key,
 )
 from api.document_names import stored_filename
+from api.documents import DocumentNotFoundError
 from api.errors import public_error_message, question_error_type
 from api.generation import GenerationConfigError, GroundedAnswer
 from api.keys import KeyGrant
@@ -48,6 +49,7 @@ from api.pipeline import (
     check_rerank_top_k,
     timings_dict,
 )
+from api.qdrant_schema import WorkspaceGoneError
 from api.rate_limit import retry_after_seconds
 from api.repository import PassageFilter
 from api.request_guard import charge_rate_limit
@@ -94,6 +96,7 @@ from api.sse import (
 )
 from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
+from api.tracing import TraceNotFoundError
 from api.verify import Widener, self_check
 
 logger = logging.getLogger(__name__)
@@ -351,15 +354,33 @@ def with_answer_checks(
         event["verification"] = checks
 
 
+def stream_error_status(exc: BaseException) -> int | None:
+    """The HTTP status ``exc`` gets as a response, for the ones a client acts on (gone,
+    refused); None for the rest."""
+
+    if isinstance(exc, (HTTPException, ContinueRefused)):
+        return int(exc.status_code)
+    if isinstance(exc, (TraceNotFoundError, WorkspaceGoneError, DocumentNotFoundError)):
+        return 404
+    return None
+
+
 def charge_batch(http_request: Request, questions: Sequence[str]) -> None:
     """429 unless RATE_LIMIT_PER_MINUTE has room for every question of a batch: the
     guard charged the request one token, and a batch of 20 is 20 model calls."""
 
-    wait = charge_rate_limit(http_request.scope, len(questions) - 1)
+    charge_runs(http_request, len(questions), "a batch counts each of its questions")
+
+
+def charge_runs(http_request: Request, runs: int, counted: str) -> None:
+    """429 unless RATE_LIMIT_PER_MINUTE has room for ``runs`` searches or model calls
+    (the guard charged one already); ``counted`` says what was counted."""
+
+    wait = charge_rate_limit(http_request.scope, runs - 1)
     if wait > 0:
         raise HTTPException(
             status_code=429,
-            detail="Too many requests: a batch counts each of its questions.",
+            detail=f"Too many requests: {counted}.",
             headers={"Retry-After": str(retry_after_seconds(wait))},
         )
 
@@ -399,13 +420,20 @@ def count_answer(status: str, truncated: bool) -> None:
 REQUEST_PROVIDERS: tuple[str, ...] = get_args(RequestProvider)
 
 
+# Billed per token by someone else: a question switches to one only when the operator
+# lists it in ALLOWED_REQUEST_PROVIDERS (or made it LLM_PROVIDER).
+PAID_PROVIDERS = frozenset({"openai", "anthropic"})
+
+
 def allowed_request_providers(settings: AppSettings) -> list[str]:
-    """Providers a question may pick per request: the allowlist plus the default."""
+    """Providers a question may pick per request: the allowlist plus the default. Unset,
+    the self-hosted ones and the default — not a paid provider the server merely has a
+    key for: any reader (anyone, without API_KEY) could send passages there at will."""
 
     allowed = settings.allowed_request_providers
-    if allowed is None:
-        return list(REQUEST_PROVIDERS)
     default = settings.llm_provider.lower().strip()
+    if allowed is None:
+        return [name for name in REQUEST_PROVIDERS if name not in PAID_PROVIDERS or name == default]
     return [name for name in REQUEST_PROVIDERS if name in allowed or name == default]
 
 
@@ -541,7 +569,13 @@ def sse_response(
         except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             on_error(exc)
             logger.warning("Streamed %s failed: %s", what, exc, exc_info=True)
-            yield sse_event({"type": "error", "detail": public_error_message(exc)})
+            frame: dict[str, Any] = {"type": "error", "detail": public_error_message(exc)}
+            status_code = stream_error_status(exc)
+            if status_code is not None:
+                # The status the same failure gets before the stream starts: a client
+                # tells "that trace is gone" (404) from a failure worth retrying.
+                frame["status_code"] = status_code
+            yield sse_event(frame)
         finally:
             # Sets `stop` when this generator is closed early (the client left).
             keepalive.close()

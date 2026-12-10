@@ -24,8 +24,11 @@ Please report it privately through the repository's **Security** tab
   capped (`MAX_UPLOAD_BYTES`, a pending-bytes budget); zip-based formats (DOCX, EPUB,
   XLSX, PPTX, ODT, ODS, ODP) are refused past an expanded-size limit; XML DTDs in them
   are refused (in any XML encoding); OCR renders a page within a pixel budget; a workbook is capped in cells (`MAX_SPREADSHEET_CELLS`); a document whose text
-  grows past 32 times its size (a table header repeated on every row) is refused; nothing is ever
-  extracted to disk; filenames are reduced to a base name. A backup restore reads only
+  grows past 32 times its size (a table header repeated on every row) is refused; a parser
+  never extracts an archive's members to disk (an upload, a migration bundle or an import
+  is spooled to a temporary file while it is read); an upload's name is reduced to a base name,
+  and the folders a watched folder, `docrag sync --keep-paths` or a zip import keep are each
+  a valid name (no empty, `.`, `..` or hidden part). A backup restore reads only
   the members it expects, each through a capped read, and skips one it can't read.
 - **Request bodies** are size-capped before FastAPI reads them, and client-sent lists
   are capped in both count and item length.
@@ -121,11 +124,25 @@ Please report it privately through the repository's **Security** tab
   read-only key (`API_READ_KEY`). With `--allow-writes` it can add files, URLs and
   sitemaps (and with `--allow-deletes`, delete), so a document's text that talks the
   model into a call can change the index. `add_file` sends files from the machine the
-  MCP server runs on: set `DOCRAG_MCP_FILE_ROOT` to the one folder it may read (without
-  it, any file the user can read that the server indexes as a document). Never sent,
-  either way: hidden files and folders, system files, an AI client's settings file
+  MCP server runs on: only from `DOCRAG_MCP_FILE_ROOT`, the one folder it may read
+  (unset, it sends nothing). Never sent, even from there: hidden files and folders, system files, an AI client's settings file
   (`claude_desktop_config.json`, `mcp.json`, JSON in a Claude, Cursor, Windsurf or Zed
-  folder) and any file holding `DOCRAG_API_KEY`.
+  folder) and any plain-text file holding `DOCRAG_API_KEY` (the check reads the file's
+  bytes, so a compressed `.docx` or `.pdf`, or a UTF-16 text file, isn't caught, nor are
+  other secrets such as `OPENAI_API_KEY`: `DOCRAG_MCP_FILE_ROOT` is the real limit).
+  `add_url` and `add_sitemap` make the server fetch a URL the agent chose, and a URL can
+  carry data out in its path or query: set `DOCRAG_MCP_URL_HOSTS` (comma-separated hosts,
+  subdomains included) when agents read documents you don't trust.
+- **Paid providers.** A question may switch provider per request, but unless
+  `ALLOWED_REQUEST_PROVIDERS` lists it, only to `LLM_PROVIDER` or a self-hosted one: a
+  key for OpenAI or Anthropic on the server doesn't let every reader (anyone, without
+  `API_KEY`) send passages there.
+- **Parsing.** Each document is parsed in a child process with a time limit
+  (`PARSE_TIMEOUT_SECONDS`) and, in Docker Compose, an address-space cap
+  (`PARSE_MEMORY_LIMIT_MB`, 2048 there): a hostile file fails alone instead of drawing
+  the container's OOM killer.
+- **Metrics.** `GET /metrics` takes a full key for every workspace, or `METRICS_KEY`, a
+  scrape-only key accepted there and nowhere else: give Prometheus that one.
 - **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
   removes both from the server. Scheduled backups include the earlier versions, and a
@@ -141,5 +158,8 @@ Please report it privately through the repository's **Security** tab
   reviews the dependencies a pull request adds; a release is built only from a commit on
   `main` that passed CI, and both architectures' images must pass the scan first.
 - **Rate limits** are off by default, except wrong-key guesses
-  (`FAILED_KEY_ATTEMPTS_PER_MINUTE`, 30 per client); turn on `RATE_LIMIT_PER_MINUTE`
+  (`FAILED_KEY_ATTEMPTS_PER_MINUTE`, 30 per client, an IPv6 client by its /48). A client
+  past it gets 429 without its key being checked — the right one too — until its
+  allowance refills, so it can't keep guessing; others at the same address wait too.
+  Turn on `RATE_LIMIT_PER_MINUTE`
   when the instance is reachable by people you don't fully trust.

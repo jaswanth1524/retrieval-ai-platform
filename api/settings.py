@@ -245,9 +245,10 @@ class AppSettings(BaseSettings):
     # every question with a 400 that blamed the client.
     llm_provider: Literal["ollama", "openai", "openai_compatible", "anthropic"] = "ollama"
     # Providers a question may pick per request (`llm_provider` on /questions*), as a
-    # JSON list, e.g. ["ollama"]. Unset: any configured provider. LLM_PROVIDER itself
-    # is always allowed. Restricting it stops a caller — anyone with the read key, or
-    # anyone at all without API_KEY — from switching to a paid provider at will.
+    # JSON list, e.g. ["ollama", "openai"]. Unset: LLM_PROVIDER and the self-hosted ones
+    # (ollama, openai_compatible) — a paid provider (openai, anthropic) only when listed,
+    # so a caller (anyone with the read key, or anyone at all without API_KEY) can't
+    # switch to one at will. LLM_PROVIDER itself is always allowed.
     allowed_request_providers: (
         list[Literal["ollama", "openai", "openai_compatible", "anthropic"]] | None
     ) = None
@@ -336,7 +337,8 @@ class AppSettings(BaseSettings):
     # Requests per minute each client may make that change something (POST, PATCH,
     # DELETE on the API: questions, searches, uploads, feedback...) or that present a
     # wrong API key; past it, 429 + Retry-After (api/rate_limit.py). Reads and job polls
-    # are never limited. 0 = off.
+    # aren't limited, but for the whole-file downloads (the exports, a stored original,
+    # a backup or migration bundle). 0 = off.
     rate_limit_per_minute: int = Field(default=0, ge=0)
     # Wrong API keys each client may present per minute, whatever RATE_LIMIT_PER_MINUTE
     # says (off by default, which left key guessing unlimited); past it, 429. 0 = off.
@@ -916,6 +918,10 @@ class AppSettings(BaseSettings):
     # or read feedback/metrics — those need API_KEY (403 for the read key). For sharing
     # the UI with people who should use the corpus but not change it.
     api_read_key: SecretStr = SecretStr("")
+    # Optional scrape-only key: accepted for GET /metrics and nothing else, so Prometheus
+    # needn't be given a key that can delete or export the corpus. Only used while a key
+    # check is on (API_KEY or API_KEYS_FILE); /metrics also takes a full, all-workspace key.
+    metrics_key: SecretStr = SecretStr("")
     # Named keys (api/keys.py): a TOML file of [[key]] tables, each a name, the key's
     # SHA-256, a level ("full" or "read") and the workspaces it may use (["*"]: all).
     # Read again when it changes. Set alone or with API_KEY: either turns the key check

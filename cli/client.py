@@ -480,10 +480,12 @@ class DocragClient:
         top_k: int | None = None,
         tags: list[str] | None = None,
         options: Mapping[str, Any] | None = None,
+        history: Sequence[Mapping[str, str]] | None = None,
     ) -> dict[str, Any]:
         """The whole ``POST /search`` response: ``results`` and ``weak_matches`` (none
         cleared the relevance bar; these are the closest). ``options``: narrowing
-        fields (``page_min``, ``section``, ``exclude_chunk_ids``, ``uploaded_after``…)."""
+        fields (``page_min``, ``section``, ``exclude_chunk_ids``, ``uploaded_after``…).
+        ``history``: a follow-up's conversation (the server rewrites the query first)."""
 
         body: dict[str, Any] = {
             key: value for key, value in (options or {}).items() if value not in (None, "", [])
@@ -495,6 +497,8 @@ class DocragClient:
             body["tags"] = tags
         if top_k:
             body["rerank_top_k"] = top_k
+        if history:
+            body["history"] = [dict(message) for message in history]
         response: dict[str, Any] = self._json(
             "POST", "/search", json=body, attempts=BUSY_MAX_ATTEMPTS
         )

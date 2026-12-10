@@ -93,6 +93,8 @@ def test_compare_reads_both_documents(api_context: ApiTestContext) -> None:
 def test_unknown_documents_and_unconfigured_providers_are_refused_before_a_slot(
     api_context: ApiTestContext,
 ) -> None:
+    allowed = make_settings(allowed_request_providers=["openai"])
+    api_context.app.dependency_overrides[get_app_settings] = lambda: allowed
     _ingest(api_context.client)
     slots = QuestionSlots(1)
     api_context.app.dependency_overrides[get_question_slots] = lambda: slots

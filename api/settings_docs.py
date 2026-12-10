@@ -267,6 +267,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "api_key",
             "api_read_key",
+            "metrics_key",
             "api_keys_file",
             "docs_enabled",
             "cors_allow_origins",

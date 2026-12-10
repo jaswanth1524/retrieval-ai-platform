@@ -1241,6 +1241,122 @@ client and UI fixes. No change to answers, retrieval order or stored data.
 - CLI `docrag feedback rate TRACE_ID up|down [--source N]` (`POST /feedback`).
 - MCP `create_share` (with `--allow-writes`): a link to a traced answer.
 
+Pass 37: the wrong-key limit, a lost refresh interval, workspace fixes in the UI, and
+the review's low findings. No change to answers, retrieval order or stored data.
+**Re-index: none.**
+
+### Upgrading
+- A client past `FAILED_KEY_ATTEMPTS_PER_MINUTE` now gets 429 for every request until
+  its allowance refills, the right key included. Other clients at the same address (or
+  the same IPv6 /48) wait with it.
+- A server that had lowered `SHARE_TTL_DAYS` closes the older links past the new term at
+  once (and the next new share purges them).
+- With `RATE_LIMIT_PER_MINUTE` set, `/questions/verify` spends a token per sentence and
+  `/traces/what-if` one per question it re-runs: a client checking long texts may now
+  get 429.
+- `X-Workspace: default` is the default workspace, also with workspaces off (it was a 404,
+  or a 400 with them off).
+- **A question can no longer switch to a paid provider unasked.** With
+  `ALLOWED_REQUEST_PROVIDERS` unset, a per-question `llm_provider` may be `LLM_PROVIDER`,
+  `ollama` or `openai_compatible`; `openai` and `anthropic` must be listed (e.g.
+  `ALLOWED_REQUEST_PROVIDERS=["ollama","openai"]`). The UI's provider choice follows.
+- **MCP `add_file` needs `DOCRAG_MCP_FILE_ROOT`.** Unset, it sends nothing (it used to
+  send any file the user could read). Set it to the folder files may come from.
+- Docker Compose sets `PARSE_MEMORY_LIMIT_MB=2048` (`0` in `.env` turns it off). Every
+  format of the mixed eval corpus (PDF, DOCX, XLSX, PPTX, ODT, HTML, Markdown) indexes
+  under it; a document whose parser needs more is refused with a message naming it.
+- Publishing the CLI to PyPI now runs in the `pypi` environment: add it to the trusted
+  publisher on PyPI (and create it in the repository's settings) before the next release.
+
+### Security
+- The wrong-key limit didn't slow guessing: the key was compared before the limit was
+  looked at, so a client past it still had every guess judged, and the right one let in
+  — only a wrong guess's status changed (401 to 429). The limit is now checked first.
+  A client whose allowance is spent is also no longer the first forgotten when 10,000
+  other addresses come by (which handed it a fresh allowance). Refusals count in
+  `docrag_auth_failures_total{reason="locked_out"}`.
+- `API_KEYS_FILE` was read again only when its modification time or size changed, so a
+  key swapped for another of the same length with the timestamp kept (`cp -p`,
+  `rsync -a`) stayed accepted until a restart. Its inode and change time count too.
+- The CLI printed answers, passages and names as stored: a document holding terminal
+  escape sequences (`ESC]52;…` sets the clipboard) ran them. On a terminal they are now
+  shown as `�`; piped output is unchanged.
+- New `METRICS_KEY`: a scrape-only key for `GET /metrics` and nothing else, so Prometheus
+  needn't hold a key that can delete or export the corpus.
+- MCP: new `DOCRAG_MCP_URL_HOSTS` limits the hosts `add_url` and `add_sitemap` may fetch
+  (a URL an agent was talked into can carry data out). SECURITY.md now says the
+  key-in-file check reads plain-text files only.
+- `GET /admin/migrate/export/{id}` (the whole server in one file) is recorded in the audit
+  log (`admin.migrate_download`).
+- `docrag migrate verify` caps a bundle's `manifest.json` at 64 MB.
+- `/health/ready`, which needs no key, answers from the last second's check instead of
+  calling Qdrant and Ollama per request.
+- `/questions/verify` and `/traces/what-if` count each sentence or re-run against
+  `RATE_LIMIT_PER_MINUTE`, as a batch counts its questions (one token covered up to 20
+  and 100 retrievals).
+- Release: the CLI's build backend is pinned, and PyPI publishing is its own job in the
+  `pypi` environment, holding the OIDC token without building anything. The Docker build
+  runs `npm ci --ignore-scripts`.
+
+### Added
+- `POST /search` takes `history` (additive): a follow-up is rewritten with its
+  conversation before searching, as an answer's retrieval is, and `searched_as` says
+  into what. `harness retrieval --server` sends it, so follow-ups are scored as the
+  local mode scores them.
+- `harness sweep` can vary `fused_top_n` and `rerank_candidates` (one retrieval run per
+  value; the other settings are still replayed). Defaults are unchanged.
+- `make verify-image DOCRAG_VERSION=X.Y.Z` checks a released image's cosign signature.
+- Alert `DocragKeyGuessing` (many wrong-key requests in 10 minutes).
+- UI: a greyed-out command palette entry says why; importing a shared conversation from
+  another workspace says which one it was filed under; the API key field is kept out of
+  the browser's password manager (`autocomplete="off"`).
+
+### Fixed
+- A refresh interval changed (`PATCH /documents/{name}/refresh-settings`) while a
+  refresh or re-index of that document was fetching or queued was put back to the old
+  one when the job wrote. The job now keeps whatever interval the document holds when
+  it writes.
+- UI: the Inspector's Retrieval and Trace tabs said "no longer on the server" for a
+  conversation from another workspace: the trace was asked for in the workspace in use.
+- UI: the chat header's workspace select switched on every arrow key (each switch a new
+  conversation), offered the default workspace to a key that can't use it, showed the
+  wrong name when the workspace in use wasn't listed yet, and stayed usable while an
+  answer streamed in another conversation. It now behaves like the workspace bar.
+- UI: "Import as conversation" on a shared link filed it under the workspace in use, so
+  its citations, Retry and follow-ups went there; it is filed under the share's.
+- UI: opening a collected passage or quote from another workspace switched to it,
+  replacing the open conversation with a new one; the viewer now reads it there.
+- On a freshly started server, two requests arriving together could each build the same
+  store (traces, query log, audit, shares…): one failed with a 500 (`database is
+  locked` switching SQLite to WAL, or `duplicate column name` upgrading its table), and
+  what the discarded store recorded was lost. Stores are now built once, the WAL switch
+  waits briefly for a busy database, and a column another process added meanwhile is
+  not an error. Found by the live end-to-end run.
+- Lowering `SHARE_TTL_DAYS` now shortens links already made (their expiry was fixed
+  when each was created).
+- Bulk re-index (`POST /documents/reindex`, `AUTO_REINDEX_STALE`, repair) could queue a
+  document twice when a manual re-index and the background pass met; each is now
+  admitted only while nothing else of the name is in flight (reported as in progress).
+- A scheduled URL refresh that downloaded the bytes already indexed (a site sending no
+  ETag or Last-Modified) queued an indexing job each pass; it now counts as unchanged.
+- `X-Workspace: default` answered 404; it is the default workspace, as everywhere else.
+- A sitemap's robots.txt fallback now reads a gzipped robots.txt, as the main path does.
+- Eval: the `dense` and `sparse` arms ignored an example's `filenames` and `tags`;
+  `harness calibrate` crashed with query expansion or decomposition on, and scored
+  follow-ups unrewritten.
+- A streamed answer's `error` frame now carries `status_code` when the failure has one
+  (additive), so a Continue whose trace is gone stops offering itself.
+- UI: a second shared link opened over the first kept showing (and importing) the first;
+  the shared view's buttons sat below a phone's screen edge.
+- UI: a stage name the UI doesn't know, after text started, showed "retrieving…" under
+  the half-written answer; malformed stream frames gave an empty error, "Lost the
+  connection" or the word "undefined" in the answer.
+- UI: with a citation preview open, the first Escape after ⌘K closed only the preview.
+- UI: "answering in another tab" could lapse while that tab, hidden and throttled, was
+  still answering; the trace list blanked and lost its scroll on an answer-filter change;
+  traces cached under one API key stayed shown under another; and a cached trace showed
+  "loading" before appearing.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

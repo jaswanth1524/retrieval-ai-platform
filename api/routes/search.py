@@ -23,10 +23,12 @@ from api.reranking import RerankedChunk
 from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep
 from api.routes.questions import (
     _watch_disconnect,
+    charge_runs,
     check_question_text,
     passage_narrowing,
     question_slot,
 )
+from api.routes.responses import history_messages
 from api.schemas import (
     CitationSpanResponse,
     RecheckRequest,
@@ -42,7 +44,14 @@ from api.schemas import (
     VerifySentenceResponse,
 )
 from api.settings import AppSettings
-from api.verify import SentenceCheck, VerifyAbandoned, recheck, verify_text
+from api.verify import (
+    MAX_VERIFY_SENTENCES,
+    SentenceCheck,
+    VerifyAbandoned,
+    recheck,
+    sentences_of,
+    verify_text,
+)
 
 # Changed documents a recheck searches one by one; past this many, one search over all
 # of them per sentence (each search is an embed, a hybrid search and a rerank).
@@ -186,6 +195,9 @@ def register(app: FastAPI) -> None:
 
             if await run_in_threadpool(scope_empty):
                 return VerifyResponse(sentences=[], empty_scope=True)
+        # A search and rerank per sentence: counted as a batch counts its questions.
+        sentences = min(len(sentences_of(clean_text(request.text))), MAX_VERIFY_SENTENCES)
+        charge_runs(http_request, sentences, "a check counts each of its sentences")
         release = question_slot(slots, count_metric=False)
         # A client that leaves stops the check before the next sentence's search,
         # freeing its slot (up to 20 searches and reranks otherwise ran for nobody).
@@ -319,12 +331,21 @@ def register(app: FastAPI) -> None:
         slots: QuestionSlotsDep,
         spanner: WorkspaceSpannerDep,
     ) -> SearchResponse:
+        searched_as = None
+        if request.history and request.like_chunk_id is None:
+            # A follow-up: rewritten with its conversation, as an answer's retrieval is.
+            rewritten = pipeline.retrieval_query(request.query, history_messages(request.history))
+            if rewritten != request.query:
+                searched_as = rewritten
         if request.workspaces:
             # Checked before the slot is taken: a refused name costs no search.
             spanned = spanner(request.workspaces)
             release = question_slot(slots, count_metric=False)
             try:
-                return _search_across(request, pipeline, spanned)
+                across = request.model_copy(update={"query": searched_as or request.query})
+                return _search_across(across, pipeline, spanned).model_copy(
+                    update={"searched_as": searched_as}
+                )
             finally:
                 release()
         release = question_slot(slots, count_metric=False)
@@ -345,12 +366,13 @@ def register(app: FastAPI) -> None:
                 phase = similar
             else:
                 phase = pipeline.retrieve(
-                    request.query,
+                    searched_as or request.query,
                     overrides,
                     filenames=request.filenames,
                     tags=request.tags,
                     for_generation=False,
                     narrow=passage_narrowing(request),
+                    also_search=request.query if searched_as else None,
                     explain=request.explain,
                 )
         finally:
@@ -358,7 +380,9 @@ def register(app: FastAPI) -> None:
         # Highlighted as it was searched: retrieval cleans the query first (ligatures,
         # soft hyphens), so the raw one found the passage but marked nothing in it. A
         # passage search has no query words to mark.
-        query_text = clean_text(request.query) if request.like_chunk_id is None else ""
+        query_text = (
+            clean_text(searched_as or request.query) if request.like_chunk_id is None else ""
+        )
         explanation = None
         if request.explain and (request.expect_chunk_id or request.expect_filename):
             found = explain(
@@ -376,7 +400,7 @@ def register(app: FastAPI) -> None:
             # As _select_passages orders an answer's passages, with its past-question
             # guard: "the 2019 fee" keeps the archived schedule first.
             ordering = without_recency_for_the_past(
-                pipeline.effective_settings(overrides), request.query
+                pipeline.effective_settings(overrides), searched_as or request.query
             )
             chunks = recency_ordered(
                 chunks,
@@ -410,4 +434,5 @@ def register(app: FastAPI) -> None:
             ),
             weak_matches=phase.below_min_score,
             explanation=explanation,
+            searched_as=searched_as,
         )

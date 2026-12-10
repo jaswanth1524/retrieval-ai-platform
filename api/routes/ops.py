@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Annotated
+import threading
+import time
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header
 from fastapi.responses import JSONResponse, Response
@@ -12,9 +14,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from api.dependencies import (
     get_app_settings,
     key_grant,
-    require_all_workspaces,
     require_api_key,
-    require_full_key,
+    require_metrics_access,
     supplied_key_bytes,
 )
 from api.documents import SUPPORTED_EXTENSIONS
@@ -122,11 +123,19 @@ def _backups_failing(app: FastAPI, settings: AppSettings) -> list[str]:
     return list(failing)
 
 
+# How long /health/ready reuses its last answer (a Docker or Kubernetes probe polls
+# every few seconds; one Qdrant and Ollama check per second at most is plenty).
+READINESS_CACHE_SECONDS = 1.0
+
+
 def register(app: FastAPI) -> None:
     """Register health, readiness, metrics and config routes."""
 
     # async: it touches nothing blocking, and a sync handler waits for a threadpool
     # token — so a burst of slow questions holding every token failed the healthcheck.
+    _readiness: dict[tuple[int, ...], tuple[float, int, dict[str, Any]]] = {}
+    _readiness_lock = threading.Lock()
+
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
         return HealthResponse(status="ok", version=app_version(), features=list(SERVER_FEATURES))
@@ -153,6 +162,26 @@ def register(app: FastAPI) -> None:
         # a Qdrant client call), so this runs on FastAPI's request threadpool instead
         # of the event loop — a slow Ollama probe (~1.5s worst case) never stalls
         # other in-flight requests the way it would inside an async handler.
+        # It needs no key, so the answer is kept for READINESS_CACHE_SECONDS: anyone who
+        # can reach the port could otherwise drive a Qdrant and Ollama call per request.
+        # Per settings object: the app's own (one per process), or a test's.
+        key = (id(settings),)
+        with _readiness_lock:
+            cached = _readiness.get(key)
+            if cached is not None and time.monotonic() - cached[0] < READINESS_CACHE_SECONDS:
+                return JSONResponse(status_code=cached[1], content=cached[2])
+        response = _readiness_now(settings, check_qdrant, qdrant_client, check_ollama)
+        with _readiness_lock:
+            _readiness.clear()  # one app's settings and probes: only the latest matters
+            _readiness[key] = (time.monotonic(), response[0], response[1])
+        return JSONResponse(status_code=response[0], content=response[1])
+
+    def _readiness_now(
+        settings: AppSettings,
+        check_qdrant: Any,
+        qdrant_client: Any,
+        check_ollama: Any,
+    ) -> tuple[int, dict[str, Any]]:
         qdrant_ok = check_qdrant(qdrant_client)
         provider = settings.llm_provider.lower().strip()
         if provider == "ollama":
@@ -188,15 +217,15 @@ def register(app: FastAPI) -> None:
             last_backup=_last_backup(app, settings),
             backups_failing=_backups_failing(app, settings),
         )
-        status_code = 200 if ready else 503
-        return JSONResponse(status_code=status_code, content=body.model_dump())
+        return (200 if ready else 503), body.model_dump()
 
     # Guarded when a key is configured. The labels carry no content (only `stage` and
     # `outcome`, see api/metrics.py), but the counters still disclose usage volume and
     # rough corpus growth, and an operator who bothered to set a key did not intend to
     # publish those. A Prometheus scraper needs the header threaded into its scrape
-    # config; /health and /health/ready stay open for liveness either way.
-    @app.get("/metrics", dependencies=[Depends(require_full_key), Depends(require_all_workspaces)])
+    # config — METRICS_KEY, which opens nothing else; /health and /health/ready stay
+    # open for liveness either way.
+    @app.get("/metrics", dependencies=[Depends(require_metrics_access)])
     def metrics() -> Response:
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

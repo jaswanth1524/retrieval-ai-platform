@@ -215,14 +215,20 @@ def parse_key_file(
     return KeyRing(tuple(entries))
 
 
+_Stamp = tuple[int, int, int, int, tuple[str, ...]]
+
+
 class _KeyFile:
-    """API_KEYS_FILE, read again when its modification time or size changes. A file
-    that becomes unreadable keeps no key working (it fails closed), and says why."""
+    """API_KEYS_FILE, read again when its inode, modification or change time, or size
+    changes — mtime and size alone missed a revocation that swapped one sha256 for
+    another with the timestamp kept (`cp -p`, `rsync -a`); the change time can't be
+    set back. A file that becomes unreadable keeps no key working (it fails closed),
+    and says why."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._path = ""
-        self._stamp: tuple[int, int, tuple[str, ...]] | None = None
+        self._stamp: _Stamp | None = None
         self._ring = KeyRing()
         self._error: str | None = None
 
@@ -231,7 +237,7 @@ class _KeyFile:
     ) -> KeyRing:
         try:
             stat = os.stat(path)
-            stamp = (stat.st_mtime_ns, stat.st_size, shared_hashes)
+            stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, shared_hashes)
         except OSError as exc:
             return self._failed(path, None, f"API_KEYS_FILE can't be read: {exc.strerror}")
         with self._lock:
@@ -250,9 +256,7 @@ class _KeyFile:
             self._path, self._stamp, self._ring, self._error = path, stamp, ring, None
         return ring
 
-    def _failed(
-        self, path: str, stamp: tuple[int, int, tuple[str, ...]] | None, error: str
-    ) -> KeyRing:
+    def _failed(self, path: str, stamp: _Stamp | None, error: str) -> KeyRing:
         with self._lock:
             if (path, stamp, error) != (self._path, self._stamp, self._error):
                 logger.error("%s No key from it is accepted until it is fixed.", error)

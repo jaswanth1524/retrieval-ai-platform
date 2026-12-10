@@ -21,6 +21,7 @@ failed job.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -30,6 +31,7 @@ from api.background import BackgroundLoop, OwnedJobs
 from api.backoff import doubled_wait
 from api.document_names import indexing_now
 from api.document_ops import enqueue_refreshed
+from api.documents import CHUNKER_VERSION
 from api.ingest_jobs import IngestQueue
 from api.jobs import IngestJob
 from api.metrics import url_refresh_overdue, url_refresh_total
@@ -88,6 +90,21 @@ def refresh_due(
 # Fetches a pass may make per URL_REFRESH_BATCH, counting the unchanged ones: a 304
 # costs a request and no indexing, so a large URL corpus can still be checked in time.
 CHECKS_PER_BATCH = 10
+
+
+def _same_as_indexed(fetched: FetchedDocument, meta: DocumentMetadata) -> bool:
+    """The download is the bytes indexed, with the validators stored, under today's
+    chunker: a site that sends neither ETag nor Last-Modified never answers 304, and
+    queued a job per document per pass that changed nothing — filling the batch. New
+    validators, an older chunker or an incomplete document still go through the job."""
+
+    return (
+        meta.content_sha256 is not None
+        and not meta.incomplete
+        and meta.chunker_version == CHUNKER_VERSION
+        and (fetched.etag, fetched.last_modified) == (meta.source_etag, meta.source_last_modified)
+        and hashlib.sha256(fetched.content).hexdigest() == meta.content_sha256
+    )
 
 
 class UrlRefresher(BackgroundLoop):
@@ -271,6 +288,12 @@ class UrlRefresher(BackgroundLoop):
         finally:
             fetch_slots.release()
         if fetched.not_modified:
+            return "unchanged"
+        # The same bytes, indexed under today's chunker with the original kept: nothing a
+        # job would change (a stale document, or one whose original is missing, still
+        # goes through it — the job re-indexes or stores what is needed).
+        original_kept = target.raw_store is None or target.raw_store.size(name) is not None
+        if original_kept and _same_as_indexed(fetched, meta):
             return "unchanged"
         try:
             accepted = enqueue_refreshed(

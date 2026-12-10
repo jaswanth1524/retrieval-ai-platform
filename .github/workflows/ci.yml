@@ -26,8 +26,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Actions are pinned by commit (the tag is kept as a comment): the docker job writes the
-# build cache the release build reads, so a moved tag here could reach a release.
+# Actions are pinned by commit (the tag is kept as a comment), so a moved tag can't change
+# what runs. The docker jobs' build caches (scopes ci, ci-ocr) are their own: the release
+# build reads only its release scopes.
 
 jobs:
   backend:
