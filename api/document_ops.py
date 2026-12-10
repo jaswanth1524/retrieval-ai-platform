@@ -372,11 +372,17 @@ def reindex_stale(
                     precondition=original_still_stored(store, name, identity),
                     source=source_of(meta),
                     kind="reindex",
+                    # Admitted only if nothing of the name is in flight, in one step: the
+                    # check above runs before the original is read, and the background
+                    # pass and a click could both pass it and index the document twice.
+                    alone=True,
                 )
             )
         except HTTPException as exc:
             if exc.status_code == 503:
                 deferred.append(name)
+            elif exc.status_code == 409:
+                in_progress.append(name)
             else:
                 failed.append(name)
         except Exception:
