@@ -49,7 +49,7 @@ export interface AskSettings {
 export interface AskActionsDeps {
   ask: UseChatResult['ask'];
   editAndResend: UseChatResult['editAndResend'];
-  setScope: (scope: ConversationScope) => void;
+  setScope: (scope: ConversationScope | ((prev: ConversationScope) => ConversationScope)) => void;
   pushToast: (toast: ToastInput) => string;
   /** Narrow screens: the context panel is a drawer, closed (or opened) around an ask. */
   panelCollapsed: boolean;
@@ -141,10 +141,16 @@ export function useAskActions(settings: AskSettings, deps: AskActionsDeps) {
   // them, with the conversation's scope cleared so the next question searches them too.
   const askEverywhere = useCallback(
     (question: string) => {
-      setScope({ filenames: [], tags: [] });
-      return ask(question, provider, overrides, undefined, { tags: [], modelLabel });
+      // Every document, still in the workspaces "Also search" adds: those aren't about
+      // which documents, and the question was asked over them too.
+      setScope((prev) => ({ filenames: [], tags: [], ...(prev.workspaces ? { workspaces: prev.workspaces } : {}) }));
+      return ask(question, provider, overrides, undefined, {
+        tags: [],
+        modelLabel,
+        ...(scopeWorkspaces ? { workspaces: scopeWorkspaces } : {}),
+      });
     },
-    [ask, setScope, provider, overrides, modelLabel],
+    [ask, setScope, provider, overrides, modelLabel, scopeWorkspaces],
   );
   // From the Search panel: the search's question over only the passages ticked there,
   // in the open conversation (the passages are its scope; they were found within it).
@@ -199,7 +205,15 @@ export function useAskActions(settings: AskSettings, deps: AskActionsDeps) {
   // question box takes focus. Before, the composer's scope popover was the only way.
   const askAbout = useStableHandler((filenames: string[]) => {
     const { filenames: scoped, selected } = scopeForAskAbout(filenames);
-    setScope({ filenames: scoped, tags: [] });
+    // These documents, keeping what isn't about which documents: "Also search" and the
+    // upload dates. A page range was for the one document scoped before.
+    setScope((prev) => ({
+      filenames: scoped,
+      tags: [],
+      ...(prev.workspaces ? { workspaces: prev.workspaces } : {}),
+      ...(prev.uploadedAfter !== undefined ? { uploadedAfter: prev.uploadedAfter } : {}),
+      ...(prev.uploadedBefore !== undefined ? { uploadedBefore: prev.uploadedBefore } : {}),
+    }));
     setPanelDrawerOpen(false);
     pushToast(
       scoped.length < selected
@@ -224,9 +238,21 @@ export function useAskActions(settings: AskSettings, deps: AskActionsDeps) {
         tags: selectedTags,
         modelLabel,
         ...(scopePages ? { narrowing: scopePages } : {}),
+        // As askWith sends it: an edited question searches what the original did.
+        ...(scopeWorkspaces ? { workspaces: scopeWorkspaces } : {}),
       });
     },
-    [editAndResend, setPinnedTraceId, provider, overrides, scopeFilenames, selectedTags, modelLabel, scopePages],
+    [
+      editAndResend,
+      setPinnedTraceId,
+      provider,
+      overrides,
+      scopeFilenames,
+      selectedTags,
+      modelLabel,
+      scopePages,
+      scopeWorkspaces,
+    ],
   );
 
   return {
