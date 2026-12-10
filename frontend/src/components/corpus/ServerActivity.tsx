@@ -4,6 +4,7 @@ import type { DocumentJobStatusResponse, WatchStatusResponse } from '../../api/t
 import { formatRelativeTime } from '../../utils/relativeTime';
 import BackgroundImports from './BackgroundImports';
 import SitemapImports from './SitemapImports';
+import { jobStateLabel } from '../../utils/stateLabels';
 
 /** How often the jobs list is read while any job runs, and the watcher's status. */
 export const ACTIVE_JOBS_POLL_MS = 3_000;
@@ -225,7 +226,7 @@ function ServerActivity({
         <ul className="corpus-panel__jobs" data-testid="active-jobs">
           {elsewhere.map((job) => (
             <li key={job.job_id} className="mono">
-              {job.state}
+              {jobStateLabel(job.state)}
               {job.chunks_total > 0 ? ` ${job.chunks_done}/${job.chunks_total}` : ''} · {job.filename}
               {canScan && (
                 <button
