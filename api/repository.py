@@ -22,7 +22,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 from qdrant_client.http.models.models import QueryResponse
 
 from api.corpus import changed_since, corpus_generation
-from api.documents import CHUNKER_VERSION, DocumentChunk
+from api.documents import CHUNKER_VERSION, CarriedDetails, DocumentChunk
 from api.embeddings import EmbeddedText
 from api.qdrant_schema import (
     VectorStoreUnavailableError,
@@ -1102,11 +1102,10 @@ class VectorRepository:
 
         return self.carried_details(settings, filename)[0]
 
-    def carried_details(
-        self, settings: AppSettings, filename: str
-    ) -> tuple[tuple[str, ...], str | None]:
+    def carried_details(self, settings: AppSettings, filename: str) -> CarriedDetails:
         """What a new version of an indexed document keeps from the one it replaces
-        (one point read): its tags (or ``()``) and the watched folder it came from."""
+        (one point read): its tags (or ``()``), the watched folder it came from, and the
+        URL it was fetched from with that URL's refresh interval."""
 
         self.ensure_ready(settings, strict=False)
         points, _ = self._call(
@@ -1114,7 +1113,7 @@ class VectorRepository:
             "scroll",
             collection_name=settings.qdrant_collection,
             scroll_filter=_single_filename_filter(filename),
-            with_payload=["tags", "watched_from"],
+            with_payload=["tags", "watched_from", "source_url", "source_refresh_minutes"],
             with_vectors=False,
             limit=1,
         )
@@ -1124,7 +1123,14 @@ class VectorRepository:
             tuple(tag for tag in stored if isinstance(tag, str)) if isinstance(stored, list) else ()
         )
         watched = payload.get("watched_from")
-        return tags, watched if isinstance(watched, str) else None
+        url = payload.get("source_url")
+        minutes = payload.get("source_refresh_minutes")
+        return CarriedDetails(
+            tags,
+            watched if isinstance(watched, str) else None,
+            url if isinstance(url, str) else None,
+            minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None,
+        )
 
     def set_watched_from(self, settings: AppSettings, filename: str, folder: str) -> None:
         """Mark every point of ``filename`` as kept in step with ``folder`` (payload

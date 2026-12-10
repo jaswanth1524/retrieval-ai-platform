@@ -141,6 +141,7 @@ def enqueue_refreshed(
             fetched.etag,
             fetched.last_modified,
             expected.source_refresh_minutes if expected is not None else refresh_minutes,
+            carry_refresh=expected is not None,
         ),
         tags=tags,
         dedupe=True,
@@ -278,12 +279,15 @@ def source_of(meta: DocumentMetadata, *, validators: bool = True) -> DocumentSou
     if not meta.source_url:
         return None
     if not validators:
-        return DocumentSource(meta.source_url, refresh_minutes=meta.source_refresh_minutes)
+        return DocumentSource(
+            meta.source_url, refresh_minutes=meta.source_refresh_minutes, carry_refresh=True
+        )
     return DocumentSource(
         meta.source_url,
         meta.source_etag,
         meta.source_last_modified,
         meta.source_refresh_minutes,
+        carry_refresh=True,
     )
 
 

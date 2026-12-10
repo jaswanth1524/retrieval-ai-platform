@@ -136,7 +136,7 @@ def test_a_restored_version_of_a_fetched_document_can_still_be_refreshed(
         assert wait_for_job(client, restored.json()["job_id"])["state"] == "done"
     # The URL, not the validators: they describe the version being replaced, and a
     # refresh sending them would get a 304 and keep the restored version for good.
-    assert seen == [DocumentSource("https://example.com/p.txt")]
+    assert seen == [DocumentSource("https://example.com/p.txt", carry_refresh=True)]
     assert client.get("/documents").json()["source_urls"] == {"p.txt": "https://example.com/p.txt"}
 
 

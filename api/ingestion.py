@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 from qdrant_client import models
 
-from api.documents import DocumentChunk, EmptyDocumentError, contextual_text
+from api.documents import CarriedDetails, DocumentChunk, EmptyDocumentError, contextual_text
 from api.embeddings import EmbeddedText, EmbeddingError
 from api.metrics import ingest_stage_seconds, ingest_vectors_reused_total
 from api.qdrant_schema import check_dense_dimension
@@ -63,9 +63,7 @@ class WriteRepository(Protocol):
 
     def delete_by_ids(self, settings: AppSettings, point_ids: Sequence[str]) -> None: ...
 
-    def carried_details(
-        self, settings: AppSettings, filename: str
-    ) -> tuple[tuple[str, ...], str | None]: ...
+    def carried_details(self, settings: AppSettings, filename: str) -> CarriedDetails: ...
 
 
 class VectorLookup(Protocol):
@@ -307,6 +305,7 @@ def ingest_chunks(
     before_first_write: Callable[[], None] | None = None,
     tags: tuple[str, ...] | None = None,
     watched_from: str | None = None,
+    carry_refresh: bool = False,
 ) -> IngestResult:
     """Embed chunks locally and index them, replacing any prior points for the file.
 
@@ -338,6 +337,11 @@ def ingest_chunks(
     tags. ``tags``, when given, sets the tags outright instead (a restore from a backup).
     The watched folder a document came from (``DocumentChunk.watched_from``) is carried
     the same way, unless ``watched_from`` names it (the folder watcher's own ingests).
+
+    ``carry_refresh`` does the same for the URL refresh interval when the document
+    still comes from the chunks' URL (``DocumentSource.carry_refresh``): a refresh or
+    re-index read it before fetching or queueing, and a PATCH of it meanwhile was
+    overwritten by the old value.
 
     ``before_first_write`` runs once, right before the first batch is upserted, and
     aborts the ingest by raising — the last point where nothing has changed yet (job
@@ -388,7 +392,7 @@ def ingest_chunks(
 
         carried = (
             {filename: repository.carried_details(settings, filename) for filename in filenames}
-            if carry_tags
+            if carry_tags or carry_refresh
             else {}
         )
         if tags is not None:
@@ -399,6 +403,8 @@ def ingest_chunks(
             chunks = [replace(chunk, watched_from=watched_from) for chunk in chunks]
         elif carry_tags:
             chunks = [replace(chunk, watched_from=carried[chunk.filename][1]) for chunk in chunks]
+        if carry_refresh:
+            chunks = [_with_current_refresh(chunk, carried.get(chunk.filename)) for chunk in chunks]
 
         # Snapshot each filename's currently-indexed point IDs *before* upserting —
         # this is what "stale" gets computed against once the new points are written.
@@ -435,6 +441,12 @@ def ingest_chunks(
             chunks_reused=len(reused),
             chunks_removed=len(stale_ids),
         )
+
+
+def _with_current_refresh(chunk: DocumentChunk, carried: CarriedDetails | None) -> DocumentChunk:
+    if carried is None or not chunk.source_url or carried.source_url != chunk.source_url:
+        return chunk
+    return replace(chunk, source_refresh_minutes=carried.source_refresh_minutes)
 
 
 def _reusable_vectors(

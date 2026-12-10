@@ -63,3 +63,55 @@ def test_an_emptied_bucket_is_not_forgotten_before_a_full_one() -> None:
     limiter.take("newcomer")  # over the cap: "other" goes, not the older "guesser"
 
     assert limiter.wait_for("guesser") > 0
+
+
+def _stored_refresh_minutes(client: QdrantClient, collection: str) -> set[object]:
+    records, _ = client.scroll(collection_name=collection, with_payload=True, limit=100)
+    return {(record.payload or {}).get("source_refresh_minutes") for record in records}
+
+
+def _ingest(repository, settings, refresh: int | None, carry: bool, text: str) -> None:  # type: ignore[no-untyped-def]
+    from api.ingestion import ingest_chunks
+
+    chunk = replace(
+        make_chunk(text=text),
+        source_url="https://example.com/a",
+        source_refresh_minutes=refresh,
+    )
+    ingest_chunks(
+        repository,
+        settings,
+        [chunk],
+        FakeEmbeddingProvider([make_embedding()]),
+        carry_tags=True,
+        carry_refresh=carry,
+    )
+
+
+def test_a_refresh_in_flight_keeps_the_interval_stored_now() -> None:
+    settings = make_settings()
+    client = QdrantClient(":memory:")
+    repository = VectorRepository(client)
+    _ingest(repository, settings, 60, False, "first")
+    # PATCH .../refresh-settings while a refresh that read 60 was fetching.
+    repository.set_source_details(settings, "guide.md", None, None, 1440)
+
+    _ingest(repository, settings, 60, True, "second")
+    assert _stored_refresh_minutes(client, settings.qdrant_collection) == {1440}
+
+    # A caller that sets the interval itself still sets it.
+    _ingest(repository, settings, 30, False, "third")
+    assert _stored_refresh_minutes(client, settings.qdrant_collection) == {30}
+
+
+def test_a_carried_interval_from_another_url_is_not_taken() -> None:
+    settings = make_settings()
+    client = QdrantClient(":memory:")
+    repository = VectorRepository(client)
+    chunk = replace(make_chunk(), source_url="https://example.com/old", source_refresh_minutes=5)
+    from api.ingestion import ingest_chunks
+
+    ingest_chunks(repository, settings, [chunk], FakeEmbeddingProvider([make_embedding()]))
+
+    _ingest(repository, settings, 60, True, "moved")
+    assert _stored_refresh_minutes(client, settings.qdrant_collection) == {60}
