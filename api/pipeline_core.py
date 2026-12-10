@@ -203,7 +203,7 @@ class PipelineCore(TraceRecording):
         """The passages this request's answer prompt was given (each with the neighbour
         text it had), for the self-check that runs before ``done`` goes out: it read
         each cited passage and its neighbours back from Qdrant. A pipeline serves one
-        request, so these are this answer's."""
+        request (a batch: one question at a time, reset as each starts)."""
 
         self._prompt_passages = {(chunk.workspace, chunk.chunk_id): chunk for chunk in selected}
 
@@ -1316,6 +1316,9 @@ class PipelineCore(TraceRecording):
         """
 
         started = time.monotonic()
+        # A batch asks one pipeline many questions: a cached answer's self-check must
+        # not read the previous question's prompt passages.
+        self._remember_prompt_passages(())
         if cached is not None:
             self._log_hit(cached, question, "sync", filenames, tags, overrides)
             return cached.as_grounded(_cached_timings(started))

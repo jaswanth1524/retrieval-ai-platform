@@ -222,6 +222,21 @@ def test_a_rebuild_that_loses_the_race_for_room_waits_and_queues() -> None:
     assert (status.queued, status.failed) == (0, 1)
 
 
+def test_each_answer_starts_with_no_prompt_passages_of_the_last() -> None:
+    from types import SimpleNamespace
+
+    from api.pipeline_core import PipelineCore
+
+    # A batch: the last question's prompt passages are still held when a cached answer
+    # comes back, and its self-check read them instead of the passages it cites.
+    pipeline = PipelineCore.__new__(PipelineCore)
+    pipeline._prompt_passages = {(None, "c1"): object()}  # type: ignore[dict-item]  # noqa: SLF001
+    pipeline._log_hit = lambda *args: None  # type: ignore[method-assign]  # noqa: SLF001
+    hit = SimpleNamespace(as_grounded=lambda timings: "the cached answer")
+    assert pipeline.answer("q", cached=hit) == "the cached answer"  # type: ignore[arg-type,comparison-overlap]
+    assert pipeline._prompt_passage(None, "c1") is None  # noqa: SLF001
+
+
 def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
     from qdrant_client import models
 
