@@ -23,6 +23,7 @@ from api.reranking import RerankedChunk
 from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep
 from api.routes.questions import (
     _watch_disconnect,
+    charge_runs,
     check_question_text,
     passage_narrowing,
     question_slot,
@@ -42,7 +43,14 @@ from api.schemas import (
     VerifySentenceResponse,
 )
 from api.settings import AppSettings
-from api.verify import SentenceCheck, VerifyAbandoned, recheck, verify_text
+from api.verify import (
+    MAX_VERIFY_SENTENCES,
+    SentenceCheck,
+    VerifyAbandoned,
+    recheck,
+    sentences_of,
+    verify_text,
+)
 
 # Changed documents a recheck searches one by one; past this many, one search over all
 # of them per sentence (each search is an embed, a hybrid search and a rerank).
@@ -186,6 +194,9 @@ def register(app: FastAPI) -> None:
 
             if await run_in_threadpool(scope_empty):
                 return VerifyResponse(sentences=[], empty_scope=True)
+        # A search and rerank per sentence: counted as a batch counts its questions.
+        sentences = min(len(sentences_of(clean_text(request.text))), MAX_VERIFY_SENTENCES)
+        charge_runs(http_request, sentences, "a check counts each of its sentences")
         release = question_slot(slots, count_metric=False)
         # A client that leaves stops the check before the next sentence's search,
         # freeing its slot (up to 20 searches and reranks otherwise ran for nobody).

@@ -203,3 +203,14 @@ def test_x_workspace_default_is_the_default_workspace() -> None:
     settings = route_settings(workspaces_enabled=True)
     with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
         assert client.get("/documents", headers={"X-Workspace": "default"}).status_code == 200
+
+
+def test_verify_counts_each_sentence_against_the_rate_limit() -> None:
+    settings = route_settings(rate_limit_per_minute=5)
+    text = "Leave is twenty days. Notice is a month. Pay is monthly. Hours are flexible."
+    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
+        # Four sentences, four tokens of five; one token each, ten checks went through.
+        assert client.post("/questions/verify", json={"text": text}).status_code == 200
+        refused = client.post("/questions/verify", json={"text": text})
+    assert refused.status_code == 429
+    assert "sentences" in refused.json()["detail"]

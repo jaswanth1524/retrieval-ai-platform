@@ -355,11 +355,18 @@ def charge_batch(http_request: Request, questions: Sequence[str]) -> None:
     """429 unless RATE_LIMIT_PER_MINUTE has room for every question of a batch: the
     guard charged the request one token, and a batch of 20 is 20 model calls."""
 
-    wait = charge_rate_limit(http_request.scope, len(questions) - 1)
+    charge_runs(http_request, len(questions), "a batch counts each of its questions")
+
+
+def charge_runs(http_request: Request, runs: int, counted: str) -> None:
+    """429 unless RATE_LIMIT_PER_MINUTE has room for ``runs`` searches or model calls
+    (the guard charged one already); ``counted`` says what was counted."""
+
+    wait = charge_rate_limit(http_request.scope, runs - 1)
     if wait > 0:
         raise HTTPException(
             status_code=429,
-            detail="Too many requests: a batch counts each of its questions.",
+            detail=f"Too many requests: {counted}.",
             headers={"Retry-After": str(retry_after_seconds(wait))},
         )
 
