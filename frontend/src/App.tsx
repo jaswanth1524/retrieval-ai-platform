@@ -1346,7 +1346,15 @@ function App() {
     ]);
     pushToast(
       imported > 0
-        ? { tone: 'good', title: 'Conversation imported', body: share.title }
+        ? {
+            tone: 'good',
+            title: 'Conversation imported',
+            // Said when it isn't the workspace in use: it is listed (and opens) there.
+            body:
+              filedIn === (getWorkspace() ?? '')
+                ? share.title
+                : `${share.title} — filed under the ${filedIn || 'default'} workspace`,
+          }
         : {
             tone: 'warn',
             title: 'Could not import it',

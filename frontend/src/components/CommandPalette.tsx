@@ -12,6 +12,8 @@ export interface Command {
   run: () => void;
   /** Commands that cannot act right now are listed but not runnable. */
   disabled?: boolean;
+  /** Why it is disabled, shown beside it (a greyed row with no reason left people guessing). */
+  disabledReason?: string;
 }
 
 interface CommandPaletteProps {
@@ -166,6 +168,11 @@ function CommandPalette({ commands, onClose }: CommandPaletteProps) {
                   {command.glyph}
                 </span>
                 <span className="palette__label">{command.label}</span>
+                {command.disabled && command.disabledReason && (
+                  <span className="palette__reason" data-testid="palette-reason">
+                    {command.disabledReason}
+                  </span>
+                )}
                 {command.shortcut && (
                   <span className="palette__shortcut mono">{shortcutLabel(command.shortcut)}</span>
                 )}

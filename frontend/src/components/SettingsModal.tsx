@@ -402,6 +402,9 @@ function SettingsModal({
             <input
               id="settings-api-key"
               type="password"
+              // Not a login: a browser offering to save it, or filling in a site password,
+              // put the key in its password manager or another secret in the header.
+              autoComplete="off"
               className="settings__input"
               value={apiKeyDraft}
               onChange={(event) => {
