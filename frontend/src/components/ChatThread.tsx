@@ -92,6 +92,10 @@ interface ChatThreadProps {
 // sub-pixel rounding and the last line's leading, narrow enough that a user who
 // scrolled up to re-read is not yanked back down.
 const PIN_THRESHOLD_PX = 48;
+// Turns mounted when a conversation opens, and how many more each time the top of the
+// thread nears the view: opening a 100-turn conversation parsed the Markdown of all 50
+// answers before anything showed.
+const TURN_BATCH = 20;
 
 /** What the screen-reader status line says about the question in flight. */
 // The 429 countdown's label changes every second: announced once, as this, not read
@@ -211,6 +215,44 @@ function ChatThread({
   // Position, not a timer: deltas can arrive several times per animation frame, so a
   // frame-based guard would swallow genuine user scrolls during a fast stream.
   const autoScrollTopRef = useRef(-1);
+
+  // How many of the oldest turns aren't mounted yet (the thread is keyed per
+  // conversation, so each opens with only its latest TURN_BATCH). Without
+  // IntersectionObserver nothing would mount them later, so all are mounted.
+  const [unmounted, setUnmounted] = useState(() =>
+    typeof IntersectionObserver === 'undefined' ? 0 : Math.max(0, turns.length - TURN_BATCH),
+  );
+  const hidden = Math.min(unmounted, turns.length);
+  const topRef = useRef<HTMLDivElement>(null);
+  // The scroll position before older turns were mounted above it, to keep the same
+  // turns in view after they push the content down.
+  const beforeMountRef = useRef<{ top: number; height: number } | null>(null);
+  const mountOlder = useCallback((count: number) => {
+    const element = containerRef.current;
+    if (element) beforeMountRef.current = { top: element.scrollTop, height: element.scrollHeight };
+    setUnmounted((left) => Math.max(0, left - count));
+  }, []);
+  useEffect(() => {
+    const sentinel = topRef.current;
+    const root = containerRef.current;
+    if (hidden === 0 || !sentinel || !root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) mountOlder(TURN_BATCH);
+      },
+      { root, rootMargin: '800px 0px 0px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hidden, mountOlder]);
+  useLayoutEffect(() => {
+    const before = beforeMountRef.current;
+    const element = containerRef.current;
+    if (!before || !element) return;
+    beforeMountRef.current = null;
+    element.scrollTop = before.top + (element.scrollHeight - before.height);
+    autoScrollTopRef.current = element.scrollTop;
+  }, [hidden]);
   // Scrolled up away from the bottom: offer the way back (state only flips on change,
   // so scrolling costs no render).
   const [showJump, setShowJump] = useState(false);
@@ -296,6 +338,12 @@ function ChatThread({
     if (!focusTurn || focusedRef.current === focusTurn) return;
     // A link to an answer since regenerated finds the answer that replaced it.
     const turnId = findAnswer(turns, focusTurn.turnId)?.id ?? focusTurn.turnId;
+    const index = turns.findIndex((turn) => turn.id === turnId);
+    if (index !== -1 && index < hidden) {
+      // Not mounted yet: mount down to it (and the question before it), then find it.
+      setUnmounted(Math.max(0, index - 1));
+      return;
+    }
     const target = Array.from(
       containerRef.current?.querySelectorAll<HTMLElement>('[data-turn-id]') ?? [],
     ).find((element) => element.dataset.turnId === turnId);
@@ -309,7 +357,7 @@ function ChatThread({
     focusable.focus?.({ preventScroll: true });
     const element = containerRef.current;
     if (element) autoScrollTopRef.current = element.scrollTop;
-  }, [focusTurn, turns]);
+  }, [focusTurn, turns, hidden]);
 
   // An earlier answer regenerated or reformatted takes its old place once it is done
   // (it streamed at the bottom): the view follows it there, rather than leaving the
@@ -430,68 +478,78 @@ function ChatThread({
     >
       {statusRegion}
       <div className="chat-thread__rail" ref={railRef}>
-        {turns.map((turn, index) => (
-          <ChatMessage
-            key={turn.id}
-            turn={turn}
-            engineerMode={engineerMode}
-            entering={!shownIds.has(turn.id)}
-            currentModelLabel={currentModelLabel}
-            streamStage={
-              pending && turn.id === writingId && turn.role === 'assistant'
-                ? (stage ?? 'generating answer…')
-                : undefined
-            }
-            streamStartedAt={
-              pending && turn.id === writingId && turn.role === 'assistant'
-                ? stageTiming?.askedAt
-                : undefined
-            }
-            streamEtaMs={
-              pending && turn.id === writingId && turn.role === 'assistant'
-                ? stageTiming?.etaMs
-                : undefined
-            }
-            answeringElsewhere={
-              answeringElsewhere &&
-              !pending &&
-              turn.role === 'assistant' &&
-              (answeringElsewhereTurnIds
-                ? answeringElsewhereTurnIds.has(turn.id)
-                : index === turns.length - 1)
-            }
-            onAskEverywhere={onAskEverywhere}
-            onSearchPassages={onSearchPassages}
-            onAnnounce={announce}
-            onRetry={onRetry}
-            onRegenerate={onRegenerate}
-            onEditQuestion={onEditQuestion}
-            regenerateQuestion={turn.role === 'assistant' ? questions[index]?.content : undefined}
-            regenerateTask={turn.role === 'assistant' ? questions[index]?.task : undefined}
-            regenerateNarrowing={turn.role === 'assistant' ? questions[index]?.narrowing : undefined}
-            busy={busy}
-            onAskFollowup={turn.id === lastTurn?.id ? onAskFollowup : undefined}
-            weakSupportBelow={weakSupportBelow}
-            unanswered={
-              turn.id === lastTurn?.id && turn.role === 'user' && !pending && !awaitingFirstEvent
-            }
-            feedbackEnabled={feedbackEnabled}
-            onFeedback={onFeedback}
-            onOpenSource={onOpenSource}
-            onCitationHover={onCitationHover}
-            onCitationLeave={onCitationLeave}
-            onToggleSaved={onToggleSaved}
-            onCopyLink={onCopyLink}
-            onShareLink={onShareLink}
-            onAskWithin={onAskWithin}
-            onReformat={onReformat}
-            onContinue={onContinue}
-            otherProviders={otherProviders}
-            onUseVersion={onUseVersion}
-            sourceChangeOf={sourceChangeOf}
-            answerNumber={answerNumbers[index] || undefined}
-          />
-        ))}
+        {hidden > 0 && (
+          <div ref={topRef} className="chat-thread__older">
+            <button type="button" className="chat-thread__older-button" onClick={() => mountOlder(hidden)}>
+              Show {hidden} earlier {hidden === 1 ? 'message' : 'messages'}
+            </button>
+          </div>
+        )}
+        {(hidden > 0 ? turns.slice(hidden) : turns).map((turn, shownIndex) => {
+          const index = shownIndex + hidden;
+          return (
+            <ChatMessage
+              key={turn.id}
+              turn={turn}
+              engineerMode={engineerMode}
+              entering={!shownIds.has(turn.id)}
+              currentModelLabel={currentModelLabel}
+              streamStage={
+                pending && turn.id === writingId && turn.role === 'assistant'
+                  ? (stage ?? 'generating answer…')
+                  : undefined
+              }
+              streamStartedAt={
+                pending && turn.id === writingId && turn.role === 'assistant'
+                  ? stageTiming?.askedAt
+                  : undefined
+              }
+              streamEtaMs={
+                pending && turn.id === writingId && turn.role === 'assistant'
+                  ? stageTiming?.etaMs
+                  : undefined
+              }
+              answeringElsewhere={
+                answeringElsewhere &&
+                !pending &&
+                turn.role === 'assistant' &&
+                (answeringElsewhereTurnIds
+                  ? answeringElsewhereTurnIds.has(turn.id)
+                  : index === turns.length - 1)
+              }
+              onAskEverywhere={onAskEverywhere}
+              onSearchPassages={onSearchPassages}
+              onAnnounce={announce}
+              onRetry={onRetry}
+              onRegenerate={onRegenerate}
+              onEditQuestion={onEditQuestion}
+              regenerateQuestion={turn.role === 'assistant' ? questions[index]?.content : undefined}
+              regenerateTask={turn.role === 'assistant' ? questions[index]?.task : undefined}
+              regenerateNarrowing={turn.role === 'assistant' ? questions[index]?.narrowing : undefined}
+              busy={busy}
+              onAskFollowup={turn.id === lastTurn?.id ? onAskFollowup : undefined}
+              weakSupportBelow={weakSupportBelow}
+              unanswered={
+                turn.id === lastTurn?.id && turn.role === 'user' && !pending && !awaitingFirstEvent
+              }
+              feedbackEnabled={feedbackEnabled}
+              onFeedback={onFeedback}
+              onOpenSource={onOpenSource}
+              onCitationHover={onCitationHover}
+              onCitationLeave={onCitationLeave}
+              onToggleSaved={onToggleSaved}
+              onCopyLink={onCopyLink}
+              onShareLink={onShareLink}
+              onAskWithin={onAskWithin}
+              onReformat={onReformat}
+              onContinue={onContinue}
+              otherProviders={otherProviders}
+              onUseVersion={onUseVersion}
+              sourceChangeOf={sourceChangeOf}
+              answerNumber={answerNumbers[index] || undefined}
+            />
+          );
+        })}
         {awaitingFirstEvent && (
           <div className="chat-message chat-message--new" data-testid="chat-pending">
             <div className="chat-message__row">
