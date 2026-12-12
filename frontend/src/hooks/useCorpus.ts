@@ -295,20 +295,29 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         // Cancel pressed while the upload itself was still being sent.
         if (cancelRequested.has(id)) void requestServerCancel(id, accepted.job_id, filename, workspace);
         const status = await api.pollDocumentJob(accepted.job_id, (jobStatus) => {
-          setUploads((prev) =>
-            prev.map((item) =>
-              item.id === id
-                ? {
-                    ...item,
-                    progress: {
-                      state: jobStatus.state,
-                      chunksDone: jobStatus.chunks_done,
-                      chunksTotal: jobStatus.chunks_total,
-                    },
-                  }
-                : item,
-            ),
-          );
+          setUploads((prev) => {
+            const index = prev.findIndex((item) => item.id === id);
+            const current = index === -1 ? undefined : prev[index];
+            if (
+              !current ||
+              (current.progress?.state === jobStatus.state &&
+                current.progress.chunksDone === jobStatus.chunks_done &&
+                current.progress.chunksTotal === jobStatus.chunks_total)
+            ) {
+              // The same list: nothing re-renders for a job that hasn't moved.
+              return prev;
+            }
+            const next = prev.slice();
+            next[index] = {
+              ...current,
+              progress: {
+                state: jobStatus.state,
+                chunksDone: jobStatus.chunks_done,
+                chunksTotal: jobStatus.chunks_total,
+              },
+            };
+            return next;
+          });
         }, undefined, workspace);
         if (status.state === 'failed' && status.cancelled) {
           // What the user asked for; nothing was indexed, so there is nothing to show.

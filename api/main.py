@@ -62,6 +62,7 @@ from api.ingest_jobs import (
 )
 from api.ingest_service import IngestService
 from api.llm import GenerationConfigError, completion_model_and_kwargs, preload_ollama_model
+from api.llm_http import install_llm_http_client, uninstall_llm_http_client, warm_litellm
 from api.logging_config import configure_logging
 from api.metrics import backup_enabled, build_info, watch_index, watch_storage
 from api.model_health import ModelHealth, ModelState
@@ -322,6 +323,29 @@ def start_llm_preload(
             health.record({"llm": "ok"})
 
     thread = threading.Thread(target=preload, name="docrag-llm-preload", daemon=True)
+    thread.start()
+    return thread
+
+
+def start_process_warmup(settings: AppSettings) -> threading.Thread:
+    """With WARMUP_MODELS: start the parse forkserver and run LiteLLM's first-call
+    setup on a background thread, so the first upload and the first question after boot
+    don't pay for them (1-3 s and ~75 ms). Nothing is sent anywhere; never raises."""
+
+    def warm() -> None:
+        from api.parse_isolation import start_parse_server
+
+        start = time.monotonic()
+        start_parse_server(settings)
+        try:
+            model, _ = completion_model_and_kwargs(settings)
+        except GenerationConfigError:
+            model = ""
+        if model:
+            warm_litellm(model)
+        logger.info("Parse server and LiteLLM warmed in %.1fs.", time.monotonic() - start)
+
+    thread = threading.Thread(target=warm, name="docrag-process-warmup", daemon=True)
     thread.start()
     return thread
 
@@ -914,7 +938,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     set_notifier(Notifier(settings) if settings.notify_url.strip() else None)
     # Audit events into AUDIT_LOG_PATH from now on (every action, the watcher's too).
     set_audit_store(app.dependency_overrides.get(get_audit_log, get_audit_log)())
+    # Keeps the connection to an OpenAI-protocol LLM between questions (api/llm_http.py).
+    install_llm_http_client()
     if settings.warmup_models:
+        start_process_warmup(settings)
         health = ModelHealth(lambda names: warm_models(settings, names))
         # For /health/ready: a model that never loaded makes the app "degraded".
         app.state.model_health = health
@@ -996,6 +1023,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         shutdown_background_imports()
         set_audit_store(None)
         set_notifier(None)
+        uninstall_llm_http_client()
     shutdown_executors()
     if process_lock is not None:
         process_lock.release()

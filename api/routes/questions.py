@@ -8,7 +8,7 @@ import functools
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict
 from typing import Annotated, Any, NamedTuple, get_args
 
@@ -92,7 +92,7 @@ from api.sse import (
     SSE_KEEPALIVE_SECONDS,
     StreamLease,
     sse_event,
-    with_keepalive,
+    with_keepalive_async,
 )
 from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
@@ -550,8 +550,8 @@ def sse_response(
     whenever the generator was collected.
     """
 
-    def frames() -> Iterator[str]:
-        keepalive = with_keepalive(
+    async def frames() -> AsyncIterator[str]:
+        keepalive = with_keepalive_async(
             events,
             SSE_KEEPALIVE_SECONDS,
             stop=stop,
@@ -559,12 +559,13 @@ def sse_response(
             on_finish=lease.release,
         )
         try:
-            for event in keepalive:
+            async for event in keepalive:
                 if event is None:
                     yield SSE_KEEPALIVE_FRAME
                     continue
                 if event["type"] == "done":
-                    on_done(event)
+                    # Metrics and the answer checks: off the event loop.
+                    await run_in_threadpool(on_done, event)
                 yield sse_event(dict(event))
         except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             on_error(exc)
@@ -578,7 +579,7 @@ def sse_response(
             yield sse_event(frame)
         finally:
             # Sets `stop` when this generator is closed early (the client left).
-            keepalive.close()
+            await keepalive.aclose()
             lease.release_if_not_handed_off()
 
     return ClosingStreamingResponse(

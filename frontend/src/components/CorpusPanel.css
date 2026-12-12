@@ -397,6 +397,11 @@
   color: var(--accent);
 }
 
+/* Mounts the next batch of cards when it nears the view (CorpusPanel's shownCards). */
+.corpus-panel__more {
+  height: 1px;
+}
+
 /* The cards' own column: the panel body's spacing, kept when they were wrapped. */
 .corpus-panel__cards {
   display: flex;

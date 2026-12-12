@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -48,6 +48,39 @@ class AuditEntry:
     # The key's name (API_KEYS_FILE), "full"/"read" for the shared keys, "system";
     # "" on a row written before pass 24.
     key_name: str = ""
+
+
+# Rows per transaction when importing a bundle's events.
+_IMPORT_BATCH = 1000
+
+
+def _row_values(entry: AuditEntry) -> tuple[Any, ...]:
+    return (
+        entry.created_at,
+        entry.workspace,
+        entry.event,
+        entry.key,
+        entry.client,
+        json.dumps(entry.fields, default=str, ensure_ascii=False),
+        entry.key_name,
+    )
+
+
+def _imported_entry(row: dict[str, Any]) -> AuditEntry | None:
+    """A bundle row as an event; None for one that isn't."""
+
+    try:
+        return AuditEntry(
+            float(row["created_at"]),
+            str(row["workspace"]),
+            str(row["event"]),
+            str(row["key"]),
+            None if row.get("client") is None else str(row["client"]),
+            dict(row.get("fields") or {}),
+            str(row.get("key_name") or ""),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 class AuditLog(CappedRowLog):
@@ -95,15 +128,7 @@ class AuditLog(CappedRowLog):
                 "INSERT INTO audit "
                 "(created_at, workspace, event, key, client, fields_json, key_name) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    entry.created_at,
-                    entry.workspace,
-                    entry.event,
-                    entry.key,
-                    entry.client,
-                    json.dumps(entry.fields, default=str, ensure_ascii=False),
-                    entry.key_name,
-                ),
+                _row_values(entry),
             )
             self._added_one(conn)
 
@@ -117,28 +142,52 @@ class AuditLog(CappedRowLog):
         """An event from another server's bundle, unless it is here already; False
         for one skipped (here, or not an event)."""
 
-        try:
-            entry = AuditEntry(
-                float(row["created_at"]),
-                str(row["workspace"]),
-                str(row["event"]),
-                str(row["key"]),
-                None if row.get("client") is None else str(row["client"]),
-                dict(row.get("fields") or {}),
-                str(row.get("key_name") or ""),
-            )
-        except (KeyError, TypeError, ValueError):
-            return False
+        return self.import_entries([row]) == 1
+
+    def import_entries(self, rows: Iterable[dict[str, Any]]) -> int:
+        """Events from another server's bundle, each unless it is here already; how
+        many were added. A transaction per ``_IMPORT_BATCH`` rows, check and insert
+        together: one per row (two connections each) took ~0.65 ms a row, over a
+        minute for a 100,000-event log."""
+
+        added = 0
+        batch: list[AuditEntry] = []
+        for row in rows:
+            entry = _imported_entry(row)
+            if entry is None:
+                continue
+            batch.append(entry)
+            if len(batch) >= _IMPORT_BATCH:
+                added += self._import_batch(batch)
+                batch = []
+        if batch:
+            added += self._import_batch(batch)
+        return added
+
+    def _import_batch(self, entries: Sequence[AuditEntry]) -> int:
+        added = 0
         with self._lock, self._connect() as conn:
-            here = conn.execute(
-                "SELECT 1 FROM audit WHERE created_at = ? AND workspace = ? AND event = ? "
-                "AND key_name = ? LIMIT 1",
-                (entry.created_at, entry.workspace, entry.event, entry.key_name),
-            ).fetchone()
-        if here is not None:
-            return False
-        self.add(entry)
-        return True
+            for entry in entries:
+                here = conn.execute(
+                    "SELECT 1 FROM audit WHERE created_at = ? AND workspace = ? AND event = ? "
+                    "AND key_name = ? LIMIT 1",
+                    (entry.created_at, entry.workspace, entry.event, entry.key_name),
+                ).fetchone()
+                if here is not None:
+                    continue
+                conn.execute(
+                    "INSERT INTO audit "
+                    "(created_at, workspace, event, key, client, fields_json, key_name) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    _row_values(entry),
+                )
+                added += 1
+            if added:
+                # Once per batch, not every 100 inserts: the trim keeps the newest by
+                # when each happened, so where in the batch it runs doesn't matter.
+                self._added += added
+                self._trim(conn)
+        return added
 
     def recent(
         self,

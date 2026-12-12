@@ -32,9 +32,11 @@ quietly replace another document by naming itself ``handbook.pdf``.
 from __future__ import annotations
 
 import codecs
+import functools
 import ipaddress
 import re
 import socket
+import ssl
 import threading
 import time
 import zlib
@@ -569,6 +571,17 @@ def _related_hosts(first: str, other: str) -> bool:
     return other == first or other.endswith("." + first) or first.endswith("." + other)
 
 
+@functools.cache
+def _tls_context() -> ssl.SSLContext:
+    """The certificate store every fetch verifies against, loaded once: httpx built a
+    new one per client (~3 ms: the whole CA bundle read again for each sitemap page).
+    Same sources as httpx's own default (SSL_CERT_FILE, SSL_CERT_DIR, else certifi).
+    Only the context is shared — each fetch still has its own client and connection,
+    pinned to the address that was checked."""
+
+    return httpx.create_ssl_context(trust_env=True)
+
+
 def _fetch(
     url: str,
     current: str,
@@ -585,7 +598,7 @@ def _fetch(
     archive: bool = False,
     same_host_redirects: bool = False,
 ) -> FetchedDocument:
-    with httpx.Client(follow_redirects=False, transport=transport) as client:
+    with httpx.Client(follow_redirects=False, transport=transport, verify=_tls_context()) as client:
         for _ in range(MAX_REDIRECTS + 1):
             _, host, port = _validated(current)
             response = _connect(

@@ -49,6 +49,22 @@ def _forkserver_context() -> Any:
         return _context
 
 
+def start_parse_server(settings: AppSettings) -> None:
+    """Start the forkserver now (it imports the parsers), so the first upload after
+    boot doesn't wait for it. Nothing when parsing runs in this process. Never raises:
+    the first parse starts it otherwise."""
+
+    if float(settings.parse_timeout_seconds) <= 0:
+        return
+    try:
+        _forkserver_context()
+        from multiprocessing import forkserver
+
+        forkserver.ensure_running()
+    except Exception:  # noqa: BLE001 - only a warmup
+        logger.warning("Could not start the parse server at boot.", exc_info=True)
+
+
 # A pathological PDF had pypdf log ten multi-kilobyte font dictionaries per parse.
 _PARSER_LOGGERS = ("pypdf", "pdfminer")
 _SAMPLE_CHARS = 200

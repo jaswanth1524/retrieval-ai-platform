@@ -24,7 +24,7 @@ from collections import OrderedDict
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from threading import Lock
+from threading import Condition, Lock
 from typing import Any, Literal, Protocol
 
 from api.metrics import ingest_backlog_bytes, ingest_backlog_jobs, ingest_jobs_evicted_total
@@ -99,6 +99,10 @@ class IngestBacklog:
         self._pending = 0
         self._jobs = 0
         self._lock = Lock()
+        # Notified on each release: a background import waiting for room wakes then,
+        # not at the end of a fixed sleep.
+        self._released = Condition(self._lock)
+        self._releases = 0
 
     def try_reserve(self, size: int) -> bool:
         with self._lock:
@@ -144,6 +148,23 @@ class IngestBacklog:
             self._pending = max(0, self._pending - size)
             self._jobs = max(0, self._jobs - 1)
             self._publish()
+            self._releases += 1
+            self._released.notify_all()
+
+    @property
+    def releases(self) -> int:
+        """How many jobs have left the backlog so far (compare two readings)."""
+
+        with self._lock:
+            return self._releases
+
+    def wait_for_release(self, since: int, timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds until a job has left the backlog after the
+        ``releases`` reading ``since``; whether one has (a release just before the
+        call counts)."""
+
+        with self._lock:
+            return self._released.wait_for(lambda: self._releases != since, timeout)
 
     def _publish(self) -> None:
         # Under the lock, so the gauges never show a half-applied change.

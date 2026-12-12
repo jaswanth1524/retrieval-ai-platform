@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, RefObject } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { SavedAnswer } from '../hooks/useChat';
@@ -106,6 +106,45 @@ interface CorpusPanelProps {
 
 // Shared, so a card with no tags doesn't get a fresh [] (and a re-render) every time.
 const NO_TAGS: string[] = [];
+// Document cards mounted at a time (CorpusPanel's shownCards).
+const CARD_BATCH = 200;
+
+// An indexed document's card (CorpusPanel's indexedCards).
+function indexedCard(filename: string, meta: DocumentMeta | undefined, reindexAvailable: boolean): DocCard {
+  const count = meta?.chunks ?? 0;
+  const parts = [`${count} ${count === 1 ? 'chunk' : 'chunks'}`];
+  if (meta?.pages) parts.push(`${meta.pages} page${meta.pages === 1 ? '' : 's'}`);
+  if (meta?.bytes !== undefined) parts.push(formatBytes(meta.bytes));
+  if (meta?.uploadedAt !== undefined) parts.push(formatRelativeTime(meta.uploadedAt * 1000));
+  const hasOriginal = meta?.reindexable ?? false;
+  const canReindex = reindexAvailable && hasOriginal;
+  // Only flagged when it can be acted on. Without a stored original there is nothing
+  // to re-index from, and a document indexed before versions were recorded counts as
+  // stale even if the current chunker produced it — a label the user can't clear.
+  const isIncomplete = canReindex && (meta?.incomplete ?? false);
+  const isStale = canReindex && ((meta?.stale ?? false) || isIncomplete);
+  if (isIncomplete) parts.push('incomplete — re-index');
+  else if (isStale) parts.push('older chunking');
+  // Both copies are searched, and citations split between them.
+  if (meta?.sameAs?.length) parts.push(`same content as ${meta.sameAs.join(', ')}`);
+  return {
+    key: `doc:${filename}`,
+    filename,
+    stale: isStale,
+    incomplete: isIncomplete,
+    canReindex,
+    hasOriginal,
+    status: 'indexed' as const,
+    detail: parts.join(' · '),
+    pct: 100,
+    tags: meta?.tags.length ? meta.tags : NO_TAGS,
+    bytes: meta?.bytes,
+    uploadedAt: meta?.uploadedAt,
+    sourceUrl: meta?.sourceUrl,
+    urlRefresh: meta?.urlRefresh,
+    ...(meta?.sameAs?.length ? { sameAs: meta.sameAs } : {}),
+  };
+}
 
 function CorpusPanel({
   filenames,
@@ -265,49 +304,34 @@ function CorpusPanel({
   // A Set, not Array.includes per upload card: with a large corpus that was a quadratic
   // scan on every render.
   const indexed = useMemo(() => new Set(filenames), [filenames]);
+  // Each document's last card, reused while its metadata object is the same one
+  // (useCorpus keeps an unchanged document's object across re-lists): one finished
+  // upload rebuilt — and re-rendered — every card of a 5,000-document corpus.
+  const cardCacheRef = useRef(new Map<string, { meta: DocumentMeta | undefined; reindex: boolean; card: DocCard }>());
   // Memoized, so an upload's progress poll keeps every indexed card's object (and so
   // its memoized DocumentCard) as it was.
   const indexedCards: DocCard[] = useMemo(() => {
     const inFlight = new Set(inFlightKey ? inFlightKey.split('\n') : []);
+    const previous = cardCacheRef.current;
+    const cache = new Map<string, { meta: DocumentMeta | undefined; reindex: boolean; card: DocCard }>();
+    cardCacheRef.current = cache;
+    const reindex = onReindex !== undefined;
     return filenames
       .filter((filename) => !inFlight.has(filename))
       .map((filename) => {
         const meta = documents[filename];
-        const count = meta?.chunks ?? 0;
-        const parts = [`${count} ${count === 1 ? 'chunk' : 'chunks'}`];
-        if (meta?.pages) parts.push(`${meta.pages} page${meta.pages === 1 ? '' : 's'}`);
-        if (meta?.bytes !== undefined) parts.push(formatBytes(meta.bytes));
-        if (meta?.uploadedAt !== undefined) parts.push(formatRelativeTime(meta.uploadedAt * 1000));
-        const hasOriginal = meta?.reindexable ?? false;
-        const canReindex = onReindex !== undefined && hasOriginal;
-        // Only flagged when it can be acted on. Without a stored original there is nothing
-        // to re-index from, and a document indexed before versions were recorded counts as
-        // stale even if the current chunker produced it — a label the user can't clear.
-        const isIncomplete = canReindex && (meta?.incomplete ?? false);
-        const isStale = canReindex && ((meta?.stale ?? false) || isIncomplete);
-        if (isIncomplete) parts.push('incomplete — re-index');
-        else if (isStale) parts.push('older chunking');
-        // Both copies are searched, and citations split between them.
-        if (meta?.sameAs?.length) parts.push(`same content as ${meta.sameAs.join(', ')}`);
-        return {
-          key: `doc:${filename}`,
-          filename,
-          stale: isStale,
-          incomplete: isIncomplete,
-          canReindex,
-          hasOriginal,
-          status: 'indexed' as const,
-          detail: parts.join(' · '),
-          pct: 100,
-          tags: meta?.tags.length ? meta.tags : NO_TAGS,
-          bytes: meta?.bytes,
-          uploadedAt: meta?.uploadedAt,
-          sourceUrl: meta?.sourceUrl,
-          urlRefresh: meta?.urlRefresh,
-          ...(meta?.sameAs?.length ? { sameAs: meta.sameAs } : {}),
-        };
+        const kept = previous.get(filename);
+        if (kept && kept.meta === meta && kept.reindex === reindex) {
+          cache.set(filename, kept);
+          return kept.card;
+        }
+        const card = indexedCard(filename, meta, onReindex !== undefined);
+        cache.set(filename, { meta, reindex, card });
+        return card;
       });
   }, [filenames, documents, inFlightKey, onReindex]);
+
+
 
   // In-flight and failed uploads — including re-uploads of an indexed name, whose
   // failure leaves the previous version indexed (that card stays alongside). A
@@ -355,7 +379,10 @@ function CorpusPanel({
   );
   // A filter on a tag nobody carries any more would hide every card with no way back.
   const activeTag = tagFilter !== null && availableTags.includes(tagFilter) ? tagFilter : null;
-  const trimmedQuery = searchQuery.trim().toLowerCase();
+  // Filtered a moment behind the typing: each keystroke in a 5,000-document corpus
+  // unmounted or remounted thousands of cards before the next could show.
+  const deferredQuery = useDeferredValue(searchQuery);
+  const trimmedQuery = deferredQuery.trim().toLowerCase();
   const visibleIndexed = useMemo(() => {
     const matching = indexedCards.filter(
       (card) =>
@@ -397,9 +424,33 @@ function CorpusPanel({
   const canBulk =
     indexedCards.length > 1 &&
     (!readOnly || onSummarize !== undefined || onAskAbout !== undefined);
-  const visibleNames = visibleIndexed.map((card) => card.filename);
+  const visibleNames = useMemo(() => visibleIndexed.map((card) => card.filename), [visibleIndexed]);
   const allVisibleSelected =
     visibleNames.length > 0 && visibleNames.every((filename) => selected.has(filename));
+  const staleCount = useMemo(() => indexedCards.filter((card) => card.stale).length, [indexedCards]);
+  // Cards mounted so far: CARD_BATCH more each time the end of the list nears the view,
+  // from CARD_BATCH again when the filter or the order changes. A large corpus mounted
+  // every card at once (seconds for 5,000) before the panel answered.
+  const [shownCards, setShownCards] = useState(CARD_BATCH);
+  useEffect(() => setShownCards(CARD_BATCH), [trimmedQuery, activeTag, sort]);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const hasMore = filteredCards.length > shownCards;
+  useEffect(() => {
+    const sentinel = moreRef.current;
+    if (!hasMore || !sentinel) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShownCards(Number.POSITIVE_INFINITY);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setShownCards((shown) => shown + CARD_BATCH);
+      },
+      { rootMargin: '800px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, shownCards]);
 
   const changeSort = (next: SortKey) => {
     setSort(next);
@@ -600,7 +651,7 @@ function CorpusPanel({
 
       {/* One card's ↻ is enough for one document; after a chunker upgrade every
           document is stale at once, and clicking each in turn doesn't scale. */}
-      {onReindexAllStale && indexedCards.filter((card) => card.stale).length > 1 && (
+      {onReindexAllStale && staleCount > 1 && (
         <button
           type="button"
           className="corpus-panel__reindex-all"
@@ -608,7 +659,7 @@ function CorpusPanel({
           disabled={disabled}
           data-testid="reindex-all-stale"
         >
-          ↻ Re-index {indexedCards.filter((card) => card.stale).length} documents with older chunking
+          ↻ Re-index {staleCount} documents with older chunking
           or missing passages
         </button>
       )}
@@ -715,7 +766,7 @@ function CorpusPanel({
       )}
 
       <div className="corpus-panel__cards" ref={cardsRef}>
-        {filteredCards.map((card) => (
+        {(hasMore ? filteredCards.slice(0, shownCards) : filteredCards).map((card) => (
           <DocumentCard
             key={card.key}
             card={card}
@@ -750,6 +801,7 @@ function CorpusPanel({
           />
         ))}
       </div>
+      {hasMore && <div ref={moreRef} className="corpus-panel__more" aria-hidden="true" />}
     </>
   );
 }
