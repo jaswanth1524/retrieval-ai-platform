@@ -475,6 +475,32 @@ const JOB_POLL_MAX_MS = 5_000;
 // used to show "failed" for a file that then appeared indexed.
 const JOB_POLL_MAX_TRANSIENT_FAILURES = 3;
 
+// A drop of many files polled each job on its own: 500 queued jobs were ~100 requests
+// a second. With two or more jobs watched in a workspace, their polls share one read
+// of the workspace's active jobs (GET /documents/jobs) per JOB_SNAPSHOT_MAX_AGE_MS; only
+// a job missing from it (finished, or one the server doesn't list) is read on its own.
+const JOB_SNAPSHOT_MAX_AGE_MS = 900;
+const watchedJobs = new Map<string, number>();
+const jobSnapshots = new Map<
+  string,
+  { at: number; jobs: Promise<Map<string, DocumentJobStatusResponse> | null> }
+>();
+
+function activeJobSnapshot(workspace: string | undefined): Promise<Map<string, DocumentJobStatusResponse> | null> {
+  const key = workspace ?? '';
+  const now = Date.now();
+  const cached = jobSnapshots.get(key);
+  if (cached && now - cached.at < JOB_SNAPSHOT_MAX_AGE_MS) return cached.jobs;
+  // Never aborted by one job's signal: other jobs share the read. A failed read is
+  // null, and each job then reads its own status as before.
+  const jobs = request<DocumentJobListResponse>('/documents/jobs', { workspace }).then(
+    (list) => new Map(list.jobs.map((job) => [job.job_id, job])),
+    () => null,
+  );
+  jobSnapshots.set(key, { at: now, jobs });
+  return jobs;
+}
+
 function isTransientPollError(err: unknown): boolean {
   if (!(err instanceof ApiClientError)) return false;
   return err.statusCode === undefined || err.statusCode >= 500;
@@ -1382,55 +1408,78 @@ export const api = {
   ): Promise<DocumentJobStatusResponse> => {
     let intervalMs = JOB_POLL_INITIAL_MS;
     let lastProgress = '';
+    let lastReported = '';
     let transientFailures = 0;
-    while (true) {
-      let status: DocumentJobStatusResponse | null = null;
-      try {
-        status = await request<DocumentJobStatusResponse>(`/documents/jobs/${encodeURIComponent(jobId)}`, {
-          signal,
-          workspace,
+    const watchKey = workspace ?? '';
+    watchedJobs.set(watchKey, (watchedJobs.get(watchKey) ?? 0) + 1);
+    try {
+      while (true) {
+        let status: DocumentJobStatusResponse | null = null;
+        const shared = (watchedJobs.get(watchKey) ?? 0) > 1 ? await activeJobSnapshot(workspace) : null;
+        if (signal?.aborted) throw new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted');
+        status = shared?.get(jobId) ?? null;
+        if (!status) {
+          try {
+            status = await request<DocumentJobStatusResponse>(`/documents/jobs/${encodeURIComponent(jobId)}`, {
+              signal,
+              workspace,
+            });
+            transientFailures = 0;
+          } catch (err) {
+            if (signal?.aborted || !isTransientPollError(err)) throw err;
+            transientFailures += 1;
+            if (transientFailures > JOB_POLL_MAX_TRANSIENT_FAILURES) throw err;
+          }
+        } else {
+          transientFailures = 0;
+        }
+        if (status) {
+          if (status.state === 'done' || status.state === 'failed') {
+            onProgress?.(status);
+            return status;
+          }
+          // Only a change is reported: each report re-renders the upload list, and a
+          // job waiting in a long queue reads the same status for minutes.
+          const reported = `${status.state}:${status.chunks_done}:${status.chunks_total}`;
+          if (reported !== lastReported) {
+            lastReported = reported;
+            onProgress?.(status);
+          }
+          // Back to the fastest interval whenever the job moves: the backoff is for a job
+          // waiting in the queue, and a finished one was reported up to 5 s late.
+          const progress = `${status.state}:${status.chunks_done}`;
+          if (progress !== lastProgress) {
+            lastProgress = progress;
+            intervalMs = JOB_POLL_INITIAL_MS;
+          }
+        }
+        const waitMs = intervalMs;
+        intervalMs = Math.min(Math.round(intervalMs * 1.5), JOB_POLL_MAX_MS);
+        await new Promise((resolve, reject) => {
+          // Cancelled during the status read just made: an abort listener added now
+          // never fires, and the cancel waited out the whole interval (up to 5 s).
+          if (signal?.aborted) {
+            reject(new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted'));
+            return;
+          }
+          // `{ once: true }` only removes the listener if it FIRES. When the timeout wins
+          // — which is every tick of a normal ingest — the listener stays attached, so a
+          // long upload accumulated one dead listener per second on the caller's signal.
+          const onAbort = () => {
+            clearTimeout(timeoutId);
+            reject(new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted'));
+          };
+          const timeoutId = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve(undefined);
+          }, waitMs);
+          signal?.addEventListener('abort', onAbort, { once: true });
         });
-        transientFailures = 0;
-      } catch (err) {
-        if (signal?.aborted || !isTransientPollError(err)) throw err;
-        transientFailures += 1;
-        if (transientFailures > JOB_POLL_MAX_TRANSIENT_FAILURES) throw err;
       }
-      if (status) {
-        onProgress?.(status);
-        if (status.state === 'done' || status.state === 'failed') {
-          return status;
-        }
-        // Back to the fastest interval whenever the job moves: the backoff is for a job
-        // waiting in the queue, and a finished one was reported up to 5 s late.
-        const progress = `${status.state}:${status.chunks_done}`;
-        if (progress !== lastProgress) {
-          lastProgress = progress;
-          intervalMs = JOB_POLL_INITIAL_MS;
-        }
-      }
-      const waitMs = intervalMs;
-      intervalMs = Math.min(Math.round(intervalMs * 1.5), JOB_POLL_MAX_MS);
-      await new Promise((resolve, reject) => {
-        // Cancelled during the status read just made: an abort listener added now
-        // never fires, and the cancel waited out the whole interval (up to 5 s).
-        if (signal?.aborted) {
-          reject(new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted'));
-          return;
-        }
-        // `{ once: true }` only removes the listener if it FIRES. When the timeout wins
-        // — which is every tick of a normal ingest — the listener stays attached, so a
-        // long upload accumulated one dead listener per second on the caller's signal.
-        const onAbort = () => {
-          clearTimeout(timeoutId);
-          reject(new ApiClientError('Upload cancelled.', undefined, undefined, 'aborted'));
-        };
-        const timeoutId = setTimeout(() => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve(undefined);
-        }, waitMs);
-        signal?.addEventListener('abort', onAbort, { once: true });
-      });
+    } finally {
+      const left = (watchedJobs.get(watchKey) ?? 1) - 1;
+      if (left > 0) watchedJobs.set(watchKey, left);
+      else watchedJobs.delete(watchKey);
     }
   },
 
