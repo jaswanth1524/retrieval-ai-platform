@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import logging
 import queue
 import threading
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 
 from api.admission import Release
 
@@ -89,6 +90,80 @@ def with_keepalive[T](
             try:
                 item = items.get(timeout=interval)
             except queue.Empty:
+                yield None
+                continue
+            if item is _END_OF_STREAM:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item  # type: ignore[misc]
+    finally:
+        stop.set()
+
+
+async def with_keepalive_async[T](
+    source: Iterator[T],
+    interval: float,
+    *,
+    stop: threading.Event | None = None,
+    on_start: Callable[[], None] | None = None,
+    on_finish: Callable[[], None] | None = None,
+) -> AsyncGenerator[T | None]:
+    """``with_keepalive`` for an async response: the same producer thread and the same
+    ``stop``/``on_start``/``on_finish`` contract, but its items reach the event loop
+    directly. Read through Starlette's threadpool, every frame (about 400 for an
+    answer) cost a thread hop (~23 ms of CPU per answer), and a quiet stream held one
+    of the threadpool's 40 tokens — shared with every sync route — for its whole wait.
+    """
+
+    loop = asyncio.get_running_loop()
+    items: asyncio.Queue[object] = asyncio.Queue()
+    stop = stop if stop is not None else threading.Event()
+
+    def put(item: object) -> None:
+        try:
+            loop.call_soon_threadsafe(items.put_nowait, item)
+        except RuntimeError:
+            # The loop has closed (the server stopped): nobody is reading any more.
+            pass
+
+    def produce() -> None:
+        try:
+            for item in source:
+                if stop.is_set():
+                    break
+                put(item)
+        except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
+            put(exc)
+        finally:
+            try:
+                try:
+                    close = getattr(source, "close", None)
+                    if close is not None:
+                        close()
+                except Exception:  # noqa: BLE001 - logged; the stream still ends
+                    logger.warning("Closing an event stream's source failed.", exc_info=True)
+                finally:
+                    if on_finish is not None:
+                        on_finish()
+            finally:
+                put(_END_OF_STREAM)
+
+    context = contextvars.copy_context()
+    thread = threading.Thread(target=context.run, args=(produce,), name="docrag-sse", daemon=True)
+    if on_start is not None:
+        on_start()
+    try:
+        thread.start()
+    except BaseException:
+        if on_finish is not None:
+            on_finish()
+        raise
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(items.get(), timeout=interval)
+            except TimeoutError:
                 yield None
                 continue
             if item is _END_OF_STREAM:

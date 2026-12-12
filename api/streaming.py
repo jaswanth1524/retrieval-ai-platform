@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 
 from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
@@ -12,8 +12,9 @@ from starlette.types import Message, Receive, Scope, Send
 
 
 class ClosingStreamingResponse(StreamingResponse):
-    """A ``StreamingResponse`` over a sync iterator that closes it however the response
-    ends: finished, failed, or the client gone.
+    """A ``StreamingResponse`` that closes what it streams however the response ends:
+    finished, failed, or the client gone (an async generator is closed with
+    ``aclose``; the answer frames are one).
 
     Starlette never closes a sync iterator itself. On a disconnect it cancels the send
     loop and drops the iterator, so a generator's ``finally`` (stop the pipeline
@@ -26,7 +27,7 @@ class ClosingStreamingResponse(StreamingResponse):
 
     def __init__(
         self,
-        content: Iterator[str] | Iterator[bytes],
+        content: Iterator[str] | Iterator[bytes] | AsyncIterator[str],
         *,
         close: Callable[[], None] | None = None,
         on_disconnect: Callable[[], None] | None = None,
@@ -43,6 +44,7 @@ class ClosingStreamingResponse(StreamingResponse):
             background=background,
         )
         self._close = close if close is not None else getattr(content, "close", None)
+        self._aclose = getattr(content, "aclose", None) if close is None else None
         self._on_disconnect = on_disconnect
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -67,6 +69,8 @@ class ClosingStreamingResponse(StreamingResponse):
                     await watcher
             if self._close is not None:
                 self._close()
+            if self._aclose is not None:
+                await self._aclose()
 
 
 def _spec_version(scope: Scope) -> tuple[int, ...]:
