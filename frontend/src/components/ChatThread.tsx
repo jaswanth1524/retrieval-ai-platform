@@ -237,6 +237,9 @@ function ChatThread({
   // Position, not a timer: deltas can arrive several times per animation frame, so a
   // frame-based guard would swallow genuine user scrolls during a fast stream.
   const autoScrollTopRef = useRef(-1);
+  // The thread's own height as last measured (at mount, on a resize, by a scroll event);
+  // -1 until then.
+  const threadHeightRef = useRef(-1);
 
   // How many of the oldest turns aren't mounted yet (the thread is keyed per
   // conversation, so each opens with only its latest TURN_BATCH). Without
@@ -304,6 +307,17 @@ function ChatThread({
   const handleScroll = () => {
     const element = containerRef.current;
     if (!element) return;
+    // The thread itself changed height (a toast appeared below it, the composer grew)
+    // while the content settled: the browser's clamp of the position fires a scroll
+    // event measured against the new height, which read as the reader scrolling up and
+    // left a restored conversation on a phone ~100 px above its end. Layout, not the
+    // reader: stay at the bottom.
+    const resized = threadHeightRef.current >= 0 && element.clientHeight !== threadHeightRef.current;
+    threadHeightRef.current = element.clientHeight;
+    if (resized && pinnedRef.current) {
+      scrollToBottom();
+      return;
+    }
     if (Math.abs(element.scrollTop - autoScrollTopRef.current) <= 1) return;
     pinnedRef.current =
       element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_THRESHOLD_PX;
@@ -410,8 +424,10 @@ function ChatThread({
   useEffect(() => {
     const rail = railRef.current;
     if (!rail || typeof ResizeObserver === 'undefined') return;
+    if (containerRef.current) threadHeightRef.current = containerRef.current.clientHeight;
     const observer = new ResizeObserver(() => {
       if (pinnedRef.current) scrollToBottom();
+      if (containerRef.current) threadHeightRef.current = containerRef.current.clientHeight;
     });
     observer.observe(rail);
     // The thread itself shrinks too (a toast appears below it, the composer grows): a
