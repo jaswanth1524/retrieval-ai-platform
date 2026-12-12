@@ -1452,6 +1452,47 @@ retrieval order or stored data. **Re-index: none.**
   be reached with Tab inside the document viewer.
 - UI: "Clear history" in the error screen also clears each workspace's recent searches.
 
+Pass 39: speed. Each change was measured before and after, and kept only if it made a
+difference. No change to answers, retrieval order, defaults or stored data; the API is
+unchanged. **Re-index: none.**
+
+### Changed
+- The corpus panel mounts 200 document cards, then 200 more as the end of the list
+  comes into view, and filters a moment behind the typing. A finished upload re-renders
+  only its own card. Opening a 5,000-document corpus took 21.6 s of main-thread work and
+  426k DOM nodes (0.12 s and 24k now); typing 12 characters into its filter took 44 s
+  (0.5 s).
+- A conversation opens with its latest 20 turns; older ones mount as the view nears
+  them, or all at once with "Show N earlier messages". A search hit or a link to an
+  older answer mounts down to it. Switching to a 100-turn conversation: 185 → 86 ms.
+- Uploads waiting in the queue share one read of the workspace's active jobs
+  (`GET /documents/jobs`) instead of each polling its own (50 jobs: 306 → 59 requests),
+  and the upload list re-renders only when a job's progress changes. A finished upload
+  re-renders only the answers whose sources it changed.
+- The API keeps its connection to an OpenAI-protocol LLM (`openai`,
+  `openai_compatible`) open for 90 s between calls instead of 5 s: a condense, summary or
+  `/questions` call after a pause no longer reconnects (OpenAI, 10 s apart: median 606 →
+  459 ms). `openai_compatible` no longer builds a connection pool per call.
+- With `WARMUP_MODELS`, the parse server and LiteLLM are warmed at boot too, so the first
+  upload and the first question don't pay for them.
+- Answer and summary streams are sent from the event loop instead of a worker thread
+  per frame (~23 ms of CPU per answer, and a threadpool thread held while waiting).
+- A sitemap import waiting for room in a full queue resumes when a document leaves it,
+  rather than after a fixed 10 s. URL fetches load the certificate store once (~3 ms a
+  page).
+- Importing a migration bundle's audit log: 20,000 events 12.9 s → 0.07 s.
+
+### Fixed
+- The UI's precompressed `index.html` was downloaded again on every visit: the browser
+  revalidated with the compressed copy's ETag, which never matched. It now gets a 304.
+- A migration bundle's audit events were checked and added in two transactions, so a
+  duplicate could slip in between.
+- On a phone, a restored conversation could open about 100 px above its end: the "chat
+  history is kept only in this browser" reminder shrank the thread as its answers
+  settled, and the browser's scroll clamp read as the reader scrolling up. The thread
+  now stays at the bottom when its own height changes; scrolling up still stops it
+  following.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
