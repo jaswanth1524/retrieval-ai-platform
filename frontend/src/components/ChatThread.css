@@ -67,6 +67,28 @@
   border-color: var(--accent);
 }
 
+/* Older turns not mounted yet (ChatThread's TURN_BATCH): mounted as the view nears
+   them, or all at once from the button. */
+.chat-thread__older {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 16px;
+}
+
+.chat-thread__older-button {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+}
+
+.chat-thread__older-button:hover {
+  border-color: var(--accent);
+}
+
 .chat-thread__jump {
   position: sticky;
   bottom: 12px;

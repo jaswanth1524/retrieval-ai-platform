@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from starlette.datastructures import Headers
 from starlette.responses import FileResponse, Response
-from starlette.staticfiles import StaticFiles
+from starlette.staticfiles import NotModifiedResponse, StaticFiles
 from starlette.types import Scope
 
 from api.security_headers import CONTENT_SECURITY_POLICY
@@ -42,12 +43,17 @@ class FrontendFiles(StaticFiles):
             )
         if response.status_code != 200 or not isinstance(response, FileResponse):
             return response
-        accepted = _accepted_encodings(Headers(scope=scope).get("accept-encoding", ""))
+        request_headers = Headers(scope=scope)
+        accepted = _accepted_encodings(request_headers.get("accept-encoding", ""))
         for encoding, suffix in PRECOMPRESSED:
             compressed = Path(f"{response.path}{suffix}")
             if encoding in accepted and compressed.is_file():
-                return FileResponse(
+                served = FileResponse(
                     compressed,
+                    # Its own ETag, set now: a browser revalidates with the one it was
+                    # sent, the compressed copy's, which never matched the original's
+                    # (so index.html was downloaded again on every visit).
+                    stat_result=os.stat(compressed),
                     # The original file's type: the browser decodes, then runs it as JS.
                     media_type=response.media_type,
                     headers={
@@ -58,6 +64,9 @@ class FrontendFiles(StaticFiles):
                         "x-frame-options": "DENY",
                     },
                 )
+                if self.is_not_modified(served.headers, request_headers):
+                    return NotModifiedResponse(served.headers)
+                return served
         if any(Path(f"{response.path}{suffix}").is_file() for _, suffix in PRECOMPRESSED):
             # A cache between here and a browser must not hand this copy to one that
             # does accept the compressed one, or the reverse.

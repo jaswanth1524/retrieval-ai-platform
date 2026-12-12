@@ -148,7 +148,7 @@ def _import_extras(
         if audit_log is None:
             status.note("audit log left out: it is off here (AUDIT_LOG_PATH)")
         else:
-            taken = sum(audit_log.import_entry(row) for row in extra_lines(bundle, AUDIT_MEMBER))
+            taken = audit_log.import_entries(extra_lines(bundle, AUDIT_MEMBER))
             status.note(f"audit log: {taken} events added")
 
 

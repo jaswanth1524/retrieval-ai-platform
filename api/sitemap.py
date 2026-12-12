@@ -576,6 +576,29 @@ def reopen_imports() -> None:
         _closed = False
 
 
+_CANCEL_CHECK_SECONDS = 0.5
+
+
+def _room_waiter(job: PageImport, status: ImportStatus) -> Callable[[float], None]:
+    """A pause for a full backlog that ends when a job leaves it (small pages free room
+    within a second; the fixed 10 s wait left the ingest workers idle) or the import is
+    cancelled, at most ``seconds``."""
+
+    backlog = job.queue.backlog
+    if not hasattr(backlog, "wait_for_release"):
+        return status.cancel.wait  # type: ignore[return-value]
+
+    def pause(seconds: float) -> None:
+        since = backlog.releases
+        deadline = time.monotonic() + seconds
+        while not status.cancel.is_set():
+            left = deadline - time.monotonic()
+            if left <= 0 or backlog.wait_for_release(since, min(left, _CANCEL_CHECK_SECONDS)):
+                return
+
+    return pause
+
+
 def _import_pages(
     pages: list[str],
     job: PageImport,
@@ -587,7 +610,7 @@ def _import_pages(
     status = status or ImportStatus("", "", "", len(pages), time.time())
     # Waiting for room ends the moment the import is cancelled (or the server stops):
     # a plain sleep held shutdown for up to 10 s.
-    pause = sleep if sleep is not None else status.cancel.wait
+    pause = sleep if sleep is not None else _room_waiter(job, status)
     settings = job.queue.ingest_service.settings
     for index, url in enumerate(pages):
         if status.cancel.is_set():
