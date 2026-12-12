@@ -11,6 +11,19 @@ import StreamingSkeleton from './StreamingSkeleton';
 import { usePresence } from '../hooks/usePresence';
 import './ChatThread.css';
 
+type SourceChangeOf = (filename: string, answeredAtMs: number) => SourceChange | null;
+
+// A turn's sources' changes as a key (ChatMessage's ``sourceChanges``); the same
+// sources AnswerSources asks about (another workspace's are never checked).
+function sourceChangesOf(turn: ChatTurn, sourceChangeOf: SourceChangeOf): string {
+  let key = '';
+  for (const source of turn.sources) {
+    if (typeof source.workspace === 'string') continue;
+    key += `${sourceChangeOf(source.filename, turn.timestamp) ?? ''}|`;
+  }
+  return key;
+}
+
 const NO_SUGGESTIONS: string[] = [];
 
 interface ChatThreadProps {
@@ -187,6 +200,15 @@ function ChatThread({
   onUseVersion,
   sourceChangeOf,
 }: ChatThreadProps) {
+  // One function for every turn, so a document listing that changed (each finished
+  // upload) re-renders only the turns whose sources' state changed (sourceChanges),
+  // not every message of the conversation.
+  const sourceChangeOfRef = useRef(sourceChangeOf);
+  sourceChangeOfRef.current = sourceChangeOf;
+  const stableSourceChangeOf = useCallback<SourceChangeOf>(
+    (filename, answeredAtMs) => sourceChangeOfRef.current?.(filename, answeredAtMs) ?? null,
+    [],
+  );
   // The streaming answer's text that the history hasn't taken yet (liveText): read here,
   // so a 50 ms flush re-renders the thread and that answer, not the whole app.
   const tail = useLiveTail();
@@ -545,7 +567,8 @@ function ChatThread({
               onContinue={onContinue}
               otherProviders={otherProviders}
               onUseVersion={onUseVersion}
-              sourceChangeOf={sourceChangeOf}
+              sourceChangeOf={sourceChangeOf ? stableSourceChangeOf : undefined}
+              sourceChanges={sourceChangeOf ? sourceChangesOf(turn, sourceChangeOf) : undefined}
               answerNumber={answerNumbers[index] || undefined}
             />
           );

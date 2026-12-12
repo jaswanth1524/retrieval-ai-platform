@@ -115,6 +115,10 @@ export interface ChatMessageProps {
   onToggleSaved?: (turnId: string, saved: boolean) => void;
   /** Whether a cited document was deleted or uploaded again after this answer. */
   sourceChangeOf?: (filename: string, answeredAtMs: number) => SourceChange | null;
+  /** What ``sourceChangeOf`` says of each of this turn's sources, as a key: the thread
+   *  passes a stable ``sourceChangeOf``, so this is what re-renders a turn whose cited
+   *  document was deleted or uploaded again (and only that turn). */
+  sourceChanges?: string;
   /** Copy a link back to this answer (it opens in this browser). */
   onCopyLink?: (turnId: string) => void;
   /** Share this answer by link (SHARES_ENABLED): a frozen copy others can open. */
