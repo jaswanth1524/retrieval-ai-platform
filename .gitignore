@@ -47,3 +47,7 @@ eval-report.html
 
 # Logs
 *.log
+
+# What make eval-record / eval-replay and the eval runs write in the repo root.
+answers-*.json
+eval-*-results.json

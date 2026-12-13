@@ -2,15 +2,44 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: help setup lint fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
-backend:
-	uv run pytest --cov=api --cov=eval --cov=cli --cov-report=term-missing:skip-covered --cov-fail-under=92
+# Everything a fresh clone needs for `make check` (Python deps and the frontend's).
+setup:
+	uv sync --extra dev
+	cd frontend && npm ci
+
+help:
+	@echo "setup          install backend (uv) and frontend (npm) dependencies"
+	@echo "check          the backend and frontend gates, as CI runs them"
+	@echo "lint / fmt     ruff + mypy checks / apply ruff's formatting and fixes"
+	@echo "test           the backend suite with the coverage floor"
+	@echo "frontend / e2e the frontend gates / the Playwright suite"
+	@echo "golden         regenerate the pinned snapshots (then review the diff)"
+	@echo "eval-*         retrieval and answer evals (see the comments in this file)"
+
+# The quick checks first: a lint error shows in seconds, not after the whole suite.
+backend: lint test cli-smoke validate-evals audit
+
+lint:
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy api eval cli
+
+# Formats and fixes what ruff can (the CI gates above only check).
+fmt:
+	uv run ruff format .
+	uv run ruff check --fix .
+
+test:
+	uv run pytest --cov=api --cov=eval --cov=cli --cov-report=term-missing:skip-covered --cov-fail-under=92
+
+# cli/ is its own distribution: build the wheel, install it in a throwaway venv and
+# load the commands it declares, from outside the checkout (`python -I`), so the
+# installed copy is the one tested (CI runs this target).
+cli-smoke:
 	out=$$(mktemp -d) && uv build ./cli --wheel --out-dir "$$out/dist" \
 		&& uv venv -q "$$out/venv" \
 		&& VIRTUAL_ENV="$$out/venv" uv pip install -q "$$(ls "$$out"/dist/*.whl)[mcp]" \
@@ -18,25 +47,20 @@ backend:
 		&& test -x "$$out/venv/bin/docrag-mcp" \
 		&& "$$out/venv/bin/python" -I -c 'import sys, cli; from importlib.metadata import entry_points; [entry_points(group="console_scripts")[name].load() for name in ("docrag", "docrag-mcp")]; assert cli.__file__.startswith(sys.prefix), cli.__file__'; \
 		status=$$?; rm -rf "$$out"; exit $$status
-	# As CI: ragas has broken on import alone, which --validate-only never touches.
+
+# Every eval dataset (CI runs this target): a new *_eval.jsonl is checked without
+# being listed here.
+validate-evals:
+	# ragas has broken on import alone, which --validate-only never touches.
 	uv run python -c "import ragas"
 	uv run python -m eval.ragas_runner eval/datasets/sample_eval.jsonl --validate-only
 	uv run python -m eval.harness validate eval/datasets/retrieval_eval.sample.jsonl
-	uv run python -m eval.harness validate eval/datasets/handbook_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/multilingual_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/unanswerable_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/followup_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/paraphrase_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/compare_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/mixed_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/recency_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/recency_history_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/chain_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/makerspace_eval.jsonl
-	uv run python -m eval.harness validate eval/datasets/hard_eval.jsonl
+	for dataset in $(filter-out eval/datasets/sample_eval.jsonl,$(sort $(wildcard eval/datasets/*_eval.jsonl))); do \
+		uv run python -m eval.harness validate "$$dataset" || exit 1; \
+	done
 	uv run python -m eval.make_mixed_corpus --check
+
+audit:
 	req=$$(mktemp) && uv export --frozen --extra ocr --extra mcp --no-hashes --no-emit-project > "$$req" \
 		&& uvx pip-audit==2.10.1 --disable-pip --no-deps -r "$$req"; \
 		status=$$?; rm -f "$$req"; exit $$status
@@ -99,7 +123,7 @@ eval-makerspace:
 		--max-regression 0.041
 
 # Production chunking (448 tokens, the defaults) with the handbook, the makerspace and
-# the pinned distractors (eval/distractors.py) in one collection: ~690 passages, where
+# the pinned distractors (eval/distractors.py) in one collection: ~675 passages, where
 # the 48-token sets above are saturated. hard_eval.jsonl (colloquial wording, archived
 # versions, questions about the past) has room to move. Needs the full git history.
 # The collection is built from scratch each run, so nothing else is in it.
