@@ -190,13 +190,15 @@ def test_a_refresh_that_downloads_the_bytes_indexed_queues_nothing() -> None:
         content_sha256=hashlib.sha256(content).hexdigest(),
     )
     fetched = FetchedDocument("a.html", content, "https://example.com/a")
-    assert _same_as_indexed(fetched, meta)
-    assert not _same_as_indexed(FetchedDocument("a.html", b"new", "https://example.com/a"), meta)
+    assert _same_as_indexed(fetched, meta, "fp")
+    assert not _same_as_indexed(
+        FetchedDocument("a.html", b"new", "https://example.com/a"), meta, "fp"
+    )
     # New validators still go through a job, which stores them.
     with_etag = FetchedDocument("a.html", content, "https://example.com/a", etag='"v2"')
-    assert not _same_as_indexed(with_etag, meta)
+    assert not _same_as_indexed(with_etag, meta, "fp")
     # Under an older chunker the job re-indexes it.
-    assert not _same_as_indexed(fetched, dataclasses.replace(meta, chunker_version=1))
+    assert not _same_as_indexed(fetched, dataclasses.replace(meta, chunker_version=1), "fp")
 
 
 def test_x_workspace_default_is_the_default_workspace() -> None:

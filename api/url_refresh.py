@@ -31,7 +31,7 @@ from api.background import BackgroundLoop, OwnedJobs
 from api.backoff import doubled_wait
 from api.document_names import indexing_now
 from api.document_ops import enqueue_refreshed
-from api.documents import CHUNKER_VERSION
+from api.documents import CHUNKER_VERSION, chunking_fingerprint
 from api.ingest_jobs import IngestQueue
 from api.jobs import IngestJob
 from api.metrics import url_refresh_overdue, url_refresh_total
@@ -113,16 +113,19 @@ def record_check(
 CHECKS_PER_BATCH = 10
 
 
-def _same_as_indexed(fetched: FetchedDocument, meta: DocumentMetadata) -> bool:
+def _same_as_indexed(fetched: FetchedDocument, meta: DocumentMetadata, fingerprint: str) -> bool:
     """The download is the bytes indexed, with the validators stored, under today's
-    chunker: a site that sends neither ETag nor Last-Modified never answers 304, and
-    queued a job per document per pass that changed nothing — filling the batch. New
-    validators, an older chunker or an incomplete document still go through the job."""
+    chunker and chunking settings (``fingerprint``: chunk size, dense model): a site
+    that sends neither ETag nor Last-Modified never answers 304, and queued a job per
+    document per pass that changed nothing — filling the batch. New validators, an older
+    chunker, other chunking settings or an incomplete document still go through the
+    job."""
 
     return (
         meta.content_sha256 is not None
         and not meta.incomplete
         and meta.chunker_version == CHUNKER_VERSION
+        and not (meta.chunking_fingerprints - {fingerprint})
         and (fetched.etag, fetched.last_modified) == (meta.source_etag, meta.source_last_modified)
         and hashlib.sha256(fetched.content).hexdigest() == meta.content_sha256
     )
@@ -314,7 +317,7 @@ class UrlRefresher(BackgroundLoop):
         # job would change (a stale document, or one whose original is missing, still
         # goes through it — the job re-indexes or stores what is needed).
         original_kept = target.raw_store is None or target.raw_store.size(name) is not None
-        if original_kept and _same_as_indexed(fetched, meta):
+        if original_kept and _same_as_indexed(fetched, meta, chunking_fingerprint(target.settings)):
             return "unchanged"
         try:
             accepted = enqueue_refreshed(
