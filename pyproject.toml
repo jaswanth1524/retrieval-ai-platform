@@ -35,7 +35,7 @@ dependencies = [
   # subject, people, date and body streams). Pure Python, BSD; extract-msg is GPL.
   "olefile>=0.47",
   "python-multipart>=0.0.32",
-  "qdrant-client>=1.18",
+  "qdrant-client>=1.20",
   # Already present transitively via fastembed; declared explicitly because the chunker
   # loads the dense model's tokenizer directly to count subword tokens (api/chunking.py).
   "tokenizers>=0.23",

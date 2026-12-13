@@ -20,7 +20,7 @@ SUMMARY_DOCUMENTS_LIMIT = 10
 _VALID_LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})
 # Longest input the supported embedding models read (bge, e5, MiniLM: 512 tokens).
 _EMBEDDING_MAX_TOKENS = 512
-# The characters Qdrant v1.19 refuses in a collection name (checked against the server).
+# The characters Qdrant refuses in a collection name (checked against v1.19 and v1.20.3).
 _BAD_COLLECTION_CHARS = re.compile(r'[<>:"/\\|?*\x00]')
 # OpenAI reasoning models (gpt-5 family, o-series) accept a reasoning_effort knob;
 # "" disables sending it (uses the provider default).

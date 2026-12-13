@@ -3,7 +3,7 @@
 The in-process client is a Python reimplementation: it has no payload indexes, and its
 hybrid query and sparse-vector scoring are not the server's. These run only when
 ``DOCRAG_TEST_QDRANT_URL`` points at a server (CI's ``qdrant`` job starts
-``qdrant/qdrant:v1.19.1``, the version docker-compose pins); otherwise they skip.
+``qdrant/qdrant:v1.20.3``, the version docker-compose pins); otherwise they skip.
 """
 
 from __future__ import annotations
