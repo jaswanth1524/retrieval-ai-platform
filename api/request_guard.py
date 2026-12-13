@@ -138,7 +138,7 @@ def needs_full_key(method: str, path: str) -> bool:
     ):
         return True
     # Stored backups and the consistency report: operator data, whatever the method.
-    if path.startswith(("/backups", "/admin/")) or path == "/backups":
+    if path.startswith(("/backups", "/admin/")):
         return True
     if method == "POST" and path in ("/import", "/watch/scan", "/query-log/recheck"):
         return True
@@ -540,16 +540,25 @@ class RequestGuardMiddleware:
 
         received = 0
         exceeded = False
+        no_room: str | None = None
+        # A body sent without Content-Length (chunked) is checked for room as it
+        # arrives instead: first once it would be spooled, then every so often.
+        next_room_check = _SPOOLED_PAST_BYTES if declared is None else None
         response_started = False
 
         async def counting_receive() -> Message:
-            nonlocal received, exceeded
+            nonlocal received, exceeded, no_room, next_room_check
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > limit:
                     exceeded = True
                     raise _BodyTooLarge
+                if next_room_check is not None and received > next_room_check:
+                    no_room, next_room_check = _unsized_spool_room(received)
+                    if no_room is not None:
+                        exceeded = True
+                        raise _BodyTooLarge
             return message
 
         async def guarded_send(message: Message) -> None:
@@ -567,7 +576,10 @@ class RequestGuardMiddleware:
         except _BodyTooLarge:
             pass
         if exceeded and not response_started:
-            await _reject(send, 413, _too_large_detail(limit))
+            if no_room is not None:
+                await _reject(send, 507, no_room)
+            else:
+                await _reject(send, 413, _too_large_detail(limit))
 
 
 # A multipart body past this is spooled to the temp directory as it is received.
@@ -591,6 +603,26 @@ def _spool_room(declared: int) -> str | None:
         f"are free in {directory}, where uploads are received. Point TMPDIR at a larger "
         "disk (in Docker: API_TMPDIR, by default on the data volume), then try again."
     )
+
+
+def _unsized_spool_room(received: int) -> tuple[str | None, int | None]:
+    """For an upload sent without Content-Length, ``received`` bytes in so far: why it
+    can't be received further (507) — the temp directory is all but full — or None, and
+    the byte count at which to look again (None: the room can't be read, never again).
+    ``_spool_room`` checks a declared size before the body; this one, as it arrives,
+    looking again once half the room left has been taken."""
+
+    directory = tempfile.gettempdir()
+    free = receiving_room(directory)
+    if free is None:
+        return None, None
+    if free > _SPOOLED_PAST_BYTES:
+        return None, received + max(_SPOOLED_PAST_BYTES, free // 2)
+    return (
+        f"The upload had reached {received // (1024 * 1024)} MB with less than 1 MB left "
+        f"free in {directory}, where uploads are received. Point TMPDIR at a larger disk "
+        "(in Docker: API_TMPDIR, by default on the data volume), then try again."
+    ), None
 
 
 def _too_large_detail(limit: int) -> str:
