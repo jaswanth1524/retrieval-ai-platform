@@ -288,7 +288,7 @@ What the server records about its own work and its users' questions.
 - **`QUERY_LOG_PATH`** (text; default `./data/query_log.db`) — The query log's sqlite file (with QUERY_LOG_ENABLED).
 - **`QUERY_LOG_MAX_ROWS`** (integer; default `20000`; > 0) — Oldest query-log rows are dropped past this many.
 - **`QUERY_LOG_RETENTION_DAYS`** (integer; default `0`; ≥ 0, ≤ 36500) — Logged questions older than this many days are dropped as new ones come in: on a quiet server the row cap alone kept what people typed for years. 0 (default) = by QUERY_LOG_MAX_ROWS only.
-- **`AUDIT_LOG_PATH`** (text; default empty) — Keep the audit events (deletes, uploads, re-indexes, restores...) in this sqlite file, newest AUDIT_LOG_MAX_ROWS, for GET /audit: log lines rotate away. "" = off.
+- **`AUDIT_LOG_PATH`** (text; default empty) — Keep the audit events (deletes, uploads, re-indexes, restores...) in this sqlite file, newest AUDIT_LOG_MAX_ROWS, for GET /admin/audit: log lines rotate away. "" = off.
 - **`AUDIT_LOG_MAX_ROWS`** (integer; default `100000`; > 0) — Oldest audit rows are dropped past this many.
 
 ## Notifications

@@ -1493,6 +1493,65 @@ unchanged. **Re-index: none.**
   now stays at the bottom when its own height changes; scrolling up still stops it
   following.
 
+Pass 40: fixes from a review of the whole codebase. No change to answers, retrieval,
+defaults or stored data; the API's shape is unchanged. **Re-index: none.**
+
+### Fixed
+- UI: after Clear on a long conversation, the questions asked next stayed hidden behind
+  "Show N earlier messages", which then took a click per two turns. The thread now
+  tracks its oldest shown turn by id, and the button shows every earlier turn.
+- UI: printing a long conversation (the palette's command or the browser's own) printed
+  only its latest 20 turns and the "Show earlier" button; every turn is now mounted
+  before the print, and the button isn't printed.
+- UI: "Show N earlier messages" pressed from the keyboard dropped focus to the page;
+  it now moves to the turn just above where the reader was.
+- UI: editing a question asked without a passage searched the page range and dates it
+  was first asked with, not the conversation's scope now (Retry and Regenerate already
+  used the current one).
+- UI: the corpus panel mounts the next 200 cards before the end of the list is reached,
+  as intended (the early margin was measured against the page, not the panel that
+  scrolls). The command palette's "No matching command" line is no longer an invalid
+  list entry, and pointing at a disabled command no longer takes the highlight.
+- A URL with a control character in it got a 500 from `/documents/from-url` (and the
+  archive and sitemap routes); one such line in a site's robots.txt or sitemap index
+  failed the whole sitemap import. It is now a 400, and the import skips that sitemap.
+- A fetched page declared as Latin-1 or Windows-1252 could be stored at up to three
+  times `MAX_UPLOAD_BYTES` once re-encoded as UTF-8; one that would grow past the limit
+  is now kept as downloaded.
+- A sitemap page refused because an upload took its name meanwhile sent an
+  `ingest_failed` notification and counted as an ingestion failure; it is now a quiet
+  refusal, like the other "kept the newer" cases.
+- An upload sent without `Content-Length` (chunked) skipped the check for room in the
+  temp directory, so it could fill a tmpfs `/tmp` (the container's memory) instead of
+  getting a 507. It is now checked as it arrives, and refused once less than 1 MB is
+  left.
+- `GET /documents/sitemap-imports` showed the full sitemap URL, query string included,
+  to read-only keys (a signed URL's token); the query string is now left out there and
+  in the audit line of a cancel.
+- Reading a sitemap now stops starting child sitemaps after three
+  `URL_INGEST_TIMEOUT_SECONDS`, instead of up to twelve in a row while holding a fetch
+  slot.
+- A sitemap page that never found room in the indexing queue was counted as failed with
+  no reason; it now says the queue stayed full.
+- A scheduled URL refresh treated an unchanged page as up to date even when
+  `CHUNK_SIZE_TOKENS` or the dense model had changed since it was indexed; it now goes
+  through a job, which re-indexes it.
+- The one-time backfill of document details beside their originals wrote without the
+  document's lock, from an older snapshot: a tag change made in between could be
+  overwritten. It now takes the lock and leaves details written meanwhile alone.
+- CLI: a `Retry-After` of `nan` or `inf` crashed it, and a large one (a proxy's `86400`)
+  had it wait a day; waits are now capped at 300 s.
+
+### Development
+- `make setup`, `make lint`, `make fmt`, `make help`; `make backend` runs the quick
+  lint and type checks before the suite. CI calls `make cli-smoke` and
+  `make validate-evals` (every `*_eval.jsonl`, no list to keep in step) and pins uv to
+  the release jobs' 0.8.11. vitest is pinned to match its coverage plugin;
+  `frontend/.nvmrc` names Node 22. The dev tools' lower bounds match the lock.
+- `answers-*.json` and `eval-*-results.json` (written by the eval targets) are ignored.
+- `.env.example` lists `OLLAMA_IMAGE` (commented, like `QDRANT_IMAGE`).
+- A test that waited a fixed 0.2 s for an identical question to join now waits for it.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
