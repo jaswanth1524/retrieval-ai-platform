@@ -100,6 +100,14 @@ class IngestService:
         return self._repository
 
     @property
+    def counter_mode(self) -> str:
+        """How this service sizes chunks, as ``DocumentMetadata.is_stale`` takes it: a
+        tokenizer not loaded yet may well load, so only a known fallback is "heuristic"."""
+
+        mode = getattr(self._token_counter, "mode", None)
+        return mode if mode == "heuristic" else "hf"
+
+    @property
     def settings(self) -> AppSettings:
         """The settings it indexes with (the request's workspace, see api/workspaces.py)."""
 
@@ -294,10 +302,7 @@ class IngestService:
             # to write (all with this hash), and a retry of the same bytes must finish it.
             if meta.document_chunks != meta.chunk_count:
                 return None
-            # A tokenizer not loaded yet may well load: judged as if it had.
-            mode = getattr(self._token_counter, "mode", None)
-            counter_mode = mode if mode == "heuristic" else "hf"
-            if meta.is_stale(chunking_fingerprint(settings), counter_mode):
+            if meta.is_stale(chunking_fingerprint(settings), self.counter_mode):
                 return None
             if meta.source_url != (source.url if source else None):
                 return None

@@ -28,6 +28,54 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 _END_OF_STREAM = object()
 
 
+def _start_producer[T](
+    source: Iterator[T],
+    stop: threading.Event,
+    put: Callable[[object], None],
+    on_start: Callable[[], None] | None,
+    on_finish: Callable[[], None] | None,
+) -> None:
+    """Run ``source`` on its own thread, handing each item, an exception it raised,
+    then ``_END_OF_STREAM`` to ``put``; it stops at its next item once ``stop`` is set,
+    then closes ``source``. The thread runs in a copy of the caller's context, so
+    context variables (a request id) carry over."""
+
+    def produce() -> None:
+        try:
+            for item in source:
+                if stop.is_set():
+                    break
+                put(item)
+        except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
+            put(exc)
+        finally:
+            # The end marker in the outermost finally: a close() or on_finish that raised
+            # used to skip it, and a reader still waiting would have waited for good.
+            try:
+                try:
+                    close = getattr(source, "close", None)
+                    if close is not None:
+                        close()
+                except Exception:  # noqa: BLE001 - logged; the stream still ends
+                    logger.warning("Closing an event stream's source failed.", exc_info=True)
+                finally:
+                    if on_finish is not None:
+                        on_finish()
+            finally:
+                put(_END_OF_STREAM)
+
+    context = contextvars.copy_context()
+    thread = threading.Thread(target=context.run, args=(produce,), name="docrag-sse", daemon=True)
+    if on_start is not None:
+        on_start()
+    try:
+        thread.start()
+    except BaseException:
+        if on_finish is not None:
+            on_finish()
+        raise
+
+
 def with_keepalive[T](
     source: Iterator[T],
     interval: float,
@@ -44,47 +92,11 @@ def with_keepalive[T](
     ``source``, so an abandoned answer doesn't keep generating. ``on_start`` runs just
     before the thread starts and ``on_finish`` once it has closed ``source`` — the
     point where its work has really ended, which can be well after the consumer left.
-    The thread runs in a copy of the caller's context, so context variables (a
-    request id) carry over.
     """
 
     items: queue.Queue[object] = queue.Queue()
     stop = stop if stop is not None else threading.Event()
-
-    def produce() -> None:
-        try:
-            for item in source:
-                if stop.is_set():
-                    break
-                items.put(item)
-        except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
-            items.put(exc)
-        finally:
-            # The end marker in the outermost finally: a close() or on_finish that raised
-            # used to skip it, and a reader still waiting would have waited for good.
-            try:
-                try:
-                    close = getattr(source, "close", None)
-                    if close is not None:
-                        close()
-                except Exception:  # noqa: BLE001 - logged; the stream still ends
-                    logger.warning("Closing an event stream's source failed.", exc_info=True)
-                finally:
-                    if on_finish is not None:
-                        on_finish()
-            finally:
-                items.put(_END_OF_STREAM)
-
-    context = contextvars.copy_context()
-    thread = threading.Thread(target=context.run, args=(produce,), name="docrag-sse", daemon=True)
-    if on_start is not None:
-        on_start()
-    try:
-        thread.start()
-    except BaseException:
-        if on_finish is not None:
-            on_finish()
-        raise
+    _start_producer(source, stop, items.put, on_start, on_finish)
     try:
         while True:
             try:
@@ -127,38 +139,7 @@ async def with_keepalive_async[T](
             # The loop has closed (the server stopped): nobody is reading any more.
             pass
 
-    def produce() -> None:
-        try:
-            for item in source:
-                if stop.is_set():
-                    break
-                put(item)
-        except BaseException as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
-            put(exc)
-        finally:
-            try:
-                try:
-                    close = getattr(source, "close", None)
-                    if close is not None:
-                        close()
-                except Exception:  # noqa: BLE001 - logged; the stream still ends
-                    logger.warning("Closing an event stream's source failed.", exc_info=True)
-                finally:
-                    if on_finish is not None:
-                        on_finish()
-            finally:
-                put(_END_OF_STREAM)
-
-    context = contextvars.copy_context()
-    thread = threading.Thread(target=context.run, args=(produce,), name="docrag-sse", daemon=True)
-    if on_start is not None:
-        on_start()
-    try:
-        thread.start()
-    except BaseException:
-        if on_finish is not None:
-            on_finish()
-        raise
+    _start_producer(source, stop, put, on_start, on_finish)
     try:
         while True:
             try:

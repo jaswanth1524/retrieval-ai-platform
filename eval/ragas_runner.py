@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -17,6 +19,38 @@ DEFAULT_METRICS: tuple[str, ...] = (
     "context_precision",
     "context_recall",
 )
+
+
+# Metrics that compare against a reference answer (the dataset's ``reference`` or
+# ``ground_truth``); RAGAS refuses the whole run when one is asked for without it.
+NEEDS_REFERENCE: frozenset[str] = frozenset(
+    {"context_precision", "context_recall", "context_entity_recall", "answer_correctness"}
+)
+
+
+def select_metrics(
+    metric_names: Sequence[str], examples: Sequence[EvaluationExample]
+) -> tuple[tuple[str, ...], list[str]]:
+    """The metrics that can run on ``examples``, and a note per one left out: a dataset
+    without reference answers (DocRAG's answer sets have none) failed every run of the
+    default metric list with RAGAS's "requires the following additional columns"."""
+
+    if any(example.reference for example in examples):
+        return tuple(metric_names), []
+    kept = tuple(name for name in metric_names if name not in NEEDS_REFERENCE)
+    notes = [
+        f"{name}: left out, the dataset has no reference answers"
+        for name in metric_names
+        if name in NEEDS_REFERENCE
+    ]
+    return kept, notes
+
+
+def single_completion_judge(llm_model: str | None) -> bool:
+    """Whether the judge takes only one completion per call: LiteLLM refuses ``n`` above
+    1 for Ollama, which ``answer_relevancy`` asks for (``strictness``, 3 by default)."""
+
+    return llm_model is not None and llm_model.split("/", 1)[0] in ("ollama", "ollama_chat")
 
 
 class EvaluationDataError(ValueError):
@@ -159,17 +193,21 @@ def run_ragas_evaluation(
     metric_objects: Sequence[Any] | None = None,
     llm: Any | None = None,
     embeddings: Any | None = None,
+    single_completion: bool = False,
 ) -> Any:
     """Run RAGAS evaluation on prepared examples.
 
     ``llm``/``embeddings`` are RAGAS wrappers (see ``load_judges``); None leaves RAGAS
-    on its own default, which is OpenAI and needs OPENAI_API_KEY.
+    on its own default, which is OpenAI and needs OPENAI_API_KEY. ``single_completion``:
+    the judge answers one completion per call (``single_completion_judge``).
     """
 
     rows = [example.to_ragas_row() for example in require_examples(list(examples))]
 
     if evaluate_func is None or dataset_factory is None or metric_objects is None:
-        evaluate_func, dataset_factory, metric_objects = load_ragas_runtime(metric_names)
+        evaluate_func, dataset_factory, metric_objects = load_ragas_runtime(
+            metric_names, single_completion=single_completion
+        )
 
     dataset = dataset_factory(rows)
     judges: dict[str, Any] = {}
@@ -204,12 +242,29 @@ def load_judges(llm_model: str | None, embeddings: str | None) -> tuple[Any, Any
             llm = LangchainLLMWrapper(ChatLiteLLM(model=llm_model, temperature=0))
         if embeddings == "fastembed":
             from langchain_community.embeddings import FastEmbedEmbeddings
+            from langchain_core.embeddings import Embeddings
             from ragas.embeddings import LangchainEmbeddingsWrapper
 
             from api.settings import AppSettings
 
+            class NamedEmbeddings(Embeddings):
+                """FastEmbedEmbeddings with ``model`` as its name: RAGAS records the
+                wrapped object's ``model`` in a usage event that must be a string, and
+                FastEmbedEmbeddings' is the loaded model, so every embedding call
+                failed validation (answer_relevancy scored nothing)."""
+
+                def __init__(self, name: str) -> None:
+                    self.model = name
+                    self._inner = FastEmbedEmbeddings(model_name=name)
+
+                def embed_documents(self, texts: list[str]) -> list[list[float]]:
+                    return self._inner.embed_documents(texts)
+
+                def embed_query(self, text: str) -> list[float]:
+                    return self._inner.embed_query(text)
+
             embedder = LangchainEmbeddingsWrapper(
-                FastEmbedEmbeddings(model_name=AppSettings().dense_embedding_model)
+                NamedEmbeddings(AppSettings().dense_embedding_model)
             )
     except ImportError as exc:
         raise RagasUnavailableError(
@@ -274,6 +329,8 @@ def nan_to_none(value: Any) -> Any:
 
 def load_ragas_runtime(
     metric_names: Sequence[str],
+    *,
+    single_completion: bool = False,
 ) -> tuple[Callable[..., Any], Callable[[list[dict[str, Any]]], Any], list[Any]]:
     """Lazy-load RAGAS, datasets, and requested metric objects."""
 
@@ -295,11 +352,27 @@ def load_ragas_runtime(
     metrics = []
     for metric_name in metric_names:
         try:
-            metrics.append(getattr(metrics_module, metric_name))
+            metrics.append(
+                one_completion_per_call(getattr(metrics_module, metric_name))
+                if single_completion
+                else getattr(metrics_module, metric_name)
+            )
         except AttributeError as exc:
             raise RagasUnavailableError(f"Unknown RAGAS metric '{metric_name}'.") from exc
 
     return evaluate_func, dataset_class.from_list, metrics
+
+
+def one_completion_per_call(metric: Any) -> Any:
+    """``metric`` asking the judge for one completion per call: a copy with
+    ``strictness`` 1 when it has more (``answer_relevancy`` generates that many
+    questions in one call; the module's own instance is shared, so it is left alone)."""
+
+    if int(getattr(metric, "strictness", 1) or 1) <= 1:
+        return metric
+    single = copy.copy(metric)
+    single.strictness = 1
+    return single
 
 
 def result_to_jsonable(result: Any) -> dict[str, Any]:
@@ -413,6 +486,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    # RAGAS reports usage to its own servers unless told not to; an eval of a
+    # self-hosted corpus shouldn't (set RAGAS_DO_NOT_TRACK=false to allow it).
+    os.environ.setdefault("RAGAS_DO_NOT_TRACK", "true")
 
     if args.validate_only:
         try:
@@ -426,10 +502,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         examples = load_examples(args.dataset)
-        metric_names = parse_metric_names(args.metrics)
+        metric_names, notes = select_metrics(parse_metric_names(args.metrics), examples)
+        for note in notes:
+            print(note, file=sys.stderr)
+        if not metric_names:
+            raise EvaluationDataError("None of the metrics asked for can run on this dataset.")
+        single = single_completion_judge(args.llm)
+        if single and "answer_relevancy" in metric_names:
+            print(
+                "answer_relevancy: one generated question per answer (Ollama judge)",
+                file=sys.stderr,
+            )
         llm, embeddings = load_judges(args.llm, args.embeddings)
         result = run_ragas_evaluation(
-            examples, metric_names=metric_names, llm=llm, embeddings=embeddings
+            examples,
+            metric_names=metric_names,
+            llm=llm,
+            embeddings=embeddings,
+            single_completion=single,
         )
         payload = result_to_jsonable(result)
     except (EvaluationDataError, RagasUnavailableError) as exc:

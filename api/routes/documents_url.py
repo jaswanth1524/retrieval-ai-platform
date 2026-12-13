@@ -247,6 +247,7 @@ async def add_from_sitemap(
             reread=functools.partial(_names_and_sources, repository, settings),
         ),
         url=request.url,
+        problems=found.problems,
     )
     logger.info(
         "Adding %d page(s) from the sitemap %s.", len(found.urls), loggable_url(request.url)

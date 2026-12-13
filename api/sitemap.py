@@ -20,7 +20,7 @@ import time
 import uuid
 import zlib
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -85,6 +85,9 @@ class SitemapPages:
     child_sitemaps: list[str]
     # Each page's last change as the listing gives it (pages without one are absent).
     lastmods: dict[str, float] = field(default_factory=dict)
+    # What wasn't read, as (url, why) for the import's status: child sitemaps that
+    # failed, or the ones left when the read ran out of time. Logged too.
+    problems: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _local(tag: str) -> str:
@@ -256,27 +259,32 @@ def read_sitemap(
         # others would have this server fetch whatever hosts it lists.
         host = (urlsplit(listing.final_url).hostname or "").lower()
         children = [c for c in children if (urlsplit(c).hostname or "").lower() == host]
+    problems: list[tuple[str, str]] = []
     for position, child in enumerate(children[:MAX_CHILD_SITEMAPS]):
         if len(entries) >= limit:
             break
         if deadline is not None and time.monotonic() >= deadline:
+            unread = len(children[:MAX_CHILD_SITEMAPS]) - position
             logger.warning(
                 "Sitemap %s: %d child sitemap(s) not read, out of time.",
                 loggable_url(listing.final_url),
-                len(children[:MAX_CHILD_SITEMAPS]) - position,
+                unread,
             )
+            problems.append((listing.final_url, f"{unread} of its sitemaps not read: out of time"))
             break
         try:
             more, _ = listed_entries(_gunzipped(fetch(child).content), child)
         except (DocumentError, OSError) as exc:
             logger.warning("Sitemap %s could not be read: %s", loggable_url(child), exc)
+            # Not the error's text: the import status is shown to read-only keys.
+            problems.append((child, "this sitemap could not be read"))
             continue
         entries.extend(more)
     pages = [page for page, _ in entries]
     selected, left_out = select_pages(pages, listing.final_url, same_host=same_host, limit=limit)
     chosen = set(selected)
     lastmods = {page: when for page, when in entries if page in chosen and when is not None}
-    return SitemapPages(selected, left_out, children[:MAX_CHILD_SITEMAPS], lastmods)
+    return SitemapPages(selected, left_out, children[:MAX_CHILD_SITEMAPS], lastmods, problems)
 
 
 # A sitemap decompresses to at most this much (the protocol's own limit is 50 MB).
@@ -510,9 +518,15 @@ def _collection_of(job: PageImport) -> str:
     return str(job.queue.ingest_service.settings.qdrant_collection)
 
 
-def start_page_import(pages: list[str], job: PageImport, url: str = "") -> ImportStatus:
+def start_page_import(
+    pages: list[str],
+    job: PageImport,
+    url: str = "",
+    problems: Sequence[tuple[str, str]] = (),
+) -> ImportStatus:
     """Fetch and queue ``pages`` in the background, one after another; the import's
-    status, which it updates as it goes."""
+    status, which it updates as it goes. ``problems``: what reading the listing left
+    out (``SitemapPages.problems``), shown with the pages' own."""
 
     collection = _collection_of(job)
     status = ImportStatus(
@@ -523,6 +537,8 @@ def start_page_import(pages: list[str], job: PageImport, url: str = "") -> Impor
         started_at=time.time(),
         collection=collection,
     )
+    for where, why in problems:
+        status.note(where, why)
     _remember(status)
     with _pending_lock:
         _pending[collection] = _pending.get(collection, 0) + 1
