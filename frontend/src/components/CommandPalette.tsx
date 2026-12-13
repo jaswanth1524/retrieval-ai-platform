@@ -143,7 +143,7 @@ function CommandPalette({ commands, onClose }: CommandPaletteProps) {
         </p>
         <ul className="palette__results" id="palette-results" role="listbox" aria-label="Commands">
           {matches.length === 0 && (
-            <li className="palette__empty" data-testid="palette-empty">
+            <li className="palette__empty" role="none" data-testid="palette-empty">
               No matching command.
             </li>
           )}
@@ -160,7 +160,10 @@ function CommandPalette({ commands, onClose }: CommandPaletteProps) {
                 // combobox pattern) and the arrow keys move the highlight. As Tab stops,
                 // Enter on a focused row ran the highlighted command instead.
                 tabIndex={-1}
-                onMouseEnter={() => setHighlighted(index)}
+                // A disabled row isn't highlighted: Enter would then run nothing.
+                onMouseEnter={() => {
+                  if (!command.disabled) setHighlighted(index);
+                }}
                 onClick={() => run(command)}
                 data-testid="palette-row"
               >
