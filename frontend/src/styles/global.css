@@ -389,7 +389,8 @@ a {
   .chat-message__regenerate,
   .chat-message__retry,
   .chat-message__followups,
-  .chat-message__note-actions {
+  .chat-message__note-actions,
+  .chat-thread__older {
     display: none !important;
   }
   .app-main,

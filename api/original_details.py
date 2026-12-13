@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import logging
 
+from api.ingestion import filename_write_lock
 from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.settings import AppSettings
+from api.workspaces import document_key
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +57,15 @@ def record_details(
 
 
 def record_missing_details(
-    metadata: dict[str, DocumentMetadata], raw_store: RawDocumentStore
+    metadata: dict[str, DocumentMetadata], raw_store: RawDocumentStore, settings: AppSettings
 ) -> int:
     """Write details for every indexed document whose original has none (originals kept
     by a release before details were), from the listing's ``metadata``. Once per store
-    and process: after it, every change writes its own. How many were written."""
+    and process: after it, every change writes its own. How many were written.
+
+    Each under its filename lock, skipped if its details were written meanwhile: the
+    listing's snapshot is older, and a tag change landing in between (it writes the
+    details under that lock) was overwritten with the tags from before it."""
 
     if raw_store.details_backfilled:
         return 0
@@ -70,7 +76,10 @@ def record_missing_details(
         if meta is None:
             continue
         try:
-            raw_store.save_details(name, details_of(meta))
+            with filename_write_lock(document_key(settings, name)):
+                if raw_store.has_details(name):
+                    continue
+                raw_store.save_details(name, details_of(meta))
             written += 1
         except OSError:
             logger.warning("Could not keep the details of %r beside its original.", name)

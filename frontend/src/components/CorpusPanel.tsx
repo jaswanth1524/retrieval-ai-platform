@@ -106,6 +106,15 @@ interface CorpusPanelProps {
 
 // Shared, so a card with no tags doesn't get a fresh [] (and a re-render) every time.
 const NO_TAGS: string[] = [];
+/** The nearest ancestor that scrolls (null: the page). */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if (overflowY === 'auto' || overflowY === 'scroll') return parent;
+  }
+  return null;
+}
+
 // Document cards mounted at a time (CorpusPanel's shownCards).
 const CARD_BATCH = 200;
 
@@ -446,7 +455,9 @@ function CorpusPanel({
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) setShownCards((shown) => shown + CARD_BATCH);
       },
-      { rootMargin: '800px 0px' },
+      // The list scrolls inside its panel: with the viewport as root the panel clips
+      // the sentinel, and the margin never mounted the next cards early.
+      { root: scrollParent(sentinel), rootMargin: '800px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();

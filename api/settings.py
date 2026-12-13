@@ -623,7 +623,7 @@ class AppSettings(BaseSettings):
     # QUERY_LOG_MAX_ROWS only.
     query_log_retention_days: int = Field(default=0, ge=0, le=36_500)
     # Keep the audit events (deletes, uploads, re-indexes, restores...) in this sqlite
-    # file, newest AUDIT_LOG_MAX_ROWS, for GET /audit: log lines rotate away. "" = off.
+    # file, newest AUDIT_LOG_MAX_ROWS, for GET /admin/audit: log lines rotate away. "" = off.
     audit_log_path: str = ""
     # Oldest audit rows are dropped past this many.
     audit_log_max_rows: PositiveInt = 100_000

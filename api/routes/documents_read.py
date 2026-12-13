@@ -141,7 +141,7 @@ def list_documents(
     is_stale = staleness(settings, token_counter)
     stored_originals = raw_store.stored_names() if raw_store is not None else set()
     if raw_store is not None:
-        record_missing_details(metadata, raw_store)
+        record_missing_details(metadata, raw_store, settings)
     total: int | None = None
     next_cursor: str | None = None
     stale_total: int | None = None

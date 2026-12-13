@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import sys
 import tempfile
@@ -137,11 +138,19 @@ def upload_bound(value: str, *, end_of_day: bool = False) -> float:
     return moment.timestamp() + (86_399 if end_of_day else 0)
 
 
+# The longest a Retry-After is waited out: a proxy's "86400" kept the CLI (or an MCP
+# client) asleep for a day.
+MAX_RETRY_AFTER_SECONDS = 300.0
+
+
 def _retry_after(response: httpx.Response, default: float = 5.0) -> float:
     try:
-        return max(float(response.headers.get("Retry-After", default)), 0.0)
+        value = float(response.headers.get("Retry-After", default))
     except ValueError:
         return default
+    if not math.isfinite(value):  # "nan" and "inf" parse, and time.sleep raises on them
+        return default
+    return min(max(value, 0.0), MAX_RETRY_AFTER_SECONDS)
 
 
 def _response_json(response: httpx.Response) -> Any:

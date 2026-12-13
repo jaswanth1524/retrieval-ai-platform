@@ -46,6 +46,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
+          # The release jobs' uv (release.yml): one uv for one uv.lock, bumped together.
+          version: "0.8.11"
           python-version: ${{ matrix.python-version }}
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -84,15 +86,7 @@ jobs:
         # working directory on sys.path, so it imported the source tree's cli/, not the
         # wheel's. The assert proves the installed copy was the one loaded.
         if: matrix.python-version == '3.12'
-        run: |
-          out=$(mktemp -d)
-          uv build ./cli --wheel --out-dir "$out/dist"
-          uv venv "$out/venv"
-          VIRTUAL_ENV="$out/venv" uv pip install "$(ls "$out"/dist/*.whl)[mcp]"
-          cd "$out"
-          "$out/venv/bin/docrag" --help
-          test -x "$out/venv/bin/docrag-mcp"
-          "$out/venv/bin/python" -I -c 'import sys, cli; from importlib.metadata import entry_points; [entry_points(group="console_scripts")[name].load() for name in ("docrag", "docrag-mcp")]; assert cli.__file__.startswith(sys.prefix), cli.__file__'
+        run: make cli-smoke
 
       - name: Import eval extra
         # ragas has previously broken on import alone (an unpinned transitive
@@ -116,24 +110,7 @@ jobs:
 
       - name: Validate eval datasets
         if: matrix.python-version == '3.12'
-        run: |
-          uv run python -m eval.ragas_runner eval/datasets/sample_eval.jsonl --validate-only
-          uv run python -m eval.harness validate eval/datasets/retrieval_eval.sample.jsonl
-          uv run python -m eval.harness validate eval/datasets/handbook_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/multilingual_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/unanswerable_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/followup_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/paraphrase_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/compare_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/mixed_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/recency_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/recency_history_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/chain_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/summary_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/compound_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/makerspace_eval.jsonl
-          uv run python -m eval.harness validate eval/datasets/hard_eval.jsonl
-          uv run python -m eval.make_mixed_corpus --check
+        run: make validate-evals
 
       - name: Audit runtime dependencies
         # Once: the lockfile is the same on every Python version.
@@ -168,6 +145,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
+          # The release jobs' uv (release.yml): one uv for one uv.lock, bumped together.
+          version: "0.8.11"
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: uv.lock
