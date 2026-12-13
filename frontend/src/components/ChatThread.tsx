@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useLiveTail, withLiveTail } from '../hooks/chat/liveText';
 import type { CitationResponse } from '../api/types';
 import type { StageTiming } from '../hooks/useChat';
@@ -241,22 +242,47 @@ function ChatThread({
   // -1 until then.
   const threadHeightRef = useRef(-1);
 
-  // How many of the oldest turns aren't mounted yet (the thread is keyed per
-  // conversation, so each opens with only its latest TURN_BATCH). Without
-  // IntersectionObserver nothing would mount them later, so all are mounted.
-  const [unmounted, setUnmounted] = useState(() =>
-    typeof IntersectionObserver === 'undefined' ? 0 : Math.max(0, turns.length - TURN_BATCH),
+  // The oldest mounted turn, by id (null: all are). The thread is keyed per
+  // conversation, so each opens with only its latest TURN_BATCH. An id, not a count: a
+  // count outlived a Clear (the same conversation, its turns gone) and hid every turn
+  // asked after it. A turn no longer there (cleared, deleted) mounts everything.
+  // Without IntersectionObserver nothing would mount them later, so all are mounted.
+  const [firstShownId, setFirstShownId] = useState<string | null>(() =>
+    typeof IntersectionObserver === 'undefined' || turns.length <= TURN_BATCH
+      ? null
+      : turns[turns.length - TURN_BATCH].id,
   );
-  const hidden = Math.min(unmounted, turns.length);
+  const hidden = useMemo(() => {
+    if (firstShownId === null) return 0;
+    return Math.max(0, turns.findIndex((turn) => turn.id === firstShownId));
+  }, [firstShownId, turns]);
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  /** Mount down to (and including) the turn at ``index``. */
+  const mountFrom = useCallback((index: number) => {
+    setFirstShownId(index <= 0 ? null : (turnsRef.current[index]?.id ?? null));
+  }, []);
   const topRef = useRef<HTMLDivElement>(null);
   // The scroll position before older turns were mounted above it, to keep the same
   // turns in view after they push the content down.
   const beforeMountRef = useRef<{ top: number; height: number } | null>(null);
-  const mountOlder = useCallback((count: number) => {
-    const element = containerRef.current;
-    if (element) beforeMountRef.current = { top: element.scrollTop, height: element.scrollHeight };
-    setUnmounted((left) => Math.max(0, left - count));
-  }, []);
+  // Set by the "Show earlier" button: the turn it was above, so focus can move to the
+  // turn just before it once mounted (the button itself is gone then).
+  const focusAboveRef = useRef<string | null>(null);
+  const mountOlder = useCallback(
+    (count: number) => {
+      const element = containerRef.current;
+      if (element) beforeMountRef.current = { top: element.scrollTop, height: element.scrollHeight };
+      mountFrom(hiddenRef.current - count);
+    },
+    [mountFrom],
+  );
+  const showAllEarlier = useCallback(() => {
+    focusAboveRef.current = turnsRef.current[hiddenRef.current]?.id ?? null;
+    mountOlder(hiddenRef.current);
+  }, [mountOlder]);
   useEffect(() => {
     const sentinel = topRef.current;
     const root = containerRef.current;
@@ -270,6 +296,14 @@ function ChatThread({
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [hidden, mountOlder]);
+  // Printing (the palette's command or the browser's own menu) and the page's find
+  // see only what is mounted: mount the whole conversation before the print.
+  useEffect(() => {
+    if (hidden === 0) return;
+    const mountAll = () => flushSync(() => setFirstShownId(null));
+    window.addEventListener('beforeprint', mountAll);
+    return () => window.removeEventListener('beforeprint', mountAll);
+  }, [hidden]);
   useLayoutEffect(() => {
     const before = beforeMountRef.current;
     const element = containerRef.current;
@@ -277,7 +311,15 @@ function ChatThread({
     beforeMountRef.current = null;
     element.scrollTop = before.top + (element.scrollHeight - before.height);
     autoScrollTopRef.current = element.scrollTop;
-  }, [hidden]);
+    const above = focusAboveRef.current;
+    focusAboveRef.current = null;
+    if (above === null) return;
+    const index = turns.findIndex((turn) => turn.id === above);
+    const previous = index > 0 ? turns[index - 1] : undefined;
+    if (!previous) return;
+    const target = element.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(previous.id)}"]`);
+    (target?.closest<HTMLElement>('[tabindex]') ?? target)?.focus?.({ preventScroll: true });
+  }, [hidden, turns]);
   // Scrolled up away from the bottom: offer the way back (state only flips on change,
   // so scrolling costs no render).
   const [showJump, setShowJump] = useState(false);
@@ -377,7 +419,7 @@ function ChatThread({
     const index = turns.findIndex((turn) => turn.id === turnId);
     if (index !== -1 && index < hidden) {
       // Not mounted yet: mount down to it (and the question before it), then find it.
-      setUnmounted(Math.max(0, index - 1));
+      mountFrom(index - 1);
       return;
     }
     const target = Array.from(
@@ -393,7 +435,7 @@ function ChatThread({
     focusable.focus?.({ preventScroll: true });
     const element = containerRef.current;
     if (element) autoScrollTopRef.current = element.scrollTop;
-  }, [focusTurn, turns, hidden]);
+  }, [focusTurn, turns, hidden, mountFrom]);
 
   // An earlier answer regenerated or reformatted takes its old place once it is done
   // (it streamed at the bottom): the view follows it there, rather than leaving the
@@ -518,7 +560,7 @@ function ChatThread({
       <div className="chat-thread__rail" ref={railRef}>
         {hidden > 0 && (
           <div ref={topRef} className="chat-thread__older">
-            <button type="button" className="chat-thread__older-button" onClick={() => mountOlder(hidden)}>
+            <button type="button" className="chat-thread__older-button" onClick={showAllEarlier}>
               Show {hidden} earlier {hidden === 1 ? 'message' : 'messages'}
             </button>
           </div>
