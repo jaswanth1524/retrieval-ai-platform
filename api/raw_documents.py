@@ -261,6 +261,11 @@ class RawDocumentStore:
             return {}
         return loaded if isinstance(loaded, dict) else {}
 
+    def has_details(self, filename: str) -> bool:
+        """Whether details are kept for ``filename`` (one stat)."""
+
+        return self._details_path(filename).is_file()
+
     def names_with_details(self) -> set[str]:
         """Names whose details are kept (one walk of their directory)."""
 
