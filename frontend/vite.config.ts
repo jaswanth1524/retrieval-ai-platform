@@ -124,12 +124,15 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'e2e/**'],
     // `npm run test:coverage` (CI and `make check`). The floors sit a little under what
     // the suite measured when they were set, so a change that drops tests is noticed.
+    // Re-set for vitest 5's AST-based v8 counting (pass 41, owner-approved): the same
+    // suite measured 83.5 / 76.2 / 77.5 / 85.9, where vitest 3 counted 88.1 / 85.3 /
+    // 77.5 / 88.1 (and floors 86 / 84 / 75 / 86).
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.d.ts', 'src/main.tsx'],
       reporter: ['text-summary'],
-      thresholds: { statements: 86, branches: 84, functions: 75, lines: 86 },
+      thresholds: { statements: 83, branches: 75, functions: 76, lines: 85 },
     },
   },
 });

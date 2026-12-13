@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import App from '../src/App';
 
 afterEach(() => {
@@ -1078,7 +1078,9 @@ describe('App', () => {
     })}\n\n`;
   }
 
-  function stubUploadAndQuestionFetch(answerFrames: string[] = [doneFrame()]): ReturnType<typeof vi.fn> {
+  function stubUploadAndQuestionFetch(
+    answerFrames: string[] = [doneFrame()],
+  ): Mock<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>> {
     let jobCounter = 0;
     const jobFilenames = new Map<string, string>();
     const indexed = new Set<string>();
