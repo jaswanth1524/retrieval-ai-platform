@@ -233,6 +233,11 @@ def _validated(url: str) -> tuple[str, str, int]:
 
     if len(url) > MAX_URL_CHARS:
         raise UrlFetchError(f"The URL is longer than {MAX_URL_CHARS} characters.")
+    # urlsplit keeps control characters that httpx then refuses with InvalidURL (not an
+    # HTTPError): a 500 for the request, and one such line in a remote robots.txt or
+    # sitemap failed the whole import.
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in url.strip()):
+        raise UrlFetchError("The URL contains control characters.")
     try:
         parts = urlsplit(url.strip())
         hostname = parts.hostname
@@ -652,10 +657,13 @@ def _fetch(
                     raise UrlFetchError(f"The document is larger than {limit} bytes.")
                 if has_room is not None and not has_room(size if size is not None else limit):
                     raise BacklogFullError
-                body = _with_declared_charset(
-                    _read_body(response, limit, host, remaining),
-                    response.headers.get("content-type", ""),
-                )
+                downloaded = _read_body(response, limit, host, remaining)
+                body = _with_declared_charset(downloaded, response.headers.get("content-type", ""))
+                # Re-encoded as UTF-8, a Latin-1 or cp1252 page can grow up to 3x: past
+                # the limit (the byte-order mark aside), it is kept as downloaded, so
+                # what is stored and queued stays within MAX_UPLOAD_BYTES.
+                if len(body) > limit + len(codecs.BOM_UTF8):
+                    body = downloaded
                 disposition = response.headers.get("content-disposition")
                 name = choose_filename(
                     current,
@@ -695,9 +703,12 @@ def _connect(
 
     addresses = _checked_addresses(host, port, allow_private, resolve, remaining(host))
     for index, address in enumerate(addresses):
-        request = _pinned_request(
-            client, url, address, host, port, remaining(host), trace, extra_headers
-        )
+        try:
+            request = _pinned_request(
+                client, url, address, host, port, remaining(host), trace, extra_headers
+            )
+        except httpx.InvalidURL as exc:  # not an HTTPError: it escaped as a 500
+            raise UrlFetchError("The URL is not valid.") from exc
         try:
             return client.send(request, stream=True)
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
