@@ -66,6 +66,7 @@ export type {
 import { buildHistory, historyForQuestion } from '../utils/history';
 import { addToTrash } from '../utils/trash';
 import { busyStageLabel } from '../utils/stages';
+import { withCurrentScope } from './useAskActions';
 export { buildHistory, historyForQuestion };
 
 // Server stage labels mapped to what the reader sees. Anything the server sends that
@@ -936,9 +937,12 @@ export function useChat(): UseChatResult {
       const picked = Boolean(asked?.chunk_ids?.length);
       // Picked passages name one workspace's chunks: no "Also search" with them.
       const { workspaces: _alsoSearch, ...withoutWorkspaces } = options ?? {};
-      const editedOptions =
-        asked?.chunk_ids || asked?.exclude_chunk_ids
-          ? { ...(picked ? withoutWorkspaces : options), narrowing: asked, ...(picked ? { tags: [] } : {}) }
+      // Left-out passages keep the scope as it is now (its page range and dates), as
+      // Retry and Regenerate do — not the one stored on the turn.
+      const editedOptions = picked
+        ? { ...withoutWorkspaces, narrowing: asked, tags: [] }
+        : asked?.exclude_chunk_ids
+          ? { ...options, narrowing: withCurrentScope(asked, options?.narrowing) }
           : options;
       // The copy's earlier answers aren't saved again: a saved one stays saved where it
       // was, rather than listed once per edit.
