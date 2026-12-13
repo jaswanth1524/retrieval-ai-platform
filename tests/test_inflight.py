@@ -11,12 +11,13 @@ from typing import Any
 import pytest
 from qdrant_client import QdrantClient
 
-from api.answer_cache import AnswerCache
+from api.answer_cache import AnswerCache, CacheKey, InflightRuns
 from api.generation import ChatMessage
 from api.ingest_service import IngestService
 from api.pipeline import GroundedAnswer, RagPipeline
 from api.repository import VectorRepository
 from api.settings import AppSettings
+from tests.factories import wait_until
 from tests.test_pipeline import (
     FakeReranker,
     ListTraceStore,
@@ -69,9 +70,29 @@ def _pipeline(generator: GatedGenerator, **overrides: Any) -> tuple[RagPipeline,
         generator=generator,
         settings=settings,
         trace_store=traces,
-        answer_cache=AnswerCache(16, 600),
+        answer_cache=_counting_cache(),
     )
     return pipeline, traces
+
+
+class _CountingRuns(InflightRuns):
+    """Counts the claims that found a run going: the callers now following it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.followers = 0
+
+    def claim(self, key: CacheKey) -> tuple[threading.Event, bool]:
+        event, leading = super().claim(key)
+        if not leading:
+            self.followers += 1
+        return event, leading
+
+
+def _counting_cache() -> AnswerCache:
+    cache = AnswerCache(16, 600)
+    cache.inflight = _CountingRuns()
+    return cache
 
 
 def _in_thread(target: Any) -> tuple[threading.Thread, list[Any]]:
@@ -89,9 +110,12 @@ def _in_thread(target: Any) -> tuple[threading.Thread, list[Any]]:
 
 
 def _wait_for_follower(pipeline: RagPipeline) -> None:
-    """Until the second caller is waiting on the leader (it has nothing to signal)."""
+    """Until the second caller has joined the leader's run (a fixed sleep failed on a
+    slow runner: the gate opened before it joined, and it ran the question itself)."""
 
-    time.sleep(0.2)
+    runs = pipeline._answer_cache.inflight
+    assert isinstance(runs, _CountingRuns)
+    wait_until(lambda: runs.followers >= 1, message="the second caller never joined")
 
 
 def test_an_identical_question_waits_for_the_running_one_and_replays_it() -> None:
@@ -191,7 +215,9 @@ def test_regenerate_and_follow_ups_never_join(second: dict[str, Any]) -> None:
     leader, _ = _in_thread(lambda: pipeline.answer("alpha"))
     assert generator.entered.wait(5)
     other, other_result = _in_thread(lambda: pipeline.answer("alpha", **second))
-    _wait_for_follower(pipeline)
+    # It never joins, so there is nothing to wait for; a moment lets it start while the
+    # leader runs (the assertions hold whichever finishes first: neither reads the cache).
+    time.sleep(0.2)
     generator.gate.set()
     leader.join(10)
     other.join(10)
