@@ -222,11 +222,17 @@ def read_sitemap(
     *,
     same_host: bool,
     limit: int,
+    budget_seconds: float | None = None,
 ) -> SitemapPages:
     """The pages ``url`` lists (one level of a sitemap index followed). A gzipped
     sitemap (``.xml.gz``) is read; a site's ``robots.txt`` — named, or found at the
-    root when the root itself isn't a sitemap — gives its ``Sitemap:`` lines."""
+    root when the root itself isn't a sitemap — gives its ``Sitemap:`` lines.
 
+    ``budget_seconds`` bounds the whole read: each fetch has its own timeout, and an
+    index of slow child sitemaps held a URL fetch slot for minutes. Children not
+    started in time are skipped (the pages already listed are kept)."""
+
+    deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
     listing = fetch(url)
     if _is_robots(listing.final_url):
         entries: list[tuple[str, float | None]] = []
@@ -250,8 +256,15 @@ def read_sitemap(
         # others would have this server fetch whatever hosts it lists.
         host = (urlsplit(listing.final_url).hostname or "").lower()
         children = [c for c in children if (urlsplit(c).hostname or "").lower() == host]
-    for child in children[:MAX_CHILD_SITEMAPS]:
+    for position, child in enumerate(children[:MAX_CHILD_SITEMAPS]):
         if len(entries) >= limit:
+            break
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.warning(
+                "Sitemap %s: %d child sitemap(s) not read, out of time.",
+                loggable_url(listing.final_url),
+                len(children[:MAX_CHILD_SITEMAPS]) - position,
+            )
             break
         try:
             more, _ = listed_entries(_gunzipped(fetch(child).content), child)
@@ -645,6 +658,8 @@ def _import_pages(
                 logger.warning("Sitemap page %s was not fetched: %s", loggable_url(url), exc)
                 status.note(url, str(exc)[:200] or type(exc).__name__)
                 break
+        else:  # every try found the indexing queue full: say so, like other failures
+            status.note(url, "The indexing queue stayed full.")
         if fetched is None:
             if status.cancel.is_set():
                 status.cancelled_pages = len(pages) - index

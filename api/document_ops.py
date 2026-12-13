@@ -26,7 +26,6 @@ from api.ingest_jobs import (
     backlog_full_error,
 )
 from api.ingestion import (
-    IngestionError,
     IngestRefusedError,
     filename_write_lock,
     ingest_sequencer,
@@ -260,7 +259,7 @@ def free_or_from(
 
     def check() -> None:
         if held_by_another_source(repository, settings, name, url):
-            raise IngestionError(
+            raise IngestRefusedError(
                 f"'{name}' was added from elsewhere while its URL was being fetched; "
                 "it was not replaced."
             )

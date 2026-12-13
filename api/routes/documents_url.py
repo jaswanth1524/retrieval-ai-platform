@@ -85,6 +85,11 @@ logger = logging.getLogger("api.routes.documents")
 
 router = APIRouter()
 
+# A sitemap read (its listing, robots.txt and child sitemaps) gets this many fetches'
+# worth of URL_INGEST_TIMEOUT_SECONDS in all: one index of slow children held a fetch
+# slot for twelve timeouts in a row.
+SITEMAP_READ_BUDGET_FETCHES = 3
+
 
 def _names_and_sources(
     repository: VectorRepository, settings: AppSettings
@@ -189,7 +194,12 @@ async def add_from_sitemap(
         )
     try:
         found = await run_in_threadpool(
-            read_sitemap, request.url, fetch_listing, same_host=request.same_host, limit=limit
+            read_sitemap,
+            request.url,
+            fetch_listing,
+            same_host=request.same_host,
+            limit=limit,
+            budget_seconds=SITEMAP_READ_BUDGET_FETCHES * float(settings.url_ingest_timeout_seconds),
         )
     finally:
         _url_fetch_slots.release()

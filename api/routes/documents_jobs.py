@@ -58,6 +58,7 @@ from api.sitemap import ImportStatus, cancel_import, import_status, imports_of
 from api.storage import require_free_space
 from api.url_fetch import (
     fetch_document,
+    loggable_url,
 )
 from api.workspaces import workspace_of
 
@@ -231,7 +232,8 @@ def cancel_document_job(
 def _import_response(status: ImportStatus) -> SitemapImportResponse:
     return SitemapImportResponse(
         id=status.id,
-        url=status.url,
+        # Read keys can list imports: the query string can carry a signed token.
+        url=loggable_url(status.url),
         state=status.state,
         total=status.total,
         done=status.done,
@@ -348,5 +350,10 @@ def cancel_sitemap_import(import_id: str, settings: SettingsDep) -> SitemapImpor
     if status.finished_at is not None:
         raise HTTPException(status_code=409, detail="That import has already finished.")
     cancel_import(status)
-    audit("sitemap.cancel", workspace=workspace_of(settings), import_id=import_id, url=status.url)
+    audit(
+        "sitemap.cancel",
+        workspace=workspace_of(settings),
+        import_id=import_id,
+        url=loggable_url(status.url),
+    )
     return _import_response(status)
