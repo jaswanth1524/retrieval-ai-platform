@@ -1,4 +1,14 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { DragEvent, RefObject } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { SavedAnswer } from '../hooks/useChat';
@@ -15,6 +25,8 @@ import {
 } from '../utils/uploadValidation';
 import type { RejectedFile } from '../utils/uploadValidation';
 import BulkBar from './corpus/BulkBar';
+// Loaded when first opened: most sessions never extract.
+const ExtractionDialog = lazy(() => import('./corpus/ExtractionDialog'));
 import ConfirmInline from './ConfirmInline';
 import { progressPercent } from './corpus/cardHelpers';
 import DocumentCard from './corpus/DocumentCard';
@@ -81,6 +93,8 @@ interface CorpusPanelProps {
   onAskAbout?: (filenames: string[]) => void;
   /** The most documents one brief covers (the server's SUMMARY_MAX_DOCUMENTS). */
   summaryMaxDocuments?: number;
+  /** The server reads fields out of documents (EXTRACTION_ENABLED). */
+  canExtract?: boolean;
   /** Fetch a URL-ingested document again; absent when URL ingest is off. */
   onRefreshFromUrl?: (filename: string) => void;
   /** Set how often a fetched document is checked again (null = the server's). */
@@ -180,6 +194,7 @@ function CorpusPanel({
   onSummarize,
   onAskAbout,
   summaryMaxDocuments,
+  canExtract = false,
   onRefreshFromUrl,
   onSetRefreshInterval,
   onRestoreVersion,
@@ -446,6 +461,8 @@ function CorpusPanel({
     [indexedCards],
   );
   const [deletingCopies, setDeletingCopies] = useState<'confirm' | 'busy' | null>(null);
+  // The documents the extraction dialog reads (open while set).
+  const [extracting, setExtracting] = useState<string[] | null>(null);
   // Cards mounted so far: CARD_BATCH more each time the end of the list nears the view,
   // from CARD_BATCH again when the filter or the order changes. A large corpus mounted
   // every card at once (seconds for 5,000) before the panel answered.
@@ -808,6 +825,7 @@ function CorpusPanel({
           onAddTag={onSetTags && !readOnly ? bulkAddTag : undefined}
           onCompare={onSummarize}
           onAskAbout={onAskAbout}
+          onExtract={canExtract ? setExtracting : undefined}
           maxBrief={summaryMaxDocuments}
           compareDisabled={summarizeDisabled}
           onDelete={readOnly ? undefined : bulkDelete}
@@ -860,6 +878,15 @@ function CorpusPanel({
         ))}
       </div>
       {hasMore && <div ref={moreRef} className="corpus-panel__more" aria-hidden="true" />}
+      {extracting && (
+        <Suspense fallback={null}>
+          <ExtractionDialog
+            filenames={extracting}
+            workspace={workspace}
+            onClose={() => setExtracting(null)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -1565,6 +1565,7 @@ function App() {
             onSummarize: summarizeDocuments,
             onAskAbout: askAbout,
             summaryMaxDocuments: config?.summary_max_documents,
+            canExtract: Boolean(config?.extraction_enabled),
             onRefreshFromUrl: config?.url_ingest_enabled && !readOnly ? here.refresh : undefined,
             onSetRefreshInterval: readOnly ? undefined : here.setRefreshInterval,
             onRestoreVersion:

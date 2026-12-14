@@ -89,6 +89,7 @@ def public_config(settings: AppSettings, *, ollama_available: bool) -> PublicCon
         summary_max_documents=settings.summary_max_documents,
         answer_format=settings.answer_format,
         query_log_enabled=settings.query_log_enabled,
+        extraction_enabled=settings.extraction_enabled,
         document_versions_enabled=bool(
             settings.raw_document_dir and int(settings.raw_document_versions) > 0
         ),

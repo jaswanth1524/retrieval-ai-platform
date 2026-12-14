@@ -102,6 +102,8 @@ export interface PublicConfigResponse {
   answer_format?: string;
   /** QUERY_LOG_ENABLED: GET /query-log lists what the documents didn't answer. */
   query_log_enabled?: boolean;
+  /** EXTRACTION_ENABLED: POST /extractions (fields read out of each document). */
+  extraction_enabled?: boolean;
   /** Replaced originals are kept (RAW_DOCUMENT_VERSIONS): versions can be restored. */
   document_versions_enabled?: boolean;
   /** TRACE_STORE_PATH: traces survive a restart and all of them can be exported. */
@@ -1220,6 +1222,48 @@ export interface SharedConversationResponse extends ShareSummaryResponse {
 }
 
 /** POST /questions/batch/jobs: up to 20 questions answered in the background. */
+export interface ExtractionFieldRequest {
+  name: string;
+  description?: string;
+}
+
+export interface ExtractionRequest {
+  fields: ExtractionFieldRequest[];
+  filenames: string[];
+}
+
+export interface ExtractedValueResponse {
+  field: string;
+  /** found / unsupported / not_found; extensible. */
+  status: string;
+  value?: string | null;
+  sources?: CitationResponse[];
+}
+
+export interface ExtractionRowResponse {
+  filename: string;
+  values?: ExtractedValueResponse[];
+  error?: string | null;
+}
+
+export interface ExtractionStartedResponse {
+  extraction_id: string;
+  total: number;
+}
+
+/** GET /extractions/{id}: the rows read so far, in the documents' order. */
+export interface ExtractionResponse {
+  extraction_id: string;
+  state: string;
+  fields: string[];
+  total: number;
+  done: number;
+  rows: ExtractionRowResponse[];
+  created_at: number;
+  finished_at?: number | null;
+  error?: string | null;
+}
+
 export interface BatchJobStartedResponse {
   batch_id: string;
   total: number;

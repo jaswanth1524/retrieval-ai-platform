@@ -1131,3 +1131,61 @@ def cmd_metrics(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     for line in lines:
         print(line, file=out)
     return 0
+
+
+def _extraction_fields(specs: Sequence[str]) -> list[dict[str, str]]:
+    fields: list[dict[str, str]] = []
+    for spec in specs:
+        name, _, description = spec.partition("=")
+        fields.append({"name": name.strip(), "description": description.strip()})
+    return fields
+
+
+def _extracted_value(value: dict[str, Any]) -> str:
+    if value.get("status") in (None, "not_found"):
+        return ""
+    return str(value.get("value") or "")
+
+
+def _extracted_pages(value: dict[str, Any]) -> str:
+    if value.get("status") == "unsupported":
+        return "no source cited"
+    return "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
+
+
+def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """Named fields read out of each document (EXTRACTION_ENABLED), followed until done,
+    then written as CSV (a document per row, a field per column, then each value's
+    pages) or as the server's JSON. Exit 1 when a document couldn't be read."""
+
+    import csv
+    import time
+
+    started = client.start_extraction(_extraction_fields(args.field), list(args.doc))
+    extraction_id = str(started["extraction_id"])
+    while True:
+        job = client.extraction(extraction_id)
+        if job.get("state") in ("done", "cancelled", "failed"):
+            break
+        time.sleep(args.poll)
+    if args.format == "json":
+        out.write(json.dumps(job, indent=2) + "\n")
+    else:
+        fields = [str(name) for name in job.get("fields", [])]
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(["document", *fields, *(f"{name} (source)" for name in fields), "error"])
+        for row in job.get("rows", []):
+            values = {value["field"]: value for value in row.get("values") or []}
+
+            writer.writerow(
+                [
+                    row["filename"],
+                    *(_extracted_value(values.get(name, {})) for name in fields),
+                    *(_extracted_pages(values.get(name, {})) for name in fields),
+                    row.get("error") or "",
+                ]
+            )
+    if job.get("state") == "failed":
+        print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
+        return 1
+    return 1 if any(row.get("error") for row in job.get("rows", [])) else 0

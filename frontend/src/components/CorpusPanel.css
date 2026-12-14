@@ -913,3 +913,22 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 64px;
 }
+
+/* The extraction dialog's table: a document per row, a field per column. */
+.extraction-dialog__table {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.extraction-dialog__table table {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+
+.extraction-dialog__table :is(th, td) {
+  border-bottom: 1px solid var(--rule, rgb(0 0 0 / 0.1));
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}

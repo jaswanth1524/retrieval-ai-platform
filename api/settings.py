@@ -809,6 +809,10 @@ class AppSettings(BaseSettings):
     # Measured, not adopted (pass 42); off.
     insufficient_context_second_hop: bool = False
 
+    # POST /extractions: named fields (a contract's value, its start date, ...) read out
+    # of each of up to 50 documents, one LLM call per document, every value cited. Off.
+    extraction_enabled: bool = False
+
     # Zero-citation retry (default ON): if a non-insufficient answer comes back with no
     # [n] citation markers though sources were available, retry once with a stricter
     # reminder to cite. Never loops; falls back to the original answer if the retry

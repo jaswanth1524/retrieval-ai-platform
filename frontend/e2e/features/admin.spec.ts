@@ -117,3 +117,41 @@ test('picked passages are asked about on their own', async ({ page, api }) => {
   await expect(page.getByText('DocRAG uses hybrid retrieval')).toBeVisible();
   expect(api.questionBodies.at(-1)).toMatchObject({ question: 'fusion', chunk_ids: ['c1'] });
 });
+
+test('fields are extracted from the selected documents as a table', async ({ page, api }) => {
+  api.config = { extraction_enabled: true };
+  api.documents = ['a.pdf', 'b.pdf'];
+  api.extractionRows = [
+    {
+      filename: 'a.pdf',
+      values: [
+        {
+          field: 'value',
+          status: 'found',
+          value: '40,000 EUR',
+          sources: [{ source_number: 1, filename: 'a.pdf', page: 3, section: 'Terms', chunk_id: 'c', text: 't' }],
+        },
+      ],
+    },
+    { filename: 'b.pdf', values: [{ field: 'value', status: 'not_found' }] },
+  ];
+  await page.goto('/');
+  await page.getByTestId('rail-corpus').click();
+  for (const name of ['a.pdf', 'b.pdf']) {
+    await page.locator(`[data-corpus-card="${name}"]`).getByTestId('corpus-select').check();
+  }
+  await expect(page.getByTestId('corpus-bulk')).toContainText('2 selected');
+  // The last checkbox keeps focus, and its card is taller while it has it: losing it
+  // on the press shrank the scrolled panel under the pointer before the release.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.getByTestId('corpus-bulk-extract').click();
+  const dialog = page.getByTestId('extraction-dialog');
+  await dialog.getByTestId('extraction-fields').fill('value: the total contract value');
+  await dialog.getByTestId('extraction-start').click();
+  await expect(dialog.getByTestId('extraction-row')).toHaveCount(2);
+  await expect(dialog).toContainText('40,000 EUR');
+  await expect(dialog).toContainText('(p. 3)');
+  expect(api.extractionBodies).toEqual([
+    { fields: [{ name: 'value', description: 'the total contract value' }], filenames: ['a.pdf', 'b.pdf'] },
+  ]);
+});

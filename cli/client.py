@@ -389,6 +389,23 @@ class DocragClient:
         )
         return result
 
+    def start_extraction(
+        self, fields: list[dict[str, str]], filenames: list[str]
+    ) -> dict[str, Any]:
+        """``POST /extractions``: ``fields`` (name, description) read out of each of
+        ``filenames`` in the background; its ``extraction_id`` to follow."""
+
+        result: dict[str, Any] = self._json(
+            "POST", "/extractions", json={"fields": fields, "filenames": filenames}
+        )
+        return result
+
+    def extraction(self, extraction_id: str) -> dict[str, Any]:
+        """``GET /extractions/{id}``: its state and the rows so far."""
+
+        result: dict[str, Any] = self._json("GET", f"/extractions/{_quote(extraction_id)}")
+        return result
+
     def calibrate(self, *, apply: bool = False, labels: str = "model") -> dict[str, Any]:
         """``POST /admin/calibrate``: this workspace's suggested RERANK_MIN_SCORE, made its
         own with ``apply``."""

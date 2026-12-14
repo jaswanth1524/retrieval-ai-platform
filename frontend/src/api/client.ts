@@ -23,6 +23,9 @@ import type {
   DocumentTagsResponse,
   DocumentVersionsResponse,
   DocumentVersionTextResponse,
+  ExtractionRequest,
+  ExtractionResponse,
+  ExtractionStartedResponse,
   FeedbackListResponse,
   FeedbackRequest,
   FeedbackResponse,
@@ -1331,6 +1334,25 @@ export const api = {
     }),
   cancelBatch: (batchId: string, workspace?: string) =>
     request<BatchJobResponse>(`/questions/batch/jobs/${encodeURIComponent(batchId)}/cancel`, {
+      method: 'POST',
+      workspace,
+    }),
+
+  // Named fields read out of each document (EXTRACTION_ENABLED), in the background.
+  startExtraction: (body: ExtractionRequest, workspace?: string) =>
+    request<ExtractionStartedResponse>('/extractions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      workspace,
+    }),
+  extraction: (extractionId: string, signal?: AbortSignal, workspace?: string) =>
+    request<ExtractionResponse>(`/extractions/${encodeURIComponent(extractionId)}`, {
+      signal,
+      workspace,
+    }),
+  cancelExtraction: (extractionId: string, workspace?: string) =>
+    request<ExtractionResponse>(`/extractions/${encodeURIComponent(extractionId)}/cancel`, {
       method: 'POST',
       workspace,
     }),

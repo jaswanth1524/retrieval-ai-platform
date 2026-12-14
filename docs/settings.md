@@ -96,6 +96,7 @@ Hybrid search, fusion, reranking and which passages reach the prompt.
 - **`QUERY_DECOMPOSITION_MAX_PARTS`** (integer; default `3`; ≥ 2, ≤ 5) — Most parts a question is split into.
 - **`QUERY_DECOMPOSITION_MAX_TOKENS`** (integer; default `160`; > 0) — Output budget of the decomposition call.
 - **`INSUFFICIENT_CONTEXT_SECOND_HOP`** (true/false; default false) — A second search when an answer says the documents don't cover the question: the question again beside one with the names and figures the first passages hold (each searched on its own, passages taken in turn, as decomposition's parts), and one more answer, kept only when it answers. No extra call when nothing new is found. /questions only (the stream sends its sources before the answer). Measured, not adopted (pass 42); off.
+- **`EXTRACTION_ENABLED`** (true/false; default false) — POST /extractions: named fields (a contract's value, its start date, ...) read out of each of up to 50 documents, one LLM call per document, every value cited. Off.
 - **`QUERY_EXPANSION_COUNT`** (integer; default `3`; ≥ 1, ≤ 8) — Alternative phrasings asked for when QUERY_EXPANSION_ENABLED.
 - **`QUERY_EXPANSION_MAX_TOKENS`** (integer; default `192`; > 0) — Output budget of the query-expansion call.
 

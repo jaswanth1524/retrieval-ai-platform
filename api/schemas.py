@@ -234,6 +234,8 @@ class PublicConfigResponse(BaseModel):
     answer_format: str = "default"
     # QUERY_LOG_ENABLED: GET /query-log (the questions the documents didn't answer).
     query_log_enabled: bool = False
+    # EXTRACTION_ENABLED: POST /extractions (fields read out of each document).
+    extraction_enabled: bool = False
     # RAW_DOCUMENT_VERSIONS > 0 with RAW_DOCUMENT_DIR: replaced originals are kept, so
     # GET /documents/{f}/versions and their restore are available.
     document_versions_enabled: bool = False
@@ -1096,6 +1098,64 @@ class BatchAnswerResponse(BaseModel):
 
 class BatchQuestionResponse(BaseModel):
     answers: list[BatchAnswerResponse]
+
+
+class ExtractionFieldRequest(BaseModel):
+    # How the value is named in the table (letters, digits, spaces, _ and -).
+    name: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[\w -]+$")]
+    # What to look for, for the model ("the total contract value, with its currency").
+    description: Annotated[str, StringConstraints(max_length=300)] = ""
+
+
+class ExtractionRequest(BaseModel):
+    """POST /extractions: these fields read out of each of these documents."""
+
+    fields: Annotated[list[ExtractionFieldRequest], Field(min_length=1, max_length=20)]
+    filenames: Annotated[list[RequestFilename], Field(min_length=1, max_length=50)]
+
+
+class ExtractedValueResponse(BaseModel):
+    field: str
+    # "found" (a value citing the document), "unsupported" (a value citing none of its
+    # passages) or "not_found". Extensible.
+    status: str = Field(
+        json_schema_extra={"x-extensible-enum": ["found", "unsupported", "not_found"]}
+    )
+    value: str | None = None
+    sources: list[CitationResponse] = []
+
+
+class ExtractionRowResponse(BaseModel):
+    filename: str
+    values: list[ExtractedValueResponse] = []
+    # Why this document couldn't be read (the others still were).
+    error: str | None = None
+
+
+class ExtractionStartedResponse(BaseModel):
+    """POST /extractions: the job to follow (GET /extractions/{id})."""
+
+    extraction_id: str
+    total: int
+
+
+class ExtractionResponse(BaseModel):
+    """An extraction: its rows so far, in the order the documents were asked for."""
+
+    extraction_id: str
+    # "queued", "running", "done", "cancelled" or "failed". Extensible.
+    state: str = Field(
+        json_schema_extra={
+            "x-extensible-enum": ["queued", "running", "done", "cancelled", "failed"]
+        }
+    )
+    fields: list[str]
+    total: int
+    done: int
+    rows: list[ExtractionRowResponse]
+    created_at: float
+    finished_at: float | None = None
+    error: str | None = None
 
 
 class BatchJobStartedResponse(BaseModel):
