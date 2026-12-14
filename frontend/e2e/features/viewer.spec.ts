@@ -103,6 +103,9 @@ test('the cited quote is marked on the original PDF page', async ({ page, api })
   await viewer.getByTestId('viewer-mode-original').click();
   await expect(viewer.getByTestId('viewer-pdf-quote')).toContainText('The quoted passage is marked.');
   await expect(viewer.locator('.pdf-quote__mark')).toHaveCount(2);
+  // The passages stay out of sight in this mode (their display: flex beat [hidden]).
+  await expect(viewer.getByTestId('viewer-chunk')).toHaveCount(1);
+  await expect(viewer.getByTestId('viewer-chunk')).toBeHidden();
   await viewer.getByTestId('viewer-pdf-browser').click();
   await expect(viewer.getByTestId('viewer-original-frame')).toBeVisible();
 });

@@ -2,15 +2,16 @@
    pdfjs-dist/web/pdf_viewer.css's .textLayer rules a static page needs). */
 
 .pdf-quote {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 100%;
   min-height: 0;
 }
 
 .pdf-quote__status {
   margin: 0;
+  padding: var(--sp-2, 8px) var(--sp-4, 16px) 0;
   font-size: 12px;
   color: var(--muted);
 }
@@ -19,6 +20,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding: 0 var(--sp-4, 16px) var(--sp-4, 16px);
   display: flex;
   flex-direction: column;
   align-items: center;
