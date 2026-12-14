@@ -287,6 +287,9 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "log_level",
             "log_format",
+            "otel_enabled",
+            "otel_service_name",
+            "otel_sample_ratio",
             "trace_enabled",
             "trace_max_retained",
             "trace_store_path",

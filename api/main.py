@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
+from api import otel
 from api.audit import audit, set_audit_store
 from api.auto_reindex import StaleReindexer
 from api.batch_jobs import batch_job_store
@@ -1038,6 +1039,9 @@ def create_app() -> FastAPI:
     # the UI's own origin. /openapi.json stays, for clients and generators.
     docs = bool(settings.docs_enabled)
     app = FastAPI(
+        # OTEL_ENABLED: request spans on api.otel's provider; off, FastAPI's own
+        # request telemetry is switched off too.
+        telemetry=otel.telemetry_config(settings),
         title="DocRAG API",
         version=app_version(),
         description="Self-hostable document Q&A API with hybrid retrieval and citations.",

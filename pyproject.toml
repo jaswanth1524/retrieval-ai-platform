@@ -67,6 +67,14 @@ ocr = [
 mcp = [
   "mcp>=2.2,<3",
 ]
+# Optional OpenTelemetry traces (OTEL_ENABLED, api/otel.py): the SDK, the OTLP/HTTP
+# exporter and the httpx instrumentation. FastAPI's own request spans need only the API,
+# which it already depends on.
+otel = [
+  "opentelemetry-sdk>=1.46",
+  "opentelemetry-exporter-otlp-proto-http>=1.46",
+  "opentelemetry-instrumentation-httpx>=0.67b1",
+]
 test = [
   "httpx>=0.28",
   "pytest>=9.2",
@@ -76,7 +84,7 @@ test = [
   "pytest-cov>=7.1",
 ]
 dev = [
-  "docrag[eval,mcp,test]",
+  "docrag[eval,mcp,otel,test]",
   "mypy>=2.4",
   "ruff>=0.17",
 ]

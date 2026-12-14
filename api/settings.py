@@ -703,6 +703,17 @@ class AppSettings(BaseSettings):
     # question asked meanwhile waits for the model it needs. Doesn't change answers.
     warmup_in_background: bool = False
 
+    # OpenTelemetry traces (needs the otel extra): a span per request (not /health or
+    # /metrics), per outgoing HTTP call (without its query string) and per LLM call
+    # (provider, model and token counts; never the prompt or the answer), sent over
+    # OTLP/HTTP to the collector OTEL_EXPORTER_OTLP_ENDPOINT names. Off.
+    otel_enabled: bool = False
+    # The service.name the spans carry.
+    otel_service_name: str = "docrag"
+    # Share of requests traced (0-1); a request whose caller sent a sampled trace
+    # parent follows that decision.
+    otel_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+
     # The cross-encoder reads at most this many characters of each passage (its
     # filename and section prefix included); 0 = all of it. Faster, and it can change
     # which passages are kept. 800 (owner-approved, pass 29; was 0): measured with
