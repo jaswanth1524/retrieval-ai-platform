@@ -205,3 +205,13 @@ def test_the_warning_reaches_the_ingest_result() -> None:
     english = Path("eval/corpus_handbook/security_policy.md").read_bytes()
     plain = IngestService(repository, _Embedder(), settings).ingest("security.md", english)
     assert plain.warnings == ()
+
+
+def test_an_english_spreadsheet_is_not_flagged_as_another_language() -> None:
+    rows = " ".join(
+        f"Widget{n} Blue Large Warehouse North Shelf {n} Acme Supplies Stock" for n in range(20)
+    )
+    sheet = [DocumentSection(filename="inventory.xlsx", page=1, section="", text=rows)]
+    assert language_warning(sheet, "BAAI/bge-small-en-v1.5") is None
+    cjk = [DocumentSection(filename="j.md", page=1, section="", text="旅行規程 " * 60)]
+    assert language_warning(cjk, "BAAI/bge-small-en-v1.5") is not None

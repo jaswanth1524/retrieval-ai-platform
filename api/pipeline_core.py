@@ -1515,6 +1515,12 @@ class PipelineCore(TraceRecording):
                 history=fitted.history or None,
                 weak_matches=phase.below_min_score,
             )
+            # generate_grounded_answer runs the zero-citation retry internally, so the
+            # block just timed covers two LLM calls when it fired. Split it back out so
+            # generate_ms means the same thing here as it does on the streaming path.
+            generate_ms = (time.monotonic() - generate_start) * 1000 - grounded.citation_retry_ms
+            # The last call made the answer: the citation retry's when it fired.
+            truncated = stopped_at_token_limit()
             hop_query = (
                 second_hop_query(retrieval_query, selected)
                 if effective_settings.insufficient_context_second_hop
@@ -1541,6 +1547,8 @@ class PipelineCore(TraceRecording):
                 if any(chunk.point_id not in seen for chunk in hop_fitted.context_chunks):
                     if slot is None:
                         slot = drain(wait_for_model(effective_settings, should_stop))
+                    hop_start = time.monotonic()
+                    reset_finish_reason()
                     hop = generate_grounded_answer(
                         query=hop_question,
                         context_chunks=hop_fitted.context_chunks,
@@ -1560,12 +1568,12 @@ class PipelineCore(TraceRecording):
                             hop_fitted.context_chunks,
                             hop,
                         )
-            # generate_grounded_answer runs the zero-citation retry internally, so the
-            # block just timed covers two LLM calls when it fired. Split it back out so
-            # generate_ms means the same thing here as it does on the streaming path.
-            generate_ms = (time.monotonic() - generate_start) * 1000 - grounded.citation_retry_ms
-            # The last call made the answer: the citation retry's when it fired.
-            truncated = stopped_at_token_limit()
+                        # The answer returned is the hop's: its call's time and finish.
+                        generate_ms = (time.monotonic() - hop_start) * 1000 - hop.citation_retry_ms
+                        truncated = stopped_at_token_limit()
+                # _fit_prompt recorded the hop's passages on the run: the trace (and an
+                # error's) describes the answer returned.
+                run.phase, run.fitted = phase, fitted
             timings = self._phase_timings(
                 phase,
                 total_start=run.started,
