@@ -1597,6 +1597,59 @@ to answer text, retrieval, defaults or stored data; the API's shape is unchanged
   compiler, and they flag its deliberate patterns).
 - `with_keepalive` and `with_keepalive_async` share one producer thread.
 
+Pass 42: features (version compare, quotes marked on the PDF, structured extraction, an
+S3 bucket watched like a folder), platform options (OpenTelemetry, MCP over HTTP,
+sign-in through a reverse proxy), upkeep and four measured experiments. Every new
+feature is off until its setting is set; no change to answers, retrieval or stored data
+by default; the API only gains paths and fields. **Re-index: none.**
+
+### Added
+- **Compare a version with the current original**: the corpus card's version history
+  has "Compare with current", showing what changed section by section (removed words
+  struck through, added ones marked). `GET /documents/{name}/versions/{version}/text`
+  (`current` for the original indexed now) returns a version's text as it parses.
+- **The cited quote marked on the original PDF**: opening a citation's original draws
+  the page with pdf.js and marks the quoted passage on it, with a note when it isn't in
+  the page's text (a table, a picture, a scan) and a button to the browser's viewer.
+  pdf.js loads only then; the page's Content-Security-Policy is unchanged.
+- **Structured extraction** (`EXTRACTION_ENABLED`): "Extract fields" on the corpus's
+  selection reads named fields (a contract's value, its start date, ...) out of each
+  selected document in the background, as a table where every value shows its page,
+  saved as CSV or JSON. `POST /extractions`, `GET /extractions/{id}`, `docrag extract`.
+- **An S3-compatible bucket watched like a folder** (`S3_BUCKET` and the other `S3_*`
+  settings): AWS S3, MinIO, Cloudflare R2 or SeaweedFS objects under `S3_PREFIX` are
+  indexed into `S3_WORKSPACE` and kept in step (a changed object re-indexed, with
+  `S3_DELETE_MISSING` a removed one deleted). `GET /watch` shows it beside watched
+  folders. No new dependency; an http endpoint needs `S3_ALLOW_HTTP`.
+- **OpenTelemetry traces** (`OTEL_ENABLED`, the `otel` extra): spans for requests, the
+  server's outgoing HTTP calls (without their query strings) and each LLM call
+  (provider, model and token counts; never the prompt or the answer), over OTLP/HTTP.
+- **The MCP server over HTTP**: `docrag-mcp --http` serves its tools at
+  `http://127.0.0.1:8765/mcp` behind a bearer token (`DOCRAG_MCP_TOKEN`, 32+
+  characters); another host needs `--allow-remote` and `DOCRAG_MCP_ALLOWED_HOSTS`.
+  `add_file` isn't offered over HTTP.
+- **Sign-in through a reverse proxy** (`TRUSTED_HEADER_USER`, `TRUSTED_HEADER_SECRET`,
+  `TRUSTED_HEADER_LEVEL`): behind oauth2-proxy, Authelia and the like, the proxy's user
+  is let in (read access by default) and named in the audit log as `user:<name>`; the
+  header counts only with the proxy's secret.
+- A warning on an upload that is mostly not English while the dense embedding model is
+  English-only (the default), pointing at the multilingual model.
+- The corpus panel deletes every duplicate copy at once, keeping one of each set.
+- The Grafana dashboard charts refused API keys by reason and request time by route.
+
+### Changed
+- Updated: FastAPI 0.168 (Starlette 1.10), pypdf 7.3, vite 8, Playwright 1.66, ruff
+  0.17, uv 0.13.15, and every GitHub Action to its current version (the old ones ran on
+  Node 20). The Docker build stage installs uv into the runtime's own base image (uv
+  bookworm images are no longer published).
+- Two experiments are available, off and not recommended (measured, no gain):
+  `RERANK_PASSAGE_WINDOW=best` and `INSUFFICIENT_CONTEXT_SECOND_HOP`.
+
+### Development
+- `api/citations.py` is four modules (`citation_markers`, `citation_checks`,
+  `citation_refusals`, `citation_retry`); every name is still importable from
+  `api.citations`.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

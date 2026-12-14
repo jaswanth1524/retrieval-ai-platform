@@ -34,6 +34,9 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 - **Background imports**: `background=true` on `POST /documents/archive`, `POST /import` and `POST /backups/{name}/restore` imports a zip or backup larger than the indexing queue without anything deferred: documents are queued as room frees. `GET /documents/imports[/{id}]` follows one and `DELETE` stops it (`docrag import --background`; the corpus panel's server activity). Past `MAX_WAITING_IMPORTS` (8) waiting their turn, another is refused with 429 before its file is copied.
 - **Settings check and audit log**: `GET /admin/doctor` (`docrag doctor`, Settings → Administration) reports risky configuration — backups that hold no originals or share the data disk, a nearly full disk, a memory budget the models and ingest backlog can exceed, an open server, several worker processes. `AUDIT_LOG_PATH` keeps the audit events (deletes, re-indexes, restores, workspace changes) in sqlite, readable with `GET /admin/audit` and `docrag audit`; they survive log rotation and a workspace delete.
 - **Sync a folder**: `docrag sync DIR [--delete] [--dry-run]` uploads only the files whose bytes differ from what is indexed (`content_sha256s` on `GET /documents`), and with `--delete` removes documents it uploaded from that folder whose file is gone.
+- **Structured extraction** (opt-in, `EXTRACTION_ENABLED`): select documents, name the fields (a contract's value, its start date, ...) and get a table with one row per document and each value's page, saved as CSV or JSON (`POST /extractions`, `docrag extract`).
+- **Versions compared, quotes on the page**: a document's earlier version is compared with the current one section by section; a citation opened on the original PDF shows its quoted passage marked on the page.
+- **Buckets and sign-in**: an S3-compatible bucket kept in step like a watched folder (`S3_BUCKET`); people signed in by your reverse proxy let in without a key (`TRUSTED_HEADER_USER`); OpenTelemetry traces (`OTEL_ENABLED`); the MCP server over HTTP (`docrag-mcp --http`).
 - **Ready-made monitoring**: `docs/observability/` has Prometheus alert rules and a Grafana dashboard over the `/metrics` series, including the last backup, free disk, watched files, failed jobs by kind and overdue URL refreshes. `/health/ready`'s `last_backup` says how many documents that backup holds no original of.
 - **Vector quantization** (opt-in, `QDRANT_QUANTIZATION=scalar`): Qdrant keeps int8 copies of the dense vectors in RAM — about a quarter of the memory — and rescores the best `QDRANT_QUANTIZATION_OVERSAMPLING` × limit candidates with the full vectors. Switched on (or off) in place at startup, with no re-index.
 - **Source viewer**: click a citation to open the source document reconstructed from its chunks, scrolled to and highlighting the cited passage. It fetches a page around the citation (`GET /documents/{filename}/content?around=<chunk_id>&radius=N`, or `start`/`end` ordinals) rather than the whole document, and says so when a re-index has replaced the cited passage. With originals kept, a PDF can also be shown as the original file, opened at the cited page in the browser's own PDF viewer.
@@ -283,6 +286,13 @@ cancel, backup import, workspace create/delete) is logged on `api.audit` — wit
 (`full`, `read`, `open`, or `system` for the folder watcher) and the client address. It
 is kept at any `LOG_LEVEL`. With named keys (`API_KEYS_FILE`) each event also carries the key's name (`key_name`).
 
+Traces: with the `otel` extra installed (`uv sync --extra otel`; `UV_EXTRAS=otel` for the
+image) and `OTEL_ENABLED=true`, each request, each outgoing HTTP call (its URL without a
+query string) and each LLM call (provider, model, tokens; never the prompt or the answer)
+is a span, sent over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT`
+(`OTEL_EXPORTER_OTLP_HEADERS` for a token). The request's `X-Request-ID` is on its span as
+`docrag.request_id`. `OTEL_SAMPLE_RATIO` traces a share of requests.
+
 To scrape the metrics with Prometheus when `API_KEY` is set, give it `METRICS_KEY`: a key that opens `/metrics` and nothing else, and is still answered while its address is past the wrong-key limit (the full key works too, but a scraper shouldn't hold it). `http_headers` needs a recent Prometheus — on an older one, put the header on a proxy in front:
 
 ```yaml
@@ -436,6 +446,14 @@ or, without installing anything, from a checkout of the repository:
 }
 ```
 
+Over HTTP instead of stdio (an agent in another process, or on another machine behind
+HTTPS): `DOCRAG_MCP_TOKEN=$(openssl rand -hex 32) docrag-mcp --http` serves the same tools
+at `http://127.0.0.1:8765/mcp` (`--host`, `--port`); every request needs
+`Authorization: Bearer <that token>`, and requests naming another Host or Origin are
+refused. A non-loopback `--host` needs `--allow-remote` and the names clients use in
+`DOCRAG_MCP_ALLOWED_HOSTS`. `add_file` is never offered over HTTP (it reads the server
+machine's files), and `--allow-writes`/`--allow-deletes` work as on stdio.
+
 ## Multilingual documents
 
 The defaults are English-first: `BAAI/bge-small-en-v1.5` for dense retrieval and English
@@ -486,6 +504,20 @@ another, or two folders into one workspace stops startup); `GET /watch` lists ea
 names each document by its path under the folder (`reports/2024/q1.pdf`), so same-named
 files in different subfolders are all indexed (`docrag sync --keep-paths` and the zip
 upload's "keep folder names" do the same).
+
+### An S3-compatible bucket
+
+The same, for a bucket (AWS S3, MinIO, Cloudflare R2, SeaweedFS): set `S3_BUCKET`,
+`S3_ENDPOINT` (`https://s3.eu-west-1.amazonaws.com`, or `http://minio:9000` with
+`S3_ALLOW_HTTP=true` on a trusted network), `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`
+(a key that can list and read the bucket, nothing more), and optionally `S3_PREFIX`,
+`S3_WORKSPACE`, `S3_INCLUDE`/`S3_EXCLUDE` and `S3_DELETE_MISSING`. Objects are named by
+their key below the prefix (`reports/q1.pdf`; `S3_KEEP_PATHS=false` for the last part
+only), listed every `S3_INTERVAL_SECONDS` (300) and handled as watched files are: read
+once unchanged across two listings, re-indexed when they change, retried, and deleted
+only when they are gone from a complete listing. `GET /watch` and the corpus panel show
+the bucket as `s3://bucket/prefix`. Use `S3_ADDRESSING=virtual` for a service that wants
+`https://bucket.endpoint/key`.
 
 ## Troubleshooting
 
@@ -758,6 +790,19 @@ docs.example.com {
     reverse_proxy 127.0.0.1:8000
 }
 ```
+
+### Signing in through the proxy
+
+Behind a proxy that signs people in (oauth2-proxy, Authelia, Authentik, Pomerium), DocRAG
+can take the user it vouches for instead of an API key: set `TRUSTED_HEADER_USER` to the
+header carrying the name (`Remote-User`, `X-Forwarded-User`, ...) and have the proxy also
+send `X-DocRAG-Proxy-Secret` with `TRUSTED_HEADER_SECRET` (32+ characters, e.g.
+`openssl rand -hex 32`) on every request, and strip both headers from what clients send.
+Signed-in users get `TRUSTED_HEADER_LEVEL` (`read`, or `full`) to every workspace, and
+audit rows name them as `user:<name>`. Without the secret the header is ignored: it is
+the secret, not the header, that proves the request came through the proxy. It needs a
+key to be configured (`API_KEY` or `API_KEYS_FILE`, still usable alongside) and
+`CROSS_SITE_GUARD` on.
 
 ## Backup and upgrade
 
