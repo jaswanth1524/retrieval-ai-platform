@@ -697,7 +697,7 @@ export class MockApi {
       this.extractionBodies.push(body);
       return this.json(route, 202, { extraction_id: 'x1', total: body.filenames.length });
     }
-    if (/^\/extractions\/[^/]+$/.test(path) && method === 'GET') {
+    if (/^\/extractions\/[^/]+(\/cancel)?$/.test(path) && (method === 'GET' || path.endsWith('/cancel'))) {
       const body = (this.extractionBodies.at(-1) ?? { fields: [], filenames: [] }) as {
         fields: { name: string }[];
         filenames: string[];

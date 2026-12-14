@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, apiErrorMessage } from '../../api/client';
+import { ApiClientError, api, apiErrorMessage } from '../../api/client';
 import type { DocumentVersionTextResponse } from '../../api/types';
 import { sectionDiff } from '../../utils/textDiff';
 import SkeletonRows from '../SkeletonRows';
+
+/** Times a busy parse (429) is waited out before the compare says it failed. */
+const MAX_BUSY_RETRIES = 3;
 
 interface VersionCompareProps {
   filename: string;
@@ -24,11 +27,25 @@ export default function VersionCompare({ filename, version, workspace }: Version
     const controller = new AbortController();
     setTexts(null);
     setError(null);
-    Promise.all([
-      api.getDocumentVersionText(filename, version, controller.signal, workspace),
-      api.getDocumentVersionText(filename, 'current', controller.signal, workspace),
-    ])
-      .then((pair) => setTexts(pair))
+    // One after the other, each retried while the server's parse slots are busy (a
+    // 429; it has two, shared with upload previews): asked at once, the two texts took
+    // both slots, and anything else parsing failed the compare.
+    const read = async (which: string): Promise<DocumentVersionTextResponse> => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await api.getDocumentVersionText(filename, which, controller.signal, workspace);
+        } catch (err) {
+          if (!(err instanceof ApiClientError) || err.statusCode !== 429 || attempt >= MAX_BUSY_RETRIES) {
+            throw err;
+          }
+          const seconds = Math.min(err.retryAfterSeconds ?? 2, 10);
+          await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+          if (controller.signal.aborted) throw err;
+        }
+      }
+    };
+    (async () => [await read(version), await read('current')] as const)()
+      .then((pair) => setTexts([pair[0], pair[1]]))
       .catch((err) => {
         if (!controller.signal.aborted) setError(apiErrorMessage(err, 'Could not compare the versions.'));
       });

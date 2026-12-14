@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const pdf = vi.hoisted(() => ({ fail: false, items: [] as string[] }));
+const pdf = vi.hoisted(() => ({ fail: false, items: [] as string[], pageDelay: 0 }));
 
 vi.mock('pdfjs-dist', () => {
   class TextLayer {
@@ -25,13 +25,16 @@ vi.mock('pdfjs-dist', () => {
   const page = {
     getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
     render: () => ({ promise: Promise.resolve() }),
-    getTextContent: async () => ({ items: [] }),
+    getTextContent: async () => {
+      await new Promise((resolve) => setTimeout(resolve, pdf.pageDelay));
+      return { items: [] };
+    },
   };
   return {
     GlobalWorkerOptions: { workerPort: {} },
     TextLayer,
     getDocument: () => ({
-      promise: pdf.fail ? Promise.reject(new Error('bad pdf')) : Promise.resolve({ numPages: 2, getPage: async () => page }),
+      promise: pdf.fail ? Promise.reject(new Error('bad pdf')) : Promise.resolve({ numPages: 2, getPage: async () => { await new Promise((resolve) => setTimeout(resolve, pdf.pageDelay)); return page; } }),
       destroy: () => Promise.resolve(),
     }),
   };
@@ -49,6 +52,7 @@ function blob(): Blob {
 describe('pass 42: the cited quote marked on the original PDF page', () => {
   beforeEach(() => {
     pdf.fail = false;
+    pdf.pageDelay = 0;
     pdf.items = ['Flights must be booked at least', 'fourteen days ahead.', 'Meals are covered.'];
     Element.prototype.scrollIntoView = vi.fn();
   });
@@ -105,5 +109,29 @@ describe('pass 42: the cited quote marked on the original PDF page', () => {
       />,
     );
     await waitFor(() => expect(onFailed).toHaveBeenCalled());
+  });
+});
+
+
+describe('pass 42: a render the viewer moved on from', () => {
+  it('leaves the pages to the newer render', async () => {
+    pdf.fail = false;
+    pdf.items = ['Flights must be booked at least', 'fourteen days ahead.'];
+    pdf.pageDelay = 30;
+    Element.prototype.scrollIntoView = vi.fn();
+    const props = {
+      filename: 'policy.pdf',
+      blob: blob(),
+      quotes: ['booked at least fourteen days ahead'],
+      onFailed: vi.fn(),
+      onBrowserViewer: vi.fn(),
+    };
+    const { rerender } = render(<PdfQuotePane {...props} page={1} pageEnd={2} />);
+    // Moved to another page while the first render waits for its first page.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    rerender(<PdfQuotePane {...props} page={2} />);
+    expect(await screen.findByText(/The quoted passage is marked/)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect([...document.querySelectorAll('.pdf-quote__page')].map((page) => (page as HTMLElement).dataset.page)).toEqual(['2']);
   });
 });

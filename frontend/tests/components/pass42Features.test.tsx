@@ -105,3 +105,41 @@ describe('pass 42: comparing an earlier version with the current one', () => {
     expect(compare.querySelector('ins')).toHaveTextContent('Twelve');
   });
 });
+
+
+describe('pass 42: comparing while the server is busy parsing', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('asks for the two texts one at a time and waits out a 429', async () => {
+    const calls: string[] = [];
+    let busy = 1;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), 'http://x').pathname;
+        calls.push(path);
+        if (path.endsWith('/versions')) {
+          return Response.json({ filename: 'a.md', versions: [{ version: 'v1', saved_at: 1, size: 1 }] });
+        }
+        if (path.endsWith('/v1/text') && busy > 0) {
+          busy -= 1;
+          return Response.json({ detail: 'busy' }, { status: 429, headers: { 'Retry-After': '1' } });
+        }
+        const text = path.endsWith('/v1/text') ? 'Ten days.' : 'Twelve days.';
+        return Response.json({ filename: 'a.md', version: 'x', sections: [{ section: 'Leave', page: 1, text }] });
+      }),
+    );
+    render(<VersionHistory filename="a.md" onRestore={vi.fn()} onClose={vi.fn()} />);
+    await userEvent.click(await screen.findByTestId('corpus-version-compare-toggle'));
+    const compare = await screen.findByTestId('corpus-version-compare', {}, { timeout: 4000 });
+    expect(within(compare).getByText(/1 section changed/)).toBeInTheDocument();
+    expect(calls.filter((path) => path.endsWith('/text'))).toEqual([
+      '/documents/a.md/versions/v1/text',
+      '/documents/a.md/versions/v1/text',
+      '/documents/a.md/versions/current/text',
+    ]);
+  });
+});

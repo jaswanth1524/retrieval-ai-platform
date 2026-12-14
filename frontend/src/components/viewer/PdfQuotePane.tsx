@@ -62,17 +62,22 @@ export default function PdfQuotePane({
     (async () => {
       const pdfjs = await loadPdfJs();
       const data = new Uint8Array(await blob.arrayBuffer());
+      // Each await is a point where a newer run (another page, another document) or
+      // closing the viewer may have taken over: this one stops there, touching nothing.
+      if (cancelled) return;
       // No WebAssembly (the policy has no 'wasm-unsafe-eval'): pdf.js decodes images in
       // JavaScript instead. Its own console output is off: a file it half-reads is
       // shown as well as it can be, or handed to the browser's viewer.
       const task = pdfjs.getDocument({ data, useWasm: false, verbosity: -1, enableXfa: false });
       destroy = () => void task.destroy();
       const pdf = await task.promise;
+      if (cancelled) return;
       const first = Math.min(Math.max(page, 1), pdf.numPages);
       const last = Math.min(Math.max(pageEnd ?? first, first), first + MAX_PAGES - 1, pdf.numPages);
       const marked: HTMLElement[] = [];
       for (let number = first; number <= last && !cancelled; number += 1) {
         const pdfPage = await pdf.getPage(number);
+        if (cancelled) return;
         const width = pdfPage.getViewport({ scale: 1 }).width;
         const scale = Math.min(Math.max((host.clientWidth || 800) / width, 0.5), 3);
         const viewport = pdfPage.getViewport({ scale });
@@ -97,12 +102,11 @@ export default function PdfQuotePane({
           viewport,
           transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
         }).promise;
-        const layer = new pdfjs.TextLayer({
-          textContentSource: await pdfPage.getTextContent(),
-          container: text,
-          viewport,
-        });
+        const content = await pdfPage.getTextContent();
+        if (cancelled) return;
+        const layer = new pdfjs.TextLayer({ textContentSource: content, container: text, viewport });
         await layer.render();
+        if (cancelled) return;
         for (const quote of quotes) {
           for (const index of findQuote(layer.textContentItemsStr, quote) ?? []) {
             const div = layer.textDivs[index];
