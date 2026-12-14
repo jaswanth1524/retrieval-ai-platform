@@ -109,6 +109,8 @@ export class MockApi {
   tags: Record<string, string[]> = {};
   /** Chunks for GET /documents/{f}/content; null serves the default two (incl. GUIDE_SOURCE). */
   contentChunks: object[] | null = null;
+  /** GET /documents/{f}/original bodies, by filename (a markdown stand-in otherwise). */
+  originals: Record<string, Buffer> = {};
   /** Every POST /questions/stream body the app sent, oldest first. */
   readonly questionBodies: Record<string, unknown>[] = [];
   /** Body for POST /questions/stream, or a function for held/custom streams. */
@@ -678,6 +680,8 @@ export class MockApi {
         return this.json(route, 202, this.startJob(filename));
       }
       if (action === 'original' && method === 'GET') {
+        const original = this.originals[filename];
+        if (original) return route.fulfill({ status: 200, contentType: 'application/pdf', body: original });
         return route.fulfill({ status: 200, contentType: 'text/markdown', body: `# ${filename}` });
       }
     }

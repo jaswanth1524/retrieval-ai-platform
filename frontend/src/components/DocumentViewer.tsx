@@ -1,4 +1,15 @@
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { matchRanges } from '../utils/find';
 import { isShortcutModifier } from '../utils/platform';
 import { api, apiErrorMessage, getWorkspace } from '../api/client';
@@ -19,6 +30,9 @@ import FindBar from './viewer/FindBar';
 import FoundText from './viewer/FoundText';
 import { useOriginalPreview } from '../hooks/viewer/useOriginalPreview';
 import OriginalPane from './viewer/OriginalPane';
+
+// pdf.js is large: loaded only when a quote is to be marked on an original page.
+const PdfQuotePane = lazy(() => import('./viewer/PdfQuotePane'));
 
 interface DocumentViewerProps {
   filename: string;
@@ -388,8 +402,14 @@ function DocumentViewer({
   };
 
   // Opens at the cited passage's page.
-  const targetPage =
-    loaded?.chunks.find((chunk) => chunkId !== null && chunk.chunk_id === chunkId)?.page ?? 1;
+  const targetChunk = loaded?.chunks.find((chunk) => chunkId !== null && chunk.chunk_id === chunkId);
+  const targetPage = targetChunk?.page ?? 1;
+  // The original with the quote marked on it (pdf.js) while there is one to mark, the
+  // browser's own viewer otherwise, or when pdf.js can't read the file or is asked off.
+  const [browserViewer, setBrowserViewer] = useState(false);
+  useEffect(() => setBrowserViewer(false), [filename, chunkId]);
+  const useBrowserViewer = useCallback(() => setBrowserViewer(true), []);
+  const marking = !browserViewer && !!original?.blob && (highlights?.length ?? 0) > 0;
 
   // Every occurrence in the loaded passages, in reading order: next/previous step
   // through these, not through passages (a passage with three mentions is three stops).
@@ -657,7 +677,20 @@ function DocumentViewer({
             }}
           />
         )}
-        {mode === 'original' && (
+        {mode === 'original' && marking && original?.blob && highlights && (
+          <Suspense fallback={<p className="document-viewer__loading">Loading the page…</p>}>
+            <PdfQuotePane
+              filename={filename}
+              blob={original.blob}
+              page={targetPage}
+              pageEnd={targetChunk?.page_end}
+              quotes={highlights}
+              onFailed={useBrowserViewer}
+              onBrowserViewer={useBrowserViewer}
+            />
+          </Suspense>
+        )}
+        {mode === 'original' && !marking && (
           <OriginalPane filename={filename} page={targetPage} original={original} />
         )}
         {findOpen && mode === 'passages' && (

@@ -5,6 +5,8 @@ export interface OriginalPreview {
   filename: string;
   url: string | null;
   error: string | null;
+  /** The PDF's bytes (set with ``url``), for the pane that marks a quote on its page. */
+  blob?: Blob;
   /** Fetch it again (set with ``error``): a failure used to stick for the document. */
   retry?: () => void;
 }
@@ -56,8 +58,9 @@ export function useOriginalPreview(
       .then((blob) => {
         if (signal.aborted) return;
         // Typed explicitly: the browser shows a PDF only for application/pdf.
-        fetched.url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-        setOriginal({ filename, url: fetched.url, error: null });
+        const pdf = new Blob([blob], { type: 'application/pdf' });
+        fetched.url = URL.createObjectURL(pdf);
+        setOriginal({ filename, url: fetched.url, error: null, blob: pdf });
       })
       .catch((err) => {
         if (signal.aborted) return;
