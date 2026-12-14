@@ -31,6 +31,16 @@ type Found = 'searching' | 'found' | 'missing';
  *  sentences marked on them (found in the page's own text, see ``findQuote``). Calls
  *  ``onFailed`` when pdf.js can't show the file, so the viewer falls back to the
  *  browser's PDF viewer at the page. */
+export interface PdfQuotePaneProps {
+  filename: string;
+  blob: Blob;
+  page: number;
+  pageEnd?: number | null;
+  quotes: readonly string[];
+  onFailed: () => void;
+  onBrowserViewer: () => void;
+}
+
 export default function PdfQuotePane({
   filename,
   blob,
@@ -39,15 +49,7 @@ export default function PdfQuotePane({
   quotes,
   onFailed,
   onBrowserViewer,
-}: {
-  filename: string;
-  blob: Blob;
-  page: number;
-  pageEnd?: number | null;
-  quotes: readonly string[];
-  onFailed: () => void;
-  onBrowserViewer: () => void;
-}) {
+}: PdfQuotePaneProps) {
   const pagesRef = useRef<HTMLDivElement>(null);
   const [found, setFound] = useState<Found>('searching');
   const quoteKey = quotes.join('\u0000');

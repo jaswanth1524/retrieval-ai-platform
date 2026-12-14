@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { ComponentType } from 'react';
 import { matchRanges } from '../utils/find';
 import { isShortcutModifier } from '../utils/platform';
 import { api, apiErrorMessage, getWorkspace } from '../api/client';
@@ -30,9 +31,20 @@ import FindBar from './viewer/FindBar';
 import FoundText from './viewer/FoundText';
 import { useOriginalPreview } from '../hooks/viewer/useOriginalPreview';
 import OriginalPane from './viewer/OriginalPane';
+import type { PdfQuotePaneProps } from './viewer/PdfQuotePane';
 
-// pdf.js is large: loaded only when a quote is to be marked on an original page.
-const PdfQuotePane = lazy(() => import('./viewer/PdfQuotePane'));
+// pdf.js is large: loaded only when a quote is to be marked on an original page. A
+// chunk that can't be fetched (a tab open across a redeploy) falls back to the
+// browser's viewer, instead of failing the dialogs' shared boundary.
+const PdfQuotePane = lazy(
+  (): Promise<{ default: ComponentType<PdfQuotePaneProps> }> =>
+    import('./viewer/PdfQuotePane').catch(() => ({ default: PdfPaneUnavailable })),
+);
+
+function PdfPaneUnavailable({ onFailed }: PdfQuotePaneProps) {
+  useEffect(onFailed, [onFailed]);
+  return null;
+}
 
 interface DocumentViewerProps {
   filename: string;
@@ -409,7 +421,10 @@ function DocumentViewer({
   const [browserViewer, setBrowserViewer] = useState(false);
   useEffect(() => setBrowserViewer(false), [filename, chunkId]);
   const useBrowserViewer = useCallback(() => setBrowserViewer(true), []);
-  const marking = !browserViewer && !!original?.blob && (highlights?.length ?? 0) > 0;
+  // Only once the cited passage is loaded: before, the page fell back to 1, and pdf.js
+  // drew page 1 for the new quote, then the right page.
+  const marking =
+    !browserViewer && !!original?.blob && (highlights?.length ?? 0) > 0 && targetChunk !== undefined;
 
   // Every occurrence in the loaded passages, in reading order: next/previous step
   // through these, not through passages (a passage with three mentions is three stops).
