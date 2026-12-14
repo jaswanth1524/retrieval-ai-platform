@@ -128,6 +128,26 @@ describe('useCorpus', () => {
     expect(result.current.documents['a.md'].sameAs).toBeUndefined();
   });
 
+  it('marks every copy but the first of each duplicate group, and forgets a deleted keeper', async () => {
+    api.listDocuments.mockResolvedValueOnce({
+      filenames: ['a.md', 'b.md', 'c.md'],
+      chunk_counts: {},
+      duplicate_groups: [['a.md', 'b.md', 'c.md']],
+    });
+    const { result } = setup();
+    await act(() => result.current.refreshDocuments());
+    expect(result.current.documents['a.md'].copyOf).toBeUndefined();
+    expect(result.current.documents['b.md'].copyOf).toBe('a.md');
+    expect(result.current.documents['c.md'].copyOf).toBe('a.md');
+
+    api.deleteDocument.mockResolvedValue({ filename: 'x', points_deleted: 1 });
+    await act(() => result.current.handleDeleteDocument('a.md'));
+    // No copy is left pointing at the deleted one; the next listing names a keeper.
+    expect(result.current.documents['b.md'].copyOf).toBeUndefined();
+    expect(result.current.documents['c.md'].copyOf).toBeUndefined();
+    expect(result.current.documents['b.md'].sameAs).toEqual(['c.md']);
+  });
+
   it('a zip shows a card while it is sent, which Cancel stops', async () => {
     let seen: AbortSignal | undefined;
     api.uploadArchive.mockImplementation(

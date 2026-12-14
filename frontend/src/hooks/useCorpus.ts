@@ -32,8 +32,10 @@ function documentsFrom(response: DocumentListResponse): Record<string, DocumentM
   const incomplete = new Set(response.incomplete_filenames ?? []);
   const reindexable = new Set(response.reindexable_filenames ?? []);
   const sameAs = new Map<string, string[]>();
+  const copyOf = new Map<string, string>();
   for (const group of response.duplicate_groups ?? []) {
     for (const name of group) sameAs.set(name, group.filter((other) => other !== name));
+    for (const name of group.slice(1)) copyOf.set(name, group[0]);
   }
   const documents: Record<string, DocumentMeta> = {};
   for (const filename of response.filenames) {
@@ -49,6 +51,7 @@ function documentsFrom(response: DocumentListResponse): Record<string, DocumentM
       ...(response.source_urls?.[filename] ? { sourceUrl: response.source_urls[filename] } : {}),
       ...(response.url_refresh?.[filename] ? { urlRefresh: response.url_refresh[filename] } : {}),
       ...(sameAs.get(filename)?.length ? { sameAs: sameAs.get(filename) } : {}),
+      ...(copyOf.has(filename) ? { copyOf: copyOf.get(filename) } : {}),
     };
   }
   return documents;
@@ -680,11 +683,14 @@ export function useCorpus(callbacks: CorpusCallbacks) {
         delete next[filename];
         // Its duplicates no longer have it as a copy ("keep this, delete the others"
         // left the kept card offering to delete what was already gone).
+        // A copy whose kept document is the one deleted keeps none until the next
+        // listing names one: "delete the copies" never offers every member of a set.
         for (const [name, meta] of Object.entries(next)) {
           if (!meta.sameAs?.includes(filename)) continue;
           const others = meta.sameAs.filter((other) => other !== filename);
-          const { sameAs: _sameAs, ...rest } = meta;
-          next[name] = others.length > 0 ? { ...rest, sameAs: others } : rest;
+          const { sameAs: _sameAs, copyOf, ...rest } = meta;
+          const kept = copyOf !== undefined && copyOf !== filename ? { copyOf } : {};
+          next[name] = others.length > 0 ? { ...rest, sameAs: others, ...kept } : rest;
         }
         return next;
       });
