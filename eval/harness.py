@@ -573,6 +573,11 @@ def settings_fingerprint(
         "query_decomposition_enabled": arm == "decomposed"
         or bool(settings.query_decomposition_enabled),
         "query_decomposition_max_parts": int(settings.query_decomposition_max_parts),
+        **(
+            {"insufficient_context_second_hop": True}
+            if settings.insufficient_context_second_hop
+            else {}
+        ),
         # Chunk ids (and so chunk-level scores) depend on these.
         "chunk_size_tokens": int(settings.chunk_size_tokens),
         "chunk_overlap_tokens": int(settings.chunk_overlap_tokens),

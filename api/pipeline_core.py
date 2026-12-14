@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import logging
+import re
 import threading
 import time
 import uuid
@@ -161,6 +162,29 @@ def _with_prompt_date(chunk: RerankedChunk) -> RerankedChunk:
         return chunk
     month = datetime.fromtimestamp(chunk.doc_date, UTC).strftime("%Y-%m")
     return replace(chunk, prompt_date=month)
+
+
+# The names and figures a first search's passages hold that the question doesn't: a
+# capitalised word, or a number, outside a sentence's first word.
+_HOP_TERM_RE = re.compile(r"(?<=[^.!?\s]\s)(?:[A-Z][\w'-]+|\d[\d.,:/-]*)")
+SECOND_HOP_MAX_TERMS = 8
+
+
+def second_hop_query(query: str, passages: Sequence[RerankedChunk]) -> str | None:
+    """``query`` with the names and figures its best passages hold and it doesn't (the
+    person who approved, the form's number), for INSUFFICIENT_CONTEXT_SECOND_HOP's
+    second search; None when they hold none."""
+
+    asked = {word.casefold() for word in re.findall(r"\w+", query)}
+    terms: list[str] = []
+    for passage in passages[:2]:
+        for match in _HOP_TERM_RE.finditer(passage.text):
+            term = match.group(0).rstrip(".,:/-")
+            if term.casefold() not in asked and term not in terms:
+                terms.append(term)
+    if not terms:
+        return None
+    return f"{query.strip()} {' '.join(terms[:SECOND_HOP_MAX_TERMS])}"
 
 
 def _is_split(parts: tuple[list[str], float] | None) -> bool:
@@ -1491,6 +1515,51 @@ class PipelineCore(TraceRecording):
                 history=fitted.history or None,
                 weak_matches=phase.below_min_score,
             )
+            hop_query = (
+                second_hop_query(retrieval_query, selected)
+                if effective_settings.insufficient_context_second_hop
+                and selected
+                and not (run.narrow is not None and run.narrow.chunk_ids)
+                and answer_status(grounded.answer, len(grounded.sources), len(selected))
+                == "insufficient_context"
+                else None
+            )
+            if hop_query is not None:
+                hop_phase = self._retrieve_for_answer(
+                    retrieval_query,
+                    effective_settings,
+                    run.overrides,
+                    filenames,
+                    tags,
+                    should_stop,
+                    narrow=run.narrow,
+                    expansion=([], 0.0),
+                    parts=([retrieval_query, hop_query], 0.0),
+                )
+                hop_question, hop_fitted = self._fit_prompt(run, effective_settings, hop_phase)
+                seen = {chunk.point_id for chunk in selected}
+                if any(chunk.point_id not in seen for chunk in hop_fitted.context_chunks):
+                    if slot is None:
+                        slot = drain(wait_for_model(effective_settings, should_stop))
+                    hop = generate_grounded_answer(
+                        query=hop_question,
+                        context_chunks=hop_fitted.context_chunks,
+                        generator=generator,
+                        settings=effective_settings,
+                        history=hop_fitted.history or None,
+                        weak_matches=hop_phase.below_min_score,
+                    )
+                    hop_status = answer_status(
+                        hop.answer, len(hop.sources), len(hop_fitted.context_chunks)
+                    )
+                    logger.info("Second hop for an uncovered question: %s", hop_status)
+                    if hop_status == "answered":
+                        phase, fitted, selected, grounded = (
+                            hop_phase,
+                            hop_fitted,
+                            hop_fitted.context_chunks,
+                            hop,
+                        )
             # generate_grounded_answer runs the zero-citation retry internally, so the
             # block just timed covers two LLM calls when it fired. Split it back out so
             # generate_ms means the same thing here as it does on the streaming path.

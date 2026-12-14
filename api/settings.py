@@ -790,6 +790,13 @@ class AppSettings(BaseSettings):
     query_decomposition_max_parts: int = Field(default=3, ge=2, le=5)
     # Output budget of the decomposition call.
     query_decomposition_max_tokens: PositiveInt = 160
+    # A second search when an answer says the documents don't cover the question: the
+    # question again beside one with the names and figures the first passages hold
+    # (each searched on its own, passages taken in turn, as decomposition's parts), and
+    # one more answer, kept only when it answers. No extra call when nothing new is
+    # found. /questions only (the stream sends its sources before the answer).
+    # Measured, not adopted (pass 42); off.
+    insufficient_context_second_hop: bool = False
 
     # Zero-citation retry (default ON): if a non-insufficient answer comes back with no
     # [n] citation markers though sources were available, retry once with a stricter
