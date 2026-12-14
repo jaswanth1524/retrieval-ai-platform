@@ -248,11 +248,13 @@ def finish_answer(
     *,
     weak_matches: bool = False,
     scored: bool = True,
+    question: str = "",
 ) -> tuple[CitationOutcome, list[SourceCitation]]:
     """Citations for a generated ``answer``: filtered to the sources it cites, added
     when it cites none (backfill, then the LLM retry; CITATION_RETRY_MODE), and each
     cited source's supporting span attached. Shared by both response modes, so what
-    makes an answer cited can't drift between them."""
+    makes an answer cited can't drift between them. ``question``: what was asked, for
+    the years an answer may repeat (``citations.unsupported_numbers``)."""
 
     all_sources = source_citations(context_chunks, scored=scored)
     outcome = finalize_citations(
@@ -267,7 +269,7 @@ def finish_answer(
     outcome = replace(
         outcome,
         unsupported_claims=unsupported_claims(outcome.answer, context_chunks),
-        unsupported_numbers=unsupported_numbers(outcome.answer, context_chunks),
+        unsupported_numbers=unsupported_numbers(outcome.answer, context_chunks, question),
     )
     if outcome.unsupported_claims:
         unsupported_claims_total.inc(outcome.unsupported_claims)
@@ -304,7 +306,13 @@ def generate_grounded_answer(
         raise GenerationError("Generation provider returned an empty answer.")
 
     outcome, cited = finish_answer(
-        messages, answer, selected_chunks, generator, settings, weak_matches=weak_matches
+        messages,
+        answer,
+        selected_chunks,
+        generator,
+        settings,
+        weak_matches=weak_matches,
+        question=normalized_query,
     )
     return GroundedAnswer(
         answer=outcome.answer,

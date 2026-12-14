@@ -1552,8 +1552,8 @@ defaults or stored data; the API's shape is unchanged. **Re-index: none.**
 - `.env.example` lists `OLLAMA_IMAGE` (commented, like `QDRANT_IMAGE`).
 - A test that waited a fixed 0.2 s for an identical question to join now waits for it.
 
-Pass 41: dependency updates, Qdrant 1.20, and what pass 40 left. No change to answers,
-retrieval, defaults or stored data; the API's shape is unchanged. **Re-index: none.**
+Pass 41: dependency updates, Qdrant 1.20, what pass 40 left and two grounding fixes. No change
+to answer text, retrieval, defaults or stored data; the API's shape is unchanged. **Re-index: none.**
 
 ### Changed
 - Qdrant 1.20: compose and CI pin `qdrant/qdrant:v1.20.3` (and `-unprivileged`) by
@@ -1574,6 +1574,13 @@ retrieval, defaults or stored data; the API's shape is unchanged. **Re-index: no
   anything: the metrics needing reference answers are now left out (with a note) when
   the answers have none, `answer_relevancy` asks an Ollama judge for one completion at a
   time, and the local embeddings give RAGAS the model name it records.
+- An answer that declined and then said what its cited sources were about ("[1] and
+  [2] are related to company policies …, none of which mention …", "They discuss
+  travel and leave [1][2]") was marked `answered`; it is now `insufficient_context`,
+  so the badge shows it and it no longer goes back as history like an answer.
+- An answer that repeated a year from the question ("Under the 2021 remote work policy,
+  …") was flagged as stating a number its sources don't contain; a year the question
+  names now counts as supported (other figures are still checked).
 - `eval.ragas_runner` turns RAGAS's usage reports to its servers off unless
   `RAGAS_DO_NOT_TRACK` is set.
 

@@ -182,3 +182,78 @@ def test_the_ragas_runner_keeps_usage_reports_off_by_default(
     monkeypatch.setenv("RAGAS_DO_NOT_TRACK", "false")
     main([str(dataset), "--validate-only"])
     assert os.environ["RAGAS_DO_NOT_TRACK"] == "false"
+
+
+_REFUSAL = (
+    "The provided documents do not contain enough information to determine who won the "
+    "1998 FIFA World Cup."
+)
+
+
+@pytest.mark.parametrize(
+    "explanation",
+    [
+        # qwen2.5, live: labelled "answered", so the badge said nothing and the refusal
+        # went back as history.
+        "[1] and [2] are related to company policies and travel procedures, while [3] is "
+        "an Excel document about procurement policies, none of which mention the 1998 "
+        "FIFA World Cup winner.",
+        "The sources [1][2] are only about company policies.",
+        "They discuss travel and leave [1][2].",
+        "Both focus on company policies [1][2].",
+        "[1] covers travel and [2] covers leave, neither of which mentions sports.",
+    ],
+)
+def test_a_refusal_that_says_what_its_sources_are_about_is_not_an_answer(
+    explanation: str,
+) -> None:
+    from api.citations import answer_status
+
+    assert answer_status(f"{_REFUSAL} {explanation}", 2, 3) == "insufficient_context"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The documents do not say who books trains. They cover economy flights only [1].",
+        "The documents do not name the approver. The documents related to travel set a "
+        "meal allowance of sixty euros [1].",
+        "The documents do not list costs. There are three options, none of which require "
+        "approval [1].",
+        "Three vendors are listed, none of which require a sanctions waiver [1].",
+    ],
+)
+def test_answers_that_read_like_those_refusals_stay_answers(answer: str) -> None:
+    from api.citations import answer_status
+
+    assert answer_status(answer, 1, 3) == "answered"
+
+
+def _passage(text: str) -> object:
+    from api.reranking import RerankedChunk
+
+    return RerankedChunk(
+        point_id="p1",
+        filename="remote_work_policy.md",
+        page=1,
+        section="Schedule",
+        chunk_id="c1",
+        text=text,
+        retrieval_score=0.5,
+        rerank_score=0.5,
+    )
+
+
+def test_a_year_the_question_names_is_not_an_unsupported_number() -> None:
+    # Live (recency set, qwen2.5): a right answer was flagged "states a number that the
+    # passages it cites don't contain" for the year, which is only the upload date.
+    from api.citations import unsupported_numbers
+
+    chunks = [_passage("Employees may work remotely up to two days a week.")]
+    answer = "Under the 2021 remote work policy, employees may work remotely two days a week [1]."
+    assert unsupported_numbers(answer, chunks) == 1  # type: ignore[arg-type]
+    question = "Under the 2021 remote work policy, how many days a week could employees work?"
+    assert unsupported_numbers(answer, chunks, question) == 0  # type: ignore[arg-type]
+    # Only years: a figure the question proposes is still checked.
+    wrong = "Employees may work remotely three days a week [1]."
+    assert unsupported_numbers(wrong, chunks, "Is it three days a week?") == 1  # type: ignore[arg-type]
