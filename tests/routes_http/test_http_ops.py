@@ -32,6 +32,11 @@ from tests.routes_http.support import (
 )
 
 
+def _vary(response: object) -> list[str]:
+    """The response's Vary header, split into its field names."""
+    return [name.strip() for name in response.headers.get("vary", "").split(",")]  # type: ignore[attr-defined]
+
+
 def test_health_endpoint(api_context: ApiTestContext) -> None:
     response = api_context.client.get("/health")
 
@@ -713,11 +718,12 @@ def test_built_assets_are_served_precompressed_and_cached_by_name(
 
     assert brotli.headers["content-encoding"] == "br" and raw == b"brotli bytes"
     assert brotli.headers["content-type"].startswith("text/javascript")
-    assert brotli.headers["vary"] == "Accept-Encoding"
+    # Starlette's CORS middleware adds Origin to Vary (1.10+); Accept-Encoding must be there.
+    assert "Accept-Encoding" in _vary(brotli)
     assert gzipped.headers["content-encoding"] == "gzip" and gzipped.content == script
     for response in (plain, refused):
         assert "content-encoding" not in response.headers and response.content == script
-        assert response.headers["vary"] == "Accept-Encoding"
+        assert "Accept-Encoding" in _vary(response)
     for response in (brotli, gzipped, plain, font):
         assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
     # Fonts are already compressed: served as they are, with their own type.
