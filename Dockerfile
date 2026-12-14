@@ -43,9 +43,13 @@ FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3
 WORKDIR /app
 # tini reaps leftover processes (a parse child whose parent died) when the image runs
 # without compose's `init: true` (plain docker run, Kubernetes). OCR's opencv links
-# against libGL/glib, absent from slim; only installed with it.
+# against libGL/glib, absent from slim; only installed with it. The upgrade takes
+# Debian's security fixes the pinned base image predates (pass 41: 20 fixable HIGH in
+# apt, glibc, util-linux, pam, openssl, zlib and zstd, 16 still in the newest upstream
+# digest); the base pin still fixes everything else.
 ARG UV_EXTRAS=""
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends tini \
     && if printf '%s\n' $UV_EXTRAS | grep -qx ocr; then \
         apt-get install -y --no-install-recommends libgl1 libglib2.0-0; \

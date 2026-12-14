@@ -1584,6 +1584,12 @@ to answer text, retrieval, defaults or stored data; the API's shape is unchanged
 - `eval.ragas_runner` turns RAGAS's usage reports to its servers off unless
   `RAGAS_DO_NOT_TRACK` is set.
 
+### Security
+- The Docker image now applies Debian's security updates when it is built
+  (`apt-get upgrade` in the runtime stage): the pinned `python:3.12-slim-bookworm` base
+  carried 20 fixable high-severity issues (apt, glibc, util-linux, pam, openssl, zlib,
+  zstd); the built image, OCR variant included, now has none.
+
 ### Development
 - vitest 5, jsdom 29, jest-dom 8. The frontend coverage floors are re-set for vitest
   5's way of counting (owner-approved; the suite's own coverage is unchanged).
