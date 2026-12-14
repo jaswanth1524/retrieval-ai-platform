@@ -14,13 +14,14 @@ headers alone, and counts bytes for a body sent without a ``Content-Length``.
 from __future__ import annotations
 
 import functools
+import hmac
 import ipaddress
 import json
 import logging
 import re
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -345,6 +346,28 @@ def _guess_bucket(scope: Scope) -> str:
     return client_bucket(str(client[0]), 48) if client else "unknown"
 
 
+# Sent by the reverse proxy with TRUSTED_HEADER_USER: TRUSTED_HEADER_SECRET.
+PROXY_SECRET_HEADER = b"x-docrag-proxy-secret"
+# A user name longer than this, or with control characters, isn't one a proxy sends.
+_USER_NAME_RE = re.compile(r"[^\x00-\x1f\x7f]{1,200}")
+
+
+def signed_in_user(settings: AppSettings, headers: Mapping[bytes, bytes]) -> str | None:
+    """The user TRUSTED_HEADER_USER names, when the proxy's secret came with it and no
+    X-API-Key did (a key is judged as a key); None otherwise: without the secret the
+    header is anyone's to send."""
+
+    name = settings.trusted_header_user.strip().lower().encode("latin-1")
+    if not name or b"x-api-key" in headers:
+        return None
+    user = headers.get(name, b"").decode("utf-8", "replace").strip()
+    expected = settings.trusted_header_secret.get_secret_value().encode()
+    supplied = headers.get(PROXY_SECRET_HEADER, b"")
+    if not user or not expected or not hmac.compare_digest(supplied, expected):
+        return None
+    return user if _USER_NAME_RE.fullmatch(user) else None
+
+
 class RequestGuardMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -488,7 +511,12 @@ class RequestGuardMiddleware:
                 # METRICS_KEY: a scraper's key, good for this one route and no other.
                 set_actor("metrics", str(client[0]) if client else "unknown", "metrics")
             else:
-                grant = key_grant(settings, headers.get(b"x-api-key"))
+                user = signed_in_user(settings, headers)
+                grant = (
+                    KeyGrant(f"user:{user}", settings.trusted_header_level)
+                    if user is not None
+                    else key_grant(settings, headers.get(b"x-api-key"))
+                )
                 if grant is None:
                     self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
                     # Counted on every method: guessing the key is the attempt to limit —
@@ -507,8 +535,10 @@ class RequestGuardMiddleware:
                     await _reject(send, 403, READ_ONLY_KEY_ERROR)
                     return
                 set_actor(grant.level, str(client[0]) if client else "unknown", grant.name)
-                remember_grant(settings, headers.get(b"x-api-key"), grant)
-                if grant.name not in RESERVED_NAMES:
+                remember_grant(
+                    settings, headers.get(b"x-api-key"), grant, signed_in=user is not None
+                )
+                if user is None and grant.name not in RESERVED_NAMES:
                     note_used(grant.name)
 
         if is_rate_limited(method, path):

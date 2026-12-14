@@ -950,6 +950,19 @@ class AppSettings(BaseSettings):
     # Read again when it changes. Set alone or with API_KEY: either turns the key check
     # on. Audit lines then say which key acted. `docrag new-key` writes an entry.
     api_keys_file: str = ""
+    # Sign-in through a reverse proxy (oauth2-proxy, Authelia, ...): a request carrying
+    # this header (e.g. Remote-User) and X-DocRAG-Proxy-Secret equal to
+    # TRUSTED_HEADER_SECRET is let in as that user, with TRUSTED_HEADER_LEVEL access to
+    # every workspace, and audited under "user:<name>". Without the secret the header is
+    # ignored (a client could send it), so the proxy must set the secret on every request
+    # it passes on and strip both headers from what clients send. Needs API_KEY or
+    # API_KEYS_FILE (it opens a server that has keys) and CROSS_SITE_GUARD (a signed-in
+    # browser sends the header on its own). Empty: off.
+    trusted_header_user: str = ""
+    # What the proxy sends in X-DocRAG-Proxy-Secret (at least 32 characters).
+    trusted_header_secret: SecretStr = SecretStr("")
+    # What a signed-in user may do: read, or full (change the corpus, operator routes).
+    trusted_header_level: Literal["full", "read"] = "read"
     # The interactive API docs at /docs and /redoc. Their pages load Swagger UI and
     # ReDoc from a CDN, on the same origin as the UI (which keeps the key in the
     # browser); false turns them off. /openapi.json is served either way.
@@ -1053,6 +1066,27 @@ class AppSettings(BaseSettings):
         """Whether requests need a key: API_KEY or API_KEYS_FILE is set."""
 
         return bool(self.api_key or self.api_keys_file)
+
+    @model_validator(mode="after")
+    def _trusted_header_needs_its_guards(self) -> "AppSettings":
+        if not self.trusted_header_user.strip():
+            return self
+        if len(self.trusted_header_secret.get_secret_value()) < 32:
+            raise ValueError(
+                "TRUSTED_HEADER_USER needs TRUSTED_HEADER_SECRET, at least 32 characters: "
+                "without it any client could send the header and be let in."
+            )
+        if not self.auth_required:
+            raise ValueError(
+                "TRUSTED_HEADER_USER needs API_KEY or API_KEYS_FILE: without a key the "
+                "server is open to everyone anyway."
+            )
+        if not self.cross_site_guard:
+            raise ValueError(
+                "TRUSTED_HEADER_USER needs CROSS_SITE_GUARD: a signed-in browser sends the "
+                "proxy's header with any request another site makes it send."
+            )
+        return self
 
     @model_validator(mode="after")
     def _read_key_needs_a_full_key(self) -> "AppSettings":

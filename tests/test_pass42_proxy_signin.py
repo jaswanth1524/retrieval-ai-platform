@@ -1,0 +1,84 @@
+"""Pass 42: sign-in through a reverse proxy (TRUSTED_HEADER_USER)."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from qdrant_client import QdrantClient
+
+import api.request_guard
+from api.dependencies import clear_dependency_caches
+from tests.routes_http.support import hermetic_app, make_settings
+
+SECRET = "s" * 40
+SIGNED_IN = {"Remote-User": "alice", "X-DocRAG-Proxy-Secret": SECRET}
+
+
+def _client(monkeypatch: pytest.MonkeyPatch, **settings: Any) -> Generator[TestClient]:
+    clear_dependency_caches()
+    config = make_settings(
+        api_key="k" * 32,
+        trusted_header_user="Remote-User",
+        trusted_header_secret=SECRET,
+        **settings,
+    )
+    monkeypatch.setattr("api.main.get_app_settings", lambda: config)
+    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: config)
+    monkeypatch.setattr("api.request_guard.get_app_settings", lambda: config, raising=False)
+    with TestClient(hermetic_app(config, QdrantClient(":memory:"))) as client:
+        yield client
+    monkeypatch.undo()
+    clear_dependency_caches()
+
+
+@pytest.fixture
+def reader(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    yield from _client(monkeypatch)
+
+
+@pytest.fixture
+def writer(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    yield from _client(monkeypatch, trusted_header_level="full")
+
+
+def test_the_proxys_user_is_let_in_only_with_its_secret(
+    reader: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actors: list[tuple[str, ...]] = []
+    original = api.request_guard.set_actor
+    monkeypatch.setattr(
+        api.request_guard,
+        "set_actor",
+        lambda *args: (actors.append(args), original(*args))[1],
+    )
+    assert reader.get("/documents", headers=SIGNED_IN).status_code == 200
+    assert actors[-1][0] == "read" and actors[-1][2] == "user:alice"
+    # The header alone is anyone's to send.
+    assert reader.get("/documents", headers={"Remote-User": "alice"}).status_code == 401
+    wrong = {**SIGNED_IN, "X-DocRAG-Proxy-Secret": "x" * 40}
+    assert reader.get("/documents", headers=wrong).status_code == 401
+    # A key sent with it is judged as a key.
+    keyed = {**SIGNED_IN, "X-API-Key": "wrong"}
+    assert reader.get("/documents", headers=keyed).status_code == 401
+
+
+def test_a_signed_in_reader_may_not_change_the_corpus(reader: TestClient) -> None:
+    assert reader.delete("/documents/a.md", headers=SIGNED_IN).status_code == 403
+
+
+def test_a_signed_in_user_at_full_level_may(writer: TestClient) -> None:
+    assert writer.delete("/documents/a.md", headers=SIGNED_IN).status_code == 404
+
+
+def test_it_needs_a_long_secret_a_key_and_the_cross_site_guard() -> None:
+    base: dict[str, Any] = {"trusted_header_user": "Remote-User", "api_key": "k" * 32}
+    with pytest.raises(ValidationError, match="TRUSTED_HEADER_SECRET"):
+        make_settings(**base, trusted_header_secret="short")
+    with pytest.raises(ValidationError, match="API_KEY"):
+        make_settings(**{**base, "api_key": ""}, trusted_header_secret=SECRET)
+    with pytest.raises(ValidationError, match="CROSS_SITE_GUARD"):
+        make_settings(**base, trusted_header_secret=SECRET, cross_site_guard=False)
