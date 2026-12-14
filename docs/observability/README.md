@@ -20,6 +20,7 @@ class; the time to the start of the response), and refused API keys in
 of the workspace asked for, `locked_out` for a client past
 `FAILED_KEY_ATTEMPTS_PER_MINUTE` whose key wasn't checked, and `cross_site` for requests
 the cross-site guard refused). `DocragKeyGuessing` alerts on the `invalid` and
-`locked_out` refusals; the dashboard doesn't chart either series yet.
+`locked_out` refusals; the dashboard charts both (refused keys by reason, and request
+time p95 by route).
 
 `tests/test_observability.py` checks that every metric these files name exists.
