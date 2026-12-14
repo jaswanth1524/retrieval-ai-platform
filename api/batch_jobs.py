@@ -150,6 +150,7 @@ def run_batch_job(
     answer: Callable[[str, Callable[[], bool]], Any],
     failed: Callable[[str, Exception], Any],
     pause_seconds: float = 0.0,
+    report: Callable[[BatchJob], None] | None = None,
 ) -> None:
     """Answer ``job``'s questions in order: for each a question slot (waited for), then
     ``answer`` (the question and a should-stop) — its result kept — or, when it raises,
@@ -182,7 +183,9 @@ def run_batch_job(
             job.answers.append(result)
         # finished_at first: a reader of state "done" read finished_at null between them.
         job.finished_at = time.time()
-        job.state = "cancelled" if job.cancel.is_set() else "done"
+        # A cancel that came after the last answer stopped nothing: the job is done.
+        stopped_early = len(job.answers) < len(job.questions)
+        job.state = "cancelled" if job.cancel.is_set() and stopped_early else "done"
     except Exception as exc:  # noqa: BLE001 - the job's own failure, kept for its reader
         job.error = str(exc)[:300]
         job.finished_at = time.time()
@@ -190,7 +193,10 @@ def run_batch_job(
     finally:
         if job.finished_at is None:
             job.finished_at = time.time()
-        _report(job)
+        try:
+            (report or _report)(job)
+        except Exception:  # noqa: BLE001 - a notification never fails the job it reports
+            logger.warning("Could not report the end of job %s.", job.id, exc_info=True)
 
 
 def _report(job: BatchJob) -> None:

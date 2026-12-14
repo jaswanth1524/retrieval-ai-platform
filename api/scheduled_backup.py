@@ -320,11 +320,6 @@ class ScheduledBackup(BackgroundLoop):
         # BACKUP_DRILL_SAMPLE's drill of a backup just written (main.py supplies it).
         self._drill = drill
 
-    def directory_of(self, settings: AppSettings) -> Path:
-        """Where ``settings``' workspace's backups are written."""
-
-        return self._root / (storage_label(workspace_of(settings)))
-
     def request_now(self, settings: AppSettings) -> None:
         """Back ``settings``' workspace up on a pass started now (POST /backups/run)."""
 

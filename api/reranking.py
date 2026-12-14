@@ -22,6 +22,7 @@ from typing import Any, Protocol
 from fastembed.common.model_description import ModelSource
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 
+from api.chunking import sentence_spans
 from api.documents import contextual_text
 from api.model_files import colocate
 from api.retrieval import RetrievalError, RetrievedChunk
@@ -392,6 +393,33 @@ class RerankOutcome:
     kept: list[RerankedChunk]
 
 
+def best_window(query: str, filename: str, section: str, text: str, cap: int) -> str:
+    """``cap`` characters of a passage as the cross-encoder reads it: its
+    ``filename › section`` prefix, then the run of the passage that starts at a sentence
+    and shares the most content words with ``query`` (the earliest on a tie, so a
+    passage nothing in matches reads as with RERANK_PASSAGE_WINDOW=head)."""
+
+    # Imported here: api.citation_checks imports this module (RerankedChunk).
+    from api.citation_checks import _content_words
+
+    whole = contextual_text(filename, section, text)
+    room = cap - (len(whole) - len(text))
+    if len(whole) <= cap or room <= 0:
+        return whole[:cap]
+    wanted = _content_words(query)
+    best_start, best_shared = 0, -1
+    for start, _end in sentence_spans(text):
+        if start and start + room > len(text):
+            # A later window would run past the end: the last full one stands for it.
+            start = len(text) - room
+        shared = len(wanted & _content_words(text[start : start + room]))
+        if shared > best_shared:
+            best_start, best_shared = start, shared
+        if start + room >= len(text):
+            break
+    return whole[: len(whole) - len(text)] + text[best_start : best_start + room]
+
+
 def rerank_candidates_detailed(
     query: str,
     candidates: Sequence[RetrievedChunk],
@@ -431,7 +459,14 @@ def rerank_candidates_detailed(
         contextual_text(candidate.filename, candidate.section, candidate.text)
         for candidate in candidates_to_score
     ]
-    if cap:
+    if cap and settings.rerank_passage_window == "best":
+        documents = [
+            best_window(
+                normalized_query, candidate.filename, candidate.section, candidate.text, cap
+            )
+            for candidate in candidates_to_score
+        ]
+    elif cap:
         documents = [document[:cap] for document in documents]
     scores = reranker.score(normalized_query, documents)
 

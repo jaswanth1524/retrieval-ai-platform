@@ -1,5 +1,5 @@
 /** A word-level difference between two texts, for showing what Regenerate or Reformat
- *  changed in an answer. */
+ *  changed in an answer, and what changed between two versions of a document. */
 
 export interface DiffPart {
   kind: 'same' | 'added' | 'removed';
@@ -60,4 +60,54 @@ function tokens(text: string): string[] {
 
 function word(token: string): string {
   return token.trimEnd();
+}
+
+export interface TextSection {
+  section: string;
+  text: string;
+}
+
+/** One section of a document compared across two versions: ``parts`` is null when the
+ *  section is too long to compare word by word (it is then shown as replaced). */
+export interface SectionDiff {
+  section: string;
+  status: 'same' | 'changed' | 'added' | 'removed';
+  parts: DiffPart[] | null;
+}
+
+/** ``before``'s and ``after``'s sections matched by heading (the nth section of a
+ *  heading with the nth of the same heading), in ``after``'s order with the removed
+ *  ones last, each compared word by word. */
+export function sectionDiff(before: TextSection[], after: TextSection[]): SectionDiff[] {
+  const key = (sections: TextSection[]) => {
+    const seen = new Map<string, number>();
+    return sections.map((item) => {
+      const count = seen.get(item.section) ?? 0;
+      seen.set(item.section, count + 1);
+      return `${item.section}\u0000${count}`;
+    });
+  };
+  const beforeKeys = key(before);
+  const earlier = new Map(beforeKeys.map((name, index) => [name, before[index]]));
+  const matched = new Set<string>();
+  const result: SectionDiff[] = key(after).map((name, index) => {
+    const now = after[index];
+    const then = earlier.get(name);
+    if (then === undefined) {
+      return { section: now.section, status: 'added', parts: [{ kind: 'added', text: now.text }] };
+    }
+    matched.add(name);
+    if (then.text === now.text) return { section: now.section, status: 'same', parts: null };
+    return { section: now.section, status: 'changed', parts: wordDiff(then.text, now.text) };
+  });
+  beforeKeys.forEach((name, index) => {
+    if (matched.has(name)) return;
+    const then = before[index];
+    result.push({
+      section: then.section,
+      status: 'removed',
+      parts: [{ kind: 'removed', text: then.text }],
+    });
+  });
+  return result;
 }

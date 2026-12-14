@@ -209,6 +209,8 @@ def answer_cache_key(
         bool(settings.source_dates_in_prompt),
         bool(settings.answer_paraphrases),
         int(settings.rerank_max_passage_chars),
+        str(settings.rerank_passage_window),
+        bool(settings.insufficient_context_second_hop),
         corpus_state(settings, filenames, tags),
     )
 

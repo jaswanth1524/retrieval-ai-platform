@@ -50,6 +50,27 @@ test('an earlier version of a document is restored after a confirm', async ({ pa
   await expect(page.getByTestId('corpus-totals')).toContainText('2 documents');
 });
 
+test('an earlier version is compared with the current one', async ({ page, api }) => {
+  api.config = { raw_documents_enabled: true, document_versions_enabled: true };
+  api.reindexableFilenames = ['guide.md'];
+  api.versions = {
+    'guide.md': [{ version: '20260101-120000', saved_at: Date.now() / 1000 - 3600, size: 4096 }],
+  };
+  api.versionTexts = {
+    'guide.md@20260101-120000': [{ section: 'Leave', page: 1, text: 'Ten days a year.' }],
+    'guide.md@current': [{ section: 'Leave', page: 1, text: 'Twelve days a year.' }],
+  };
+  await page.goto('/');
+  await page.getByTestId('rail-corpus').click();
+  const card = page.locator('[data-corpus-card="guide.md"]');
+  await card.getByTestId('corpus-versions-toggle').click();
+  await card.getByTestId('corpus-version-compare-toggle').click();
+  const compare = card.getByTestId('corpus-version-compare');
+  await expect(compare).toContainText('1 section changed');
+  await expect(compare.locator('del')).toHaveText('Ten ');
+  await expect(compare.locator('ins')).toHaveText('Twelve ');
+});
+
 test('the corpus panel takes a whole folder', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('rail-corpus').click();
@@ -95,4 +116,43 @@ test('picked passages are asked about on their own', async ({ page, api }) => {
   await page.getByTestId('search-ask-picked').click();
   await expect(page.getByText('DocRAG uses hybrid retrieval')).toBeVisible();
   expect(api.questionBodies.at(-1)).toMatchObject({ question: 'fusion', chunk_ids: ['c1'] });
+});
+
+test('fields are extracted from the selected documents as a table', async ({ page, api }) => {
+  api.config = { extraction_enabled: true };
+  api.documents = ['a.pdf', 'b.pdf'];
+  api.extractionRows = [
+    {
+      filename: 'a.pdf',
+      values: [
+        {
+          field: 'value',
+          status: 'found',
+          value: '40,000 EUR',
+          sources: [{ source_number: 1, filename: 'a.pdf', page: 3, section: 'Terms', chunk_id: 'c', text: 't' }],
+        },
+      ],
+    },
+    { filename: 'b.pdf', values: [{ field: 'value', status: 'not_found' }] },
+  ];
+  await page.goto('/');
+  await page.getByTestId('rail-corpus').click();
+  // Both at once with the list's own "All" box: checking a card brings the bulk bar in
+  // above the cards and toggles the cards' content-visibility on hover, and in CI a
+  // second card's box moved between Playwright's scroll and its click.
+  await page.getByTestId('corpus-select-all').check();
+  await expect(page.getByTestId('corpus-bulk')).toContainText('2 selected');
+  // The last checkbox keeps focus, and its card is taller while it has it: losing it
+  // on the press shrank the scrolled panel under the pointer before the release.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.getByTestId('corpus-bulk-extract').click();
+  const dialog = page.getByTestId('extraction-dialog');
+  await dialog.getByTestId('extraction-fields').fill('value: the total contract value');
+  await dialog.getByTestId('extraction-start').click();
+  await expect(dialog.getByTestId('extraction-row')).toHaveCount(2);
+  await expect(dialog).toContainText('40,000 EUR');
+  await expect(dialog).toContainText('(p. 3)');
+  expect(api.extractionBodies).toEqual([
+    { fields: [{ name: 'value', description: 'the total contract value' }], filenames: ['a.pdf', 'b.pdf'] },
+  ]);
 });

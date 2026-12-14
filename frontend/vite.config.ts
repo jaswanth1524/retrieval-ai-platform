@@ -114,6 +114,7 @@ export default defineConfig({
       '/watch': 'http://localhost:8000',
       '/query-log': 'http://localhost:8000',
       '/answer-cache': 'http://localhost:8000',
+      '/extractions': 'http://localhost:8000',
     },
   },
   test: {

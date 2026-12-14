@@ -19,6 +19,8 @@ from contextvars import ContextVar
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from api import otel
+
 HEADER = "X-Request-ID"
 _VALID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -56,6 +58,7 @@ class RequestIdMiddleware:
         supplied = dict(scope.get("headers", [])).get(b"x-request-id", b"").decode("latin-1")
         request_id = supplied if _VALID.match(supplied) else uuid.uuid4().hex
         token = request_id_var.set(request_id)
+        otel.note_request_id(request_id)
 
         started = time.monotonic()
         status = 0

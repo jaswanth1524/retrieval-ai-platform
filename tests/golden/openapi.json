@@ -1152,6 +1152,7 @@
      },
      "file": {
       "contentMediaType": "application/octet-stream",
+      "format": "binary",
       "title": "File",
       "type": "string"
      }
@@ -1166,6 +1167,7 @@
     "properties": {
      "file": {
       "contentMediaType": "application/octet-stream",
+      "format": "binary",
       "title": "File",
       "type": "string"
      }
@@ -1180,6 +1182,7 @@
     "properties": {
      "file": {
       "contentMediaType": "application/octet-stream",
+      "format": "binary",
       "title": "File",
       "type": "string"
      }
@@ -1200,6 +1203,7 @@
      },
      "file": {
       "contentMediaType": "application/octet-stream",
+      "format": "binary",
       "title": "File",
       "type": "string"
      },
@@ -1235,6 +1239,7 @@
     "properties": {
      "file": {
       "contentMediaType": "application/octet-stream",
+      "format": "binary",
       "title": "File",
       "type": "string"
      },
@@ -1283,6 +1288,7 @@
     "properties": {
      "file": {
       "contentMediaType": "application/octet-stream",
+      "format": "binary",
       "title": "File",
       "type": "string"
      }
@@ -2382,6 +2388,38 @@
     "title": "DocumentVersionResponse",
     "type": "object"
    },
+   "DocumentVersionTextResponse": {
+    "description": "GET /documents/{f}/versions/{v}/text: a stored version's text as it parses now\n(``current``: the original indexed now), section by section, for a diff.",
+    "properties": {
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "sections": {
+      "items": {
+       "$ref": "#/components/schemas/VersionTextSectionResponse"
+      },
+      "title": "Sections",
+      "type": "array"
+     },
+     "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "filename",
+     "version",
+     "sections"
+    ],
+    "title": "DocumentVersionTextResponse",
+    "type": "object"
+   },
    "DocumentVersionsResponse": {
     "description": "Earlier versions of a document's original (RAW_DOCUMENT_VERSIONS), newest first.",
     "properties": {
@@ -2501,6 +2539,230 @@
      "copies"
     ],
     "title": "DuplicateReportResponse",
+    "type": "object"
+   },
+   "ExtractedValueResponse": {
+    "properties": {
+     "field": {
+      "title": "Field",
+      "type": "string"
+     },
+     "sources": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CitationResponse"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string",
+      "x-extensible-enum": [
+       "found",
+       "unsupported",
+       "not_found"
+      ]
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "required": [
+     "field",
+     "status"
+    ],
+    "title": "ExtractedValueResponse",
+    "type": "object"
+   },
+   "ExtractionFieldRequest": {
+    "properties": {
+     "description": {
+      "default": "",
+      "maxLength": 300,
+      "title": "Description",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[\\w -]+$",
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "ExtractionFieldRequest",
+    "type": "object"
+   },
+   "ExtractionRequest": {
+    "description": "POST /extractions: these fields read out of each of these documents.",
+    "properties": {
+     "fields": {
+      "items": {
+       "$ref": "#/components/schemas/ExtractionFieldRequest"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Fields",
+      "type": "array"
+     },
+     "filenames": {
+      "items": {
+       "maxLength": 1024,
+       "type": "string"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Filenames",
+      "type": "array"
+     }
+    },
+    "required": [
+     "fields",
+     "filenames"
+    ],
+    "title": "ExtractionRequest",
+    "type": "object"
+   },
+   "ExtractionResponse": {
+    "description": "An extraction: its rows so far, in the order the documents were asked for.",
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "number"
+     },
+     "done": {
+      "title": "Done",
+      "type": "integer"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "extraction_id": {
+      "title": "Extraction Id",
+      "type": "string"
+     },
+     "fields": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Fields",
+      "type": "array"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "rows": {
+      "items": {
+       "$ref": "#/components/schemas/ExtractionRowResponse"
+      },
+      "title": "Rows",
+      "type": "array"
+     },
+     "state": {
+      "title": "State",
+      "type": "string",
+      "x-extensible-enum": [
+       "queued",
+       "running",
+       "done",
+       "cancelled",
+       "failed"
+      ]
+     },
+     "total": {
+      "title": "Total",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "extraction_id",
+     "state",
+     "fields",
+     "total",
+     "done",
+     "rows",
+     "created_at"
+    ],
+    "title": "ExtractionResponse",
+    "type": "object"
+   },
+   "ExtractionRowResponse": {
+    "properties": {
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "values": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ExtractedValueResponse"
+      },
+      "title": "Values",
+      "type": "array"
+     }
+    },
+    "required": [
+     "filename"
+    ],
+    "title": "ExtractionRowResponse",
+    "type": "object"
+   },
+   "ExtractionStartedResponse": {
+    "description": "POST /extractions: the job to follow (GET /extractions/{id}).",
+    "properties": {
+     "extraction_id": {
+      "title": "Extraction Id",
+      "type": "string"
+     },
+     "total": {
+      "title": "Total",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "extraction_id",
+     "total"
+    ],
+    "title": "ExtractionStartedResponse",
     "type": "object"
    },
    "FeedbackItemResponse": {
@@ -3096,6 +3358,11 @@
      "embedding_model_tag": {
       "title": "Embedding Model Tag",
       "type": "string"
+     },
+     "extraction_enabled": {
+      "default": false,
+      "title": "Extraction Enabled",
+      "type": "boolean"
      },
      "feedback_enabled": {
       "title": "Feedback Enabled",
@@ -7339,6 +7606,29 @@
      "status"
     ],
     "title": "VerifySentenceResponse",
+    "type": "object"
+   },
+   "VersionTextSectionResponse": {
+    "properties": {
+     "page": {
+      "title": "Page",
+      "type": "integer"
+     },
+     "section": {
+      "title": "Section",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "section",
+     "page",
+     "text"
+    ],
+    "title": "VersionTextSectionResponse",
     "type": "object"
    },
    "WatchFolderStatusResponse": {
@@ -11688,6 +11978,95 @@
     "summary": "Restore Document Version"
    }
   },
+  "/documents/{filename}/versions/{version}/text": {
+   "get": {
+    "operationId": "document_version_text_documents__filename__versions__version__text_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "filename",
+      "required": true,
+      "schema": {
+       "title": "Filename",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version",
+      "required": true,
+      "schema": {
+       "title": "Version",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentVersionTextResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such document, or no such version of it."
+     },
+     "409": {
+      "description": "Originals aren't kept (RAW_DOCUMENT_DIR)."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Too many previews are parsing; try again in a moment."
+     }
+    },
+    "summary": "Document Version Text"
+   }
+  },
   "/export": {
    "get": {
     "operationId": "export_corpus_export_get",
@@ -11758,6 +12137,233 @@
      }
     },
     "summary": "Export Corpus"
+   }
+  },
+  "/extractions": {
+   "post": {
+    "operationId": "start_extraction_extractions_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExtractionRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtractionStartedResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "Extraction is off (EXTRACTION_ENABLED)."
+     },
+     "409": {
+      "description": "As many extractions as allowed are running already."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Start Extraction"
+   }
+  },
+  "/extractions/{extraction_id}": {
+   "get": {
+    "operationId": "extraction_status_extractions__extraction_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "extraction_id",
+      "required": true,
+      "schema": {
+       "title": "Extraction Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtractionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such extraction in this workspace."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Extraction Status"
+   }
+  },
+  "/extractions/{extraction_id}/cancel": {
+   "post": {
+    "description": "Stop before the next document (the one being read finishes).",
+    "operationId": "cancel_extraction_extractions__extraction_id__cancel_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "extraction_id",
+      "required": true,
+      "schema": {
+       "title": "Extraction Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtractionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such extraction in this workspace."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Cancel Extraction"
    }
   },
   "/feedback": {

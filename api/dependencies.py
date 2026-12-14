@@ -221,17 +221,26 @@ OPEN_GRANT = KeyGrant("open", "full")
 
 # The grant the guard found for the request in hand: the dependencies reuse it, so one
 # request is judged by one reading of the keys file. Each request has its own context.
-_guarded_grant: ContextVar[tuple[AppSettings, bytes, KeyGrant] | None] = ContextVar(
+_guarded_grant: ContextVar[tuple[AppSettings, bytes | None, KeyGrant] | None] = ContextVar(
     "docrag_guarded_grant", default=None
 )
 
 
-def remember_grant(settings: AppSettings, supplied: bytes | None, grant: KeyGrant | None) -> None:
-    """Keep ``grant`` as this request's answer to ``supplied`` (None forgets)."""
+def remember_grant(
+    settings: AppSettings,
+    supplied: bytes | None,
+    grant: KeyGrant | None,
+    *,
+    signed_in: bool = False,
+) -> None:
+    """Keep ``grant`` as this request's answer to ``supplied`` (None forgets). With
+    ``signed_in`` (TRUSTED_HEADER_USER: the proxy vouched for the user), it is the
+    answer for a request that sent no key."""
 
-    _guarded_grant.set(
-        (settings, supplied, grant) if supplied is not None and grant is not None else None
-    )
+    if grant is not None and (supplied is not None or signed_in):
+        _guarded_grant.set((settings, None if signed_in else supplied, grant))
+    else:
+        _guarded_grant.set(None)
 
 
 def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
@@ -247,6 +256,9 @@ def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
     if not settings.auth_required:
         return OPEN_GRANT
     if supplied is None:
+        signed_in = _guarded_grant.get()
+        if signed_in is not None and signed_in[0] is settings and signed_in[1] is None:
+            return signed_in[2]
         return None
     known = _guarded_grant.get()
     if known is not None and known[0] is settings and known[1] == supplied:

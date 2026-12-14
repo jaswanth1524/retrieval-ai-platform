@@ -93,6 +93,7 @@ from cli.document_commands import cmd_add_url as cmd_add_url
 from cli.document_commands import cmd_dedupe as cmd_dedupe
 from cli.document_commands import cmd_delete as cmd_delete
 from cli.document_commands import cmd_documents as cmd_documents
+from cli.document_commands import cmd_extract as cmd_extract
 from cli.document_commands import cmd_ingest as cmd_ingest
 from cli.document_commands import cmd_jobs as cmd_jobs
 from cli.document_commands import cmd_metrics as cmd_metrics
@@ -652,6 +653,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=20,
         help="drill: how many of its documents to read and parse (0 = all; default 20).",
     )
+    extract = command(
+        "extract", "Read named fields out of each document as a cited table (EXTRACTION_ENABLED)."
+    )
+    extract.add_argument(
+        "--field",
+        action="append",
+        required=True,
+        help="A field as name or name=what to look for (repeat, up to 20).",
+    )
+    extract.add_argument(
+        "--doc", action="append", required=True, help="A document to read (repeat, up to 50)."
+    )
+    extract.add_argument("--format", choices=("csv", "json"), default="csv")
+    extract.add_argument("--poll", type=float, default=2.0, help="Seconds between checks.")
     dedupe = command("dedupe", "Documents holding exactly the same bytes under different names.")
     dedupe.add_argument(
         "--delete",
@@ -817,6 +832,7 @@ COMMANDS = {
     "jobs": cmd_jobs,
     "traces": cmd_traces,
     "dedupe": cmd_dedupe,
+    "extract": cmd_extract,
     "feedback": cmd_feedback,
     "original": cmd_original,
     "workspaces": cmd_workspaces,

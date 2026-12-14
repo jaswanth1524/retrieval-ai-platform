@@ -542,6 +542,10 @@ def settings_fingerprint(
             ("source_dates_in_prompt", bool(settings.source_dates_in_prompt)),
             ("answer_paraphrases", bool(settings.answer_paraphrases)),
             ("rerank_max_passage_chars", int(settings.rerank_max_passage_chars)),
+            (
+                "rerank_passage_window",
+                "" if settings.rerank_passage_window == "head" else settings.rerank_passage_window,
+            ),
             ("pdf_table_rows", bool(settings.pdf_table_rows)),
             ("ocr_min_confidence", float(settings.ocr_min_confidence)),
             ("ocr_reading_order", bool(settings.ocr_reading_order)),
@@ -569,6 +573,11 @@ def settings_fingerprint(
         "query_decomposition_enabled": arm == "decomposed"
         or bool(settings.query_decomposition_enabled),
         "query_decomposition_max_parts": int(settings.query_decomposition_max_parts),
+        **(
+            {"insufficient_context_second_hop": True}
+            if settings.insufficient_context_second_hop
+            else {}
+        ),
         # Chunk ids (and so chunk-level scores) depend on these.
         "chunk_size_tokens": int(settings.chunk_size_tokens),
         "chunk_overlap_tokens": int(settings.chunk_overlap_tokens),

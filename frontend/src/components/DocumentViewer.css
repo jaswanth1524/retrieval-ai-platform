@@ -79,6 +79,12 @@
   color: var(--accent);
 }
 
+/* Its display: flex overrode the hidden attribute: in Original PDF mode the passages
+   showed under the page. */
+.document-viewer__body[hidden] {
+  display: none;
+}
+
 .document-viewer__body {
   overflow-y: auto;
   /* DocumentViewer keeps the reader's place itself when chunks load above it; the

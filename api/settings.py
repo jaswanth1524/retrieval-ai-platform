@@ -3,6 +3,7 @@
 import logging
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     Field,
@@ -703,11 +704,27 @@ class AppSettings(BaseSettings):
     # question asked meanwhile waits for the model it needs. Doesn't change answers.
     warmup_in_background: bool = False
 
+    # OpenTelemetry traces (needs the otel extra): a span per request (not /health or
+    # /metrics), per outgoing HTTP call (without its query string) and per LLM call
+    # (provider, model and token counts; never the prompt or the answer), sent over
+    # OTLP/HTTP to the collector OTEL_EXPORTER_OTLP_ENDPOINT names. Off.
+    otel_enabled: bool = False
+    # The service.name the spans carry.
+    otel_service_name: str = "docrag"
+    # Share of requests traced (0-1); a request whose caller sent a sampled trace
+    # parent follows that decision.
+    otel_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+
     # The cross-encoder reads at most this many characters of each passage (its
     # filename and section prefix included); 0 = all of it. Faster, and it can change
     # which passages are kept. 800 (owner-approved, pass 29; was 0): measured with
     # RERANK_CANDIDATES=40, see there; the generation prompt still gets whole passages.
     rerank_max_passage_chars: int = Field(default=800, ge=0, le=100_000)
+    # Which part of a passage longer than that cap the cross-encoder reads: "head" (its
+    # start) or "best" (the cap-sized run of sentences sharing the most content words
+    # with the question; the filename and section prefix stays). Measured, not
+    # adopted (pass 42); "best" changes which passages are kept.
+    rerank_passage_window: Literal["head", "best"] = "head"
     # PDF tables indexed with each row naming its columns ("| City: Paris; Meal: 60 |"),
     # so a table split across passages keeps them. Off. Changes indexed text: turning it
     # on lists every document as chunked under older settings, to re-index.
@@ -785,6 +802,17 @@ class AppSettings(BaseSettings):
     query_decomposition_max_parts: int = Field(default=3, ge=2, le=5)
     # Output budget of the decomposition call.
     query_decomposition_max_tokens: PositiveInt = 160
+    # A second search when an answer says the documents don't cover the question: the
+    # question again beside one with the names and figures the first passages hold
+    # (each searched on its own, passages taken in turn, as decomposition's parts), and
+    # one more answer, kept only when it answers. No extra call when nothing new is
+    # found. /questions only (the stream sends its sources before the answer).
+    # Measured, not adopted (pass 42); off.
+    insufficient_context_second_hop: bool = False
+
+    # POST /extractions: named fields (a contract's value, its start date, ...) read out
+    # of each of up to 50 documents, one LLM call per document, every value cited. Off.
+    extraction_enabled: bool = False
 
     # Zero-citation retry (default ON): if a non-insufficient answer comes back with no
     # [n] citation markers though sources were available, retry once with a stricter
@@ -866,6 +894,42 @@ class AppSettings(BaseSettings):
     # startup.
     watch_dirs: str = Field(default="", max_length=8000)
 
+    # An S3-compatible bucket (AWS S3, MinIO, R2, ...) watched like a folder (api/
+    # s3_source.py): its supported objects under S3_PREFIX indexed into S3_WORKSPACE and
+    # kept in step every S3_INTERVAL_SECONDS. Empty: off. WATCH_INCLUDE/EXCLUDE's rules
+    # with S3_INCLUDE/S3_EXCLUDE; an object is read once it is unchanged across two
+    # listings, as a watched file is.
+    s3_bucket: str = ""
+    # The service's address (https://s3.eu-west-1.amazonaws.com, http://minio:9000).
+    s3_endpoint: str = "https://s3.amazonaws.com"
+    # Only objects whose key starts with this ("reports/").
+    s3_prefix: str = ""
+    # The region requests are signed for (MinIO accepts us-east-1).
+    s3_region: str = "us-east-1"
+    # path: https://endpoint/bucket/key (MinIO, most); virtual: https://bucket.endpoint/key.
+    s3_addressing: Literal["path", "virtual"] = "path"
+    # The access key and its secret (a key that can list and read the bucket, no more).
+    s3_access_key_id: str = ""
+    # The access key's secret.
+    s3_secret_access_key: SecretStr = SecretStr("")
+    # A temporary credential's session token, if it is one.
+    s3_session_token: SecretStr = SecretStr("")
+    # Allow an http:// endpoint (a MinIO on the same host or network); https otherwise.
+    s3_allow_http: bool = False
+    # How often the bucket is listed.
+    s3_interval_seconds: float = Field(default=300.0, ge=10.0, le=86_400.0)
+    # Delete the documents of objects gone from the bucket (only ones it indexed; never
+    # after a listing that failed part way, nor when it lists nothing at all).
+    s3_delete_missing: bool = False
+    # Keep the key's folders in the document's name (reports/q1.pdf), else its own name.
+    s3_keep_paths: bool = True
+    # The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
+    s3_workspace: str = ""
+    # Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
+    s3_include: str = Field(default="", max_length=4000)
+    # Glob patterns of keys to leave out (see above).
+    s3_exclude: str = Field(default="", max_length=4000)
+
     # POST /documents/from-url (off by default): the server downloads a document from a
     # URL and indexes it like an upload (MAX_UPLOAD_BYTES applies). Only public
     # addresses are fetched unless URL_INGEST_ALLOW_PRIVATE is set — the request comes
@@ -927,6 +991,19 @@ class AppSettings(BaseSettings):
     # Read again when it changes. Set alone or with API_KEY: either turns the key check
     # on. Audit lines then say which key acted. `docrag new-key` writes an entry.
     api_keys_file: str = ""
+    # Sign-in through a reverse proxy (oauth2-proxy, Authelia, ...): a request carrying
+    # this header (e.g. Remote-User) and X-DocRAG-Proxy-Secret equal to
+    # TRUSTED_HEADER_SECRET is let in as that user, with TRUSTED_HEADER_LEVEL access to
+    # every workspace, and audited under "user:<name>". Without the secret the header is
+    # ignored (a client could send it), so the proxy must set the secret on every request
+    # it passes on and strip both headers from what clients send. Needs API_KEY or
+    # API_KEYS_FILE (it opens a server that has keys) and CROSS_SITE_GUARD (a signed-in
+    # browser sends the header on its own). Empty: off.
+    trusted_header_user: str = ""
+    # What the proxy sends in X-DocRAG-Proxy-Secret (at least 32 characters).
+    trusted_header_secret: SecretStr = SecretStr("")
+    # What a signed-in user may do: read, or full (change the corpus, operator routes).
+    trusted_header_level: Literal["full", "read"] = "read"
     # The interactive API docs at /docs and /redoc. Their pages load Swagger UI and
     # ReDoc from a CDN, on the same origin as the UI (which keeps the key in the
     # browser); false turns them off. /openapi.json is served either way.
@@ -1030,6 +1107,47 @@ class AppSettings(BaseSettings):
         """Whether requests need a key: API_KEY or API_KEYS_FILE is set."""
 
         return bool(self.api_key or self.api_keys_file)
+
+    @model_validator(mode="after")
+    def _s3_endpoint_is_https(self) -> "AppSettings":
+        if not self.s3_bucket.strip():
+            return self
+        endpoint = urlsplit(self.s3_endpoint.strip())
+        if (
+            endpoint.scheme not in ("https", "http")
+            or not endpoint.hostname
+            or "@" in endpoint.netloc
+        ):
+            raise ValueError("S3_ENDPOINT must be an http(s) address without credentials in it.")
+        if endpoint.scheme == "http" and not self.s3_allow_http:
+            raise ValueError(
+                "S3_ENDPOINT is http: the requests carry the signed key, readable on the "
+                "way. Use https, or set S3_ALLOW_HTTP for a service on a trusted network."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _trusted_header_needs_its_guards(self) -> "AppSettings":
+        if not self.trusted_header_user.strip():
+            return self
+        if not re.fullmatch(r"[A-Za-z0-9-]+", self.trusted_header_user.strip()):
+            raise ValueError("TRUSTED_HEADER_USER must be a header name: letters, digits and '-'.")
+        if len(self.trusted_header_secret.get_secret_value()) < 32:
+            raise ValueError(
+                "TRUSTED_HEADER_USER needs TRUSTED_HEADER_SECRET, at least 32 characters: "
+                "without it any client could send the header and be let in."
+            )
+        if not self.auth_required:
+            raise ValueError(
+                "TRUSTED_HEADER_USER needs API_KEY or API_KEYS_FILE: without a key the "
+                "server is open to everyone anyway."
+            )
+        if not self.cross_site_guard:
+            raise ValueError(
+                "TRUSTED_HEADER_USER needs CROSS_SITE_GUARD: a signed-in browser sends the "
+                "proxy's header with any request another site makes it send."
+            )
+        return self
 
     @model_validator(mode="after")
     def _read_key_needs_a_full_key(self) -> "AppSettings":

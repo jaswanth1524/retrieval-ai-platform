@@ -12,12 +12,12 @@ authors = [
 # Lower bounds track the versions uv.lock was last tested with; the lock is what CI and
 # the Docker image install, so older versions are not tested.
 dependencies = [
-  "fastapi>=0.138",
+  "fastapi>=0.168",
   "fastembed>=0.8",
   "litellm>=1.103",
   "prometheus-client>=0.25.0",
   "pydantic-settings>=2.14",
-  "pypdf>=6.21.4",
+  "pypdf>=7.3.1",
   # Document format parsers. python-docx: the only maintained pure-Python DOCX reader,
   # needed for heading structure (citation sections). beautifulsoup4: robust HTML text
   # extraction over malformed markup (stdlib parser backend, no lxml). pdfplumber: PDF
@@ -67,6 +67,14 @@ ocr = [
 mcp = [
   "mcp>=2.2,<3",
 ]
+# Optional OpenTelemetry traces (OTEL_ENABLED, api/otel.py): the SDK, the OTLP/HTTP
+# exporter and the httpx instrumentation. FastAPI's own request spans need only the API,
+# which it already depends on.
+otel = [
+  "opentelemetry-sdk>=1.46",
+  "opentelemetry-exporter-otlp-proto-http>=1.46",
+  "opentelemetry-instrumentation-httpx>=0.67b1",
+]
 test = [
   "httpx>=0.28",
   "pytest>=9.2",
@@ -76,9 +84,9 @@ test = [
   "pytest-cov>=7.1",
 ]
 dev = [
-  "docrag[eval,mcp,test]",
+  "docrag[eval,mcp,otel,test]",
   "mypy>=2.4",
-  "ruff>=0.15",
+  "ruff>=0.17",
 ]
 
 [tool.uv]

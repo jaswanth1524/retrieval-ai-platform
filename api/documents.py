@@ -819,10 +819,6 @@ def normalize_document_name(name: str) -> str:
     return name
 
 
-def is_supported_document_name(name: str) -> bool:
-    return PurePosixPath(name).suffix.lower() in SUPPORTED_EXTENSIONS
-
-
 def validate_document_name(name: str) -> str:
     """``normalize_document_name`` plus what an upload checks: each part's length and
     the type. A plain filename is checked exactly as ``validate_upload_filename`` does

@@ -27,7 +27,7 @@ jobs:
       contents: read
       actions: read # read the CI runs of the tagged commit
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -80,7 +80,7 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
       # Actions pinned by commit; bump them by hand.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -112,18 +112,18 @@ jobs:
             exit 1
           fi
 
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
           # `latest` follows the newest release: DOCRAG_PULL_POLICY=always with no version
@@ -137,7 +137,7 @@ jobs:
       # Built and scanned locally first, so a known-fixable CRITICAL issue is found before
       # anything is published. The push below reuses these layers from the cache.
       - name: Build the amd64 image for scanning
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64
@@ -147,10 +147,10 @@ jobs:
           cache-to: type=gha,scope=release,mode=max
 
       - name: Scan before pushing (fixable CRITICAL fails the release)
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
-          # The program, pinned with the action (v0.35.0's own default, made explicit).
-          version: v0.69.3
+          # The program, pinned with the action (v0.36.0's own default, made explicit).
+          version: v0.70.0
           image-ref: docrag:scan
           format: table
           severity: CRITICAL
@@ -160,7 +160,7 @@ jobs:
       # The same gate for arm64: its Python wheels (onnxruntime, numpy, grpcio) are not
       # amd64's, and only amd64 used to be scanned before publishing.
       - name: Build the arm64 image for scanning
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/arm64
@@ -170,9 +170,9 @@ jobs:
           cache-to: type=gha,scope=release,mode=max
 
       - name: Scan arm64 before pushing (fixable CRITICAL fails the release)
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
-          version: v0.69.3
+          version: v0.70.0
           image-ref: docrag:scan-arm64
           format: table
           severity: CRITICAL
@@ -187,7 +187,7 @@ jobs:
             -c 'import api.main, onnxruntime, numpy; print("arm64 imports ok")'
 
       - id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -201,7 +201,7 @@ jobs:
           cache-from: type=gha,scope=release
           cache-to: type=gha,scope=release,mode=max
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4
 
       - name: Sign the image (keyless)
         # Signed by digest, so the signature covers exactly what was pushed. Verify with:
@@ -214,7 +214,7 @@ jobs:
       # <version>-ocr / <major>.<minor>-ocr / latest-ocr: UV_EXTRAS=ocr is a build argument,
       # and a pulled image used to ignore it, with no published image that had OCR.
       - id: meta-ocr
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
           flavor: |
@@ -226,7 +226,7 @@ jobs:
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build the amd64 OCR image for scanning
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64
@@ -237,9 +237,9 @@ jobs:
           cache-to: type=gha,scope=release-ocr,mode=max
 
       - name: Scan the OCR image before pushing (fixable CRITICAL fails the release)
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
-          version: v0.69.3
+          version: v0.70.0
           image-ref: docrag:scan-ocr
           format: table
           severity: CRITICAL
@@ -256,9 +256,9 @@ jobs:
       - name: Scan the arm64 OCR image before pushing (fixable CRITICAL fails the release)
         # Both architectures must pass the scan first (SECURITY.md); arm64-only wheels
         # and system libraries differ from amd64's.
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
-          version: v0.69.3
+          version: v0.70.0
           image-ref: docrag:scan-ocr-arm64
           format: table
           severity: CRITICAL
@@ -266,7 +266,7 @@ jobs:
           exit-code: "1"
 
       - id: build-ocr
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -285,10 +285,10 @@ jobs:
       - name: Scan the published image (report)
         # Both architectures were gated above; this records HIGH findings (of the
         # runner's architecture, amd64) in the Security tab without blocking.
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
-          # The program, pinned with the action (v0.35.0's own default, made explicit).
-          version: v0.69.3
+          # The program, pinned with the action (v0.36.0's own default, made explicit).
+          version: v0.70.0
           image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: sarif
           output: trivy.sarif
@@ -296,7 +296,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload scan results
-        uses: github/codeql-action/upload-sarif@1190a975f95ce23525efb6a3fc21ea29567c1b52 # v3
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           sarif_file: trivy.sarif
 
@@ -333,20 +333,20 @@ jobs:
     permissions:
       contents: write # attach the files to the release
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The uv that builds and publishes the CLI, pinned like the actions are.
-          version: "0.8.11"
+          version: "0.13.15"
       - name: Build the CLI
         run: uv build ./cli --out-dir dist-cli
       - name: Attach it to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" dist-cli/*
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-cli
           path: dist-cli/
@@ -365,13 +365,13 @@ jobs:
     permissions:
       id-token: write # PyPI trusted publishing
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist-cli
           path: dist-cli/
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # The uv that builds and publishes the CLI, pinned like the actions are.
-          version: "0.8.11"
+          version: "0.13.15"
       - name: Publish to PyPI
         run: uv publish --trusted-publishing always dist-cli/*

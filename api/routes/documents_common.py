@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 
 from fastapi import HTTPException
@@ -26,6 +27,12 @@ from api.url_fetch import (
 )
 
 logger = logging.getLogger("api.routes.documents")
+
+
+# At most this many previews parse at once (each holds a parse process and the file):
+# POST /documents/preview and GET /documents/{f}/versions/{v}/text share them.
+PREVIEW_MAX_CONCURRENT = 2
+_preview_slots = threading.BoundedSemaphore(PREVIEW_MAX_CONCURRENT)
 
 
 # POST /documents/from-url downloads at most URL_FETCH_MAX_CONCURRENT documents at once,

@@ -1,4 +1,14 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { DragEvent, RefObject } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { SavedAnswer } from '../hooks/useChat';
@@ -15,6 +25,9 @@ import {
 } from '../utils/uploadValidation';
 import type { RejectedFile } from '../utils/uploadValidation';
 import BulkBar from './corpus/BulkBar';
+// Loaded when first opened: most sessions never extract.
+const ExtractionDialog = lazy(() => import('./corpus/ExtractionDialog'));
+import ConfirmInline from './ConfirmInline';
 import { progressPercent } from './corpus/cardHelpers';
 import DocumentCard from './corpus/DocumentCard';
 import { corpusTotals } from './corpus/cardHelpers';
@@ -80,6 +93,8 @@ interface CorpusPanelProps {
   onAskAbout?: (filenames: string[]) => void;
   /** The most documents one brief covers (the server's SUMMARY_MAX_DOCUMENTS). */
   summaryMaxDocuments?: number;
+  /** The server reads fields out of documents (EXTRACTION_ENABLED). */
+  canExtract?: boolean;
   /** Fetch a URL-ingested document again; absent when URL ingest is off. */
   onRefreshFromUrl?: (filename: string) => void;
   /** Set how often a fetched document is checked again (null = the server's). */
@@ -152,6 +167,7 @@ function indexedCard(filename: string, meta: DocumentMeta | undefined, reindexAv
     sourceUrl: meta?.sourceUrl,
     urlRefresh: meta?.urlRefresh,
     ...(meta?.sameAs?.length ? { sameAs: meta.sameAs } : {}),
+    ...(meta?.copyOf ? { copyOf: meta.copyOf } : {}),
   };
 }
 
@@ -178,6 +194,7 @@ function CorpusPanel({
   onSummarize,
   onAskAbout,
   summaryMaxDocuments,
+  canExtract = false,
   onRefreshFromUrl,
   onSetRefreshInterval,
   onRestoreVersion,
@@ -437,6 +454,15 @@ function CorpusPanel({
   const allVisibleSelected =
     visibleNames.length > 0 && visibleNames.every((filename) => selected.has(filename));
   const staleCount = useMemo(() => indexedCards.filter((card) => card.stale).length, [indexedCards]);
+  // Every identical copy in the corpus but one of each set: what "delete the copies"
+  // removes (the per-card "keep this" button does one set at a time).
+  const copies = useMemo(
+    () => indexedCards.filter((card) => card.copyOf).map((card) => card.filename),
+    [indexedCards],
+  );
+  const [deletingCopies, setDeletingCopies] = useState<'confirm' | 'busy' | null>(null);
+  // The documents the extraction dialog reads (open while set).
+  const [extracting, setExtracting] = useState<string[] | null>(null);
   // Cards mounted so far: CARD_BATCH more each time the end of the list nears the view,
   // from CARD_BATCH again when the filter or the order changes. A large corpus mounted
   // every card at once (seconds for 5,000) before the panel answered.
@@ -675,6 +701,44 @@ function CorpusPanel({
         </button>
       )}
 
+      {/* Copies are searched as often as their originals and split the citations; a
+          corpus with many is cleaned in one step, keeping one document of each set. */}
+      {!readOnly && copies.length > 0 && (
+        <div className="corpus-panel__copies" data-testid="delete-copies">
+          {deletingCopies === null ? (
+            <button
+              type="button"
+              className="corpus-panel__reindex-all"
+              onClick={() => setDeletingCopies('confirm')}
+              disabled={disabled}
+              title={copies.join(', ')}
+              data-testid="delete-copies-start"
+            >
+              {copies.length === 1
+                ? 'Delete 1 duplicate copy (its original is kept)'
+                : `Delete ${copies.length} duplicate copies (one of each set is kept)`}
+            </button>
+          ) : (
+            <ConfirmInline
+              prompt={
+                copies.length <= 5
+                  ? `Delete ${copies.join(', ')}?`
+                  : `Delete these ${copies.length} documents?`
+              }
+              confirmLabel="Delete"
+              busy={deletingCopies === 'busy'}
+              disabled={disabled}
+              onCancel={() => setDeletingCopies(null)}
+              onConfirm={() => {
+                setDeletingCopies('busy');
+                void deleteDuplicates(copies).finally(() => setDeletingCopies(null));
+              }}
+              confirmTestId="delete-copies-confirm"
+            />
+          )}
+        </div>
+      )}
+
       {cardCount > 0 && (
         <input
           ref={searchRef}
@@ -761,6 +825,7 @@ function CorpusPanel({
           onAddTag={onSetTags && !readOnly ? bulkAddTag : undefined}
           onCompare={onSummarize}
           onAskAbout={onAskAbout}
+          onExtract={canExtract ? setExtracting : undefined}
           maxBrief={summaryMaxDocuments}
           compareDisabled={summarizeDisabled}
           onDelete={readOnly ? undefined : bulkDelete}
@@ -813,6 +878,15 @@ function CorpusPanel({
         ))}
       </div>
       {hasMore && <div ref={moreRef} className="corpus-panel__more" aria-hidden="true" />}
+      {extracting && (
+        <Suspense fallback={null}>
+          <ExtractionDialog
+            filenames={extracting}
+            workspace={workspace}
+            onClose={() => setExtracting(null)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

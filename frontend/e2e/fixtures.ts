@@ -83,6 +83,7 @@ const CONFIG = {
   raw_documents_enabled: false,
   query_log_enabled: false,
   document_versions_enabled: false,
+  extraction_enabled: false,
   watch_enabled: false,
   workspaces_enabled: false,
   shares_enabled: false,
@@ -109,6 +110,8 @@ export class MockApi {
   tags: Record<string, string[]> = {};
   /** Chunks for GET /documents/{f}/content; null serves the default two (incl. GUIDE_SOURCE). */
   contentChunks: object[] | null = null;
+  /** GET /documents/{f}/original bodies, by filename (a markdown stand-in otherwise). */
+  originals: Record<string, Buffer> = {};
   /** Every POST /questions/stream body the app sent, oldest first. */
   readonly questionBodies: Record<string, unknown>[] = [];
   /** Body for POST /questions/stream, or a function for held/custom streams. */
@@ -185,6 +188,11 @@ export class MockApi {
   unanswered: object[] = [];
   /** GET /documents/{f}/versions, by filename (needs config.document_versions_enabled). */
   versions: Record<string, object[]> = {};
+  /** POST /extractions bodies, and the rows GET /extractions/{id} answers with. */
+  readonly extractionBodies: object[] = [];
+  extractionRows: object[] = [];
+  /** GET /documents/{f}/versions/{v}/text sections, by "filename@version" ("current" too). */
+  versionTexts: Record<string, object[]> = {};
   /** Every POST /documents/{f}/versions/{v}/restore, as "filename@version". */
   readonly restoredVersions: string[] = [];
   /** GET /documents uploaded_ats (Unix seconds) and duplicate_groups. */
@@ -242,7 +250,7 @@ export class MockApi {
   async install(page: Page): Promise<void> {
     await page.route(
       (url) =>
-        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|workspaces)(\/|$)/.test(
+        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|workspaces|extractions)(\/|$)/.test(
           url.pathname,
         ),
       (route) => this.handle(route),
@@ -581,6 +589,15 @@ export class MockApi {
       return this.json(route, 202, { jobs: due.map((name) => this.startJob(name)), deferred: [] });
     }
 
+    const versionText = /^\/documents\/([^/]+)\/versions\/([^/]+)\/text$/.exec(path);
+    if (versionText) {
+      const filename = decodeURIComponent(versionText[1]);
+      const version = decodeURIComponent(versionText[2]);
+      const sections = this.versionTexts[`${filename}@${version}`];
+      if (!sections) return this.json(route, 404, { detail: 'No such version.' });
+      return this.json(route, 200, { filename, version, sections, truncated: false });
+    }
+
     const versionRoute = /^\/documents\/([^/]+)\/versions(?:\/([^/]+)\/restore)?$/.exec(path);
     if (versionRoute) {
       const filename = decodeURIComponent(versionRoute[1]);
@@ -667,12 +684,36 @@ export class MockApi {
         return this.json(route, 202, this.startJob(filename));
       }
       if (action === 'original' && method === 'GET') {
+        const original = this.originals[filename];
+        if (original) return route.fulfill({ status: 200, contentType: 'application/pdf', body: original });
         return route.fulfill({ status: 200, contentType: 'text/markdown', body: `# ${filename}` });
       }
     }
 
     // Pass 28: a folder sent again, a text checked, a batch, a zip at a URL, a backup
     // drilled, a server bundle written in the background.
+    if (path === '/extractions' && method === 'POST') {
+      const body = JSON.parse(request.postData() ?? '{}') as { fields: { name: string }[]; filenames: string[] };
+      this.extractionBodies.push(body);
+      return this.json(route, 202, { extraction_id: 'x1', total: body.filenames.length });
+    }
+    if (/^\/extractions\/[^/]+(\/cancel)?$/.test(path) && (method === 'GET' || path.endsWith('/cancel'))) {
+      const body = (this.extractionBodies.at(-1) ?? { fields: [], filenames: [] }) as {
+        fields: { name: string }[];
+        filenames: string[];
+      };
+      return this.json(route, 200, {
+        extraction_id: 'x1',
+        state: 'done',
+        fields: body.fields.map((field) => field.name),
+        total: body.filenames.length,
+        done: this.extractionRows.length,
+        rows: this.extractionRows,
+        created_at: Date.now() / 1000,
+        finished_at: Date.now() / 1000,
+      });
+    }
+
     if (path === '/documents/missing' && method === 'POST') {
       const body = JSON.parse(request.postData() ?? '{}') as { documents?: { name: string }[] };
       const indexed = new Set(this.documents);

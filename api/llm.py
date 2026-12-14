@@ -18,6 +18,7 @@ from litellm import exceptions as litellm_exceptions
 from litellm.exceptions import APIConnectionError as LiteLLMAPIConnectionError
 from litellm.exceptions import Timeout as LiteLLMTimeout
 
+from api import otel
 from api.metrics import llm_cost_usd_total, llm_tokens_total, prompt_cuts_total
 from api.settings import AppSettings
 
@@ -407,6 +408,7 @@ def _count_usage(
                 _note_prompt_cut(messages, value)
             if isinstance(totals, list):
                 totals[index] += value
+    otel.note_usage(counted[0], counted[1])
     cost = usage_cost_usd(settings, (counted[0], counted[1]))
     if cost:
         model, _ = completion_model_and_kwargs(settings)
@@ -773,6 +775,18 @@ def _worth_a_fallback(error: GenerationError) -> bool:
     return isinstance(status, int) and (status == 429 or 500 <= status < 600)
 
 
+def _llm_span(settings: AppSettings) -> contextlib.AbstractContextManager[None]:
+    """OTEL_ENABLED's ``gen_ai.chat`` span for one call with ``settings``' model."""
+
+    if not otel.enabled():
+        return contextlib.nullcontext()
+    try:
+        model, _ = completion_model_and_kwargs(settings)
+    except GenerationConfigError:
+        model = "unknown"
+    return otel.llm_span(_provider(settings), model)
+
+
 class LiteLLMGenerator:
     """Generate answers with LiteLLM while keeping provider selection configurable."""
 
@@ -810,13 +824,15 @@ class LiteLLMGenerator:
         5xx."""
 
         try:
-            return self._complete(messages, settings)
+            with _llm_span(settings):
+                return self._complete(messages, settings)
         except GenerationError as exc:
             fallback = self._fallback(settings) if _worth_a_fallback(exc) else None
             if fallback is None:
                 raise
             logger.warning("Asking the fallback model %s instead.", fallback[1])
-            reply = self._complete(messages, fallback[0])
+            with _llm_span(fallback[0]):
+                reply = self._complete(messages, fallback[0])
             note_fallback(fallback[1])
             return reply
 
@@ -826,7 +842,10 @@ class LiteLLMGenerator:
 
         started = False
         try:
-            with contextlib.closing(self._stream(messages, settings)) as deltas:
+            with (
+                _llm_span(settings),
+                contextlib.closing(self._stream(messages, settings)) as deltas,
+            ):
                 for delta in deltas:
                     started = True
                     yield delta
@@ -837,7 +856,8 @@ class LiteLLMGenerator:
                 raise
             logger.warning("Asking the fallback model %s instead.", fallback[1])
         note_fallback(fallback[1])
-        yield from self._stream(messages, fallback[0])
+        with _llm_span(fallback[0]):
+            yield from self._stream(messages, fallback[0])
 
     def _complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
         """Call the LiteLLM provider selected by ``settings`` and return assistant text.

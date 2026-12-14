@@ -12,6 +12,8 @@ interface BulkBarProps {
   onCompare?: (filenames: string[]) => void;
   /** Scope the open conversation to the selection. */
   onAskAbout?: (filenames: string[]) => void;
+  /** Read named fields out of each selected document (EXTRACTION_ENABLED). */
+  onExtract?: (filenames: string[]) => void;
   /** Three documents up to this many get "Brief" (one summary across them, via
    *  onCompare); absent on a server that doesn't offer briefs. */
   maxBrief?: number;
@@ -31,6 +33,7 @@ export default function BulkBar({
   onAddTag,
   onCompare,
   onAskAbout,
+  onExtract,
   maxBrief,
   compareDisabled,
   onDelete,
@@ -113,6 +116,18 @@ export default function BulkBar({
               data-testid="corpus-bulk-ask"
             >
               Ask about these
+            </button>
+          )}
+          {onExtract && (
+            <button
+              type="button"
+              className="corpus-panel__bulk-button"
+              onClick={() => onExtract(selected)}
+              disabled={disabled || busy || compareDisabled || count > 50}
+              title="Read named fields out of each selected document, as a table"
+              data-testid="corpus-bulk-extract"
+            >
+              Extract fields
             </button>
           )}
           {onCompare && count === 2 && (

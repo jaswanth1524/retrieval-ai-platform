@@ -4,7 +4,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Treat the project sp
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 41 review passes; version
+DocRAG is feature-complete for its core and has been through 42 review passes; version
 0.2.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
@@ -14,24 +14,30 @@ What exists, by area (details in the history):
 
 - **Questions** (`api/routes/questions.py` → `RagPipeline`, `api/pipeline.py`): hybrid retrieval, rerank,
   weak-match fallback, neighbour expansion, prompt fitting, grounded generation with
-  citations and spans (`api/citations.py`), streaming SSE with stage frames, continue,
+  citations and spans (`api/citations.py`, re-exporting `citation_markers`, `citation_checks`,
+  `citation_refusals` and `citation_retry`), streaming SSE with stage frames, continue,
   follow-ups, answer cache (`api/answer_cache.py`), prompt cache (`api/prompt_cache.py`),
   in-flight dedupe, conversation condense, per-request overrides and passage narrowing.
 - **Summaries** (`api/summarize.py`, `/questions/summary*`): summarize, compare, brief.
+  Structured extraction (`api/extraction.py`, `/extractions`, `EXTRACTION_ENABLED`):
+  fields read out of each document as a cited table, run on `batch_jobs`.
 - **Documents**: upload, URL, sitemap, archive, folder watch, background imports;
   parsers under `api/parsers/` behind `documents.PARSERS`; parsing in a forkserver child
   (`api/parse_isolation.py`); chunking (`api/chunking.py`, `CHUNKER_VERSION`); vector reuse;
-  dedupe; tags; originals and versions (`api/raw_documents.py`); re-index (manual and
-  `AUTO_REINDEX_STALE`); URL refresh.
+  dedupe; tags; originals and versions (`api/raw_documents.py`, with
+  `/versions/{v}/text` for comparing); re-index (manual and `AUTO_REINDEX_STALE`); URL
+  refresh; watched folders and an S3-compatible bucket (`api/watch.py`'s `FolderWatcher`
+  over a `WatchSource`: `LocalFolder` or `api/s3_source.py`'s SigV4 client).
 - **Workspaces** (`api/workspaces.py`, `X-Workspace`): a collection, originals folder and
   settings per workspace, folded into the request's settings by
   `dependencies.get_request_settings`.
 - **Operations**: optional shared `API_KEY` + `API_READ_KEY` (`api/request_guard.py`,
-  `api/dependencies.py`), rate limit, audit log, traces and archive, query log, feedback,
+  `api/dependencies.py`), sign-in through a proxy (`TRUSTED_HEADER_USER`, with its
+  secret), OpenTelemetry (`api/otel.py`, the `otel` extra), rate limit, audit log, traces and archive, query log, feedback,
   metrics (`docs/observability/`), readiness and doctor, export/import, scheduled backups,
   consistency check/repair, rebuild from originals, migration, notifications.
 - **Clients**: the React UI (`frontend/`), the CLI (`cli/__main__.py`, also published as
-  `docrag-cli`) and an MCP server (`cli/mcp_server.py`).
+  `docrag-cli`) and an MCP server (`cli/mcp_server.py`; stdio, or `--http` with a token).
 - **Eval**: `eval/harness.py` (retrieval, answers, sweeps, record/replay, calibrate),
   datasets and baselines under `eval/`.
 

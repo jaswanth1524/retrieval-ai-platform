@@ -22,6 +22,10 @@ import type {
   DocumentReindexAllResponse,
   DocumentTagsResponse,
   DocumentVersionsResponse,
+  DocumentVersionTextResponse,
+  ExtractionRequest,
+  ExtractionResponse,
+  ExtractionStartedResponse,
   FeedbackListResponse,
   FeedbackRequest,
   FeedbackResponse,
@@ -1334,6 +1338,25 @@ export const api = {
       workspace,
     }),
 
+  // Named fields read out of each document (EXTRACTION_ENABLED), in the background.
+  startExtraction: (body: ExtractionRequest, workspace?: string) =>
+    request<ExtractionStartedResponse>('/extractions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      workspace,
+    }),
+  extraction: (extractionId: string, signal?: AbortSignal, workspace?: string) =>
+    request<ExtractionResponse>(`/extractions/${encodeURIComponent(extractionId)}`, {
+      signal,
+      workspace,
+    }),
+  cancelExtraction: (extractionId: string, workspace?: string) =>
+    request<ExtractionResponse>(`/extractions/${encodeURIComponent(extractionId)}/cancel`, {
+      method: 'POST',
+      workspace,
+    }),
+
   // Which of these files aren't indexed with exactly those bytes (a folder sent again).
   missingDocuments: async (documents: { name: string; sha256: string }[]) =>
     (
@@ -1389,6 +1412,19 @@ export const api = {
       signal,
       workspace,
     }),
+
+  // A version's text section by section ("current": the original indexed now), to
+  // compare two versions. Parsed on request: 429 while previews take the parse slots.
+  getDocumentVersionText: (
+    filename: string,
+    version: string,
+    signal?: AbortSignal,
+    workspace?: string,
+  ) =>
+    request<DocumentVersionTextResponse>(
+      `/documents/${documentPath(filename)}/versions/${encodeURIComponent(version)}/text`,
+      { signal, workspace },
+    ),
 
   // Puts an earlier version back: indexed like an upload of those bytes; poll the job.
   restoreDocumentVersion: (filename: string, version: string, signal?: AbortSignal, workspace?: string) =>

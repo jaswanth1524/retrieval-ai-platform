@@ -66,6 +66,9 @@ export interface DocumentMeta {
   urlRefresh?: UrlRefreshStatusResponse;
   /** Other indexed documents with exactly the same bytes. */
   sameAs?: string[];
+  /** For a copy: the document of its set that is kept (the first of the server's
+   *  duplicate group, as `docrag dedupe --delete` keeps it). Absent on that one. */
+  copyOf?: string;
 }
 
 
@@ -92,4 +95,7 @@ export interface DocCard {
   urlRefresh?: UrlRefreshStatusResponse;
   /** Other indexed documents with exactly the same bytes. */
   sameAs?: string[];
+  /** For a copy: the document of its set that is kept (the first of the server's
+   *  duplicate group, as `docrag dedupe --delete` keeps it). Absent on that one. */
+  copyOf?: string;
 }
