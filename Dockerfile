@@ -13,7 +13,12 @@ COPY frontend/ ./
 RUN npm run build
 
 # ---- python build stage: uv resolves and installs the venv ----
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58 AS python-build
+# The runtime's own base image, with the uv binary copied in: astral no longer publishes
+# bookworm uv images (the last, python3.12-bookworm-slim, carries uv 0.9), so the uv
+# here is pinned on its own and matches CI's (setup-uv in ci.yml and release.yml).
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258 AS python-build
+COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 # Dependency layer first, and on its own: `[tool.uv] package = false` means uv sync
 # never reads api/, so copying the source before it only served to invalidate the
