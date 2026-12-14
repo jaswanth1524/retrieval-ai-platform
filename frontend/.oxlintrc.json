@@ -3,6 +3,14 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    // Off: React Compiler checks oxlint turned on after 1.72. This app doesn't use the
+    // compiler, and they flag its deliberate patterns (the latest callbacks kept in a ref,
+    // a hook-returned lazy Markdown component) at 109 places (pass 41).
+    "react/refs": "off",
+    "react/set-state-in-effect": "off",
+    "react/immutability": "off",
+    "react/static-components": "off",
+    "react/preserve-manual-memoization": "off"
   }
 }

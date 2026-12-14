@@ -1552,6 +1552,51 @@ defaults or stored data; the API's shape is unchanged. **Re-index: none.**
 - `.env.example` lists `OLLAMA_IMAGE` (commented, like `QDRANT_IMAGE`).
 - A test that waited a fixed 0.2 s for an identical question to join now waits for it.
 
+Pass 41: dependency updates, Qdrant 1.20, what pass 40 left and two grounding fixes. No change
+to answer text, retrieval, defaults or stored data; the API's shape is unchanged. **Re-index: none.**
+
+### Changed
+- Qdrant 1.20: compose and CI pin `qdrant/qdrant:v1.20.3` (and `-unprivileged`) by
+  digest, and the API needs `qdrant-client` 1.20. A volume written by v1.19.1 opens
+  under v1.20.3 as is; set `QDRANT_IMAGE` to stay on the old image.
+- Updated: react 19.3, vite 7.3.8, litellm 1.113, uvicorn 0.56, httpx 0.29,
+  pydantic-settings 2.16, numpy 2.5.5, python-multipart 0.0.34 and other patch
+  releases.
+
+### Fixed
+- A scheduled URL refresh treated an unchanged page as up to date when it had been sized
+  by the word heuristic (the tokenizer couldn't load when it was indexed), though the
+  document list showed it as stale; it now goes through a job, which re-indexes it.
+- A sitemap import's status now lists the child sitemaps that couldn't be read, and
+  says how many were left unread when reading the index ran out of time; both were only
+  in the server log.
+- `make eval-ragas` with a local judge (`LLM=ollama_chat/...`) failed before scoring
+  anything: the metrics needing reference answers are now left out (with a note) when
+  the answers have none, `answer_relevancy` asks an Ollama judge for one completion at a
+  time, and the local embeddings give RAGAS the model name it records.
+- An answer that declined and then said what its cited sources were about ("[1] and
+  [2] are related to company policies …, none of which mention …", "They discuss
+  travel and leave [1][2]") was marked `answered`; it is now `insufficient_context`,
+  so the badge shows it and it no longer goes back as history like an answer.
+- An answer that repeated a year from the question ("Under the 2021 remote work policy,
+  …") was flagged as stating a number its sources don't contain; a year the question
+  names now counts as supported (other figures are still checked).
+- `eval.ragas_runner` turns RAGAS's usage reports to its servers off unless
+  `RAGAS_DO_NOT_TRACK` is set.
+
+### Security
+- The Docker image now applies Debian's security updates when it is built
+  (`apt-get upgrade` in the runtime stage): the pinned `python:3.12-slim-bookworm` base
+  carried 20 fixable high-severity issues (apt, glibc, util-linux, pam, openssl, zlib,
+  zstd); the built image, OCR variant included, now has none.
+
+### Development
+- vitest 5, jsdom 29, jest-dom 8. The frontend coverage floors are re-set for vitest
+  5's way of counting (owner-approved; the suite's own coverage is unchanged).
+- oxlint 1.97; the React Compiler checks it added are off (this app doesn't use the
+  compiler, and they flag its deliberate patterns).
+- `with_keepalive` and `with_keepalive_async` share one producer thread.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

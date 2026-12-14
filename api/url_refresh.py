@@ -113,19 +113,22 @@ def record_check(
 CHECKS_PER_BATCH = 10
 
 
-def _same_as_indexed(fetched: FetchedDocument, meta: DocumentMetadata, fingerprint: str) -> bool:
+def _same_as_indexed(
+    fetched: FetchedDocument, meta: DocumentMetadata, fingerprint: str, counter_mode: str = "hf"
+) -> bool:
     """The download is the bytes indexed, with the validators stored, under today's
     chunker and chunking settings (``fingerprint``: chunk size, dense model): a site
     that sends neither ETag nor Last-Modified never answers 304, and queued a job per
-    document per pass that changed nothing — filling the batch. New validators, an older
-    chunker, other chunking settings or an incomplete document still go through the
-    job."""
+    document per pass that changed nothing — filling the batch. New validators, a stale
+    document (``DocumentMetadata.is_stale``, as the listing and the job judge it — sized
+    by the word heuristic while the tokenizer works now included) or an incomplete one
+    still go through the job."""
 
     return (
         meta.content_sha256 is not None
         and not meta.incomplete
         and meta.chunker_version == CHUNKER_VERSION
-        and not (meta.chunking_fingerprints - {fingerprint})
+        and not meta.is_stale(fingerprint, counter_mode)
         and (fetched.etag, fetched.last_modified) == (meta.source_etag, meta.source_last_modified)
         and hashlib.sha256(fetched.content).hexdigest() == meta.content_sha256
     )
@@ -317,7 +320,12 @@ class UrlRefresher(BackgroundLoop):
         # job would change (a stale document, or one whose original is missing, still
         # goes through it — the job re-indexes or stores what is needed).
         original_kept = target.raw_store is None or target.raw_store.size(name) is not None
-        if original_kept and _same_as_indexed(fetched, meta, chunking_fingerprint(target.settings)):
+        if original_kept and _same_as_indexed(
+            fetched,
+            meta,
+            chunking_fingerprint(target.settings),
+            queue.ingest_service.counter_mode,
+        ):
             return "unchanged"
         try:
             accepted = enqueue_refreshed(

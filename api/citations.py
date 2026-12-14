@@ -616,14 +616,29 @@ def _header_numbers(chunk: RerankedChunk) -> set[str]:
     return _numbers(re.sub(r"[_\W]+", " ", header))
 
 
-def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk]) -> int:
+# A year: "Under the 2021 remote work policy, …" names which document, as the question did.
+_YEAR_RE = re.compile(r"(?:19|20)\d\d")
+
+
+def _question_years(question: str) -> set[str]:
+    """The years ``question`` names. An answer repeating one names the document it was
+    asked about, not a figure from a passage: "Under the 2021 remote work policy,
+    employees may work remotely up to two days a week [1]" was flagged (pass 41), the
+    year being only in the document's upload date. Only years: "Do we get 30 days?"
+    answered with "30 days [1]" must still be checked against the passage."""
+
+    return {number for number in _numbers(question) if _YEAR_RE.fullmatch(number)}
+
+
+def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: str = "") -> int:
     """How many of ``answer``'s citing sentences state a number that none of the
     passages they cite contains — a figure the model got wrong, or took from another
     passage. A cited passage counts with the neighbour text the prompt gave it (what the
-    model read). A list item's own number ("2. Submit…") isn't a claim, nor is a
-    sentence declining to answer (it repeats the question's numbers); out-of-range
-    citations are ignored."""
+    model read), and a year the question names counts too (``_question_years``). A list
+    item's own number ("2. Submit…") isn't a claim, nor is a sentence declining to
+    answer (it repeats the question's numbers); out-of-range citations are ignored."""
 
+    asked = _question_years(question)
     found = 0
     previous: tuple[set[str], set[int]] | None = None
     sentences: list[tuple[set[str], set[int]]] = []
@@ -642,7 +657,7 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk]) -> int:
     for numbers, cited in sentences:
         if not numbers or not cited:
             continue
-        available: set[str] = set()
+        available: set[str] = set(asked)
         for number in cited:
             chunk = chunks[number - 1]
             read = apart(chunk.expanded_text or chunk.text)
@@ -890,11 +905,25 @@ _ABOUT_THE_SOURCES_RE = re.compile(
     r"^\s*(?:\[\d[^\]]*\][\s,]*(?:(?:and|,)\s*\[\d[^\]]*\][\s,]*)*|(?:the |these |other )?"
     r"(?:provided |given |retrieved |available )?"
     r"(?:context|documents?|sources?|passages?|excerpts?|texts?|sections?)\b)"
-    r"[^.]*?\b(?:discuss(?:es)?|cover(?:s)?|focus(?:es)?|describe(?:s)?|is about|are about|"
-    r"pertain(?:s)?|relate(?:s)?|deal(?:s)? with|concern(?:s)?|talk(?:s)? about)\b"
+    r"[^.]*?\b(?:discuss(?:es)?|cover(?:s)?|focus(?:es)?|describe(?:s)?|"
+    r"(?:is|are)(?: only| mainly| mostly| primarily| entirely| all)? about|"
+    r"pertain(?:s)?|relate(?:s)?|(?:is|are) related to|deal(?:s)? with|concern(?:s)?|"
+    r"talk(?:s)? about)\b"
+    # "They discuss travel and leave [1][2]" (pass 41, qwen2.5): the sources as a
+    # pronoun. Not "they cover" or "they describe": "They cover economy flights only
+    # [1]" is the policy giving something.
+    r"|^\s*(?:they|both|each)\b(?: only| mainly| mostly| primarily| all)?"
+    r" (?:discuss(?:es)?|focus(?:es)? on|are about|relate to|deal with|concern|talk about)\b"
 )
 # "contains no sick leave information", "gives no further details", "no mention of".
 _NO_INFORMATION_RE = re.compile(r"\bno\b(?:\s+[\w-]+){0,4}?\s+(?:information|details|mention)\b")
+# "…, while [3] is an Excel document about procurement, none of which mention the 1998
+# World Cup winner" (pass 41, qwen2.5): sources listed, then that none of them says it.
+# Only verbs of saying: "three options, none of which require approval [1]" answers.
+_NONE_OF_THEM_SAY_RE = re.compile(
+    r"\b(?:none|neither) of (?:which|them|these|those)\b(?:\s+[\w-]+){0,2}?\s+"
+    r"(?:mentions?|discuss(?:es)?|address(?:es)?|says?|specif(?:y|ies)|states?|talks? about)\b"
+)
 # Where a sentence turns ("…, but …", "However, …"): what follows is what it ends up
 # saying — something the sources do give, or (again) that they don't.
 _CONTRAST_RE = re.compile(
@@ -914,7 +943,11 @@ _FIGURE_RE = re.compile(r"(?<![^\W\d_])\d")
 
 
 def _finds_nothing(clause: str) -> bool:
-    return any(hint in clause for hint in _DECLINE_HINTS) or bool(_NO_INFORMATION_RE.search(clause))
+    return (
+        any(hint in clause for hint in _DECLINE_HINTS)
+        or bool(_NO_INFORMATION_RE.search(clause))
+        or bool(_NONE_OF_THEM_SAY_RE.search(clause))
+    )
 
 
 def _declines(sentence: str, *, about_the_sources: bool = False) -> bool:

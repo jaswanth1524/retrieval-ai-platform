@@ -320,6 +320,7 @@ class StreamingAnswers(PipelineCore):
                 self._generator,
                 settings,
                 weak_matches=trace.weak_matches,
+                question=trace.question,
             )
             finished = True
         except Exception as exc:
@@ -827,6 +828,7 @@ class StreamingAnswers(PipelineCore):
             run.generator or self._generator,
             settings,
             weak_matches=phase.below_min_score,
+            question=run.question,
         )
         answer = outcome.answer
         # The last call made the answer: the citation retry's when it fired.

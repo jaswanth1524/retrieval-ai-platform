@@ -644,7 +644,7 @@ function ConversationList({
                         <span className="conversation-list__pin-mark" aria-hidden="true">
                           ★{' '}
                         </span>
-                        <span className="visually-hidden">Pinned: </span>
+                        <span className="visually-hidden">Pinned:</span>{' '}
                       </>
                     )}
                     {conversation.title}
