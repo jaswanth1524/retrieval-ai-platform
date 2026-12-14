@@ -169,3 +169,35 @@ def test_an_http_endpoint_needs_saying_so() -> None:
     assert make_test_settings(
         s3_bucket="docs", s3_endpoint="http://minio:9000", s3_allow_http=True
     ).s3_allow_http
+
+
+def test_a_bucket_that_cant_be_reached_makes_an_incomplete_scan_not_an_error() -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    source = _source(Bucket({}))
+    source._client = httpx.Client(transport=httpx.MockTransport(refuse))
+    scan = source.scan(40, PathFilter((), ()), keep_paths=True)
+    assert scan.incomplete and scan.problems == ["s3://docs/team/: ConnectError"]
+
+
+def test_an_object_that_cant_be_read_is_retried_by_the_watcher() -> None:
+    bucket = Bucket({"team/a.md": b"# A"})
+    source = _source(bucket)
+    files = source.scan(40, PathFilter((), ()), keep_paths=True).files
+
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    source._client = httpx.Client(transport=httpx.MockTransport(refuse))
+    with pytest.raises(OSError):  # what the watcher catches and retries
+        source.read(files["a.md"], 40)
+
+
+def test_a_key_path_would_rewrite_is_fetched_as_listed() -> None:
+    bucket = Bucket({"team/reports//q1.md": b"# Q1"})
+    source = _source(bucket)
+    files = source.scan(40, PathFilter((), ()), keep_paths=True).files
+    (name,) = files
+    assert source.read(files[name], 40) == b"# Q1"
+    assert bucket.requests[-1].url.raw_path.endswith(b"/team/reports//q1.md")

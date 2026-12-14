@@ -106,8 +106,10 @@ def sign_v4(
     return result
 
 
-class S3Error(Exception):
-    """A request to the bucket failed (said without the credentials)."""
+class S3Error(OSError):
+    """A request to the bucket failed (said without the credentials). An OSError, as
+    an unreadable file is: the watcher retries an object it couldn't read, and a
+    listing that failed is reported as incomplete, not raised out of the pass."""
 
 
 class S3Source:
@@ -126,6 +128,9 @@ class S3Source:
         self._client = client or httpx.Client(timeout=_TIMEOUT, follow_redirects=False)
         # Every name the last complete listing held, watched or not.
         self._present: set[str] | None = None
+        # The object key behind each listed name: FileState.path is a Path, which
+        # rewrites a key ("a//b.pdf" to "a/b.pdf"; "/" to "\\" on Windows).
+        self._keys: dict[str, str] = {}
         self.label = f"s3://{self._bucket}/{self._prefix}"
 
     def available(self) -> str | None:
@@ -167,6 +172,9 @@ class S3Source:
         files: dict[str, FileState] = {}
         problems: list[str] = []
         present: set[str] = set()
+        # Filled as pages are read, so an incomplete listing's objects read right too.
+        keys: dict[str, str] = {}
+        self._keys = keys
         self._present = None
         token = ""
         for _ in range(MAX_LIST_PAGES):
@@ -175,7 +183,11 @@ class S3Source:
                 query += f"&prefix={quote(self._prefix, safe='')}"
             if token:
                 query += f"&continuation-token={quote(token, safe='')}"
-            response = self._get(self._url(query=query))
+            try:
+                response = self._get(self._url(query=query))
+            except S3Error as exc:
+                problems.append(str(exc))
+                return FolderScan(files, problems, True)
             try:
                 # A page of 1000 keys is ~300 KB; a reply past this isn't a listing.
                 body = b""
@@ -222,6 +234,7 @@ class S3Source:
                     problems.append(f"{key}: another object has the name {name}")
                     continue
                 files[name] = FileState(Path(key), size, mtime)
+                keys[str(Path(key))] = key
             if (root.findtext(f"{_NS}IsTruncated") or "").lower() != "true":
                 self._present = present
                 return FolderScan(files, problems, False)
@@ -239,7 +252,7 @@ class S3Source:
     def read(self, state: FileState, max_bytes: int) -> bytes:
         """One object's bytes, refused past ``max_bytes`` (read no further than that)."""
 
-        key = str(state.path)
+        key = self._keys.get(str(state.path), str(state.path))
         response = self._get(self._url(key))
         try:
             if response.status_code != 200:
