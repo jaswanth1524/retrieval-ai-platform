@@ -137,10 +137,12 @@ test('fields are extracted from the selected documents as a table', async ({ pag
   ];
   await page.goto('/');
   await page.getByTestId('rail-corpus').click();
-  for (const name of ['a.pdf', 'b.pdf']) {
+  // One at a time, each waited for: the first check brings the bulk bar in above the
+  // cards, and a second click sent before it settled landed where the box had been.
+  for (const [index, name] of ['a.pdf', 'b.pdf'].entries()) {
     await page.locator(`[data-corpus-card="${name}"]`).getByTestId('corpus-select').check();
+    await expect(page.getByTestId('corpus-bulk')).toContainText(`${index + 1} selected`);
   }
-  await expect(page.getByTestId('corpus-bulk')).toContainText('2 selected');
   // The last checkbox keeps focus, and its card is taller while it has it: losing it
   // on the press shrank the scrolled panel under the pointer before the release.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
