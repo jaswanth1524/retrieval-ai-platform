@@ -1,0 +1,513 @@
+"""Checks of an answer against the passages it cites: exact spans (the quote each claim
+rests on), unsupported claims and unsupported numbers. No model involved."""
+
+from __future__ import annotations
+
+import functools
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+
+from api.chunking import sentence_spans
+from api.citation_markers import (
+    _ANSWER_SENTENCE_RE,
+    _CITATION_RE,
+    CitationSpan,
+    SourceCitation,
+    cited_numbers,
+)
+from api.citation_refusals import (
+    opens_with_a_refusal,
+)
+from api.reranking import RerankedChunk
+
+# Exact spans. No model involved: each answer sentence's content words are matched
+# against the cited chunk's sentences (and pairs of them, for a claim that spans two),
+# and the best-covering one is quoted. Below these bars nothing is claimed, rather than
+# highlighting a passage that merely shares a word or two with the answer.
+SPAN_MIN_SHARED_WORDS = 2
+SPAN_MIN_COVERAGE = 0.3
+MAX_SPANS_PER_SOURCE = 3
+_WORD_RE = re.compile(r"\w+")
+_STOPWORDS = frozenset(
+    "a an and are as at be been but by can could do does for from had has have how if in "
+    "into is it its may might must no not of on or our shall should so such than that the "
+    "their them then there these they this those to was we were what when where which "
+    "who whom why will with would you your".split()
+)
+# The same for the other languages answers come in (es, de, fr, pt, it): their
+# articles, prepositions, conjunctions, pronouns and auxiliaries. Without them a
+# Spanish sentence and an unrelated source sentence shared "el", "de", "que" — enough
+# for a backfilled citation. Less the ones that are also everyday English words ("son",
+# "plus", "par", "no"…), so English answers match as before.
+_STOPWORDS_OTHER = frozenset(
+    word
+    for words in (
+        # Spanish
+        (
+            "el la los las un una unos unas lo le les de del al en con por para sin sobre "
+            "entre hasta desde y o u pero que qué como cómo es son está están ser fue ha "
+            "han hay se su sus este esta estos estas ese esa más muy también cuando donde "
+            "cada todo todos toda todas puede pueden debe"
+        ).split(),
+        # German
+        (
+            "der das den dem des ein eine einen einem einer eines und oder aber von zu zum "
+            "zur mit auf für im ins bei aus nach über unter ist sind war wird werden wurde "
+            "hat haben kann können muss müssen sie es er ihr ihre sich nicht kein keine "
+            "auch noch dass wenn wie jede jeder jedes alle"
+        ).split(),
+        # French
+        (
+            "le les une des du au aux et ou mais dans pour avec sans sur sous par entre est "
+            "sont été être avoir ont il elle ils elles se ce cette ces qui que dont ne pas "
+            "plus aussi chaque tout tous toute toutes peut doit leur leurs sa ses son"
+        ).split(),
+        # Portuguese
+        (
+            "o os um uma uns umas do da dos das no na nos nas ao aos em com por pela pelo "
+            "para sem sobre entre e ou mas que é são foi ser estar tem têm se seu sua seus "
+            "suas este esta esse essa mais muito também cada todo todos pode deve"
+        ).split(),
+        # Italian
+        (
+            "il lo gli i uno di da dei degli delle della dello nel nella nei sul sulla con "
+            "per tra fra ed ma che è sono essere ha hanno si suo sua suoi sue questo questa "
+            "quello quella più anche ogni tutto tutti può deve non"
+        ).split(),
+    )
+    for word in words
+) - {"son", "come", "also", "plus", "hay", "sin", "par", "todo", "war", "no", "on", "in"}
+_LEADING_MARKERS_RE = re.compile(r"(?:\s*" + _CITATION_RE.pattern + r")+")
+
+
+_NUMBER_UNITS = {
+    word: value
+    for value, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen "
+        "fourteen fifteen sixteen seventeen eighteen nineteen".split()
+    )
+}
+_NUMBER_TENS = {
+    word: value * 10
+    for value, word in enumerate(
+        "twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2
+    )
+}
+_NUMBER_SCALES = {"hundred": 100, "thousand": 1000}
+
+
+def _words(text: str) -> list[str]:
+    """Lower-cased words, with spelled-out numbers as digits: a document saying
+    "forty-five euros" and an answer saying "45 euros" share the word "45"."""
+
+    words: list[str] = []
+    total = current = 0
+    in_number = False
+    last_unit = False
+    previous_end = 0
+
+    def flush() -> None:
+        nonlocal total, current, in_number, last_unit
+        if in_number:
+            words.append(str(total + current))
+        total = current = 0
+        in_number = last_unit = False
+
+    for match in _WORD_RE.finditer(text):
+        word = match.group(0).lower()
+        # A number runs across spaces and hyphens only: "five, six" is two numbers.
+        # Typographic hyphens too: gpt-5-mini wrote "forty\u2011five".
+        if in_number and text[previous_end : match.start()].strip(" -\u2010\u2011\u2012"):
+            flush()
+        previous_end = match.end()
+        if word in _NUMBER_UNITS and last_unit:
+            flush()  # "one two": two numbers, not three
+        if word in _NUMBER_UNITS or word in _NUMBER_TENS:
+            current += _NUMBER_UNITS.get(word, 0) + _NUMBER_TENS.get(word, 0)
+            in_number = True
+            last_unit = word in _NUMBER_UNITS
+        elif word in _NUMBER_SCALES and in_number:
+            last_unit = False
+            if _NUMBER_SCALES[word] == 1000:
+                total, current = (total + current) * 1000, 0
+            else:
+                current = max(current, 1) * 100
+        elif word == "and" and in_number:
+            continue  # "one hundred and five"
+        else:
+            flush()
+            words.append(word)
+    flush()
+    return words
+
+
+def _content_words(text: str) -> set[str]:
+    return {
+        word
+        for word in _words(text)
+        if word not in _STOPWORDS
+        and word not in _STOPWORDS_OTHER
+        and (len(word) > 1 or word.isdigit())
+    }
+
+
+# Chinese and Japanese write no spaces between words, so ``\w+`` reads a whole run of
+# characters as one: nothing matched. Their words here are the pairs of adjacent
+# characters. All of this leaves text without such characters exactly as it was.
+CJK_RUN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+# Their sentences end with no space after: the end mark, then the citation markers and
+# closing quotes that belong to the sentence ("…28天假期。[1]」"); the split goes after
+# them, or "[1]" was a sentence of its own.
+_CJK_SENTENCE_END_RE = re.compile(r"[。！？]+(?:[」』）)”’]|\s*" + _CITATION_RE.pattern + r")*")
+
+
+def cjk_bigrams(text: str) -> set[str]:
+    """Each pair of adjacent Chinese/Japanese characters (empty for any other text)."""
+
+    return {run[i : i + 2] for run in CJK_RUN_RE.findall(text) for i in range(len(run) - 1)}
+
+
+def apart(text: str) -> str:
+    r"""``text`` with its runs of characters blanked, leaving what is written between
+    them as words of its own: ``\w+`` reads "使用Kubernetes部署" and "28天" as one."""
+
+    return CJK_RUN_RE.sub(" ", text)
+
+
+def claim_words(text: str) -> set[str]:
+    """What a sentence, a claim's or a source's, is matched by: its content words, and
+    in Chinese or Japanese its character pairs."""
+
+    bigrams = cjk_bigrams(text)
+    return _content_words(apart(text)) | bigrams if bigrams else _content_words(text)
+
+
+def cjk_split(text: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for end in _CJK_SENTENCE_END_RE.finditer(text):
+        # Before a space too: "。[1] …" has none the other splitter splits at.
+        if end.end() < len(text):
+            parts.append(text[start : end.end()])
+            start = end.end()
+    parts.append(text[start:])
+    return parts
+
+
+def _answer_pieces(answer: str) -> list[str]:
+    return [part for piece in _ANSWER_SENTENCE_RE.split(answer) for part in cjk_split(piece)]
+
+
+def _claims_by_source(answer: str, max_number: int) -> dict[int, list[set[str]]]:
+    """For each cited source number, the content words of every sentence citing it."""
+
+    claims: dict[int, list[set[str]]] = {}
+    previous: set[str] | None = None
+    for piece in _answer_pieces(answer):
+        if not piece.strip():
+            continue
+        # "...twenty days. [2] Next..." splits after the period: a marker opening a
+        # piece belongs to the sentence before it.
+        leading = _LEADING_MARKERS_RE.match(piece)
+        if leading is not None and previous is not None:
+            for number in cited_numbers(leading.group(0), max_number):
+                claims.setdefault(number, []).append(previous)
+            piece = piece[leading.end() :]
+        words = claim_words(_CITATION_RE.sub(" ", piece))
+        for number in cited_numbers(piece, max_number):
+            claims.setdefault(number, []).append(words)
+        previous = words
+    return claims
+
+
+def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
+    """How many of ``answer``'s citing sentences rest on no passage of the sources they
+    cite: no span (``_best_span``) in any of them. Out-of-range numbers are ignored; a
+    sentence with too few content words to match counts as supported (it claims
+    nothing a span could show)."""
+
+    unsupported = 0
+    previous: tuple[set[str], set[int]] | None = None
+    sentences: list[tuple[set[str], set[int]]] = []
+    for piece in _answer_pieces(answer):
+        if not piece.strip():
+            continue
+        leading = _LEADING_MARKERS_RE.match(piece)
+        if leading is not None and previous is not None:
+            previous[1].update(cited_numbers(leading.group(0), len(chunks)))
+            piece = piece[leading.end() :]
+        current = (claim_words(_CITATION_RE.sub(" ", piece)), cited_numbers(piece, len(chunks)))
+        sentences.append(current)
+        previous = current
+    for words, numbers in sentences:
+        if not numbers or len(words) < SPAN_MIN_SHARED_WORDS:
+            continue
+        if not any(
+            _best_span(words, _span_index(chunks[number - 1].text)) is not None
+            for number in numbers
+        ):
+            unsupported += 1
+    return unsupported
+
+
+_HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-"})
+_THOUSANDS_RE = re.compile(r"(?<=\d)[,\u202f\u00a0'](?=\d{3}\b)")
+_LIST_MARKER_RE = re.compile(r"^\s*(?:\d{1,3}[.)]|[-*\u2022])\s+")
+
+
+def _numbers(text: str) -> set[str]:
+    """The numbers ``text`` states, as digits: "forty-five" and "45" alike, and
+    "1,000" as "1000"."""
+
+    # Typographic hyphens join number words too: gpt-5-mini wrote "forty\u2011five".
+    plain = _THOUSANDS_RE.sub("", text).translate(_HYPHENS)
+    return {word for word in _words(plain) if word.isdigit()}
+
+
+# A count of the sources themselves ("all three policies", "the two documents", "both"),
+# as summaries and comparisons write: no figure from a passage (gpt-5-mini's brief of
+# three policies was flagged three times for "All three …").
+_SOURCE_COUNT_RE = re.compile(
+    r"\b(?:all|the|these|those|each of the)\s+"
+    r"(?:two|three|four|five|six|seven|eight|nine|ten|[2-9]|10)\b"
+    r"(?=\s+(?:documents?|polic(?:y|ies)|files?|sources?|passages?|texts?|versions?|say|"
+    r"agree|share|cover|state|describe)\b)",
+    re.IGNORECASE,
+)
+# An amount in cents is the same figure as a fraction of the unit: "thirty cents" is
+# what "€0.30" says (gpt-5-mini wrote that, flagged for its 0).
+_SUBUNIT_RE = re.compile(r"\b(?:cents?|pence|paise|centimes?)\b", re.IGNORECASE)
+
+
+def _claim_numbers(claim: str) -> set[str]:
+    return _numbers(_SOURCE_COUNT_RE.sub(" ", claim))
+
+
+def _source_numbers(text: str) -> set[str]:
+    found = _numbers(text)
+    if _SUBUNIT_RE.search(text):
+        found.add("0")
+    return found
+
+
+def _header_numbers(chunk: RerankedChunk) -> set[str]:
+    """The numbers in what the prompt's source line shows the model besides the text:
+    the file name and section ("the 2019 file … [7]" names the document, as gpt-5-mini
+    wrote of travel_policy_2019_archived.md, and was flagged). Not the page: page 1
+    would let a figure wrongly changed to 1 through."""
+
+    header = f"{chunk.filename} {chunk.section or ''}"
+    # Underscores and dots join words: "policy_2019_archived" has no number on its own.
+    return _numbers(re.sub(r"[_\W]+", " ", header))
+
+
+# A year: "Under the 2021 remote work policy, …" names which document, as the question did.
+_YEAR_RE = re.compile(r"(?:19|20)\d\d")
+
+
+def _question_years(question: str) -> set[str]:
+    """The years ``question`` names. An answer repeating one names the document it was
+    asked about, not a figure from a passage: "Under the 2021 remote work policy,
+    employees may work remotely up to two days a week [1]" was flagged (pass 41), the
+    year being only in the document's upload date. Only years: "Do we get 30 days?"
+    answered with "30 days [1]" must still be checked against the passage."""
+
+    return {number for number in _numbers(question) if _YEAR_RE.fullmatch(number)}
+
+
+def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: str = "") -> int:
+    """How many of ``answer``'s citing sentences state a number that none of the
+    passages they cite contains — a figure the model got wrong, or took from another
+    passage. A cited passage counts with the neighbour text the prompt gave it (what the
+    model read), and a year the question names counts too (``_question_years``). A list
+    item's own number ("2. Submit…") isn't a claim, nor is a sentence declining to
+    answer (it repeats the question's numbers); out-of-range citations are ignored."""
+
+    asked = _question_years(question)
+    found = 0
+    previous: tuple[set[str], set[int]] | None = None
+    sentences: list[tuple[set[str], set[int]]] = []
+    for piece in _answer_pieces(answer):
+        if not piece.strip():
+            continue
+        leading = _LEADING_MARKERS_RE.match(piece)
+        if leading is not None and previous is not None:
+            previous[1].update(cited_numbers(leading.group(0), len(chunks)))
+            piece = piece[leading.end() :]
+        claim = _LIST_MARKER_RE.sub("", _CITATION_RE.sub(" ", piece))
+        stated = set() if opens_with_a_refusal(claim) else _claim_numbers(apart(claim))
+        current = (stated, cited_numbers(piece, len(chunks)))
+        sentences.append(current)
+        previous = current
+    for numbers, cited in sentences:
+        if not numbers or not cited:
+            continue
+        available: set[str] = set(asked)
+        for number in cited:
+            chunk = chunks[number - 1]
+            read = apart(chunk.expanded_text or chunk.text)
+            available |= _source_numbers(read) | _header_numbers(chunk)
+        if numbers - available:
+            found += 1
+    return found
+
+
+class _SpanIndex:
+    """A source text's sentences, with the content words of each sentence (or pair of
+    sentences) worked out once: every claim of an answer is matched against every
+    source, and recomputing them per claim cost ~90 ms of CPU per backfill."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.sentences = sentence_spans(text)
+        self._words: dict[tuple[int, int], set[str]] = {}
+
+    def words(self, start: int, end: int) -> set[str]:
+        found = self._words.get((start, end))
+        if found is None:
+            found = self._words[(start, end)] = claim_words(self.text[start:end])
+        return found
+
+
+# A Markdown heading flattened into a chunk's text ("## Receipts Submit receipts…"),
+# and a setext underline left after its title ("Receipts ===== Submit…").
+_HEADING_MARKER_RE = re.compile(r"#{1,6}\s+")
+_SETEXT_UNDERLINE_RE = re.compile(r"\s*[=-]{3,}\s+")
+
+
+def _past_heading(text: str, start: int, end: int, section: str) -> int:
+    """Where a quote should start: past a heading's ``#`` marker, and past the heading's
+    title when it is the chunk's section label (a heading met mid-chunk keeps its
+    title: nothing says where that title ends). The quote is still ``text[start:end]``,
+    so only ``start`` moves, and never past the claim itself."""
+
+    moved = start
+    marker = _HEADING_MARKER_RE.match(text, moved)
+    if marker is not None:
+        moved = marker.end()
+    label = section.strip()
+    if label and text.startswith(label, moved):
+        after = moved + len(label)
+        underline = _SETEXT_UNDERLINE_RE.match(text, after)
+        if underline is not None:
+            after = underline.end()
+        elif marker is not None and after < end and text[after].isspace():
+            after += 1
+            while after < end and text[after].isspace():
+                after += 1
+        else:
+            after = moved
+        moved = after
+    # A span that was nothing but the heading keeps it rather than becoming empty.
+    return moved if moved < end and text[moved:end].strip() else start
+
+
+@functools.lru_cache(maxsize=64)
+def _span_index(text: str) -> _SpanIndex:
+    return _SpanIndex(text)
+
+
+def _best_span(
+    claim: set[str], index: _SpanIndex
+) -> tuple[tuple[float, int, int], int, int] | None:
+    sentences = index.sentences
+    # A pair only when each of its sentences carries part of the claim by itself:
+    # otherwise one shared word ("staff") pulled an unrelated sentence into the quote.
+    relevant = [
+        len(claim & index.words(start, end)) >= SPAN_MIN_SHARED_WORDS for start, end in sentences
+    ]
+    candidates = [*sentences]
+    candidates += [
+        (sentences[i][0], sentences[i + 1][1])
+        for i in range(len(sentences) - 1)
+        # Never across a heading: the sentence before it belongs to another section.
+        if relevant[i]
+        and relevant[i + 1]
+        and not _HEADING_MARKER_RE.match(index.text, sentences[i + 1][0])
+    ]
+    best: tuple[tuple[float, int, int], int, int] | None = None
+    for start, end in candidates:
+        words = index.words(start, end)
+        shared = len(claim & words)
+        if shared < SPAN_MIN_SHARED_WORDS:
+            continue
+        coverage = shared / len(claim)
+        if coverage < SPAN_MIN_COVERAGE:
+            continue
+        # Most of the claim covered, then the tightest passage, then the earliest.
+        key = (coverage, -len(words), -start)
+        if best is None or key > best[0]:
+            best = (key, start, end)
+    return best
+
+
+def attach_spans(
+    answer: str, cited: Sequence[SourceCitation], chunks: Sequence[RerankedChunk]
+) -> list[SourceCitation]:
+    """``cited`` with the passage of each source its citing sentences rest on.
+
+    ``chunks`` are the prompt's sources in order (source ``n`` is ``chunks[n - 1]``).
+    The 200-character excerpt a citation carries is the chunk's start, which often
+    isn't the sentence the answer used; the span is.
+    """
+
+    claims = _claims_by_source(answer, len(chunks))
+    result: list[SourceCitation] = []
+    for source in cited:
+        index = source.source_number - 1
+        if not 0 <= index < len(chunks) or source.source_number not in claims:
+            result.append(source)
+            continue
+        text = chunks[index].text
+        spans_index = _span_index(text)
+        found: dict[tuple[int, int], tuple[float, int, int]] = {}
+        for claim in claims[source.source_number]:
+            if not claim:
+                continue
+            best = _best_span(claim, spans_index)
+            if best is not None:
+                key, start, end = best
+                found[(start, end)] = max(key, found.get((start, end), key))
+        kept: list[tuple[int, int]] = []
+        for start, end in sorted(found, key=lambda span: found[span], reverse=True):
+            # A pair that already contains a kept sentence (or the reverse) is one passage.
+            if any(start < other_end and other_start < end for other_start, other_end in kept):
+                continue
+            kept.append((start, end))
+            if len(kept) == MAX_SPANS_PER_SOURCE:
+                break
+        section = chunks[index].section
+        trimmed = [(_past_heading(text, start, end, section), end) for start, end in sorted(kept)]
+        spans = tuple(CitationSpan(start, end, text[start:end]) for start, end in trimmed)
+        result.append(replace(source, spans=spans) if spans else source)
+    return result
+
+
+# A search result marks at most this many of its sentences.
+MAX_QUERY_SPANS = 2
+
+
+def query_spans(query: str, text: str, section: str = "") -> tuple[CitationSpan, ...]:
+    """The sentences of ``text`` that share the most content words with a search query,
+    to highlight in its result: at least two shared words (one for a query of fewer
+    than three), best first, at most ``MAX_QUERY_SPANS``, returned in text order.
+    Unlike an answer's spans there is no coverage floor: a query is a few keywords,
+    not a claim to support."""
+
+    claim = _content_words(query)
+    if not claim:
+        return ()
+    needed = 1 if len(claim) < 3 else SPAN_MIN_SHARED_WORDS
+    index = _span_index(text)
+    scored = []
+    for start, end in index.sentences:
+        shared = len(claim & index.words(start, end))
+        if shared >= needed:
+            scored.append((shared, -(end - start), start, end))
+    chosen = sorted(scored, reverse=True)[:MAX_QUERY_SPANS]
+    spans = []
+    for _, _, start, end in sorted(chosen, key=lambda item: item[2]):
+        start = _past_heading(text, start, end, section)
+        spans.append(CitationSpan(start, end, text[start:end]))
+    return tuple(spans)

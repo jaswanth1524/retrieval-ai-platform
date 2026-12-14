@@ -220,10 +220,6 @@ class PipelineCore(TraceRecording):
 
         self._spanned = list(spanned)
 
-    @property
-    def spans_workspaces(self) -> bool:
-        return bool(self._spanned)
-
     def spanned_workspaces(self) -> list[str]:
         return [name for name, _ in self._spanned]
 
