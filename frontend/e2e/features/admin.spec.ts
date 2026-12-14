@@ -50,6 +50,27 @@ test('an earlier version of a document is restored after a confirm', async ({ pa
   await expect(page.getByTestId('corpus-totals')).toContainText('2 documents');
 });
 
+test('an earlier version is compared with the current one', async ({ page, api }) => {
+  api.config = { raw_documents_enabled: true, document_versions_enabled: true };
+  api.reindexableFilenames = ['guide.md'];
+  api.versions = {
+    'guide.md': [{ version: '20260101-120000', saved_at: Date.now() / 1000 - 3600, size: 4096 }],
+  };
+  api.versionTexts = {
+    'guide.md@20260101-120000': [{ section: 'Leave', page: 1, text: 'Ten days a year.' }],
+    'guide.md@current': [{ section: 'Leave', page: 1, text: 'Twelve days a year.' }],
+  };
+  await page.goto('/');
+  await page.getByTestId('rail-corpus').click();
+  const card = page.locator('[data-corpus-card="guide.md"]');
+  await card.getByTestId('corpus-versions-toggle').click();
+  await card.getByTestId('corpus-version-compare-toggle').click();
+  const compare = card.getByTestId('corpus-version-compare');
+  await expect(compare).toContainText('1 section changed');
+  await expect(compare.locator('del')).toHaveText('Ten ');
+  await expect(compare.locator('ins')).toHaveText('Twelve ');
+});
+
 test('the corpus panel takes a whole folder', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('rail-corpus').click();

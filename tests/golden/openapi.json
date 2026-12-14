@@ -2388,6 +2388,38 @@
     "title": "DocumentVersionResponse",
     "type": "object"
    },
+   "DocumentVersionTextResponse": {
+    "description": "GET /documents/{f}/versions/{v}/text: a stored version's text as it parses now\n(``current``: the original indexed now), section by section, for a diff.",
+    "properties": {
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "sections": {
+      "items": {
+       "$ref": "#/components/schemas/VersionTextSectionResponse"
+      },
+      "title": "Sections",
+      "type": "array"
+     },
+     "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "filename",
+     "version",
+     "sections"
+    ],
+    "title": "DocumentVersionTextResponse",
+    "type": "object"
+   },
    "DocumentVersionsResponse": {
     "description": "Earlier versions of a document's original (RAW_DOCUMENT_VERSIONS), newest first.",
     "properties": {
@@ -7347,6 +7379,29 @@
     "title": "VerifySentenceResponse",
     "type": "object"
    },
+   "VersionTextSectionResponse": {
+    "properties": {
+     "page": {
+      "title": "Page",
+      "type": "integer"
+     },
+     "section": {
+      "title": "Section",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "section",
+     "page",
+     "text"
+    ],
+    "title": "VersionTextSectionResponse",
+    "type": "object"
+   },
    "WatchFolderStatusResponse": {
     "description": "One watched folder as of its last pass.",
     "properties": {
@@ -11692,6 +11747,95 @@
      }
     },
     "summary": "Restore Document Version"
+   }
+  },
+  "/documents/{filename}/versions/{version}/text": {
+   "get": {
+    "operationId": "document_version_text_documents__filename__versions__version__text_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "filename",
+      "required": true,
+      "schema": {
+       "title": "Filename",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "version",
+      "required": true,
+      "schema": {
+       "title": "Version",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentVersionTextResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such document, or no such version of it."
+     },
+     "409": {
+      "description": "Originals aren't kept (RAW_DOCUMENT_DIR)."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Too many previews are parsing; try again in a moment."
+     }
+    },
+    "summary": "Document Version Text"
    }
   },
   "/export": {

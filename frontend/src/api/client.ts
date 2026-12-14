@@ -22,6 +22,7 @@ import type {
   DocumentReindexAllResponse,
   DocumentTagsResponse,
   DocumentVersionsResponse,
+  DocumentVersionTextResponse,
   FeedbackListResponse,
   FeedbackRequest,
   FeedbackResponse,
@@ -1389,6 +1390,19 @@ export const api = {
       signal,
       workspace,
     }),
+
+  // A version's text section by section ("current": the original indexed now), to
+  // compare two versions. Parsed on request: 429 while previews take the parse slots.
+  getDocumentVersionText: (
+    filename: string,
+    version: string,
+    signal?: AbortSignal,
+    workspace?: string,
+  ) =>
+    request<DocumentVersionTextResponse>(
+      `/documents/${documentPath(filename)}/versions/${encodeURIComponent(version)}/text`,
+      { signal, workspace },
+    ),
 
   // Puts an earlier version back: indexed like an upload of those bytes; poll the job.
   restoreDocumentVersion: (filename: string, version: string, signal?: AbortSignal, workspace?: string) =>

@@ -688,6 +688,20 @@ export interface DocumentVersionsResponse {
   versions: DocumentVersionResponse[];
 }
 
+export interface VersionTextSectionResponse {
+  section: string;
+  page: number;
+  text: string;
+}
+
+/** GET /documents/{f}/versions/{v}/text: a version's text as it parses now. */
+export interface DocumentVersionTextResponse {
+  filename: string;
+  version: string;
+  sections: VersionTextSectionResponse[];
+  truncated?: boolean;
+}
+
 export interface TraceCandidateResponse {
   point_id: string;
   filename: string;

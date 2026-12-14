@@ -407,6 +407,23 @@ class DocumentVersionsResponse(BaseModel):
     versions: list[DocumentVersionResponse]
 
 
+class VersionTextSectionResponse(BaseModel):
+    section: str
+    page: int
+    text: str
+
+
+class DocumentVersionTextResponse(BaseModel):
+    """GET /documents/{f}/versions/{v}/text: a stored version's text as it parses now
+    (``current``: the original indexed now), section by section, for a diff."""
+
+    filename: str
+    version: str
+    sections: list[VersionTextSectionResponse]
+    # Past VERSION_TEXT_MAX_CHARS the rest is left out.
+    truncated: bool = False
+
+
 class DocumentRefreshResponse(BaseModel):
     """POST /documents/{f}/refresh when the source said nothing changed (304)."""
 

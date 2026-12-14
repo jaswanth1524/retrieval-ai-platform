@@ -6,7 +6,6 @@ from __future__ import annotations
 import logging
 import lzma
 import tempfile
-import threading
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
@@ -64,6 +63,7 @@ from api.routes.deps import (
     TokenCounterDep,
     VectorRepositoryDep,
 )
+from api.routes.documents_common import _preview_slots
 from api.schemas import (
     REQUEST_FILENAME_MAX_CHARS,
     ArchiveSkipResponse,
@@ -552,17 +552,10 @@ def _archive_skip_reason(
     return None
 
 
-# At most this many previews parse at once (each holds a parse process and the file).
-PREVIEW_MAX_CONCURRENT = 2
-
-
 PREVIEW_FIRST_CHUNKS = 20
 
 
 PREVIEW_SECTION_LABELS = 100
-
-
-_preview_slots = threading.BoundedSemaphore(PREVIEW_MAX_CONCURRENT)
 
 
 # How a file would be indexed — its sections, passages and the first of them — without

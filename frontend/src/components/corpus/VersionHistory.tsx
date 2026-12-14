@@ -6,6 +6,7 @@ import { formatRelativeTime } from '../../utils/relativeTime';
 import ConfirmInline from '../ConfirmInline';
 import SkeletonRows from '../SkeletonRows';
 import Icon from '../Icon';
+import VersionCompare from './VersionCompare';
 
 interface VersionHistoryProps {
   filename: string;
@@ -17,7 +18,8 @@ interface VersionHistoryProps {
 }
 
 /** A document's earlier originals (RAW_DOCUMENT_VERSIONS), newest first, each one
- *  restorable: it is indexed again as an upload of those bytes would be. */
+ *  comparable with the current original and restorable: it is indexed again as an
+ *  upload of those bytes would be. */
 export default function VersionHistory({
   filename,
   workspace,
@@ -28,6 +30,7 @@ export default function VersionHistory({
   const [versions, setVersions] = useState<DocumentVersionResponse[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [comparing, setComparing] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,14 +73,27 @@ export default function VersionHistory({
                   }}
                 />
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirming(item.version)}
-                  disabled={disabled}
-                  data-testid="corpus-version-restore"
-                >
-                  Restore
-                </button>
+                <span className="corpus-panel__version-actions">
+                  <button
+                    type="button"
+                    onClick={() => setComparing(comparing === item.version ? null : item.version)}
+                    aria-pressed={comparing === item.version}
+                    data-testid="corpus-version-compare-toggle"
+                  >
+                    Compare with current
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirming(item.version)}
+                    disabled={disabled}
+                    data-testid="corpus-version-restore"
+                  >
+                    Restore
+                  </button>
+                </span>
+              )}
+              {comparing === item.version && (
+                <VersionCompare filename={filename} version={item.version} workspace={workspace} />
               )}
             </li>
           ))}

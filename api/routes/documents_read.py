@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 
 from api.audit import audit
@@ -28,6 +29,7 @@ from api.documents import (
 )
 from api.metrics import corpus_documents
 from api.original_details import record_missing_details
+from api.parse_isolation import parse_with_limit
 from api.repository import DocumentMetadata
 from api.routes.deps import (
     RawDocumentStoreDep,
@@ -35,6 +37,7 @@ from api.routes.deps import (
     TokenCounterDep,
     VectorRepositoryDep,
 )
+from api.routes.documents_common import _preview_slots
 from api.routes.responses import content_chunk
 from api.schemas import (
     DOCUMENT_PAGE_MAX,
@@ -45,12 +48,14 @@ from api.schemas import (
     DocumentOutlineResponse,
     DocumentVersionResponse,
     DocumentVersionsResponse,
+    DocumentVersionTextResponse,
     DuplicateGroupResponse,
     DuplicateReportResponse,
     MissingDocumentsRequest,
     MissingDocumentsResponse,
     OutlineEntryResponse,
     UrlRefreshStatusResponse,
+    VersionTextSectionResponse,
 )
 from api.settings import AppSettings
 from api.streaming import ClosingStreamingResponse
@@ -311,6 +316,66 @@ def list_document_versions(
             DocumentVersionResponse(version=v.version, saved_at=v.saved_at, size=v.size)
             for v in store.versions(name)
         ],
+    )
+
+
+# A version's text, for "compare with current": its stored bytes parsed now, as an
+# upload's are (a child process, PARSE_TIMEOUT_SECONDS), sharing the preview's two
+# parse slots. Registered before /documents/{filename}/... routes that end the same way
+# are tried. ``current`` is the original indexed now. Read key (the bytes behind it are
+# the original GET .../original serves); audited as a read.
+VERSION_TEXT_MAX_CHARS = 2_000_000
+
+
+@router.get(
+    "/documents/{filename:path}/versions/{version}/text",
+    response_model=DocumentVersionTextResponse,
+    dependencies=[Depends(require_api_key)],
+    responses={
+        404: {"description": "No such document, or no such version of it."},
+        409: {"description": "Originals aren't kept (RAW_DOCUMENT_DIR)."},
+        429: {"description": "Too many previews are parsing; try again in a moment."},
+    },
+)
+async def document_version_text(
+    filename: str, version: str, raw_store: RawDocumentStoreDep, settings: SettingsDep
+) -> DocumentVersionTextResponse:
+    store = require_raw_store(raw_store)
+    name = stored_filename(filename)
+    content = (
+        await run_in_threadpool(store.read, name)
+        if version == "current"
+        else await run_in_threadpool(store.read_version, name, version)
+    )
+    if content is None:
+        what = "stored original" if version == "current" else f"version {version}"
+        raise DocumentNotFoundError(f"No {what} of '{name}'.")
+    if not _preview_slots.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many previews are running. Try again in a moment.",
+            headers={"Retry-After": "5"},
+        )
+    try:
+        parsed = await run_in_threadpool(parse_with_limit, name, content, settings)
+    finally:
+        _preview_slots.release()
+    audit("document.download", workspace=workspace_of(settings), filename=name)
+    sections: list[VersionTextSectionResponse] = []
+    room = VERSION_TEXT_MAX_CHARS
+    for section in parsed:
+        if room <= 0:
+            break
+        text = section.text[:room]
+        room -= len(text)
+        sections.append(
+            VersionTextSectionResponse(section=section.section, page=section.page, text=text)
+        )
+    return DocumentVersionTextResponse(
+        filename=name,
+        version=version,
+        sections=sections,
+        truncated=room <= 0 and sum(len(s.text) for s in parsed) > VERSION_TEXT_MAX_CHARS,
     )
 
 

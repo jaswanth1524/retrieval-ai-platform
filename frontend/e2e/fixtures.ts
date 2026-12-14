@@ -185,6 +185,8 @@ export class MockApi {
   unanswered: object[] = [];
   /** GET /documents/{f}/versions, by filename (needs config.document_versions_enabled). */
   versions: Record<string, object[]> = {};
+  /** GET /documents/{f}/versions/{v}/text sections, by "filename@version" ("current" too). */
+  versionTexts: Record<string, object[]> = {};
   /** Every POST /documents/{f}/versions/{v}/restore, as "filename@version". */
   readonly restoredVersions: string[] = [];
   /** GET /documents uploaded_ats (Unix seconds) and duplicate_groups. */
@@ -579,6 +581,15 @@ export class MockApi {
         (name) => this.documents.includes(name) && this.reindexableFilenames.includes(name),
       );
       return this.json(route, 202, { jobs: due.map((name) => this.startJob(name)), deferred: [] });
+    }
+
+    const versionText = /^\/documents\/([^/]+)\/versions\/([^/]+)\/text$/.exec(path);
+    if (versionText) {
+      const filename = decodeURIComponent(versionText[1]);
+      const version = decodeURIComponent(versionText[2]);
+      const sections = this.versionTexts[`${filename}@${version}`];
+      if (!sections) return this.json(route, 404, { detail: 'No such version.' });
+      return this.json(route, 200, { filename, version, sections, truncated: false });
     }
 
     const versionRoute = /^\/documents\/([^/]+)\/versions(?:\/([^/]+)\/restore)?$/.exec(path);
