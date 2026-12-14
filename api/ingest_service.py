@@ -26,6 +26,7 @@ from api.documents import (
 )
 from api.ingestion import EmbeddingProvider as IngestEmbeddingProvider
 from api.ingestion import IngestResult, filename_write_lock, ingest_chunks
+from api.language_check import language_warning
 from api.metrics import ingest_stage_seconds
 from api.parse_isolation import parse_with_limit
 from api.parsers.common import DocumentTooLongError, front_matter_tags
@@ -248,7 +249,12 @@ class IngestService:
             chunks_reused=result.chunks_reused,
             chunks_removed=result.chunks_removed,
             duplicate_of=self._same_bytes_as(sections[0].filename, digest),
-            warnings=tuple(getattr(sections, "warnings", ())),
+            warnings=tuple(getattr(sections, "warnings", ()))
+            + tuple(
+                warning
+                for warning in (language_warning(sections, self._settings.dense_embedding_model),)
+                if warning
+            ),
         )
 
     def _same_bytes_as(self, filename: str, digest: str) -> str | None:

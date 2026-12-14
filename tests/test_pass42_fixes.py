@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from qdrant_client import QdrantClient, models
@@ -10,7 +11,9 @@ from qdrant_client import QdrantClient, models
 from api.answer_cache import answer_cache_key
 from api.embeddings import EmbeddedText
 from api.ingest_service import IngestService
+from api.language_check import language_warning
 from api.llm import ChatMessage
+from api.parsers.common import DocumentSection
 from api.pipeline import RagPipeline
 from api.pipeline_core import second_hop_query
 from api.repository import VectorRepository
@@ -170,3 +173,35 @@ def test_a_second_hop_that_still_declines_keeps_the_first_answer() -> None:
     grounded = _pipeline(still, insufficient_context_second_hop=True).answer(question)
     assert still.calls == 2 and grounded.answer == DECLINE
     assert [source.filename for source in grounded.sources] == []
+
+
+# The ingest warning for a non-English document under an English-only dense model ------
+
+
+def _sections(path: str) -> list[DocumentSection]:
+    text = Path(path).read_text(encoding="utf-8")
+    return [DocumentSection(filename=Path(path).name, page=1, section="", text=text)]
+
+
+def test_a_non_english_document_is_flagged_only_under_an_english_only_model() -> None:
+    spanish = _sections("eval/corpus_multilingual/politica_de_viajes.md")
+    german = _sections("eval/corpus_multilingual/urlaubsrichtlinie.md")
+    english = _sections("eval/corpus_handbook/travel_policy.md")
+    model = "BAAI/bge-small-en-v1.5"
+    assert language_warning(spanish, model) is not None
+    assert language_warning(german, model) is not None
+    assert language_warning(english, model) is None
+    assert language_warning(spanish, "intfloat/multilingual-e5-large") is None
+    short = [DocumentSection(filename="a.md", page=1, section="", text="Hola, ¿qué tal?")]
+    assert language_warning(short, model) is None
+
+
+def test_the_warning_reaches_the_ingest_result() -> None:
+    settings = make_test_settings(**in_memory_qdrant("language"))
+    repository = VectorRepository(QdrantClient(":memory:"))
+    content = Path("eval/corpus_multilingual/securite_informatique.md").read_bytes()
+    outcome = IngestService(repository, _Embedder(), settings).ingest("securite.md", content)
+    assert any("isn't English" in warning for warning in outcome.warnings)
+    english = Path("eval/corpus_handbook/security_policy.md").read_bytes()
+    plain = IngestService(repository, _Embedder(), settings).ingest("security.md", english)
+    assert plain.warnings == ()
