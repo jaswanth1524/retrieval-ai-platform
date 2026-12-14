@@ -95,7 +95,7 @@ from api.storage import check_writable_storage, enabled_store_directories, requi
 from api.url_fetch import fetch_document, fetch_slots
 from api.url_refresh import UrlRefresher
 from api.version import app_version
-from api.watch import FolderWatcher, WatchedJob, watch_folders
+from api.watch import FolderWatcher, WatchedJob, WatchSource, watch_folders
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import (
     WorkspaceError,
@@ -412,8 +412,29 @@ def watch_target(settings: AppSettings) -> AppSettings:
     return settings_for(settings, name)
 
 
-def start_folder_watcher(settings: AppSettings) -> FolderWatcher:
-    """Start indexing WATCH_DIR into WATCH_WORKSPACE (api/watch.py)."""
+def start_s3_watcher(settings: AppSettings) -> FolderWatcher:
+    """Start indexing S3_BUCKET into S3_WORKSPACE (api/s3_source.py): a watcher whose
+    source is the bucket, with S3_*'s settings in place of WATCH_*'s."""
+
+    from api.s3_source import S3Source
+
+    bucket = settings.model_copy(
+        update={
+            "watch_workspace": settings.s3_workspace,
+            "watch_include": settings.s3_include,
+            "watch_exclude": settings.s3_exclude,
+            "watch_interval_seconds": settings.s3_interval_seconds,
+            "watch_delete_missing": settings.s3_delete_missing,
+            "watch_keep_paths": settings.s3_keep_paths,
+        }
+    )
+    source = S3Source(bucket)
+    return start_folder_watcher(bucket, source=source)
+
+
+def start_folder_watcher(settings: AppSettings, source: WatchSource | None = None) -> FolderWatcher:
+    """Start indexing WATCH_DIR into WATCH_WORKSPACE (api/watch.py), or ``source`` (a
+    bucket) into it."""
 
     target = watch_target(settings)
     repository = VectorRepository(get_qdrant_client())
@@ -427,7 +448,8 @@ def start_folder_watcher(settings: AppSettings) -> FolderWatcher:
     # The same store requests use for that workspace (one per process, not a second).
     raw_store = raw_store_for(target)
     settings = target
-    folder = str(Path(settings.watch_dir).resolve())
+    # What its documents are marked as indexed from: only those are its to delete.
+    folder = source.label if source is not None else str(Path(settings.watch_dir).resolve())
     service = IngestService(
         repository,
         get_embedding_provider(),
@@ -497,7 +519,13 @@ def start_folder_watcher(settings: AppSettings) -> FolderWatcher:
         delete_indexed_document(repository, settings, raw_store, filename)
 
     watcher = FolderWatcher(
-        settings, list_indexed, enqueue, delete, job_lookup, list_owned=list_owned
+        settings,
+        list_indexed,
+        enqueue,
+        delete,
+        job_lookup,
+        list_owned=list_owned,
+        source=source,
     )
     watcher.start()
     return watcher
@@ -965,6 +993,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             watchers.append(
                 start_folder_watcher(settings.model_copy(update=folder.settings_update()))
             )
+        if settings.s3_bucket.strip():
+            watchers.append(start_s3_watcher(settings))
         watcher = watchers[0] if watchers else None
         # For GET /watch and POST /watch/scan.
         app.state.watcher = watcher

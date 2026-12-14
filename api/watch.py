@@ -32,7 +32,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from fastapi import HTTPException
 
@@ -392,6 +392,49 @@ def read_regular_file(path: Path, max_bytes: int) -> bytes:
     return content
 
 
+class WatchSource(Protocol):
+    """Where a watcher's files are: a local folder (``LocalFolder``) or an S3-compatible
+    bucket (``api.s3_source.S3Source``)."""
+
+    label: str
+
+    def available(self) -> str | None:
+        """Why nothing can be watched now (said in the status), or None."""
+        ...
+
+    def scan(self, max_bytes: int, path_filter: PathFilter, *, keep_paths: bool) -> FolderScan: ...
+
+    def read(self, state: FileState, max_bytes: int) -> bytes: ...
+
+    def present_names(self, *, keep_paths: bool) -> set[str] | None:
+        """Every name there, watched or not (None when it can't be listed): a file only
+        filtered out keeps its document."""
+        ...
+
+
+class LocalFolder:
+    """WATCH_DIR's folder as a ``WatchSource``."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self.label = str(root)
+
+    def available(self) -> str | None:
+        if self._root.is_dir():
+            return None
+        logger.warning("WATCH_DIR %s is not a directory; nothing to watch.", self._root)
+        return f"{self._root}: not a directory"
+
+    def scan(self, max_bytes: int, path_filter: PathFilter, *, keep_paths: bool) -> FolderScan:
+        return scan_folder(self._root, max_bytes, path_filter, keep_paths=keep_paths)
+
+    def read(self, state: FileState, max_bytes: int) -> bytes:
+        return read_regular_file(state.path, max_bytes)
+
+    def present_names(self, *, keep_paths: bool) -> set[str] | None:
+        return names_on_disk(self._root, keep_paths=keep_paths)
+
+
 class FolderWatcher(BackgroundLoop):
     """Keeps one workspace's index in step with one folder (the settings it is given
     point at that workspace)."""
@@ -406,8 +449,11 @@ class FolderWatcher(BackgroundLoop):
         clock: Callable[[], float] = time.monotonic,
         *,
         list_owned: ListOwned | None = None,
+        source: WatchSource | None = None,
     ) -> None:
-        self._root = Path(settings.watch_dir)
+        self._source: WatchSource = source or LocalFolder(Path(settings.watch_dir))
+        # What the watcher is called in logs and its status: the folder, or s3://...
+        self._root = self._source.label
         # The workspace it indexes into, as configured ("" = the default).
         self.workspace = settings.watch_workspace.strip()
         self._list_owned = list_owned
@@ -484,12 +530,12 @@ class FolderWatcher(BackgroundLoop):
             "retrying": [],
             "gave_up": [],
         }
-        if not self._root.is_dir():
-            logger.warning("WATCH_DIR %s is not a directory; nothing to watch.", self._root)
-            self._record_status(0, [f"{self._root}: not a directory"], done)
+        unavailable = self._source.available()
+        if unavailable is not None:
+            self._record_status(0, [unavailable], done)
             return done
         self._check_jobs(done)
-        scan = scan_folder(self._root, self._max_bytes, self._filter, keep_paths=self._keep_paths)
+        scan = self._source.scan(self._max_bytes, self._filter, keep_paths=self._keep_paths)
         files = scan.files
         if len(self._reported) > _MAX_REPORTED:
             self._reported.clear()  # said again, at worst, rather than kept forever
@@ -530,7 +576,7 @@ class FolderWatcher(BackgroundLoop):
                 done["deferred"].append(name)
                 continue
             try:
-                content = read_regular_file(state.path, self._max_bytes)
+                content = self._source.read(state, self._max_bytes)
                 job_id = self._enqueue(name, content, state.mtime)
             except HTTPException as exc:
                 # The backlog is full (503) or the disk nearly is (507, MIN_FREE_BYTES):
@@ -740,7 +786,7 @@ class FolderWatcher(BackgroundLoop):
         # Out of the scan isn't off the disk: a file now filtered out (a tightened
         # WATCH_EXCLUDE), over a lowered MAX_UPLOAD_BYTES or swapped for a link is
         # still there, and its document stays.
-        present = names_on_disk(self._root, keep_paths=self._keep_paths)
+        present = self._source.present_names(keep_paths=self._keep_paths)
         if present is None:
             self._stand_down(
                 "incomplete",

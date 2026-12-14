@@ -3,6 +3,7 @@
 import logging
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     Field,
@@ -893,6 +894,42 @@ class AppSettings(BaseSettings):
     # startup.
     watch_dirs: str = Field(default="", max_length=8000)
 
+    # An S3-compatible bucket (AWS S3, MinIO, R2, ...) watched like a folder (api/
+    # s3_source.py): its supported objects under S3_PREFIX indexed into S3_WORKSPACE and
+    # kept in step every S3_INTERVAL_SECONDS. Empty: off. WATCH_INCLUDE/EXCLUDE's rules
+    # with S3_INCLUDE/S3_EXCLUDE; an object is read once it is unchanged across two
+    # listings, as a watched file is.
+    s3_bucket: str = ""
+    # The service's address (https://s3.eu-west-1.amazonaws.com, http://minio:9000).
+    s3_endpoint: str = "https://s3.amazonaws.com"
+    # Only objects whose key starts with this ("reports/").
+    s3_prefix: str = ""
+    # The region requests are signed for (MinIO accepts us-east-1).
+    s3_region: str = "us-east-1"
+    # path: https://endpoint/bucket/key (MinIO, most); virtual: https://bucket.endpoint/key.
+    s3_addressing: Literal["path", "virtual"] = "path"
+    # The access key and its secret (a key that can list and read the bucket, no more).
+    s3_access_key_id: str = ""
+    # The access key's secret.
+    s3_secret_access_key: SecretStr = SecretStr("")
+    # A temporary credential's session token, if it is one.
+    s3_session_token: SecretStr = SecretStr("")
+    # Allow an http:// endpoint (a MinIO on the same host or network); https otherwise.
+    s3_allow_http: bool = False
+    # How often the bucket is listed.
+    s3_interval_seconds: float = Field(default=300.0, ge=10.0, le=86_400.0)
+    # Delete the documents of objects gone from the bucket (only ones it indexed; never
+    # after a listing that failed part way, nor when it lists nothing at all).
+    s3_delete_missing: bool = False
+    # Keep the key's folders in the document's name (reports/q1.pdf), else its own name.
+    s3_keep_paths: bool = True
+    # The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
+    s3_workspace: str = ""
+    # Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
+    s3_include: str = Field(default="", max_length=4000)
+    # Glob patterns of keys to leave out (see above).
+    s3_exclude: str = Field(default="", max_length=4000)
+
     # POST /documents/from-url (off by default): the server downloads a document from a
     # URL and indexes it like an upload (MAX_UPLOAD_BYTES applies). Only public
     # addresses are fetched unless URL_INGEST_ALLOW_PRIVATE is set — the request comes
@@ -1070,6 +1107,24 @@ class AppSettings(BaseSettings):
         """Whether requests need a key: API_KEY or API_KEYS_FILE is set."""
 
         return bool(self.api_key or self.api_keys_file)
+
+    @model_validator(mode="after")
+    def _s3_endpoint_is_https(self) -> "AppSettings":
+        if not self.s3_bucket.strip():
+            return self
+        endpoint = urlsplit(self.s3_endpoint.strip())
+        if (
+            endpoint.scheme not in ("https", "http")
+            or not endpoint.hostname
+            or "@" in endpoint.netloc
+        ):
+            raise ValueError("S3_ENDPOINT must be an http(s) address without credentials in it.")
+        if endpoint.scheme == "http" and not self.s3_allow_http:
+            raise ValueError(
+                "S3_ENDPOINT is http: the requests carry the signed key, readable on the "
+                "way. Use https, or set S3_ALLOW_HTTP for a service on a trusted network."
+            )
+        return self
 
     @model_validator(mode="after")
     def _trusted_header_needs_its_guards(self) -> "AppSettings":

@@ -236,6 +236,21 @@ Keeping the index in step with folders on the server.
 - **`WATCH_RETRY_MAX_SECONDS`** (number; default `3600.0`; ≥ 2.0, ≤ 604800.0) — Longest wait between retries of a failing watched file (see above).
 - **`WATCH_INCLUDE`** (text; default empty; at most 4000 characters) — Which files under WATCH_DIR are watched: comma-separated glob patterns. One with no "/" matches a file name ("\*.py"), one with a "/" the path under WATCH_DIR ("drafts/\*"). With WATCH_INCLUDE set only matching files are; WATCH_EXCLUDE leaves matching files (and directories, by name) out. An excluded file is never deleted by WATCH_DELETE_MISSING. Empty = every supported file.
 - **`WATCH_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of watched files and directories to leave out (see above).
+- **`S3_BUCKET`** (text; default empty) — An S3-compatible bucket (AWS S3, MinIO, R2, ...) watched like a folder (api/ s3_source.py): its supported objects under S3_PREFIX indexed into S3_WORKSPACE and kept in step every S3_INTERVAL_SECONDS. Empty: off. WATCH_INCLUDE/EXCLUDE's rules with S3_INCLUDE/S3_EXCLUDE; an object is read once it is unchanged across two listings, as a watched file is.
+- **`S3_ENDPOINT`** (text; default `https://s3.amazonaws.com`) — The service's address (https://s3.eu-west-1.amazonaws.com, http://minio:9000).
+- **`S3_PREFIX`** (text; default empty) — Only objects whose key starts with this ("reports/").
+- **`S3_REGION`** (text; default `us-east-1`) — The region requests are signed for (MinIO accepts us-east-1).
+- **`S3_ADDRESSING`** ("path" or "virtual"; default `path`) — path: https://endpoint/bucket/key (MinIO, most); virtual: https://bucket.endpoint/key.
+- **`S3_ACCESS_KEY_ID`** (text; default empty) — The access key and its secret (a key that can list and read the bucket, no more).
+- **`S3_SECRET_ACCESS_KEY`** (text; default empty) — The access key's secret.
+- **`S3_SESSION_TOKEN`** (text; default empty) — A temporary credential's session token, if it is one.
+- **`S3_ALLOW_HTTP`** (true/false; default false) — Allow an http:// endpoint (a MinIO on the same host or network); https otherwise.
+- **`S3_INTERVAL_SECONDS`** (number; default `300.0`; ≥ 10.0, ≤ 86400.0) — How often the bucket is listed.
+- **`S3_DELETE_MISSING`** (true/false; default false) — Delete the documents of objects gone from the bucket (only ones it indexed; never after a listing that failed part way, nor when it lists nothing at all).
+- **`S3_KEEP_PATHS`** (true/false; default true) — Keep the key's folders in the document's name (reports/q1.pdf), else its own name.
+- **`S3_WORKSPACE`** (text; default empty) — The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
+- **`S3_INCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
+- **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above).
 
 ## Web sources
 
