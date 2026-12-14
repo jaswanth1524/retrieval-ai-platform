@@ -183,7 +183,9 @@ def run_batch_job(
             job.answers.append(result)
         # finished_at first: a reader of state "done" read finished_at null between them.
         job.finished_at = time.time()
-        job.state = "cancelled" if job.cancel.is_set() else "done"
+        # A cancel that came after the last answer stopped nothing: the job is done.
+        stopped_early = len(job.answers) < len(job.questions)
+        job.state = "cancelled" if job.cancel.is_set() and stopped_early else "done"
     except Exception as exc:  # noqa: BLE001 - the job's own failure, kept for its reader
         job.error = str(exc)[:300]
         job.finished_at = time.time()

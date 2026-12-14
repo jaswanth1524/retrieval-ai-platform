@@ -14,7 +14,6 @@ headers alone, and counts bytes for a body sent without a ``Content-Length``.
 from __future__ import annotations
 
 import functools
-import hmac
 import ipaddress
 import json
 import logging
@@ -30,6 +29,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from api.audit import set_actor
 from api.dependencies import (
     READ_ONLY_KEY_ERROR,
+    _same_key,
     get_app_settings,
     key_grant,
     metrics_key_matches,
@@ -355,20 +355,42 @@ PROXY_SECRET_HEADER = b"x-docrag-proxy-secret"
 _USER_NAME_RE = re.compile(r"[^\x00-\x1f\x7f]{1,200}")
 
 
+def _user_header(settings: AppSettings) -> bytes:
+    return settings.trusted_header_user.strip().lower().encode("ascii")
+
+
+def proxy_vouched(settings: AppSettings, headers: Mapping[bytes, bytes]) -> bool:
+    """Whether the request carries TRUSTED_HEADER_SECRET: it came through the proxy
+    (compared as digests, as keys are, so timing says nothing of the secret's length)."""
+
+    if not _user_header(settings):
+        return False
+    supplied = headers.get(PROXY_SECRET_HEADER, b"")
+    return _same_key(supplied, settings.trusted_header_secret.get_secret_value())
+
+
+def repeated_sign_in_header(settings: AppSettings, raw_headers: list[tuple[bytes, bytes]]) -> bool:
+    """A sign-in header sent twice (a proxy that adds rather than replaces): which copy
+    counts would depend on their order, so the request is refused, as a repeated
+    X-API-Key is."""
+
+    name = _user_header(settings)
+    if not name:
+        return False
+    names = [key.lower() for key, _ in raw_headers]
+    return names.count(name) > 1 or names.count(PROXY_SECRET_HEADER) > 1
+
+
 def signed_in_user(settings: AppSettings, headers: Mapping[bytes, bytes]) -> str | None:
     """The user TRUSTED_HEADER_USER names, when the proxy's secret came with it and no
     X-API-Key did (a key is judged as a key); None otherwise: without the secret the
     header is anyone's to send."""
 
-    name = settings.trusted_header_user.strip().lower().encode("latin-1")
-    if not name or b"x-api-key" in headers:
+    name = _user_header(settings)
+    if not name or b"x-api-key" in headers or not proxy_vouched(settings, headers):
         return None
     user = headers.get(name, b"").decode("utf-8", "replace").strip()
-    expected = settings.trusted_header_secret.get_secret_value().encode()
-    supplied = headers.get(PROXY_SECRET_HEADER, b"")
-    if not user or not expected or not hmac.compare_digest(supplied, expected):
-        return None
-    return user if _USER_NAME_RE.fullmatch(user) else None
+    return user if user and _USER_NAME_RE.fullmatch(user) else None
 
 
 class RequestGuardMiddleware:
@@ -499,13 +521,19 @@ class RequestGuardMiddleware:
             if sum(1 for key, _ in raw_headers if key.lower() == b"x-api-key") > 1:
                 await _reject(send, 400, "Send a single X-API-Key header.")
                 return
+            if repeated_sign_in_header(settings, raw_headers):
+                await _reject(send, 400, "Send a single sign-in header.")
+                return
             scraping = path == "/metrics" and metrics_key_matches(
                 settings, headers.get(b"x-api-key")
             )
+            # Through the proxy (its secret): every user shares the proxy's address, so
+            # its wrong-key lockout would shut them all out for one client's stale key.
+            vouched = proxy_vouched(settings, headers)
             # The scrape keeps working while an address is locked out: behind one proxy
             # every client shares that address, and the alert for the guessing is read
             # through this scrape. METRICS_KEY opens /metrics alone (doctor wants it long).
-            locked = 0.0 if scraping else self._locked_out(scope, settings)
+            locked = 0.0 if scraping or vouched else self._locked_out(scope, settings)
             if locked > 0:
                 self._refused(scope, "locked_out")
                 await _reject_rate_limited(send, locked)
@@ -521,12 +549,26 @@ class RequestGuardMiddleware:
                     else key_grant(settings, headers.get(b"x-api-key"))
                 )
                 if grant is None:
-                    self._refused(scope, "invalid" if headers.get(b"x-api-key") else "missing")
+                    reason = "invalid" if headers.get(b"x-api-key") else "missing"
+                    if (
+                        reason == "missing"
+                        and _user_header(settings)
+                        and _user_header(settings) in headers
+                    ):
+                        # The sign-in header without the proxy's secret (or with a wrong
+                        # one): a proxy misconfigured, or someone sending it themselves.
+                        reason = "proxy_secret"
+                    self._refused(scope, reason)
                     # Counted on every method: guessing the key is the attempt to limit —
                     # by its own limit too, so a server without RATE_LIMIT_PER_MINUTE isn't
-                    # open to unlimited guesses.
-                    wait = max(
-                        self._rate_limited(scope, settings), self._failed_key(scope, settings)
+                    # open to unlimited guesses. Not for a request the proxy vouched for.
+                    wait = (
+                        0.0
+                        if vouched
+                        else max(
+                            self._rate_limited(scope, settings),
+                            self._failed_key(scope, settings),
+                        )
                     )
                     if wait > 0:
                         await _reject_rate_limited(send, wait)

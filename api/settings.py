@@ -1130,6 +1130,8 @@ class AppSettings(BaseSettings):
     def _trusted_header_needs_its_guards(self) -> "AppSettings":
         if not self.trusted_header_user.strip():
             return self
+        if not re.fullmatch(r"[A-Za-z0-9-]+", self.trusted_header_user.strip()):
+            raise ValueError("TRUSTED_HEADER_USER must be a header name: letters, digits and '-'.")
         if len(self.trusted_header_secret.get_secret_value()) < 32:
             raise ValueError(
                 "TRUSTED_HEADER_USER needs TRUSTED_HEADER_SECRET, at least 32 characters: "

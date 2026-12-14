@@ -18,8 +18,9 @@ Requests are in `docrag_http_request_seconds` (by method, route template and sta
 class; the time to the start of the response), and refused API keys in
 `docrag_auth_failures_total` (by reason: `missing`, `invalid`, `read_only`, `workspace` for a key kept out
 of the workspace asked for, `locked_out` for a client past
-`FAILED_KEY_ATTEMPTS_PER_MINUTE` whose key wasn't checked, and `cross_site` for requests
-the cross-site guard refused). `DocragKeyGuessing` alerts on the `invalid` and
+`FAILED_KEY_ATTEMPTS_PER_MINUTE` whose key wasn't checked, `cross_site` for requests
+the cross-site guard refused, and `proxy_secret` for `TRUSTED_HEADER_USER`'s header sent
+without the proxy's secret or with a wrong one). `DocragKeyGuessing` alerts on the `invalid` and
 `locked_out` refusals; the dashboard charts both (refused keys by reason, and request
 time p95 by route).
 

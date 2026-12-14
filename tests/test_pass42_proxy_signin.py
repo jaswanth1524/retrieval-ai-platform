@@ -82,3 +82,55 @@ def test_it_needs_a_long_secret_a_key_and_the_cross_site_guard() -> None:
         make_settings(**{**base, "api_key": ""}, trusted_header_secret=SECRET)
     with pytest.raises(ValidationError, match="CROSS_SITE_GUARD"):
         make_settings(**base, trusted_header_secret=SECRET, cross_site_guard=False)
+
+
+def test_a_repeated_sign_in_header_is_refused(reader: TestClient) -> None:
+    doubled = [
+        ("Remote-User", "admin"),
+        ("Remote-User", "alice"),
+        ("X-DocRAG-Proxy-Secret", SECRET),
+    ]
+    assert reader.get("/documents", headers=doubled).status_code == 400
+    two_secrets = [("Remote-User", "alice"), ("X-DocRAG-Proxy-Secret", SECRET)] * 1 + [
+        ("X-DocRAG-Proxy-Secret", SECRET)
+    ]
+    assert reader.get("/documents", headers=two_secrets).status_code == 400
+
+
+def test_one_client_guessing_keys_behind_the_proxy_does_not_lock_out_signed_in_users(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for client in _client(monkeypatch, failed_key_attempts_per_minute=2):
+        for _ in range(4):
+            client.get("/documents", headers={"X-API-Key": "stale-key"})
+        assert client.get("/documents", headers={"X-API-Key": "stale-key"}).status_code == 429
+        assert client.get("/documents", headers=SIGNED_IN).status_code == 200
+
+
+def test_a_missing_proxy_secret_is_its_own_refusal_reason(reader: TestClient) -> None:
+    from api.metrics import auth_failures_total
+
+    before = auth_failures_total.labels(reason="proxy_secret")._value.get()
+    assert reader.get("/documents", headers={"Remote-User": "alice"}).status_code == 401
+    assert auth_failures_total.labels(reason="proxy_secret")._value.get() == before + 1
+
+
+def test_the_header_name_must_be_a_header_name() -> None:
+    with pytest.raises(ValidationError, match="header name"):
+        make_settings(
+            api_key="k" * 32, trusted_header_user="Remote User", trusted_header_secret=SECRET
+        )
+
+
+def test_a_cancel_after_the_last_answer_leaves_the_job_done() -> None:
+    from api.batch_jobs import BatchJob, run_batch_job
+
+    job = BatchJob("j", "c", ["a", "b"])
+
+    def answer(question: str, should_stop: Any) -> str:
+        if question == "b":
+            job.cancel.set()  # pressed as the last one finished
+        return question.upper()
+
+    run_batch_job(job, lambda: lambda: None, answer, lambda q, e: None, report=lambda _j: None)
+    assert job.state == "done" and job.answers == ["A", "B"]
