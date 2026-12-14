@@ -57,6 +57,7 @@ GUARDED_PREFIXES = (
     "/backups",
     "/admin",
     "/shares",
+    "/extractions",
     "/docs",
     "/redoc",
 )

@@ -180,3 +180,51 @@ def test_the_cli_writes_the_table_as_csv() -> None:
         "a.pdf,40,p. 3,",
         "b.pdf,,,No indexed document by that name.",
     ]
+
+
+def test_every_route_but_the_open_ones_goes_through_the_guard() -> None:
+    """/extractions was left out of GUARDED_PREFIXES: its own key check held, but the
+    guard's (proxy sign-in, rate limit, body size, failed keys, cross-site) never ran,
+    and a user signed in through the proxy got a 401. Any new route left out fails here."""
+
+    from api.main import create_app
+    from api.request_guard import is_guarded_path
+
+    def paths(routes: Any) -> Any:
+        for route in routes:
+            if hasattr(route, "original_router"):
+                yield from paths(route.original_router.routes)
+            elif getattr(route, "path", None):
+                yield route.path
+
+    open_paths = {"/health", "/health/ready", "/config"}
+    unguarded = {
+        path
+        for path in paths(create_app().routes)
+        if path not in open_paths and not is_guarded_path(path.split("{")[0].rstrip("/"))
+    }
+    assert unguarded == set()
+
+
+def test_a_user_signed_in_through_the_proxy_can_extract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "s" * 40
+    clear_dependency_caches()
+    settings = make_settings(
+        api_key="k" * 32,
+        trusted_header_user="Remote-User",
+        trusted_header_secret=secret,
+        extraction_enabled=True,
+    )
+    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
+    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
+    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
+        started = client.post(
+            "/extractions",
+            json={"fields": [{"name": "value"}], "filenames": ["c.md"]},
+            headers={"Remote-User": "alice", "X-DocRAG-Proxy-Secret": secret},
+        )
+    monkeypatch.undo()
+    clear_dependency_caches()
+    assert started.status_code == 202, started.text
