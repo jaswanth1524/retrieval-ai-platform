@@ -120,11 +120,13 @@ def parse_extraction(
     values: list[ExtractedValue] = []
     for item in fields:
         raw = replies.get(item.name.strip().casefold())
-        if raw is None or not raw.strip() or NOT_FOUND.casefold() in raw.casefold():
+        value = strip_citation_markers(raw or "", len(passages)).strip().strip("*.").strip()
+        # The model's "NOT FOUND" (as the prompt asks), not a value that says "not found".
+        if not value or value.casefold() == NOT_FOUND.casefold():
             values.append(ExtractedValue(item.name, "not_found"))
             continue
+        raw = raw or ""
         numbers = cited_numbers(raw, len(passages))
-        value = strip_citation_markers(raw, len(passages)).strip().strip("*").strip()
         cited = [source for source in offered if source.source_number in numbers]
         if not cited:
             values.append(ExtractedValue(item.name, "unsupported", value))

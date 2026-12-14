@@ -108,8 +108,10 @@ def is_rate_limited(method: str, path: str) -> bool:
         method == "GET"
         and (
             path in ("/export", "/traces/export", "/admin/migrate/export")
-            # A stored original: a whole file, as sent.
+            # A stored original: a whole file, as sent; or a version's text, parsed from
+            # one (and holding one of the two parse slots while it is).
             or (path.startswith("/documents/") and path.endswith("/original"))
+            or (path.startswith("/documents/") and "/versions/" in path and path.endswith("/text"))
             # A background export's bundle, the whole server in one download.
             or path.startswith("/admin/migrate/export/")
             # A stored backup's download reads a whole archive, like /export.

@@ -228,3 +228,40 @@ def test_a_user_signed_in_through_the_proxy_can_extract(
     monkeypatch.undo()
     clear_dependency_caches()
     assert started.status_code == 202, started.text
+
+
+def test_a_value_that_says_not_found_is_still_a_value() -> None:
+    (value, missing) = parse_extraction(
+        "value: Page not found (404) [1]\nstart_date: NOT FOUND.", FIELDS, PASSAGES
+    )
+    assert (value.status, value.value) == ("found", "Page not found (404)")
+    assert missing.status == "not_found"
+
+
+def test_each_document_waits_its_turn_at_the_local_model(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import api.routes.extraction as routes
+
+    waited: list[str] = []
+    original = routes.wait_for_model
+
+    def counting(settings: Any, should_stop: Any) -> Any:
+        waited.append("x")
+        return (yield from original(settings, should_stop))
+
+    monkeypatch.setattr(routes, "wait_for_model", counting)
+    assert upload_and_wait(client, "c.md", b"# Terms\nThe value is 1.")["state"] == "done"
+    started = client.post(
+        "/extractions", json={"fields": [{"name": "value"}], "filenames": ["c.md"]}
+    )
+    _finished(client, started.json()["extraction_id"])
+    assert waited == ["x"]
+
+
+def test_a_versions_text_counts_against_the_rate_limit() -> None:
+    from api.request_guard import is_rate_limited
+
+    assert is_rate_limited("GET", "/documents/a.md/versions/123/text")
+    assert is_rate_limited("GET", "/documents/a.md/versions/current/text")
+    assert not is_rate_limited("GET", "/documents/a.md/versions")

@@ -38,6 +38,7 @@ from api.routes.deps import (
     VectorRepositoryDep,
 )
 from api.routes.questions import charge_runs
+from api.run_coordination import drain, wait_for_model
 from api.schemas import (
     CitationResponse,
     ExtractedValueResponse,
@@ -137,7 +138,13 @@ def start_extraction(
             return list(pipeline.retrieve(query, filenames=[filename]).context_chunks)
 
         passages = passages_for(whole, budget, fields, search)
-        return extract_row(filename, fields, passages, generator, settings)
+        # Its turn at a local model (OLLAMA_MAX_PARALLEL), as a summary's calls wait:
+        # sent straight away, they queued inside Ollama behind people's questions.
+        slot = drain(wait_for_model(settings, should_stop))
+        try:
+            return extract_row(filename, fields, passages, generator, settings)
+        finally:
+            slot.release()
 
     def failed(filename: str, exc: Exception) -> ExtractionRow:
         return ExtractionRow(filename, error=public_error_message(exc))
