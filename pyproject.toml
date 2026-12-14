@@ -78,7 +78,7 @@ test = [
 dev = [
   "docrag[eval,mcp,test]",
   "mypy>=2.4",
-  "ruff>=0.15",
+  "ruff>=0.17",
 ]
 
 [tool.uv]
