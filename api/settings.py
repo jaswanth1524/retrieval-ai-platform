@@ -708,6 +708,11 @@ class AppSettings(BaseSettings):
     # which passages are kept. 800 (owner-approved, pass 29; was 0): measured with
     # RERANK_CANDIDATES=40, see there; the generation prompt still gets whole passages.
     rerank_max_passage_chars: int = Field(default=800, ge=0, le=100_000)
+    # Which part of a passage longer than that cap the cross-encoder reads: "head" (its
+    # start) or "best" (the cap-sized run of sentences sharing the most content words
+    # with the question; the filename and section prefix stays). Measured, not
+    # adopted (pass 42); "best" changes which passages are kept.
+    rerank_passage_window: Literal["head", "best"] = "head"
     # PDF tables indexed with each row naming its columns ("| City: Paris; Meal: 60 |"),
     # so a table split across passages keeps them. Off. Changes indexed text: turning it
     # on lists every document as chunked under older settings, to re-index.
