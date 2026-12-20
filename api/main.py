@@ -186,6 +186,24 @@ def warn_on_open_host_check(settings: AppSettings) -> None:
         )
 
 
+def warn_on_small_parse_memory_for_ocr(settings: AppSettings) -> None:
+    """Log at startup when OCR is installed but PARSE_MEMORY_LIMIT_MB leaves it too
+    little address space to read a scanned page."""
+
+    from api.parse_isolation import OCR_PARSE_MEMORY_MB
+    from api.parsers.image import ocr_available
+
+    limit = int(settings.parse_memory_limit_mb)
+    if 0 < limit < OCR_PARSE_MEMORY_MB and settings.parse_timeout_seconds and ocr_available():
+        logger.warning(
+            "PARSE_MEMORY_LIMIT_MB=%d is below the %d MB OCR needs: scanned pages and "
+            "images will fail to parse. Raise it to %d (or 0 for no cap).",
+            limit,
+            OCR_PARSE_MEMORY_MB,
+            OCR_PARSE_MEMORY_MB,
+        )
+
+
 class WarmupEmbeddingProvider(Protocol):
     """Minimal embedding surface the warmup step needs."""
 
@@ -1083,6 +1101,7 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_level, settings.log_format)
     warn_on_risky_reranker_config(settings)
     warn_on_open_host_check(settings)
+    warn_on_small_parse_memory_for_ocr(settings)
     warn_on_unconfigured_provider(settings)
     # Inside CORS (add_middleware wraps outward), so its 401/413 answers still carry CORS
     # headers for a separately-hosted frontend.

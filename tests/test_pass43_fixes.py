@@ -49,3 +49,76 @@ def test_the_ci_generator_writes_a_pdf() -> None:
     assert out.startswith(b"%PDF") and len(out) > 1000
 
 
+def test_compose_gives_the_parse_child_room_for_ocr() -> None:
+    from api.parse_isolation import OCR_PARSE_MEMORY_MB
+
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    limit = compose["services"]["api"]["environment"]["PARSE_MEMORY_LIMIT_MB"]
+    assert int(limit.split(":-")[1].rstrip("}")) >= OCR_PARSE_MEMORY_MB
+
+
+def _fake_ocr(monkeypatch: pytest.MonkeyPatch, engine: Any) -> None:
+    module = types.ModuleType("rapidocr_onnxruntime")
+    module.RapidOCR = object  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", module)
+    monkeypatch.setattr("api.parsers.pdf._get_ocr_engine", lambda _cls: engine)
+
+
+def _scanned_pdf() -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (400, 400), "white").save(out, format="PDF", resolution=72)
+    return out.getvalue()
+
+
+def test_running_out_of_parse_memory_in_ocr_is_a_memory_error_not_a_skipped_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Under PARSE_MEMORY_LIMIT_MB the engine's allocation failed, the page was skipped
+    # as unreadable, and the document failed as "no extractable text".
+    pytest.importorskip("pdfplumber")
+    pytest.importorskip("PIL")
+    from api.parsers.pdf import _ocr_pdf_pages, read_images
+
+    def engine(_image: Any) -> Any:
+        raise MemoryError
+
+    _fake_ocr(monkeypatch, engine)
+    with pytest.raises(MemoryError):
+        _ocr_pdf_pages("s.pdf", _scanned_pdf(), [1], make_test_settings())
+    from PIL import Image
+
+    picture = io.BytesIO()
+    Image.new("RGB", (50, 50), "white").save(picture, format="PNG")
+    with pytest.raises(MemoryError):
+        read_images([picture.getvalue()], make_test_settings(), 1)
+
+
+def test_startup_warns_when_the_parse_cap_is_too_small_for_ocr(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from api.main import warn_on_small_parse_memory_for_ocr
+
+    monkeypatch.setattr("api.parsers.image.ocr_available", lambda: True)
+    with caplog.at_level(logging.WARNING, logger="api.main"):
+        warn_on_small_parse_memory_for_ocr(
+            make_test_settings(parse_memory_limit_mb=2048, parse_timeout_seconds=300)
+        )
+        warn_on_small_parse_memory_for_ocr(
+            make_test_settings(parse_memory_limit_mb=4096, parse_timeout_seconds=300)
+        )
+    assert [record.message[:24] for record in caplog.records] == ["PARSE_MEMORY_LIMIT_MB=20"]
+
+
+def test_doctor_says_ocr_needs_more_than_the_parse_cap() -> None:
+    from api.doctor import diagnose
+
+    findings = diagnose(
+        make_test_settings(parse_memory_limit_mb=2048, parse_timeout_seconds=300),
+        ocr_installed=lambda: True,
+        ollama_models=lambda _settings: None,
+    )
+    assert any(f.subject == "PARSE_MEMORY_LIMIT_MB" and f.level == "warning" for f in findings)
+
+

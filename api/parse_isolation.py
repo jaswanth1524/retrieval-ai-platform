@@ -128,6 +128,12 @@ class ParseEnvironmentError(ParseInterruptedError):
     the URL refresher retry it instead of giving the file up for good."""
 
 
+# The address space OCR (the ocr extra: onnxruntime, OpenCV) maps to read a page,
+# measured 3-4 GB on linux/arm64 at 2-8 CPUs: under a smaller PARSE_MEMORY_LIMIT_MB a
+# scanned page hung until PARSE_TIMEOUT_SECONDS, or read as empty.
+OCR_PARSE_MEMORY_MB = 4096
+
+
 def _limit_memory(settings: AppSettings) -> None:
     """PARSE_MEMORY_LIMIT_MB in the parse child (Linux): an address-space cap, so a
     parser blowing up fails with MemoryError in the child instead of the container's

@@ -160,7 +160,9 @@ services:
       IMPORT_SPOOL_DIR: ${IMPORT_SPOOL_DIR:-/app/data/imports}
       # The parse child's address-space cap: a hostile file fails alone with a named
       # error instead of drawing the container's OOM killer (0 in .env turns it off).
-      PARSE_MEMORY_LIMIT_MB: ${PARSE_MEMORY_LIMIT_MB:-2048}
+      # 4096: OCR (UV_EXTRAS=ocr) maps 3-4 GB of address space; under 2048 a scanned
+      # page hung until PARSE_TIMEOUT_SECONDS. The OOM killer still picks the child first.
+      PARSE_MEMORY_LIMIT_MB: ${PARSE_MEMORY_LIMIT_MB:-4096}
     # /app/data holds whatever is turned on in .env: the sqlite job store
     # (JOB_STORE_BACKEND=sqlite), kept originals (RAW_DOCUMENT_DIR=./data/originals,
     # which also enables re-index and a complete GET /export) and ratings
