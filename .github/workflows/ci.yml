@@ -598,26 +598,17 @@ jobs:
           DOCRAG_CI_IMAGE: docrag:ci-ocr
         run: |
           docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d --no-build --wait --wait-timeout 180
-          docker run --rm --entrypoint /app/.venv/bin/python docrag:ci-ocr -c '
-          import io, sys
-          from PIL import Image, ImageDraw, ImageFont
-          page = Image.new("RGB", (1240, 1754), "white")
-          draw = ImageDraw.Draw(page)
-          font = ImageFont.load_default(size=56)
-          draw.text((120, 200), "Parking permits cost", fill="black", font=font)
-          draw.text((120, 300), "forty euros a month.", fill="black", font=font)
-          # Through memory: Pillow's PDF writer maps its output file, which a pipe can't be.
-          out = io.BytesIO()
-          page.save(out, format="PDF", resolution=150)
-          sys.stdout.buffer.write(out.getvalue())
-          ' > /tmp/scanned.pdf
+          docker run --rm -i --entrypoint /app/.venv/bin/python docrag:ci-ocr - \
+            < .github/ci/make_scanned_pdf.py > /tmp/scanned.pdf
+          # Never an empty upload again (a truncated generator wrote nothing and passed).
+          test -s /tmp/scanned.pdf
           job=$(curl -fsS -F "file=@/tmp/scanned.pdf" http://127.0.0.1:8000/documents | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
-          for attempt in $(seq 1 240); do
+          for _ in $(seq 1 240); do
             state=$(curl -fsS "http://127.0.0.1:8000/documents/jobs/$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')
-            case "$state" in done) break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
+            case "$state" in "done") break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
             sleep 2
           done
-          test "$state" = done || { echo "the scanned PDF never finished: $state"; exit 1; }
+          test "$state" = "done" || { echo "the scanned PDF never finished: $state"; exit 1; }
           curl -fsS http://127.0.0.1:8000/documents/scanned.pdf/content \
             | python3 -c 'import json,sys; text=json.dumps(json.load(sys.stdin)).lower(); assert "parking" in text and "forty" in text, text[:500]; print("ocr page read")'
 
