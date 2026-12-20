@@ -53,6 +53,10 @@ WORKDIR /app
 # apt, glibc, util-linux, pam, openssl, zlib and zstd, 16 still in the newest upstream
 # digest); the base pin still fixes everything else.
 ARG UV_EXTRAS=""
+# CI and release builds set this to the day (the release run): a new value re-runs the
+# upgrade below, which the build cache otherwise kept from the first build that ran it
+# (pass 43: 24 packages behind, with fixable HIGH advisories, under an unchanged Dockerfile).
+ARG APT_REFRESH=""
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends tini \

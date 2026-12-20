@@ -434,12 +434,19 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Day stamp for the apt upgrade layer
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           load: true
           tags: docrag:ci
+          # Re-runs the image's apt upgrade daily: cached, it stayed as old as the first
+          # build that ran it (pass 43: 24 packages behind, fixable HIGH in the image).
+          build-args: APT_REFRESH=${{ steps.day.outputs.day }}
           # Its own scope: the release build reads `release`, so what CI writes can't
           # reach a published image.
           cache-from: type=gha,scope=ci
@@ -616,11 +623,17 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Day stamp for the apt upgrade layer
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build image with OCR
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          build-args: UV_EXTRAS=ocr
+          build-args: |
+            UV_EXTRAS=ocr
+            APT_REFRESH=${{ steps.day.outputs.day }}
           load: true
           tags: docrag:ci-ocr
           cache-from: type=gha,scope=ci-ocr

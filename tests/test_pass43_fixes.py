@@ -27,6 +27,9 @@ from tests.factories import make_test_settings
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# ---- CI: the scanned PDF the docker-ocr job uploads ------------------------------------
+
+
 def test_the_ci_scanned_pdf_is_generated_from_a_file_not_an_inline_quoted_script() -> None:
     # The inline `python -c '...'` held "Pillow's" in a comment: the quote ended the
     # shell string, Python ran a truncated script, wrote nothing and exited 0.
@@ -120,6 +123,9 @@ def test_doctor_says_ocr_needs_more_than_the_parse_cap() -> None:
         ollama_models=lambda _settings: None,
     )
     assert any(f.subject == "PARSE_MEMORY_LIMIT_MB" and f.level == "warning" for f in findings)
+
+
+# ---- S3: names as a folder's, listings that aren't ------------------------------------
 
 
 BUCKET_SECRET = "wJalrXUtnFEMI-test-only-K7MDENG"
@@ -258,6 +264,9 @@ def test_doctor_names_what_is_wrong_with_the_bucket(status: int, code: str, said
     assert any(f.subject == "S3_BUCKET" and said in f.message for f in findings)
 
 
+# ---- OTel: no message text, no stop as an error, no query values ----------------------
+
+
 @pytest.fixture
 def spans(monkeypatch: pytest.MonkeyPatch) -> Any:
     sdk = pytest.importorskip("opentelemetry.sdk.trace")
@@ -307,6 +316,9 @@ def test_a_request_span_keeps_only_its_query_names() -> None:
     )
     otel.keep_query_names(span)
     assert span.attributes["url.query"] == "q&limit"
+
+
+# ---- Extraction --------------------------------------------------------------------------
 
 
 def _passage() -> RerankedChunk:
@@ -382,3 +394,16 @@ def test_extractions_stop_with_the_server_and_their_workspace(
         job.state = "cancelled"
 
 
+def test_every_image_build_refreshes_the_apt_upgrade_layer() -> None:
+    # Cached, `apt-get upgrade` stayed as old as the first build that ran it: a fresh
+    # build was 24 packages ahead, with fixable HIGH advisories, under the same Dockerfile.
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert dockerfile.index('ARG APT_REFRESH=""') < dockerfile.index("apt-get upgrade")
+    for name in ("ci.yml", "release.yml"):
+        workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("docker/build-push-action"):
+                    assert "APT_REFRESH=" in str(step["with"].get("build-args", "")), step
+                if "docker buildx build" in str(step.get("run", "")):
+                    assert "APT_REFRESH=" in step["run"], step
