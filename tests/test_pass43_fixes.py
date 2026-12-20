@@ -222,3 +222,54 @@ def test_the_buckets_workspace_is_watched_and_shared_with_no_folder(tmp_path: Pa
         )
 
 
+@pytest.fixture
+def spans(monkeypatch: pytest.MonkeyPatch) -> Any:
+    sdk = pytest.importorskip("opentelemetry.sdk.trace")
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = sdk.TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(otel, "_tracer", provider.get_tracer("test"))
+    return exporter
+
+
+def test_a_failed_model_call_records_its_type_only(spans: Any) -> None:
+    with pytest.raises(RuntimeError):  # noqa: PT012 - the cause is raised inside on purpose
+        with otel.llm_span("openai", "gpt"):
+            try:
+                raise ValueError("near 'the secret prompt' at http://user:pw@host/v1")
+            except ValueError as exc:
+                raise RuntimeError("The provider refused.") from exc
+    (span,) = spans.get_finished_spans()
+    assert span.attributes["error.type"] == "RuntimeError"
+    assert not span.events
+    assert "secret prompt" not in str(span.to_json())
+
+
+def test_a_stopped_stream_is_not_an_error(spans: Any) -> None:
+    def stream() -> Any:
+        with otel.llm_span("ollama", "qwen"):
+            yield "a"
+            yield "b"
+
+    deltas = stream()
+    next(deltas)
+    deltas.close()
+    (span,) = spans.get_finished_spans()
+    assert span.status.is_ok or span.status.status_code.name == "UNSET"
+    assert span.attributes["docrag.stopped"] is True
+
+
+def test_a_request_span_keeps_only_its_query_names() -> None:
+    sdk = pytest.importorskip("opentelemetry.sdk.trace")
+    span = (
+        sdk.TracerProvider()
+        .get_tracer("t")
+        .start_span("GET /documents", attributes={"url.query": "q=alice%20smith&limit=5&q=b"})
+    )
+    otel.keep_query_names(span)
+    assert span.attributes["url.query"] == "q&limit"
+
+
