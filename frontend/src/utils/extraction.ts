@@ -11,7 +11,13 @@ export function parseFields(text: string): { name: string; description: string }
   const fields: { name: string; description: string }[] = [];
   for (const line of text.split('\n')) {
     const [rawName, ...rest] = line.split(':');
-    const name = rawName.trim().replace(/[^\w -]/g, '').slice(0, 64).trim();
+    // Letters and digits of any script, as the server's pattern (Python's \w) takes
+    // them: without the u flag "Prénom" lost its é and a Chinese name vanished.
+    const name = rawName
+      .trim()
+      .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+      .slice(0, 64)
+      .trim();
     if (!name || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
     fields.push({ name, description: rest.join(':').trim().slice(0, 300) });
@@ -37,7 +43,58 @@ export function extractionCsv(job: ExtractionResponse): string {
       if (value?.status === 'unsupported') return 'no source cited';
       return (value?.sources ?? []).map((source) => `p. ${source.page}`).join('; ');
     }),
-    row.error ?? '',
+    row.error ?? (row.truncated ? 'reply cut off: fields after the cut may be missing' : ''),
   ]);
   return toCsv(headers, rows);
+}
+
+/** Named field lists saved in this browser, newest first. */
+export interface FieldList {
+  name: string;
+  text: string;
+}
+
+const FIELD_LISTS_KEY = 'docrag.extractionFieldLists';
+/** Lists kept at most, and the text of each. */
+export const MAX_FIELD_LISTS = 30;
+const MAX_FIELD_LIST_CHARS = 8000;
+
+export function loadFieldLists(): FieldList[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(FIELD_LISTS_KEY) ?? '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(
+        (item): item is FieldList =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as FieldList).name === 'string' &&
+          typeof (item as FieldList).text === 'string',
+      )
+      .slice(0, MAX_FIELD_LISTS);
+  } catch {
+    return [];
+  }
+}
+
+function storeFieldLists(lists: FieldList[]): FieldList[] {
+  const kept = lists.slice(0, MAX_FIELD_LISTS);
+  try {
+    localStorage.setItem(FIELD_LISTS_KEY, JSON.stringify(kept));
+  } catch {
+    // Storage full or off (a private window): the lists last for this page only.
+  }
+  return kept;
+}
+
+/** Saves ``text`` as ``name`` (replacing a list of that name), first in the list. */
+export function saveFieldList(name: string, text: string): FieldList[] {
+  const clean = name.trim().slice(0, 80);
+  if (!clean || !text.trim()) return loadFieldLists();
+  const others = loadFieldLists().filter((item) => item.name !== clean);
+  return storeFieldLists([{ name: clean, text: text.slice(0, MAX_FIELD_LIST_CHARS) }, ...others]);
+}
+
+export function deleteFieldList(name: string): FieldList[] {
+  return storeFieldLists(loadFieldLists().filter((item) => item.name !== name));
 }
