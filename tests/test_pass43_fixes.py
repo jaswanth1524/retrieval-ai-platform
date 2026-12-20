@@ -222,6 +222,42 @@ def test_the_buckets_workspace_is_watched_and_shared_with_no_folder(tmp_path: Pa
         )
 
 
+@pytest.mark.parametrize(
+    ("status", "code", "said"),
+    [
+        (403, "SignatureDoesNotMatch", "S3_SECRET_ACCESS_KEY"),
+        (404, "NoSuchBucket", "S3_BUCKET"),
+        (400, "AuthorizationHeaderMalformed", "S3_REGION"),
+    ],
+)
+def test_doctor_names_what_is_wrong_with_the_bucket(status: int, code: str, said: str) -> None:
+    from api.doctor import diagnose
+    from api.s3_source import check_bucket
+
+    body = f"<Error><Code>{code}</Code><Message>m</Message></Error>".encode()
+    settings = _bucket_settings()
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, content=body)
+
+    problem = check_bucket(settings, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert problem is not None and code in problem and said in problem
+    assert BUCKET_SECRET not in problem and "AKID" not in problem
+    ok = check_bucket(
+        settings,
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(200, content=_listing([]))
+            )
+        ),
+    )
+    assert ok is None
+    findings = diagnose(
+        settings, check_bucket=lambda _settings: problem, ollama_models=lambda _s: None
+    )
+    assert any(f.subject == "S3_BUCKET" and said in f.message for f in findings)
+
+
 @pytest.fixture
 def spans(monkeypatch: pytest.MonkeyPatch) -> Any:
     sdk = pytest.importorskip("opentelemetry.sdk.trace")

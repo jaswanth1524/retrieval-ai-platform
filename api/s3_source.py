@@ -308,3 +308,55 @@ class S3Source:
             raise OSError(f"s3://{self._bucket}/{key}: {type(exc).__name__}") from None
         finally:
             response.close()
+
+
+# What an S3 error code says about the settings, in plain words (``check_bucket``).
+_ERROR_ADVICE = {
+    "SignatureDoesNotMatch": "the secret key doesn't match the access key (S3_SECRET_ACCESS_KEY)",
+    "InvalidAccessKeyId": "the access key isn't known to the service (S3_ACCESS_KEY_ID)",
+    "InvalidToken": "the session token is invalid or expired (S3_SESSION_TOKEN)",
+    "ExpiredToken": "the session token has expired (S3_SESSION_TOKEN)",
+    "NoSuchBucket": "there is no bucket of that name at this endpoint (S3_BUCKET, S3_ENDPOINT)",
+    "AuthorizationHeaderMalformed": "the bucket is in another region (S3_REGION)",
+    "PermanentRedirect": "the bucket is in another region or needs another endpoint "
+    "(S3_REGION, S3_ENDPOINT)",
+    "AccessDenied": "the key may not list the bucket (it needs s3:ListBucket and s3:GetObject)",
+    "AllAccessDisabled": "access to the bucket is disabled",
+}
+
+
+def check_bucket(settings: AppSettings, client: httpx.Client | None = None) -> str | None:
+    """What is wrong with S3_*, from one signed listing of a single key; None when the
+    bucket lists. Never says the credentials themselves."""
+
+    if client is None:
+        with httpx.Client(timeout=httpx.Timeout(10.0), follow_redirects=False) as own:
+            return check_bucket(settings, own)
+    source = S3Source(settings, client)
+    query = "list-type=2&max-keys=1"
+    if source._prefix:
+        query += f"&prefix={quote(source._prefix, safe='')}"
+    try:
+        response = source._get(source._url(query=query))
+    except S3Error as exc:
+        return f"the endpoint can't be reached ({exc})"
+    try:
+        body = response.read()[:MAX_LISTING_BYTES]
+    except httpx.HTTPError:
+        body = b""
+    finally:
+        response.close()
+    code = ""
+    try:
+        root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat, as above
+        if response.status_code == 200 and root.tag == f"{_NS}ListBucketResult":
+            return None
+        code = root.findtext("Code") or root.findtext(f"{_NS}Code") or ""
+    except ElementTree.ParseError:
+        pass
+    if response.status_code == 200:
+        return "the endpoint answered with something that isn't an S3 bucket listing (S3_ENDPOINT)"
+    advice = _ERROR_ADVICE.get(code)
+    named = f" ({code})" if code else ""
+    said = f"listing refused, HTTP {response.status_code}{named}"
+    return f"{said}: {advice}" if advice else said

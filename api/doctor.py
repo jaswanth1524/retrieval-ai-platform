@@ -55,6 +55,12 @@ class Finding:
     message: str
 
 
+def _check_bucket(settings: AppSettings) -> str | None:
+    from api.s3_source import check_bucket
+
+    return check_bucket(settings)
+
+
 def _memory_limit() -> int | None:
     """The cgroup's memory limit (a container), else the machine's memory; None when
     neither can be read."""
@@ -110,6 +116,7 @@ def diagnose(
     ollama_models: Callable[[AppSettings], list[str] | None] | None = None,
     index: IndexSize | None = None,
     ocr_installed: Callable[[], bool] | None = None,
+    check_bucket: Callable[[AppSettings], str | None] | None = None,
 ) -> list[Finding]:
     """Every finding for ``settings`` on this machine; ``chunk_counts`` (document ->
     passages) adds the index's."""
@@ -324,6 +331,18 @@ def diagnose(
                     f"will fail until it is pulled (`ollama pull {wanted}`) or LLM_MODEL "
                     "names one it has"
                     + (f" ({', '.join(sorted(pulled)[:5])})." if pulled else "."),
+                )
+            )
+
+    if settings.s3_bucket.strip():
+        problem = (check_bucket or _check_bucket)(settings)
+        if problem is not None:
+            found.append(
+                Finding(
+                    "warning",
+                    "S3_BUCKET",
+                    f"The bucket {settings.s3_bucket.strip()} can't be listed: {problem}. "
+                    "Nothing in it is indexed until it can (GET /watch says the same).",
                 )
             )
 
