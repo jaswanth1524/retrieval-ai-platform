@@ -1566,6 +1566,8 @@ function App() {
             onAskAbout: askAbout,
             summaryMaxDocuments: config?.summary_max_documents,
             canExtract: Boolean(config?.extraction_enabled),
+            onOpenSource: handleOpenSource,
+            viewerOpen: sourceView !== null,
             onRefreshFromUrl: config?.url_ingest_enabled && !readOnly ? here.refresh : undefined,
             onSetRefreshInterval: readOnly ? undefined : here.setRefreshInterval,
             onRestoreVersion:

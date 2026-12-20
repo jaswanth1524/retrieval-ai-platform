@@ -823,6 +823,10 @@ def read_images(images: Sequence[bytes], settings: AppSettings, budget: int) -> 
                 scale = (OCR_MAX_PAGE_PIXELS / pixels) ** 0.5
                 picture = picture.resize((int(picture.width * scale), int(picture.height * scale)))
             result, _ = engine(np.array(picture))
+        except MemoryError:
+            # PARSE_MEMORY_LIMIT_MB too small for OCR: the document fails with a named
+            # error (parse_memory) rather than every picture being "unreadable".
+            raise
         except Exception:  # noqa: BLE001 - one picture that can't be read is skipped
             logger.warning("OCR could not read a picture; skipping it.", exc_info=True)
             continue
@@ -924,6 +928,10 @@ def _ocr_pdf_pages(
                 import numpy as np
 
                 ocr_result, _ = engine(np.array(image.original))
+            except MemoryError:
+                # Out of PARSE_MEMORY_LIMIT_MB: a named error for the document, where
+                # skipping each page read as "no extractable text".
+                raise
             except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
                 # One unreadable image page must not fail the whole document — before
                 # mixed PDFs were OCR'd, such a page was simply skipped.

@@ -1244,6 +1244,8 @@ export interface ExtractionRowResponse {
   filename: string;
   values?: ExtractedValueResponse[];
   error?: string | null;
+  /** The model's reply stopped at the token limit: fields after the cut are missing. */
+  truncated?: boolean;
 }
 
 export interface ExtractionStartedResponse {

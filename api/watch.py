@@ -201,12 +201,30 @@ def watch_folders(settings: AppSettings) -> list[WatchFolder]:
 
 
 def watched_workspaces(settings: AppSettings) -> set[str]:
-    """The workspaces watched folders index into ("" for the default)."""
+    """The workspaces watched folders and S3_BUCKET index into ("" for the default)."""
 
+    bucket = {settings.s3_workspace.strip()} if settings.s3_bucket.strip() else set()
     try:
-        return {folder.workspace for folder in watch_folders(settings)}
+        return {folder.workspace for folder in watch_folders(settings)} | bucket
     except RuntimeError:
-        return set()
+        return bucket
+
+
+def check_bucket_workspace(settings: AppSettings) -> None:
+    """``RuntimeError`` (startup stops) when S3_BUCKET indexes into a workspace a
+    watched folder also feeds: a name in both would be indexed from each in turn, and
+    each source's deletions would remove the other's documents."""
+
+    if not settings.s3_bucket.strip():
+        return
+    workspace = settings.s3_workspace.strip()
+    for folder in watch_folders(settings):
+        if folder.workspace == workspace:
+            raise RuntimeError(
+                f"S3_BUCKET and the watched folder {folder.path} both feed the "
+                f"{workspace or 'default'} workspace; give the bucket its own "
+                "(S3_WORKSPACE) or the folder its own (WATCH_WORKSPACE / path=>workspace)."
+            )
 
 
 class UnreadableFileError(DocumentError):

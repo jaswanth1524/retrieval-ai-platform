@@ -406,6 +406,12 @@ class DocragClient:
         result: dict[str, Any] = self._json("GET", f"/extractions/{_quote(extraction_id)}")
         return result
 
+    def cancel_extraction(self, extraction_id: str) -> dict[str, Any]:
+        """``POST /extractions/{id}/cancel``: stop before its next document."""
+
+        result: dict[str, Any] = self._json("POST", f"/extractions/{_quote(extraction_id)}/cancel")
+        return result
+
     def calibrate(self, *, apply: bool = False, labels: str = "model") -> dict[str, Any]:
         """``POST /admin/calibrate``: this workspace's suggested RERANK_MIN_SCORE, made its
         own with ``apply``."""

@@ -24,7 +24,7 @@ from api.citations import (
     source_citations,
     strip_citation_markers,
 )
-from api.llm import ChatGenerator, ChatMessage
+from api.llm import ChatGenerator, ChatMessage, stopped_at_token_limit
 from api.prompting import format_context_chunk
 from api.reranking import RerankedChunk
 from api.settings import AppSettings
@@ -67,6 +67,8 @@ class ExtractionRow:
     filename: str
     values: list[ExtractedValue] = dataclasses.field(default_factory=list)
     error: str | None = None
+    # The reply stopped at the token limit: fields after the cut are missing.
+    truncated: bool = False
 
 
 def extraction_messages(
@@ -87,26 +89,78 @@ def extraction_messages(
     ]
 
 
-_LINE_RE = re.compile(r"^\s*(?:[-*]\s*)?\**([^:\n*]{1,64}?)\**\s*:\s*(.*?)\s*$")
+# "name: value" lines, also as list items ("- name:", "1. name:") and with the name in
+# bold or code ("**name**:", "`name`:"), as models write them whatever they're asked.
+_LINE_RE = re.compile(
+    r"^\s*(?:[-*\u2022]|\d{1,2}[.)])?\s*[`*_]*([^:\n`*]{1,64}?)[`*_]*\s*:\s*(.*?)\s*$"
+)
+_JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
+# The model's "NOT FOUND" (as the prompt asks), with whatever it adds after it ("NOT
+# FOUND in the sources [1]"); a value that only contains the words is a value.
+_NOT_FOUND_RE = re.compile(r"^not\s+found\b", re.IGNORECASE)
+# Output tokens one field's line needs at most (a name, a value of a few words, its
+# citation), so a long field list isn't cut off at LLM_MAX_TOKENS.
+TOKENS_PER_FIELD = 40
 
 
-def _replies(text: str) -> dict[str, str]:
-    """``name -> value`` from the reply's ``name: value`` lines, or from a JSON object
-    (some models answer with one whatever they're asked); names compared folded."""
+def _fold(name: str) -> str:
+    """A field name compared without case, and with "_", "-" and spaces alike
+    ("start_date" is "Start date")."""
 
-    stripped = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
-    try:
-        loaded = json.loads(stripped)
-    except ValueError:
-        loaded = None
+    return re.sub(r"[\s_-]+", " ", name).strip().casefold()
+
+
+def _json_value(value: object) -> str | None:
+    """A JSON reply's value as the line form's text: None for null; an object's
+    ``value`` with its ``source``/``sources`` as markers; a list joined."""
+
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        inner = _json_value(value.get("value"))
+        if inner is None:
+            return None
+        cited = value.get("sources", value.get("source"))
+        numbers = cited if isinstance(cited, list) else [cited]
+        markers = " ".join(f"[{n}]" for n in numbers if isinstance(n, int))
+        return f"{inner} {markers}".strip()
+    if isinstance(value, list):
+        parts = [part for part in map(_json_value, value) if part]
+        return ", ".join(parts) if parts else None
+    return str(value)
+
+
+def _replies(text: str) -> dict[str, str | None]:
+    """``name -> value`` (folded names) from the reply's ``name: value`` lines, or from
+    a JSON object (some models answer with one whatever they're asked, in a fence or
+    after a sentence). None: the JSON said null."""
+
+    found = _JSON_OBJECT_RE.search(text)
+    loaded = None
+    if found is not None:
+        try:
+            loaded = json.loads(found.group(0))
+        except ValueError:
+            loaded = None
     if isinstance(loaded, dict):
-        return {str(key).strip().casefold(): str(value) for key, value in loaded.items()}
-    replies: dict[str, str] = {}
+        return {_fold(str(key)): _json_value(value) for key, value in loaded.items()}
+    replies: dict[str, str | None] = {}
     for line in text.splitlines():
         match = _LINE_RE.match(line)
         if match:
-            replies.setdefault(match.group(1).strip().casefold(), match.group(2))
+            replies.setdefault(_fold(match.group(1)), match.group(2))
     return replies
+
+
+def _clean_value(raw: str, sources: int) -> str:
+    """The value without its citation markers or markdown emphasis. A full stop after
+    the citation ("Acme [1].") ends the line, not the value; one before it ("Acme
+    Inc. [1]") and a leading one (".5%") are the value's own."""
+
+    value = strip_citation_markers(raw, sources).strip().strip("*").strip()
+    if re.search(r"\]\s*\.\s*$", raw):
+        value = value.removesuffix(".").rstrip()
+    return value
 
 
 def parse_extraction(
@@ -119,13 +173,11 @@ def parse_extraction(
     offered = source_citations(passages)
     values: list[ExtractedValue] = []
     for item in fields:
-        raw = replies.get(item.name.strip().casefold())
-        value = strip_citation_markers(raw or "", len(passages)).strip().strip("*.").strip()
-        # The model's "NOT FOUND" (as the prompt asks), not a value that says "not found".
-        if not value or value.casefold() == NOT_FOUND.casefold():
+        raw = replies.get(_fold(item.name)) or ""
+        value = _clean_value(raw, len(passages))
+        if not value or _NOT_FOUND_RE.match(value):
             values.append(ExtractedValue(item.name, "not_found"))
             continue
-        raw = raw or ""
         numbers = cited_numbers(raw, len(passages))
         cited = [source for source in offered if source.source_number in numbers]
         if not cited:
@@ -145,12 +197,20 @@ def extract_row(
     generator: ChatGenerator,
     settings: AppSettings,
 ) -> ExtractionRow:
-    """One document's row: one LLM call over ``passages``."""
+    """One document's row: one LLM call over ``passages``, with room for a line per
+    field; ``truncated`` when the reply still stopped at the token limit (the fields
+    after the cut read as not found)."""
 
     if not passages:
         return ExtractionRow(filename, [ExtractedValue(item.name, "not_found") for item in fields])
-    reply = generator.complete(extraction_messages(fields, filename, passages), settings)
-    return ExtractionRow(filename, parse_extraction(reply, fields, passages))
+    budget = max(int(settings.llm_max_tokens), TOKENS_PER_FIELD * len(fields))
+    reply = generator.complete(
+        extraction_messages(fields, filename, passages),
+        settings.model_copy(update={"llm_max_tokens": budget}),
+    )
+    return ExtractionRow(
+        filename, parse_extraction(reply, fields, passages), truncated=stopped_at_token_limit()
+    )
 
 
 def passages_for(

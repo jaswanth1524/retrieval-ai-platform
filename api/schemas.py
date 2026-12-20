@@ -1130,6 +1130,9 @@ class ExtractionRowResponse(BaseModel):
     values: list[ExtractedValueResponse] = []
     # Why this document couldn't be read (the others still were).
     error: str | None = None
+    # The model's reply stopped at the token limit: fields after the cut read as
+    # not found (a smaller field list per run, or a higher LLM_MAX_TOKENS, reads them).
+    truncated: bool = False
 
 
 class ExtractionStartedResponse(BaseModel):

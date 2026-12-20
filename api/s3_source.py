@@ -24,7 +24,12 @@ from xml.etree import ElementTree
 
 import httpx
 
-from api.documents import SUPPORTED_EXTENSIONS
+from api.documents import (
+    SUPPORTED_EXTENSIONS,
+    DocumentError,
+    validate_document_name,
+    validate_upload_filename,
+)
 from api.settings import AppSettings
 from api.watch import FileState, FolderScan, PathFilter
 
@@ -37,6 +42,24 @@ _NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 MAX_LIST_PAGES = 100
 MAX_LISTING_BYTES = 8 * 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+
+
+def stored_name(relative: str, *, keep_paths: bool) -> str | None:
+    """The document name an object below the prefix is stored under, as a watched
+    folder's file would be: None for an object a folder scan skips (hidden, an Office
+    lock file ``~$x.docx``). ``DocumentError`` for a key no document can be named after
+    (with S3_KEEP_PATHS ``a//b.pdf``; a padded or reserved name): ingest would store it
+    under another name (``b.pdf``), which the next listing then misses, and
+    S3_DELETE_MISSING deleted it."""
+
+    parts = relative.split("/")
+    if any(part.startswith(".") for part in parts) or parts[-1].startswith("~$"):
+        return None
+    wanted = relative if keep_paths else parts[-1]
+    name = validate_document_name(wanted) if keep_paths else validate_upload_filename(wanted)
+    if name != wanted:
+        raise DocumentError("Document name is not valid.")
+    return name
 
 
 def _hmac(key: bytes, message: str) -> bytes:
@@ -210,15 +233,31 @@ class S3Source:
             except ElementTree.ParseError:
                 problems.append(f"{self.label}: listing unreadable")
                 return FolderScan(files, problems, True)
+            if root.tag != f"{_NS}ListBucketResult":
+                # A 200 that isn't S3's listing (another namespace, an HTML login page
+                # from a proxy) used to read as a complete, empty bucket.
+                problems.append(f"{self.label}: the reply is not an S3 bucket listing")
+                return FolderScan(files, problems, True)
             for item in root.iter(f"{_NS}Contents"):
                 key = item.findtext(f"{_NS}Key") or ""
                 relative = key[len(self._prefix) :].lstrip("/")
                 if not key.startswith(self._prefix) or not relative or relative.endswith("/"):
                     continue
-                name = relative if keep_paths else PurePosixPath(relative).name
-                present.add(name)
+                raw_name = relative if keep_paths else PurePosixPath(relative).name
                 if PurePosixPath(relative).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                    present.add(raw_name)
                     continue
+                try:
+                    stored = stored_name(relative, keep_paths=keep_paths)
+                except DocumentError as exc:
+                    # Kept present under its raw name: nothing indexed is deleted for it.
+                    present.add(raw_name)
+                    problems.append(f"{key}: {exc}")
+                    continue
+                if stored is None:
+                    continue
+                name = stored
+                present.add(name)
                 if not path_filter.keeps_file(relative):
                     continue
                 size = int(item.findtext(f"{_NS}Size") or 0)
@@ -269,3 +308,55 @@ class S3Source:
             raise OSError(f"s3://{self._bucket}/{key}: {type(exc).__name__}") from None
         finally:
             response.close()
+
+
+# What an S3 error code says about the settings, in plain words (``check_bucket``).
+_ERROR_ADVICE = {
+    "SignatureDoesNotMatch": "the secret key doesn't match the access key (S3_SECRET_ACCESS_KEY)",
+    "InvalidAccessKeyId": "the access key isn't known to the service (S3_ACCESS_KEY_ID)",
+    "InvalidToken": "the session token is invalid or expired (S3_SESSION_TOKEN)",
+    "ExpiredToken": "the session token has expired (S3_SESSION_TOKEN)",
+    "NoSuchBucket": "there is no bucket of that name at this endpoint (S3_BUCKET, S3_ENDPOINT)",
+    "AuthorizationHeaderMalformed": "the bucket is in another region (S3_REGION)",
+    "PermanentRedirect": "the bucket is in another region or needs another endpoint "
+    "(S3_REGION, S3_ENDPOINT)",
+    "AccessDenied": "the key may not list the bucket (it needs s3:ListBucket and s3:GetObject)",
+    "AllAccessDisabled": "access to the bucket is disabled",
+}
+
+
+def check_bucket(settings: AppSettings, client: httpx.Client | None = None) -> str | None:
+    """What is wrong with S3_*, from one signed listing of a single key; None when the
+    bucket lists. Never says the credentials themselves."""
+
+    if client is None:
+        with httpx.Client(timeout=httpx.Timeout(10.0), follow_redirects=False) as own:
+            return check_bucket(settings, own)
+    source = S3Source(settings, client)
+    query = "list-type=2&max-keys=1"
+    if source._prefix:
+        query += f"&prefix={quote(source._prefix, safe='')}"
+    try:
+        response = source._get(source._url(query=query))
+    except S3Error as exc:
+        return f"the endpoint can't be reached ({exc})"
+    try:
+        body = response.read()[:MAX_LISTING_BYTES]
+    except httpx.HTTPError:
+        body = b""
+    finally:
+        response.close()
+    code = ""
+    try:
+        root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat, as above
+        if response.status_code == 200 and root.tag == f"{_NS}ListBucketResult":
+            return None
+        code = root.findtext("Code") or root.findtext(f"{_NS}Code") or ""
+    except ElementTree.ParseError:
+        pass
+    if response.status_code == 200:
+        return "the endpoint answered with something that isn't an S3 bucket listing (S3_ENDPOINT)"
+    advice = _ERROR_ADVICE.get(code)
+    named = f" ({code})" if code else ""
+    said = f"listing refused, HTTP {response.status_code}{named}"
+    return f"{said}: {advice}" if advice else said

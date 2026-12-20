@@ -109,6 +109,8 @@ def parse_image_document(
                     scale = (OCR_MAX_PAGE_PIXELS / pixels) ** 0.5
                     page = page.resize((int(page.width * scale), int(page.height * scale)))
                 result, _ = engine(np.array(page))
+            except MemoryError:
+                raise  # out of PARSE_MEMORY_LIMIT_MB: a named error, not a skipped page
             except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
                 logger.warning(
                     "Image %s: OCR failed on page %d; skipping it.", filename, number, exc_info=True

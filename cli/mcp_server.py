@@ -45,6 +45,7 @@ import re
 import stat
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -377,6 +378,81 @@ def _make_call(client_factory: Callable[[], DocragClient]) -> ToolCall:
     return call
 
 
+# How long extract_fields follows its job before stopping it, and how often it looks.
+EXTRACT_TOOL_MAX_SECONDS = 900.0
+_EXTRACT_POLL_SECONDS = 2.0
+
+
+def _extraction_field(spec: str) -> dict[str, str]:
+    name, _, description = spec.partition(":")
+    return {"name": name.strip(), "description": description.strip()}
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.replace("|", "\\|").split())
+
+
+def format_extraction(job: dict[str, Any]) -> str:
+    """An extraction as a markdown table: a document per row, each value with the
+    file and pages it was read from."""
+
+    fields = [str(name) for name in job.get("fields", [])]
+    lines = [
+        "| document | " + " | ".join(_cell(name) for name in fields) + " |",
+        "|" + " --- |" * (len(fields) + 1),
+    ]
+    notes: list[str] = []
+    for row in job.get("rows", []):
+        name = str(row.get("filename", ""))
+        if row.get("error"):
+            notes.append(f"{name}: not read ({row['error']})")
+            continue
+        if row.get("truncated"):
+            notes.append(f"{name}: the reply was cut off; fields after the cut may be missing")
+        values = {value.get("field"): value for value in row.get("values") or []}
+        cells = []
+        for field in fields:
+            value = values.get(field) or {}
+            if value.get("status") in (None, "not_found"):
+                cells.append("—")
+            elif value.get("status") == "unsupported":
+                cells.append(f"{_cell(str(value.get('value') or ''))} (no source cited)")
+            else:
+                pages = sorted({source.get("page") for source in value.get("sources") or []})
+                cited = ", ".join(f"p. {page}" for page in pages)
+                cells.append(f"{_cell(str(value.get('value') or ''))} ({cited})")
+        lines.append(f"| {_cell(name)} | " + " | ".join(cells) + " |")
+    state = job.get("state")
+    head = f"Extraction {state}: {job.get('done', 0)} of {job.get('total', 0)} documents read."
+    if job.get("error"):
+        head += f" {job['error']}"
+    return "\n".join([head, "", *lines, *([""] + notes if notes else [])])
+
+
+def _run_extraction(
+    client: DocragClient,
+    fields: list[dict[str, str]],
+    filenames: list[str],
+    should_stop: Callable[[], bool],
+) -> str:
+    started = client.start_extraction(fields, filenames)
+    extraction_id = str(started["extraction_id"])
+    deadline = time.monotonic() + EXTRACT_TOOL_MAX_SECONDS
+    while True:
+        job = client.extraction(extraction_id)
+        if job.get("state") in ("done", "cancelled", "failed"):
+            return format_extraction(job)
+        if should_stop() or time.monotonic() > deadline:
+            # Not left running on the server once nobody reads it.
+            job = client.cancel_extraction(extraction_id)
+            if should_stop():
+                raise Cancelled
+            return format_extraction(job) + (
+                f"\n\nStopped after {EXTRACT_TOOL_MAX_SECONDS:.0f} s; the rows above were read."
+            )
+        time.sleep(_EXTRACT_POLL_SECONDS)
+
+
 def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
     """The tools that only read: registered on every server, before any write tool."""
 
@@ -631,6 +707,27 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
                     section=section,
                 )
             ),
+            workspace,
+        )
+
+    @server.tool(annotations=_READ_ONLY)
+    async def extract_fields(
+        fields: list[str],
+        filenames: list[str],
+        workspace: str | None = None,
+    ) -> str:
+        """Read named fields out of each document as a table, every value with the page
+        it was read from (needs EXTRACTION_ENABLED on the server).
+
+        fields: one per item, "name" or "name: what to look for" (e.g. "value: the total
+        contract value, with its currency"), up to 20. filenames: the documents, up to
+        50. One model call per document; a long list takes minutes."""
+
+        parsed = [_extraction_field(spec) for spec in fields if spec.strip()]
+        if not parsed or not filenames:
+            raise ToolError("extract_fields takes at least one field and one document.")
+        return await call(
+            lambda client, should_stop: _run_extraction(client, parsed, filenames, should_stop),
             workspace,
         )
 

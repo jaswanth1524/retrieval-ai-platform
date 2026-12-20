@@ -43,6 +43,7 @@ from api.query_log import QueryLogStore
 from api.raw_documents import OWN_DIRECTORIES, is_temp_file_name
 from api.repository import forget_metadata
 from api.routes.deps import QdrantClientDep, VectorRepositoryDep
+from api.routes.extraction import extraction_store
 from api.schemas import (
     WorkspaceCreateRequest,
     WorkspaceListResponse,
@@ -390,6 +391,7 @@ def delete_workspace(
         ingest_sequencer.reopen(group)
     # A batch still asking in it would fail question by question.
     batch_job_store().abort(str(target.qdrant_collection))
+    extraction_store().abort(str(target.qdrant_collection))
     forget_workspace_metrics(name)
     backup = getattr(http_request.app.state, "backup", None)
     if backup is not None:

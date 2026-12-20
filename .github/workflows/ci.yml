@@ -75,6 +75,25 @@ jobs:
         if: matrix.python-version == '3.12'
         run: uv run ruff format --check .
 
+      - name: Install actionlint and shellcheck
+        # Release binaries checked against their SHA-256, as the actions are pinned.
+        if: matrix.python-version == '3.12'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" | sha256sum -c -
+          curl -fsSLo shellcheck.txz https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  shellcheck.txz" | sha256sum -c -
+          tar -xzf actionlint.tgz actionlint
+          tar -xJf shellcheck.txz --strip-components=1 shellcheck-v0.12.0/shellcheck
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Lint workflows
+        # Every run: script through shellcheck: an apostrophe in an inline script ended
+        # its quoting, and docker-ocr uploaded an empty file from pass 28 to pass 42.
+        if: matrix.python-version == '3.12'
+        run: make lint-ci
+
       - name: Typecheck
         if: matrix.python-version == '3.12'
         run: uv run mypy api eval cli
@@ -106,7 +125,7 @@ jobs:
           ACCEPT: ${{ contains(github.event.pull_request.labels.*.name, 'accept-eval-drop') && '--accept' || '' }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          uv run python -m eval.baseline_guard --base-ref "$BASE_SHA" $ACCEPT
+          uv run python -m eval.baseline_guard --base-ref "$BASE_SHA" ${ACCEPT:+"$ACCEPT"}
 
       - name: Validate eval datasets
         if: matrix.python-version == '3.12'
@@ -415,12 +434,19 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Day stamp for the apt upgrade layer
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           load: true
           tags: docrag:ci
+          # Re-runs the image's apt upgrade daily: cached, it stayed as old as the first
+          # build that ran it (pass 43: 24 packages behind, fixable HIGH in the image).
+          build-args: APT_REFRESH=${{ steps.day.outputs.day }}
           # Its own scope: the release build reads `release`, so what CI writes can't
           # reach a published image.
           cache-from: type=gha,scope=ci
@@ -431,15 +457,14 @@ jobs:
       # dependency, an import error or a write the hardening forbids used to ship
       # unnoticed. WARMUP_MODELS=false (compose.ci.yml) keeps model downloads out of CI.
       - name: Boot the compose stack
-        env:
-          COMPOSE_FILES: -f docker-compose.yml -f .github/ci/compose.ci.yml
         run: |
-          docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 180
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d --no-build --wait --wait-timeout 180
 
       - name: Probe the running stack
         run: |
           curl -fsS http://127.0.0.1:8000/health
-          curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
+          # Not piped: under pipefail, grep -q quitting early can fail curl's write.
+          grep -q '<div id="root">' <<< "$(curl -fsS http://127.0.0.1:8000/)"
           # /health/ready answers 503 with no Ollama here; the body still says whether
           # Qdrant is reachable and the index matches.
           ready=$(curl -sS http://127.0.0.1:8000/health/ready)
@@ -472,12 +497,12 @@ jobs:
             /app/.venv/bin/python -c 'import tempfile, os; t = tempfile.gettempdir(); assert t == "/app/data/tmp" and os.environ["IMPORT_SPOOL_DIR"] == "/app/data/imports", t; print("tmp ok", t)'
           printf 'Leave policy\n\nEmployees get twenty-eight days of paid leave a year.\n' > /tmp/leave.txt
           job=$(curl -fsS -F "file=@/tmp/leave.txt" http://127.0.0.1:8000/documents | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
-          for attempt in $(seq 1 120); do
+          for _ in $(seq 1 120); do
             state=$(curl -fsS "http://127.0.0.1:8000/documents/jobs/$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')
-            case "$state" in done) break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
+            case "$state" in "done") break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
             sleep 2
           done
-          test "$state" = done || { echo "the upload never finished: $state"; exit 1; }
+          test "$state" = "done" || { echo "the upload never finished: $state"; exit 1; }
           curl -fsS -H 'content-type: application/json' -d '{"query": "how many days of leave"}' \
             http://127.0.0.1:8000/search \
             | python3 -c 'import json,sys; r=json.load(sys.stdin)["results"]; assert r and r[0]["filename"] == "leave.txt", r; print("search ok", r[0]["rerank_score"])'
@@ -556,12 +581,39 @@ jobs:
           # Read-only here: no pull request comments.
           GITLEAKS_ENABLE_COMMENTS: "false"
 
+  ocr-changes:
+    # Whether a pull request touches what the OCR image is made of or how it is checked:
+    # docker-ocr runs on those (from pass 28 to 42 it ran on main only, and failed there
+    # unnoticed while every pull request showed green).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ocr: ${{ steps.diff.outputs.ocr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE"...HEAD)
+          if grep -qE '^(Dockerfile|docker/|docker-compose\.yml|\.github/|pyproject\.toml|uv\.lock|api/parsers/|api/parse_isolation\.py)' <<< "$changed"; then
+            echo "ocr=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ocr=false" >> "$GITHUB_OUTPUT"
+          fi
+
   docker-ocr:
     # The OCR variant adds apt packages and native libraries the default image doesn't
-    # have. Built, its OCR engine imported and the image scanned on main, weekly and by
-    # hand (not on every pull request: it is a slow build), so a broken UV_EXTRAS=ocr
-    # path or an advisory in its extra packages doesn't wait for a user to hit it.
-    if: github.event_name != 'pull_request'
+    # have. Built, its OCR engine imported, a scanned page read and the image scanned on
+    # main, weekly, by hand, and on pull requests that change the image, the parsers or
+    # CI (ocr-changes): a slow build, so not on every one.
+    needs: ocr-changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.ocr-changes.outputs.ocr == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -571,11 +623,17 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Day stamp for the apt upgrade layer
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build image with OCR
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          build-args: UV_EXTRAS=ocr
+          build-args: |
+            UV_EXTRAS=ocr
+            APT_REFRESH=${{ steps.day.outputs.day }}
           load: true
           tags: docrag:ci-ocr
           cache-from: type=gha,scope=ci-ocr
@@ -598,26 +656,17 @@ jobs:
           DOCRAG_CI_IMAGE: docrag:ci-ocr
         run: |
           docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d --no-build --wait --wait-timeout 180
-          docker run --rm --entrypoint /app/.venv/bin/python docrag:ci-ocr -c '
-          import io, sys
-          from PIL import Image, ImageDraw, ImageFont
-          page = Image.new("RGB", (1240, 1754), "white")
-          draw = ImageDraw.Draw(page)
-          font = ImageFont.load_default(size=56)
-          draw.text((120, 200), "Parking permits cost", fill="black", font=font)
-          draw.text((120, 300), "forty euros a month.", fill="black", font=font)
-          # Through memory: Pillow's PDF writer maps its output file, which a pipe can't be.
-          out = io.BytesIO()
-          page.save(out, format="PDF", resolution=150)
-          sys.stdout.buffer.write(out.getvalue())
-          ' > /tmp/scanned.pdf
+          docker run --rm -i --entrypoint /app/.venv/bin/python docrag:ci-ocr - \
+            < .github/ci/make_scanned_pdf.py > /tmp/scanned.pdf
+          # Never an empty upload again (a truncated generator wrote nothing and passed).
+          test -s /tmp/scanned.pdf
           job=$(curl -fsS -F "file=@/tmp/scanned.pdf" http://127.0.0.1:8000/documents | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
-          for attempt in $(seq 1 240); do
+          for _ in $(seq 1 240); do
             state=$(curl -fsS "http://127.0.0.1:8000/documents/jobs/$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')
-            case "$state" in done) break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
+            case "$state" in "done") break;; failed) curl -sS "http://127.0.0.1:8000/documents/jobs/$job"; exit 1;; esac
             sleep 2
           done
-          test "$state" = done || { echo "the scanned PDF never finished: $state"; exit 1; }
+          test "$state" = "done" || { echo "the scanned PDF never finished: $state"; exit 1; }
           curl -fsS http://127.0.0.1:8000/documents/scanned.pdf/content \
             | python3 -c 'import json,sys; text=json.dumps(json.load(sys.stdin)).lower(); assert "parking" in text and "forty" in text, text[:500]; print("ocr page read")'
 

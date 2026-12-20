@@ -195,9 +195,11 @@ def test_an_object_that_cant_be_read_is_retried_by_the_watcher() -> None:
 
 
 def test_a_key_path_would_rewrite_is_fetched_as_listed() -> None:
+    # Named by its base name (S3_KEEP_PATHS off): with paths kept, pass 43 reports such
+    # a key instead (its stored name would differ from the listed one).
     bucket = Bucket({"team/reports//q1.md": b"# Q1"})
     source = _source(bucket)
-    files = source.scan(40, PathFilter((), ()), keep_paths=True).files
+    files = source.scan(40, PathFilter((), ()), keep_paths=False).files
     (name,) = files
     assert source.read(files[name], 40) == b"# Q1"
     assert bucket.requests[-1].url.raw_path.endswith(b"/team/reports//q1.md")

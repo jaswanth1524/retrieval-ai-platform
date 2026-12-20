@@ -34,7 +34,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 - **Background imports**: `background=true` on `POST /documents/archive`, `POST /import` and `POST /backups/{name}/restore` imports a zip or backup larger than the indexing queue without anything deferred: documents are queued as room frees. `GET /documents/imports[/{id}]` follows one and `DELETE` stops it (`docrag import --background`; the corpus panel's server activity). Past `MAX_WAITING_IMPORTS` (8) waiting their turn, another is refused with 429 before its file is copied.
 - **Settings check and audit log**: `GET /admin/doctor` (`docrag doctor`, Settings → Administration) reports risky configuration — backups that hold no originals or share the data disk, a nearly full disk, a memory budget the models and ingest backlog can exceed, an open server, several worker processes. `AUDIT_LOG_PATH` keeps the audit events (deletes, re-indexes, restores, workspace changes) in sqlite, readable with `GET /admin/audit` and `docrag audit`; they survive log rotation and a workspace delete.
 - **Sync a folder**: `docrag sync DIR [--delete] [--dry-run]` uploads only the files whose bytes differ from what is indexed (`content_sha256s` on `GET /documents`), and with `--delete` removes documents it uploaded from that folder whose file is gone.
-- **Structured extraction** (opt-in, `EXTRACTION_ENABLED`): select documents, name the fields (a contract's value, its start date, ...) and get a table with one row per document and each value's page, saved as CSV or JSON (`POST /extractions`, `docrag extract`).
+- **Structured extraction** (opt-in, `EXTRACTION_ENABLED`): select documents, name the fields (a contract's value, its start date, ...) and get a table with one row per document and each value's page (click it to open the passage), saved as CSV or JSON; field lists can be saved for reuse (`POST /extractions`, `docrag extract`, the MCP tool `extract_fields`).
 - **Versions compared, quotes on the page**: a document's earlier version is compared with the current one section by section; a citation opened on the original PDF shows its quoted passage marked on the page.
 - **Buckets and sign-in**: an S3-compatible bucket kept in step like a watched folder (`S3_BUCKET`); people signed in by your reverse proxy let in without a key (`TRUSTED_HEADER_USER`); OpenTelemetry traces (`OTEL_ENABLED`); the MCP server over HTTP (`docrag-mcp --http`).
 - **Ready-made monitoring**: `docs/observability/` has Prometheus alert rules and a Grafana dashboard over the `/metrics` series, including the last backup, free disk, watched files, failed jobs by kind and overdue URL refreshes. `/health/ready`'s `last_backup` says how many documents that backup holds no original of.
@@ -177,7 +177,8 @@ npm --prefix frontend run dev             # Vite dev server, proxies API calls t
 > `docker-compose.yml`) if any other program on the machine can reach them.
 > For scanned PDFs, build the image with OCR: `UV_EXTRAS=ocr docker compose up --build`
 > (or pull `DOCRAG_VERSION=<version>-ocr`). `docrag doctor` warns when `UV_EXTRAS` asks
-> for OCR and the running image has none.
+> for OCR and the running image has none. OCR needs about 4 GB of address space in the
+> parse process: Compose sets `PARSE_MEMORY_LIMIT_MB=4096`; don't lower it with OCR.
 >
 > The API container runs with a read-only root filesystem, no Linux capabilities and
 > `no-new-privileges`. It writes only to the model cache volume, a tmpfs `/tmp` and the
@@ -288,8 +289,9 @@ is kept at any `LOG_LEVEL`. With named keys (`API_KEYS_FILE`) each event also ca
 
 Traces: with the `otel` extra installed (`uv sync --extra otel`; `UV_EXTRAS=otel` for the
 image) and `OTEL_ENABLED=true`, each request, each outgoing HTTP call (its URL without a
-query string) and each LLM call (provider, model, tokens; never the prompt or the answer)
-is a span, sent over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT`
+query string) and each LLM call (provider, model, tokens; never the prompt, the answer or
+an error's message, only its type) is a span; a request's span keeps its query's
+parameter names but not their values. Spans are sent over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT`
 (`OTEL_EXPORTER_OTLP_HEADERS` for a token). The request's `X-Request-ID` is on its span as
 `docrag.request_id`. `OTEL_SAMPLE_RATIO` traces a share of requests.
 
@@ -517,7 +519,10 @@ only), listed every `S3_INTERVAL_SECONDS` (300) and handled as watched files are
 once unchanged across two listings, re-indexed when they change, retried, and deleted
 only when they are gone from a complete listing. `GET /watch` and the corpus panel show
 the bucket as `s3://bucket/prefix`. Use `S3_ADDRESSING=virtual` for a service that wants
-`https://bucket.endpoint/key`.
+`https://bucket.endpoint/key`. Hidden objects and `~$` lock files are skipped, and a key
+no document can be named after (a leading space; with `S3_KEEP_PATHS`, `a//b.pdf`) is
+listed in `GET /watch`'s problems and left alone. `docrag doctor` lists the bucket once
+and says what is wrong when it can't (a wrong secret, region or bucket name).
 
 ## Troubleshooting
 

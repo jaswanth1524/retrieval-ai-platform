@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from api.keys import KeyGrant
+from api.parse_isolation import OCR_PARSE_MEMORY_MB
 from api.parsers.image import ocr_available
 from api.parsers.ocr_text import ocr_install_hint
 from api.repository import IndexSize
@@ -52,6 +53,12 @@ class Finding:
     # The setting or resource it is about.
     subject: str
     message: str
+
+
+def _check_bucket(settings: AppSettings) -> str | None:
+    from api.s3_source import check_bucket
+
+    return check_bucket(settings)
 
 
 def _memory_limit() -> int | None:
@@ -109,6 +116,7 @@ def diagnose(
     ollama_models: Callable[[AppSettings], list[str] | None] | None = None,
     index: IndexSize | None = None,
     ocr_installed: Callable[[], bool] | None = None,
+    check_bucket: Callable[[AppSettings], str | None] | None = None,
 ) -> list[Finding]:
     """Every finding for ``settings`` on this machine; ``chunk_counts`` (document ->
     passages) adds the index's."""
@@ -235,7 +243,22 @@ def diagnose(
                 "note",
                 "PARSE_MEMORY_LIMIT_MB",
                 "Parsing has no memory cap (0): a pathological file can take the server's "
-                "memory with it. On Linux, set PARSE_MEMORY_LIMIT_MB (e.g. 1500).",
+                "memory with it. On Linux, set PARSE_MEMORY_LIMIT_MB (e.g. "
+                f"{OCR_PARSE_MEMORY_MB}, which OCR needs).",
+            )
+        )
+    elif (
+        int(settings.parse_memory_limit_mb) < OCR_PARSE_MEMORY_MB
+        and float(settings.parse_timeout_seconds) > 0
+        and (ocr_installed() if ocr_installed is not None else ocr_available())
+    ):
+        found.append(
+            Finding(
+                "warning",
+                "PARSE_MEMORY_LIMIT_MB",
+                f"{settings.parse_memory_limit_mb} MB is less than OCR needs "
+                f"(~{OCR_PARSE_MEMORY_MB} MB of address space): scanned pages and pictures "
+                f"fail to parse. Raise it to {OCR_PARSE_MEMORY_MB}, or 0 for no cap.",
             )
         )
 
@@ -308,6 +331,18 @@ def diagnose(
                     f"will fail until it is pulled (`ollama pull {wanted}`) or LLM_MODEL "
                     "names one it has"
                     + (f" ({', '.join(sorted(pulled)[:5])})." if pulled else "."),
+                )
+            )
+
+    if settings.s3_bucket.strip():
+        problem = (check_bucket or _check_bucket)(settings)
+        if problem is not None:
+            found.append(
+                Finding(
+                    "warning",
+                    "S3_BUCKET",
+                    f"The bucket {settings.s3_bucket.strip()} can't be listed: {problem}. "
+                    "Nothing in it is indexed until it can (GET /watch says the same).",
                 )
             )
 

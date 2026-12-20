@@ -86,6 +86,7 @@ from api.routes import shares as shares_routes
 from api.routes import traces as traces_routes
 from api.routes import watch as watch_routes
 from api.routes import workspaces as workspaces_routes
+from api.routes.extraction import extraction_store
 from api.scheduled_backup import ScheduledBackup
 from api.security_headers import SecurityHeadersMiddleware
 from api.settings import AppSettings
@@ -95,7 +96,13 @@ from api.storage import check_writable_storage, enabled_store_directories, requi
 from api.url_fetch import fetch_document, fetch_slots
 from api.url_refresh import UrlRefresher
 from api.version import app_version
-from api.watch import FolderWatcher, WatchedJob, WatchSource, watch_folders
+from api.watch import (
+    FolderWatcher,
+    WatchedJob,
+    WatchSource,
+    check_bucket_workspace,
+    watch_folders,
+)
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import (
     WorkspaceError,
@@ -183,6 +190,24 @@ def warn_on_open_host_check(settings: AppSettings) -> None:
             'ALLOWED_HOSTS=["*"] accepts any host name, which turns off DNS-rebinding '
             "protection: a web page can read this server through a name it controls. List "
             "the names this server is reached by instead."
+        )
+
+
+def warn_on_small_parse_memory_for_ocr(settings: AppSettings) -> None:
+    """Log at startup when OCR is installed but PARSE_MEMORY_LIMIT_MB leaves it too
+    little address space to read a scanned page."""
+
+    from api.parse_isolation import OCR_PARSE_MEMORY_MB
+    from api.parsers.image import ocr_available
+
+    limit = int(settings.parse_memory_limit_mb)
+    if 0 < limit < OCR_PARSE_MEMORY_MB and settings.parse_timeout_seconds and ocr_available():
+        logger.warning(
+            "PARSE_MEMORY_LIMIT_MB=%d is below the %d MB OCR needs: scanned pages and "
+            "images will fail to parse. Raise it to %d (or 0 for no cap).",
+            limit,
+            OCR_PARSE_MEMORY_MB,
+            OCR_PARSE_MEMORY_MB,
         )
 
 
@@ -994,6 +1019,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 start_folder_watcher(settings.model_copy(update=folder.settings_update()))
             )
         if settings.s3_bucket.strip():
+            check_bucket_workspace(settings)
             watchers.append(start_s3_watcher(settings))
         watcher = watchers[0] if watchers else None
         # For GET /watch and POST /watch/scan.
@@ -1042,6 +1068,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         lost_index_stop.set()
         # Their threads would go on calling the model while the executors shut down.
         batch_job_store().abort()
+        extraction_store().abort()
         if backup is not None:
             backup.stop()
             backup_enabled.set(0)
@@ -1083,6 +1110,7 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_level, settings.log_format)
     warn_on_risky_reranker_config(settings)
     warn_on_open_host_check(settings)
+    warn_on_small_parse_memory_for_ocr(settings)
     warn_on_unconfigured_provider(settings)
     # Inside CORS (add_middleware wraps outward), so its 401/413 answers still carry CORS
     # headers for a separately-hosted frontend.

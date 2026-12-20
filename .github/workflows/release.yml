@@ -140,6 +140,8 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          # A new value each release: the apt upgrade layer is never reused from a cache.
+          build-args: APT_REFRESH=${{ github.run_id }}
           platforms: linux/amd64
           load: true
           tags: docrag:scan
@@ -163,6 +165,8 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          # A new value each release: the apt upgrade layer is never reused from a cache.
+          build-args: APT_REFRESH=${{ github.run_id }}
           platforms: linux/arm64
           load: true
           tags: docrag:scan-arm64
@@ -190,6 +194,8 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
+          # A new value each release: the apt upgrade layer is never reused from a cache.
+          build-args: APT_REFRESH=${{ github.run_id }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -232,7 +238,9 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: docrag:scan-ocr
-          build-args: UV_EXTRAS=ocr
+          build-args: |
+            UV_EXTRAS=ocr
+            APT_REFRESH=${{ github.run_id }}
           cache-from: type=gha,scope=release-ocr
           cache-to: type=gha,scope=release-ocr,mode=max
 
@@ -249,6 +257,7 @@ jobs:
       - name: Start the arm64 OCR image
         run: |
           docker buildx build --platform linux/arm64 --build-arg UV_EXTRAS=ocr \
+            --build-arg "APT_REFRESH=$GITHUB_RUN_ID" \
             --cache-from type=gha,scope=release-ocr --load -t docrag:scan-ocr-arm64 .
           docker run --rm --platform linux/arm64 --entrypoint /app/.venv/bin/python docrag:scan-ocr-arm64 \
             -c 'import api.main, rapidocr_onnxruntime; print("arm64 OCR imports ok")'
@@ -271,7 +280,9 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: UV_EXTRAS=ocr
+          build-args: |
+            UV_EXTRAS=ocr
+            APT_REFRESH=${{ github.run_id }}
           tags: ${{ steps.meta-ocr.outputs.tags }}
           labels: ${{ steps.meta-ocr.outputs.labels }}
           provenance: mode=max

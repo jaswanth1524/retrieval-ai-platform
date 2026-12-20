@@ -13,15 +13,22 @@ let pdfjsPromise: Promise<PdfJs> | null = null;
  *  script the build emits, so the page's Content-Security-Policy (script-src 'self')
  *  allows it as it is. */
 function loadPdfJs(): Promise<PdfJs> {
-  pdfjsPromise ??= import('pdfjs-dist').then((pdfjs) => {
-    if (!pdfjs.GlobalWorkerOptions.workerPort) {
-      pdfjs.GlobalWorkerOptions.workerPort = new Worker(
-        new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url),
-        { type: 'module' },
-      );
-    }
-    return pdfjs;
-  });
+  pdfjsPromise ??= import('pdfjs-dist')
+    .then((pdfjs) => {
+      if (!pdfjs.GlobalWorkerOptions.workerPort) {
+        pdfjs.GlobalWorkerOptions.workerPort = new Worker(
+          new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url),
+          { type: 'module' },
+        );
+      }
+      return pdfjs;
+    })
+    .catch((error: unknown) => {
+      // Forgotten, so the next PDF tries again: a load that failed once (a network
+      // blip, a deploy that replaced the chunk) left every later one on the fallback.
+      pdfjsPromise = null;
+      throw error;
+    });
   return pdfjsPromise;
 }
 

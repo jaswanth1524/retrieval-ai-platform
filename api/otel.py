@@ -5,7 +5,8 @@ own request telemetry, given this module's provider), every
 outgoing httpx call (URL ingest, webhooks, provider health) a client span with its
 query string left out (a fetched URL can carry a signed query), and every LLM call a
 ``gen_ai.chat`` span with the provider, the model and the token counts the provider
-reported: never the prompt or the answer. Spans go to an OTLP/HTTP collector set the
+reported: never the prompt, the answer or an error's message (its type only). A
+request's query keeps only its parameter names. Spans go to an OTLP/HTTP collector set the
 standard way (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS, ...).
 
 Off, nothing here imports OpenTelemetry and every hook is a no-op.
@@ -74,7 +75,7 @@ def _start(settings: AppSettings) -> bool:
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
         from opentelemetry.sdk.resources import SERVICE_NAME, Resource
-        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
         from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
     except ImportError:
@@ -88,6 +89,13 @@ def _start(settings: AppSettings) -> bool:
         resource=Resource.create({SERVICE_NAME: settings.otel_service_name}),
         sampler=ParentBased(TraceIdRatioBased(float(settings.otel_sample_ratio))),
     )
+
+    class QueryNamesOnly(SpanProcessor):
+        def on_start(self, span: Any, parent_context: Any = None) -> None:
+            keep_query_names(span)
+
+    # First, so the exporter never sees a query's values.
+    provider.add_span_processor(QueryNamesOnly())
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
     HTTPXClientInstrumentor().instrument(  # type: ignore[no-untyped-call]
@@ -97,6 +105,19 @@ def _start(settings: AppSettings) -> bool:
     _tracer = provider.get_tracer("docrag")
     logger.info("Tracing to OpenTelemetry as %s.", settings.otel_service_name)
     return True
+
+
+def keep_query_names(span: Any) -> None:
+    """Keep only the parameter names of a request's query (``url.query``): FastAPI's
+    server span records the values (``?q=`` searches a document's name, a filter can
+    name a person), and has no hook to leave them out."""
+
+    query = (getattr(span, "attributes", None) or {}).get("url.query")
+    if isinstance(query, str) and query:
+        from urllib.parse import parse_qsl
+
+        names = [name for name, _ in parse_qsl(query, keep_blank_values=True)]
+        span.set_attribute("url.query", "&".join(dict.fromkeys(names)))
 
 
 def _without_query(span: Any, request: Any) -> None:
@@ -142,10 +163,16 @@ def llm_span(provider: str, model: str) -> Iterator[None]:
     _state.span = span
     try:
         yield
+    except GeneratorExit:
+        # The reader stopped (Stop, a client gone, a cut-off continued): not a failure.
+        span.set_attribute("docrag.stopped", True)
+        raise
     except BaseException as exc:
-        span.record_exception(exc)
+        # The type only: no exception event, whose message and chained causes can quote
+        # the prompt or a provider URL with credentials in it.
         from opentelemetry.trace import Status, StatusCode
 
+        span.set_attribute("error.type", type(exc).__name__)
         span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
         raise
     finally:

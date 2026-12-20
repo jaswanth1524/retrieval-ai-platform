@@ -149,7 +149,7 @@ Please report it privately through the repository's **Security** tab
   `API_KEY`) send passages there.
 - **Parsing.** Each document is parsed in a child process with a time limit
   (`PARSE_TIMEOUT_SECONDS`) and, in Docker Compose, an address-space cap
-  (`PARSE_MEMORY_LIMIT_MB`, 2048 there): a hostile file fails alone instead of drawing
+  (`PARSE_MEMORY_LIMIT_MB`, 4096 there: OCR needs 3-4 GB of address space): a hostile file fails alone instead of drawing
   the container's OOM killer.
 - **Metrics.** `GET /metrics` takes a full key for every workspace, or `METRICS_KEY`, a
   scrape-only key accepted there and nowhere else: give Prometheus that one. It must

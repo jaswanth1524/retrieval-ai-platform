@@ -914,6 +914,28 @@
   contain-intrinsic-size: auto 64px;
 }
 
+/* Hidden while the viewer it opened shows (the backdrop's display: flex beat [hidden]). */
+.summary-dialog__backdrop[hidden] {
+  display: none;
+}
+
+.extraction-dialog__lists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.extraction-dialog__source {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent, inherit);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
 /* The extraction dialog's table: a document per row, a field per column. */
 .extraction-dialog__table {
   max-height: 50vh;

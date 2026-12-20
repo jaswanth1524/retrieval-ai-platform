@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: help setup lint fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -15,6 +15,7 @@ help:
 	@echo "setup          install backend (uv) and frontend (npm) dependencies"
 	@echo "check          the backend and frontend gates, as CI runs them"
 	@echo "lint / fmt     ruff + mypy checks / apply ruff's formatting and fixes"
+	@echo "lint-ci        actionlint + shellcheck over .github/workflows (both on PATH)"
 	@echo "test           the backend suite with the coverage floor"
 	@echo "frontend / e2e the frontend gates / the Playwright suite"
 	@echo "golden         regenerate the pinned snapshots (then review the diff)"
@@ -27,6 +28,11 @@ lint:
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy api eval cli
+
+# The GitHub workflows: actionlint, with shellcheck over every run: script (both on PATH;
+# CI installs pinned release binaries). Not part of `lint`: neither ships with uv or npm.
+lint-ci:
+	actionlint -shellcheck "$$(command -v shellcheck)"
 
 # Formats and fixes what ruff can (the CI gates above only check).
 fmt:
