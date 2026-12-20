@@ -10,3 +10,27 @@
 {"question": "How much is the hotel limit per night when travelling?", "relevant_filenames": ["politica_de_viajes.md"], "relevant_passages": ["ciento sesenta euros por noche"]}
 {"question": "When does unused vacation expire?", "relevant_filenames": ["urlaubsrichtlinie.md"], "relevant_passages": ["verfällt am einunddreißigsten März des Folgejahres"]}
 {"question": "After how many minutes do laptops lock automatically?", "relevant_filenames": ["securite_informatique.md"], "relevant_passages": ["après cinq minutes d'inactivité"]}
+{"question": "¿Cuántos días por semana se puede teletrabajar?", "relevant_filenames": ["teletrabajo.md"], "relevant_passages": ["hasta tres días por semana"]}
+{"question": "¿Cuál es el horario de disponibilidad obligatoria en teletrabajo?", "relevant_filenames": ["teletrabajo.md"], "relevant_passages": ["de diez a dieciséis horas"]}
+{"question": "¿Cuánto se paga al mes por gastos de conexión?", "relevant_filenames": ["teletrabajo.md"], "relevant_passages": ["treinta euros al mes por gastos de conexión"]}
+{"question": "Wie viele Tage vor der Reise müssen Flüge gebucht werden?", "relevant_filenames": ["reisekostenrichtlinie.md"], "relevant_passages": ["mindestens vierzehn Tage vor Reiseantritt"]}
+{"question": "Wie hoch ist die Verpflegungspauschale pro Tag?", "relevant_filenames": ["reisekostenrichtlinie.md"], "relevant_passages": ["achtundzwanzig Euro pro Tag"]}
+{"question": "Wie viel wird pro Kilometer mit dem eigenen Auto erstattet?", "relevant_filenames": ["reisekostenrichtlinie.md"], "relevant_passages": ["dreißig Cent pro Kilometer"]}
+{"question": "Combien de jours de télétravail par semaine sont autorisés ?", "relevant_filenames": ["teletravail.md"], "relevant_passages": ["deux jours par semaine au maximum"]}
+{"question": "Quel est le montant de l'indemnité de télétravail ?", "relevant_filenames": ["teletravail.md"], "relevant_passages": ["vingt euros par mois"]}
+{"question": "Quelle ancienneté faut-il pour télétravailler ?", "relevant_filenames": ["teletravail.md"], "relevant_passages": ["au moins six mois d'ancienneté"]}
+{"question": "Quel est le budget de formation annuel par salarié ?", "relevant_filenames": ["formation_continue.md"], "relevant_passages": ["mille deux cents euros par salarié et par an"]}
+{"question": "Combien de jours de formation chaque salarié a-t-il par an ?", "relevant_filenames": ["formation_continue.md"], "relevant_passages": ["cinq jours de formation par an"]}
+{"question": "Em que prazo é comunicada uma violação de dados pessoais?", "relevant_filenames": ["politica_de_privacidade.md"], "relevant_passages": ["no prazo de setenta e duas horas"]}
+{"question": "Quando são apagados os dados dos candidatos não selecionados?", "relevant_filenames": ["politica_de_privacidade.md"], "relevant_passages": ["apagados ao fim de seis meses"]}
+{"question": "Durante quanto tempo são conservados os registos de acesso?", "relevant_filenames": ["politica_de_privacidade.md"], "relevant_passages": ["conservados durante um ano"]}
+{"question": "Qual é o limite para refeições com clientes?", "relevant_filenames": ["reembolso_despesas.md"], "relevant_passages": ["quarenta e cinco euros por pessoa"]}
+{"question": "Em que prazo se submetem as despesas?", "relevant_filenames": ["reembolso_despesas.md"], "relevant_passages": ["no prazo de quinze dias"]}
+{"question": "Quanto se paga por quilómetro em viatura própria?", "relevant_filenames": ["reembolso_despesas.md"], "relevant_passages": ["trinta e seis cêntimos por quilómetro"]}
+{"question": "Quanti giorni al mese si può lavorare in modalità agile?", "relevant_filenames": ["lavoro_agile.md"], "relevant_passages": ["fino a otto giorni al mese"]}
+{"question": "Dopo che ora non è richiesto rispondere alle email?", "relevant_filenames": ["lavoro_agile.md"], "relevant_passages": ["Dopo le diciannove"]}
+{"question": "Quanti giorni di ferie hanno i dipendenti a tempo pieno?", "relevant_filenames": ["ferie_e_permessi.md"], "relevant_passages": ["ventisei giorni di ferie all'anno"]}
+{"question": "Entro quando vanno usate le ferie non godute?", "relevant_filenames": ["ferie_e_permessi.md"], "relevant_passages": ["entro il trenta giugno dell'anno successivo"]}
+{"question": "How many hours of paid personal leave are there per year?", "relevant_filenames": ["ferie_e_permessi.md"], "relevant_passages": ["trentadue ore di permesso retribuito"]}
+{"question": "How far ahead must vacation be requested in Italy?", "relevant_filenames": ["ferie_e_permessi.md"], "relevant_passages": ["almeno due settimane di anticipo"]}
+{"question": "What is the daily meal allowance for business trips within Europe?", "relevant_filenames": ["reisekostenrichtlinie.md"], "relevant_passages": ["achtundzwanzig Euro pro Tag"]}

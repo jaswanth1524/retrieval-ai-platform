@@ -28,6 +28,7 @@ PAIRS = [
     ("recency_history_eval.jsonl", "corpus_recency"),
     ("chain_eval.jsonl", "corpus_handbook"),
     ("summary_eval.jsonl", "corpus_handbook"),
+    ("multihop_eval.jsonl", "corpus_multihop"),
 ]
 
 
@@ -71,7 +72,9 @@ def test_the_multilingual_set_covers_each_language_and_cross_lingual_questions()
     corpus = {path.name for path in (EVAL / "corpus_multilingual").iterdir()}
     assert labeled == {name for name in corpus if "archivada" not in name}
     english = [example for example in examples if example.question.isascii()]
-    assert len({name for example in english for name in example.relevant_filenames}) == 3
+    # Asked in English about documents in Spanish, German, French and Italian (and one
+    # Portuguese question that happens to be all ASCII).
+    assert len({name for example in english for name in example.relevant_filenames}) == 6
 
 
 def test_the_mixed_corpus_is_the_handbook_in_other_formats() -> None:
