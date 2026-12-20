@@ -1141,6 +1141,10 @@ def _extraction_fields(specs: Sequence[str]) -> list[dict[str, str]]:
     return fields
 
 
+# A row whose reply stopped at the token limit (``truncated``): later fields are missing.
+_CUT_OFF = "the model's reply was cut off; fields after the cut may be missing"
+
+
 def _extracted_value(value: dict[str, Any]) -> str:
     if value.get("status") in (None, "not_found"):
         return ""
@@ -1182,9 +1186,12 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                     row["filename"],
                     *(_extracted_value(values.get(name, {})) for name in fields),
                     *(_extracted_pages(values.get(name, {})) for name in fields),
-                    row.get("error") or "",
+                    row.get("error") or (_CUT_OFF if row.get("truncated") else ""),
                 ]
             )
+    cut = [str(row["filename"]) for row in job.get("rows", []) if row.get("truncated")]
+    if cut:
+        print(f"{_CUT_OFF}: {', '.join(cut)}", file=sys.stderr)
     if job.get("state") == "failed":
         print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
         return 1

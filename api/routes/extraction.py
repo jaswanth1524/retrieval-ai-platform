@@ -70,6 +70,7 @@ def _row_response(row: ExtractionRow) -> ExtractionRowResponse:
     return ExtractionRowResponse(
         filename=row.filename,
         error=row.error,
+        truncated=row.truncated,
         values=[
             ExtractedValueResponse(
                 field=value.field,

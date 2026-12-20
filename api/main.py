@@ -86,6 +86,7 @@ from api.routes import shares as shares_routes
 from api.routes import traces as traces_routes
 from api.routes import watch as watch_routes
 from api.routes import workspaces as workspaces_routes
+from api.routes.extraction import extraction_store
 from api.scheduled_backup import ScheduledBackup
 from api.security_headers import SecurityHeadersMiddleware
 from api.settings import AppSettings
@@ -1067,6 +1068,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         lost_index_stop.set()
         # Their threads would go on calling the model while the executors shut down.
         batch_job_store().abort()
+        extraction_store().abort()
         if backup is not None:
             backup.stop()
             backup_enabled.set(0)

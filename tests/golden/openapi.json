@@ -2731,6 +2731,11 @@
       "title": "Filename",
       "type": "string"
      },
+     "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+     },
      "values": {
       "default": [],
       "items": {

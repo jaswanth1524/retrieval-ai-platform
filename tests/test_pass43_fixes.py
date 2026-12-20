@@ -273,3 +273,76 @@ def test_a_request_span_keeps_only_its_query_names() -> None:
     assert span.attributes["url.query"] == "q&limit"
 
 
+def _passage() -> RerankedChunk:
+    return RerankedChunk(
+        "p1", "c.md", 1, "Terms", "c1", "The rate is .5% and the vendor is Acme Inc.", 1.0, 1.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("reply", "fields", "expected"),
+    [
+        ("rate: .5% [1]", ["rate"], [("found", ".5%")]),
+        ("vendor: Acme Inc. [1]", ["vendor"], [("found", "Acme Inc.")]),
+        ("vendor: Acme [1].", ["vendor"], [("found", "Acme")]),
+        ("1. vendor: Acme [1]", ["vendor"], [("found", "Acme")]),
+        ("`vendor`: Acme [1]", ["vendor"], [("found", "Acme")]),
+        ("Start date: 1 March [1]", ["start_date"], [("found", "1 March")]),
+        (
+            '{"vendor": "Acme [1]", "end": null}',
+            ["vendor", "end"],
+            [("found", "Acme"), ("not_found", None)],
+        ),
+        ('{"vendor": {"value": "Acme", "source": 1}}', ["vendor"], [("found", "Acme")]),
+        ('Here:\n```json\n{"vendor": "Acme [1]"}\n```', ["vendor"], [("found", "Acme")]),
+        ("vendor: NOT FOUND in the sources [1]", ["vendor"], [("not_found", None)]),
+        ("vendor: item not found in stock [1]", ["vendor"], [("found", "item not found in stock")]),
+    ],
+)
+def test_replies_are_read_as_models_write_them(
+    reply: str, fields: list[str], expected: list[tuple[str, str | None]]
+) -> None:
+    values = parse_extraction(reply, [ExtractionField(name) for name in fields], [_passage()])
+    assert [(value.status, value.value) for value in values] == expected
+
+
+class _CutGenerator:
+    def __init__(self) -> None:
+        self.max_tokens = 0
+
+    def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
+        self.max_tokens = int(settings.llm_max_tokens)
+        reset_finish_reason("length")
+        return "f0: Acme [1]"
+
+    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Any:
+        raise NotImplementedError
+
+
+def test_a_long_field_list_gets_room_and_a_cut_reply_is_flagged() -> None:
+    fields = [ExtractionField(f"f{n}") for n in range(20)]
+    generator = _CutGenerator()
+    row = extract_row("c.md", fields, [_passage()], generator, make_test_settings())
+    assert generator.max_tokens >= 20 * 40
+    assert row.truncated
+    assert [value.status for value in row.values][:2] == ["found", "not_found"]
+
+
+def test_extractions_stop_with_the_server_and_their_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.routes import workspaces
+    from api.routes.extraction import extraction_store
+
+    job = extraction_store().add("docrag_documents__legal", ["c.md"])
+    assert job is not None
+    try:
+        source = Path(workspaces.__file__).read_text()
+        assert "extraction_store().abort(" in source
+        assert "extraction_store().abort()" in (ROOT / "api/main.py").read_text()
+        extraction_store().abort("docrag_documents__legal")
+        assert job.abort.is_set() and job.cancel.is_set()
+    finally:
+        job.state = "cancelled"
+
+
