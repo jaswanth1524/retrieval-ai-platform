@@ -122,3 +122,103 @@ def test_doctor_says_ocr_needs_more_than_the_parse_cap() -> None:
     assert any(f.subject == "PARSE_MEMORY_LIMIT_MB" and f.level == "warning" for f in findings)
 
 
+BUCKET_SECRET = "wJalrXUtnFEMI-test-only-K7MDENG"
+
+
+def _bucket_settings(**values: Any) -> AppSettings:
+    return make_test_settings(
+        s3_bucket="b",
+        s3_endpoint="https://s3.example.com",
+        s3_access_key_id="AKID",
+        s3_secret_access_key=SecretStr(BUCKET_SECRET),
+        **values,
+    )
+
+
+def _listing(keys: Sequence[str]) -> bytes:
+    contents = "".join(
+        f"<Contents><Key>{key}</Key><Size>9</Size>"
+        "<LastModified>2026-12-01T10:00:00Z</LastModified></Contents>"
+        for key in keys
+    )
+    return (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        f"<IsTruncated>false</IsTruncated>{contents}</ListBucketResult>"
+    ).encode()
+
+
+def _source(settings: AppSettings, listing: bytes, status: int = 200) -> S3Source:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "list-type" in str(request.url):
+            return httpx.Response(status, content=listing)
+        return httpx.Response(200, content=b"# Title\n\nText.")
+
+    return S3Source(settings, httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_objects_are_named_as_a_folders_files_are() -> None:
+    keys = [" lead.md", "a//b.md", ".hidden.md", "~$lock.docx", "docs/.trash/x.md", "ok.md"]
+    source = _source(_bucket_settings(), _listing(keys))
+    scan = source.scan(10**6, PathFilter(), keep_paths=True)
+    assert set(scan.files) == {"ok.md"}
+    assert {problem.split(":")[0] for problem in scan.problems} == {" lead.md", "a//b.md"}
+    assert not scan.incomplete
+    # A refused name is still there: nothing indexed is deleted on its account.
+    present = source.present_names(keep_paths=True) or set()
+    assert {" lead.md", "a//b.md", "ok.md"} <= present
+    # By base name (S3_KEEP_PATHS off) "a//b.md" is "b.md", as the folder scan names it.
+    flat = _source(_bucket_settings(), _listing(["a//b.md"])).scan(
+        10**6, PathFilter(), keep_paths=False
+    )
+    assert set(flat.files) == {"b.md"}
+
+
+def test_a_padded_object_name_is_never_indexed_then_deleted() -> None:
+    # Ingest stored " lead.md" as "lead.md"; the next listing missed "lead.md" and
+    # S3_DELETE_MISSING deleted it.
+    settings = _bucket_settings(watch_delete_missing=True, watch_interval_seconds=10)
+    source = _source(settings, _listing([" lead.md", "ok.md"]))
+    indexed: dict[str, float | None] = {}
+    deleted: list[str] = []
+
+    def enqueue(name: str, _content: bytes, mtime: float) -> None:
+        indexed[name.strip()] = mtime
+
+    watcher = FolderWatcher(
+        settings,
+        lambda: dict(indexed),
+        enqueue,
+        lambda name: deleted.append(name),
+        source=source,
+        list_owned=lambda: set(indexed),
+    )
+    for _ in range(3):
+        watcher.scan_once()
+    assert set(indexed) == {"ok.md"} and deleted == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html><body>Sign in</body></html>",
+        b'<ListBucketResult xmlns="http://doc.s3.amazonaws.com/2006-03-01"/>',
+        b"<ListBucketResult/>",
+    ],
+)
+def test_a_reply_that_isnt_an_s3_listing_is_an_incomplete_scan(body: bytes) -> None:
+    scan = _source(_bucket_settings(), body).scan(10**6, PathFilter(), keep_paths=True)
+    assert scan.incomplete and scan.problems
+
+
+def test_the_buckets_workspace_is_watched_and_shared_with_no_folder(tmp_path: Path) -> None:
+    from api.watch import check_bucket_workspace
+
+    settings = _bucket_settings(s3_workspace="docs")
+    assert watched_workspaces(settings) == {"docs"}
+    check_bucket_workspace(settings.model_copy(update={"watch_dir": str(tmp_path)}))
+    with pytest.raises(RuntimeError, match="both feed"):
+        check_bucket_workspace(
+            settings.model_copy(update={"watch_dir": str(tmp_path), "watch_workspace": "docs"})
+        )
+
+

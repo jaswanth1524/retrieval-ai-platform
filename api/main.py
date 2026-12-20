@@ -95,7 +95,13 @@ from api.storage import check_writable_storage, enabled_store_directories, requi
 from api.url_fetch import fetch_document, fetch_slots
 from api.url_refresh import UrlRefresher
 from api.version import app_version
-from api.watch import FolderWatcher, WatchedJob, WatchSource, watch_folders
+from api.watch import (
+    FolderWatcher,
+    WatchedJob,
+    WatchSource,
+    check_bucket_workspace,
+    watch_folders,
+)
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import (
     WorkspaceError,
@@ -1012,6 +1018,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 start_folder_watcher(settings.model_copy(update=folder.settings_update()))
             )
         if settings.s3_bucket.strip():
+            check_bucket_workspace(settings)
             watchers.append(start_s3_watcher(settings))
         watcher = watchers[0] if watchers else None
         # For GET /watch and POST /watch/scan.

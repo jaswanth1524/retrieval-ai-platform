@@ -24,7 +24,12 @@ from xml.etree import ElementTree
 
 import httpx
 
-from api.documents import SUPPORTED_EXTENSIONS
+from api.documents import (
+    SUPPORTED_EXTENSIONS,
+    DocumentError,
+    validate_document_name,
+    validate_upload_filename,
+)
 from api.settings import AppSettings
 from api.watch import FileState, FolderScan, PathFilter
 
@@ -37,6 +42,24 @@ _NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 MAX_LIST_PAGES = 100
 MAX_LISTING_BYTES = 8 * 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+
+
+def stored_name(relative: str, *, keep_paths: bool) -> str | None:
+    """The document name an object below the prefix is stored under, as a watched
+    folder's file would be: None for an object a folder scan skips (hidden, an Office
+    lock file ``~$x.docx``). ``DocumentError`` for a key no document can be named after
+    (with S3_KEEP_PATHS ``a//b.pdf``; a padded or reserved name): ingest would store it
+    under another name (``b.pdf``), which the next listing then misses, and
+    S3_DELETE_MISSING deleted it."""
+
+    parts = relative.split("/")
+    if any(part.startswith(".") for part in parts) or parts[-1].startswith("~$"):
+        return None
+    wanted = relative if keep_paths else parts[-1]
+    name = validate_document_name(wanted) if keep_paths else validate_upload_filename(wanted)
+    if name != wanted:
+        raise DocumentError("Document name is not valid.")
+    return name
 
 
 def _hmac(key: bytes, message: str) -> bytes:
@@ -210,15 +233,31 @@ class S3Source:
             except ElementTree.ParseError:
                 problems.append(f"{self.label}: listing unreadable")
                 return FolderScan(files, problems, True)
+            if root.tag != f"{_NS}ListBucketResult":
+                # A 200 that isn't S3's listing (another namespace, an HTML login page
+                # from a proxy) used to read as a complete, empty bucket.
+                problems.append(f"{self.label}: the reply is not an S3 bucket listing")
+                return FolderScan(files, problems, True)
             for item in root.iter(f"{_NS}Contents"):
                 key = item.findtext(f"{_NS}Key") or ""
                 relative = key[len(self._prefix) :].lstrip("/")
                 if not key.startswith(self._prefix) or not relative or relative.endswith("/"):
                     continue
-                name = relative if keep_paths else PurePosixPath(relative).name
-                present.add(name)
+                raw_name = relative if keep_paths else PurePosixPath(relative).name
                 if PurePosixPath(relative).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                    present.add(raw_name)
                     continue
+                try:
+                    stored = stored_name(relative, keep_paths=keep_paths)
+                except DocumentError as exc:
+                    # Kept present under its raw name: nothing indexed is deleted for it.
+                    present.add(raw_name)
+                    problems.append(f"{key}: {exc}")
+                    continue
+                if stored is None:
+                    continue
+                name = stored
+                present.add(name)
                 if not path_filter.keeps_file(relative):
                     continue
                 size = int(item.findtext(f"{_NS}Size") or 0)
