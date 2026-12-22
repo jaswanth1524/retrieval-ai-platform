@@ -1,5 +1,5 @@
-"""Pass 45, second review: `docrag sync --delete` beside a folder it can't read, and zips the
-standard library trips over."""
+"""Pass 45, second review: `docrag sync --delete` beside a folder it can't read, zips the
+standard library trips over, and following an import through a dropped connection."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from api.dependencies import clear_dependency_caches
 from api.documents import parse_document_bytes
 from api.parsers.common import DocumentParseError
 from cli.admin_commands import verify_bundle
+from cli.client import DocragClient, DocragError
 from cli.document_commands import cmd_sync, sync_tag
 from tests.routes_http.support import hermetic_app, make_settings
 
@@ -194,3 +195,32 @@ def test_markup_the_parser_rejects_is_read_without_it(name: str) -> None:
 def test_an_impossible_rtf_character_is_one_unknown_character(code: str) -> None:
     sections = parse_document_bytes("a.rtf", rb"{\rtf1 one \u" + code.encode() + b"? two}")
     assert sections[0].text == "one \ufffd two"
+
+
+# ---- Following an import -------------------------------------------------------------------
+
+
+def test_a_dropped_connection_does_not_end_following_an_import() -> None:
+    answers: list[Any] = [
+        DocragError("Cannot reach DocRAG"),
+        DocragError("restarting", 503),
+        {"state": "running"},
+        DocragError("restarting", 502),
+        {"state": "done", "finished_at": 1.0},
+    ]
+    following = DocragClient("http://127.0.0.1:1", sleep=lambda _: None)
+
+    def poll(_import_id: str) -> dict[str, Any]:
+        answer = answers.pop(0)
+        if isinstance(answer, DocragError):
+            raise answer
+        return dict(answer)
+
+    following.background_import = poll  # type: ignore[method-assign]
+    assert following.wait_for_import("i")["state"] == "done"
+    answers[:] = [DocragError("gone", 404), {"finished_at": 1.0}]
+    with pytest.raises(DocragError, match="gone"):
+        following.wait_for_import("i")
+    answers[:] = [DocragError("down")] * 3
+    with pytest.raises(DocragError, match="down"):
+        following.wait_for_import("i")

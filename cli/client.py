@@ -103,6 +103,13 @@ class DocragError(RuntimeError):
         self.status_code = status_code
 
 
+def _transient(exc: DocragError) -> bool:
+    """A failure that may pass on its own (a restart, a dropped connection, a limit)."""
+
+    status = exc.status_code
+    return status is None or status in (408, 429) or status >= 500
+
+
 @dataclass(frozen=True)
 class StreamResult:
     """A finished streamed answer: the ``done`` frame, plus any ``followups``."""
@@ -842,13 +849,8 @@ class DocragClient:
                 failures = 0
             except DocragError as exc:
                 # A restart or a dropped connection: asked again, as a job's poll is.
-                transient = (
-                    exc.status_code is None
-                    or exc.status_code in (408, 429)
-                    or (exc.status_code >= 500)
-                )
                 failures += 1
-                if not transient or failures >= JOB_POLL_MAX_FAILURES:
+                if not _transient(exc) or failures >= JOB_POLL_MAX_FAILURES:
                     raise
                 self._sleep(poll_seconds)
                 continue
@@ -1051,11 +1053,8 @@ class DocragClient:
             status: dict[str, Any] = self._json("GET", f"/documents/jobs/{_quote(job_id)}")
         except DocragError as exc:
             failures = self._poll_failures.get(job_id, 0) + 1
-            transient = (
-                exc.status_code is None or exc.status_code in (408, 429) or (exc.status_code >= 500)
-            )
             error = {"job_id": job_id, "error": str(exc), "status_code": exc.status_code}
-            if transient and failures < JOB_POLL_MAX_FAILURES:
+            if _transient(exc) and failures < JOB_POLL_MAX_FAILURES:
                 self._poll_failures[job_id] = failures
                 return {**error, "state": "unreachable"}
             self._poll_failures.pop(job_id, None)
@@ -1450,8 +1449,18 @@ class DocragClient:
         """Poll a background import until it ends (or ``timeout``: its status then)."""
 
         deadline = None if timeout is None else self._clock() + timeout
+        failures = 0
         while True:
-            status = self.background_import(import_id)
+            try:
+                status = self.background_import(import_id)
+                failures = 0
+            except DocragError as exc:
+                # As a job's poll: a restart doesn't end an import that resumes after it.
+                failures += 1
+                if not _transient(exc) or failures >= JOB_POLL_MAX_FAILURES:
+                    raise
+                self._sleep(poll_seconds)
+                continue
             if on_progress is not None:
                 on_progress(status)
             if status.get("finished_at") is not None:
