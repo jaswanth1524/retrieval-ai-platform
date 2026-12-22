@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-extraction eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -65,6 +65,7 @@ validate-evals:
 		uv run python -m eval.harness validate "$$dataset" || exit 1; \
 	done
 	uv run python -m eval.make_mixed_corpus --check
+	uv run python -m eval.extraction_eval --validate-only
 
 # Ignored: CVE-2026-137940 (Pillow 13.0.0, no fixed release yet): ImageMath's divide and
 # modulo crash on a crafted image; nothing here or in the dependencies calls ImageMath.
@@ -174,6 +175,12 @@ eval-multilingual-prod:
 	$(PROD_ENV:eval_prod=eval_prod_multilingual) uv run python -m eval.harness retrieval \
 		eval/datasets/multilingual_eval.jsonl \
 		--baseline eval/baselines/multilingual_reranked_448.json --max-regression 0.06
+
+# Structured extraction over long documents with known values, against a running server
+# (EXTRACTION_ENABLED=true and a model). Not in CI: it needs the model.
+EXTRACTION_SERVER ?= http://localhost:8000
+eval-extraction:
+	uv run python -m eval.extraction_eval --server $(EXTRACTION_SERVER) $(EVAL_ARGS)
 
 # e.g. make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS="--resume"
 eval-answer: eval-ingest

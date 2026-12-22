@@ -11,7 +11,7 @@ from io import BytesIO
 from typing import Literal
 from zipfile import BadZipFile, ZipFile
 
-from api.zip_safety import too_many_entries
+from api.zip_safety import open_zip, too_many_entries
 
 DEFAULT_SECTION = "Document"
 
@@ -197,7 +197,7 @@ def check_zip_expanded_size(filename: str, content: bytes, kind: str, limit: int
             "than a document needs."
         )
     try:
-        with ZipFile(BytesIO(content)) as archive:
+        with open_zip(BytesIO(content)) as archive:
             expanded = sum(member.file_size for member in archive.infolist())
     except BadZipFile as exc:
         raise DocumentParseError(f"Could not parse {kind} '{filename}'.") from exc

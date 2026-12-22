@@ -38,10 +38,31 @@ def parse_eml_document(filename: str, content: bytes) -> list[DocumentSection]:
     if not isinstance(message, EmailMessage):
         raise DocumentParseError(f"Could not parse email '{filename}'.")
 
-    subject = str(message.get("Subject") or "").strip()
+    try:
+        return _message_sections(filename, message)
+    except (DocumentParseError, EmptyDocumentError):
+        raise
+    except Exception as exc:  # malformed Content-* headers: many types
+        raise DocumentParseError(f"Could not parse email '{filename}'.") from exc
+
+
+def _header(message: EmailMessage, name: str) -> str:
+    """A header's value; as the file has it when it is too malformed to decode (the
+    standard library raises AttributeError or IndexError on some)."""
+
+    try:
+        return str(message.get(name) or "")
+    except Exception:  # noqa: BLE001 - see above
+        raw = next((v for key, v in message.raw_items() if key.lower() == name.lower()), "")
+        return " ".join(str(raw).split())
+
+
+def _message_sections(filename: str, message: EmailMessage) -> list[DocumentSection]:
+    subject = _header(message, "Subject").strip()
     label = cap_section(subject) if subject else DEFAULT_SECTION
+    values = {name: _header(message, name) for name in _HEADERS}
     header_text = normalize_text(
-        "\n".join(f"{name}: {message.get(name)}" for name in _HEADERS if message.get(name))
+        "\n".join(f"{name}: {value}" for name, value in values.items() if value)
     )
     sections: list[DocumentSection] = []
     if header_text:

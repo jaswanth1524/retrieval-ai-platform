@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import functools
 import hashlib
 import json
 import os
 import sys
+import time
 import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -427,19 +429,26 @@ def _unchanged_on_server(
     return unchanged
 
 
-def _names_on_disk(directory: Path, keep_paths: bool = False) -> set[str] | None:
+def _names_on_disk(directory: Path, keep_paths: bool = False) -> tuple[set[str], list[str]]:
     """The name of every file under ``directory``, whatever its type or the filters say
-    (what --delete must not remove); None when the folder can't be listed."""
+    (what --delete must not remove); and the folders that couldn't be read, whose files
+    are not known to be gone (``rglob`` passed over them without a word)."""
 
     names: set[str] = set()
-    try:
-        for path in directory.rglob("*"):
-            if path.is_file() or path.is_symlink():
-                name = path.relative_to(directory).as_posix() if keep_paths else path.name
-                names.add(stored_name_key(name))
-    except OSError:
-        return None
-    return names
+    unreadable: list[str] = []
+
+    def note(error: OSError) -> None:
+        unreadable.append(str(error.filename or directory))
+
+    for folder, subfolders, files in os.walk(directory, onerror=note):
+        here = Path(folder)
+        links = [name for name in subfolders if (here / name).is_symlink()]
+        for name in [*files, *links]:
+            path = here / name
+            names.add(
+                stored_name_key(path.relative_to(directory).as_posix() if keep_paths else name)
+            )
+    return names, unreadable
 
 
 def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -450,7 +459,8 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     --delete only ever removes a document that carries this folder's own tag and whose
     file is no longer anywhere under the folder: a file left out by --include/--exclude
     or of a type no longer accepted is still there, and stays indexed. A folder with no
-    files at all (an unmounted share) deletes nothing without --force."""
+    files at all (an unmounted share), or with a folder in it that can't be read, deletes
+    nothing without --force."""
 
     directory = Path(args.directory)
     if not directory.is_dir():
@@ -511,15 +521,21 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         else:
             changed.append(path)
     cache.save()
-    on_disk = _names_on_disk(directory, args.keep_paths)
+    on_disk, unreadable = _names_on_disk(directory, args.keep_paths)
     gone = sorted(
         name
         for name, document_tags in tags.items()
-        if tag in document_tags and (on_disk is None or stored_name_key(name) not in on_disk)
+        if tag in document_tags and stored_name_key(name) not in on_disk
     )
     # Nothing readable under the folder while documents came from it: an unmounted
-    # share or a wrong path looks exactly like "everything was deleted".
-    stand_down = bool(gone) and not on_disk and not args.force
+    # share or a wrong path looks exactly like "everything was deleted". So does a
+    # folder in it that can't be read, for the documents it held.
+    stand_down = bool(gone) and (not on_disk or bool(unreadable)) and not args.force
+    why = (
+        _SYNC_UNREADABLE.format(folders=", ".join(unreadable))
+        if unreadable
+        else _SYNC_STAND_DOWN.format(directory=directory)
+    )
     if args.dry_run:
         for path in changed:
             print(f"send    {path}", file=out)
@@ -535,7 +551,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             file=out,
         )
         if stand_down and args.delete:
-            print(_SYNC_STAND_DOWN.format(directory=directory), file=out)
+            print(why, file=out)
         return code
     if changed:
         ingest_args = argparse.Namespace(
@@ -573,7 +589,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             code = 1
     deleted = 0
     if args.delete and stand_down:
-        print(_SYNC_STAND_DOWN.format(directory=directory), file=out)
+        print(why, file=out)
         code = 1
     for name in gone if args.delete and not stand_down else []:
         try:
@@ -594,6 +610,12 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
 _SYNC_STAND_DOWN = (
     "nothing deleted: {directory} has no files at all, which is also what an unmounted "
     "or mistyped folder looks like (--force deletes anyway)"
+)
+
+
+_SYNC_UNREADABLE = (
+    "nothing deleted: these folders can't be read, so their documents may not be gone: "
+    "{folders} (--force deletes anyway)"
 )
 
 
@@ -1143,6 +1165,17 @@ def _extraction_fields(specs: Sequence[str]) -> list[dict[str, str]]:
 
 # A row whose reply stopped at the token limit (``truncated``): later fields are missing.
 _CUT_OFF = "the model's reply was cut off; fields after the cut may be missing"
+# A row whose prompt the model server cut (``prompt_cut``).
+_PROMPT_CUT = "the model read only part of the prompt (raise OLLAMA_NUM_CTX); fields may be missing"
+# Polls of an extraction that may fail in a row (a restart, a rate limit) before giving up.
+EXTRACT_POLL_ATTEMPTS = 4
+_EXTRACT_RETRY_STATUSES = (None, 429, 502, 503, 504)
+
+
+def _row_notes(row: dict[str, Any]) -> list[str]:
+    return [
+        note for key, note in (("truncated", _CUT_OFF), ("prompt_cut", _PROMPT_CUT)) if row.get(key)
+    ]
 
 
 def _extracted_value(value: dict[str, Any]) -> str:
@@ -1157,21 +1190,47 @@ def _extracted_pages(value: dict[str, Any]) -> str:
     return "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
 
 
+def follow_extraction(
+    client: DocragClient, extraction_id: str, poll: float, *, sleep: Any = time.sleep
+) -> dict[str, Any]:
+    """An extraction read until it ends; the job. A passing error is retried. Left
+    early (Ctrl-C, an error that stays), the job is cancelled: it would go on spending
+    model calls on the documents left, with nobody reading them."""
+
+    failures = 0
+    try:
+        while True:
+            try:
+                job = client.extraction(extraction_id)
+            except DocragError as exc:
+                failures += 1
+                if (
+                    exc.status_code not in _EXTRACT_RETRY_STATUSES
+                    or failures >= EXTRACT_POLL_ATTEMPTS
+                ):
+                    raise
+                sleep(poll * failures)
+                continue
+            failures = 0
+            if job.get("state") in ("done", "cancelled", "failed"):
+                return job
+            sleep(poll)
+    except BaseException:
+        # Best effort: the first error is the one to report.
+        with contextlib.suppress(Exception):
+            client.cancel_extraction(extraction_id)
+        raise
+
+
 def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """Named fields read out of each document (EXTRACTION_ENABLED), followed until done,
     then written as CSV (a document per row, a field per column, then each value's
     pages) or as the server's JSON. Exit 1 when a document couldn't be read."""
 
     import csv
-    import time
 
     started = client.start_extraction(_extraction_fields(args.field), list(args.doc))
-    extraction_id = str(started["extraction_id"])
-    while True:
-        job = client.extraction(extraction_id)
-        if job.get("state") in ("done", "cancelled", "failed"):
-            break
-        time.sleep(args.poll)
+    job = follow_extraction(client, str(started["extraction_id"]), args.poll)
     if args.format == "json":
         out.write(json.dumps(job, indent=2) + "\n")
     else:
@@ -1186,12 +1245,13 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                     row["filename"],
                     *(_extracted_value(values.get(name, {})) for name in fields),
                     *(_extracted_pages(values.get(name, {})) for name in fields),
-                    row.get("error") or (_CUT_OFF if row.get("truncated") else ""),
+                    row.get("error") or "; ".join(_row_notes(row)),
                 ]
             )
-    cut = [str(row["filename"]) for row in job.get("rows", []) if row.get("truncated")]
-    if cut:
-        print(f"{_CUT_OFF}: {', '.join(cut)}", file=sys.stderr)
+    for note in (_CUT_OFF, _PROMPT_CUT):
+        cut = [str(row["filename"]) for row in job.get("rows", []) if note in _row_notes(row)]
+        if cut:
+            print(f"{note}: {', '.join(cut)}", file=sys.stderr)
     if job.get("state") == "failed":
         print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
         return 1

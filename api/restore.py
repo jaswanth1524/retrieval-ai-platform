@@ -48,7 +48,7 @@ from api.schemas import (
 )
 from api.url_fetch import usable_validator
 from api.workspaces import WorkspaceClosingError
-from api.zip_safety import too_many_entries
+from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ def restore_backup(
     if not stored and too_many_entries(upload, cap):
         raise BackupImportError(f"The archive has more than {cap} entries.")
     try:
-        archive = zipfile.ZipFile(upload)
+        archive = open_zip(upload)
     except (zipfile.BadZipFile, OSError) as exc:
         raise BackupImportError("That file isn't a zip archive.") from exc
     with archive:
@@ -609,7 +609,7 @@ def verify_backup(
         check.problems.append(f"The archive has more than {MAX_MEMBERS} entries.")
         return check
     try:
-        archive = zipfile.ZipFile(upload)
+        archive = open_zip(upload)
     except (zipfile.BadZipFile, OSError):
         check.problems.append("It isn't a zip archive.")
         return check
@@ -752,7 +752,7 @@ def drill_backup(
 
     report = DrillReport()
     try:
-        archive = zipfile.ZipFile(upload)
+        archive = open_zip(upload)
     except (zipfile.BadZipFile, OSError):
         report.problems.append("It isn't a zip archive.")
         return report

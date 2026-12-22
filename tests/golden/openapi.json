@@ -2731,6 +2731,11 @@
       "title": "Filename",
       "type": "string"
      },
+     "prompt_cut": {
+      "default": false,
+      "title": "Prompt Cut",
+      "type": "boolean"
+     },
      "truncated": {
       "default": false,
       "title": "Truncated",

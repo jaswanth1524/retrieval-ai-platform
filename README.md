@@ -34,7 +34,7 @@ DocRAG is a self-hostable, open-source document Q&A system. Clone the repository
 - **Background imports**: `background=true` on `POST /documents/archive`, `POST /import` and `POST /backups/{name}/restore` imports a zip or backup larger than the indexing queue without anything deferred: documents are queued as room frees. `GET /documents/imports[/{id}]` follows one and `DELETE` stops it (`docrag import --background`; the corpus panel's server activity). Past `MAX_WAITING_IMPORTS` (8) waiting their turn, another is refused with 429 before its file is copied.
 - **Settings check and audit log**: `GET /admin/doctor` (`docrag doctor`, Settings → Administration) reports risky configuration — backups that hold no originals or share the data disk, a nearly full disk, a memory budget the models and ingest backlog can exceed, an open server, several worker processes. `AUDIT_LOG_PATH` keeps the audit events (deletes, re-indexes, restores, workspace changes) in sqlite, readable with `GET /admin/audit` and `docrag audit`; they survive log rotation and a workspace delete.
 - **Sync a folder**: `docrag sync DIR [--delete] [--dry-run]` uploads only the files whose bytes differ from what is indexed (`content_sha256s` on `GET /documents`), and with `--delete` removes documents it uploaded from that folder whose file is gone.
-- **Structured extraction** (opt-in, `EXTRACTION_ENABLED`): select documents, name the fields (a contract's value, its start date, ...) and get a table with one row per document and each value's page (click it to open the passage), saved as CSV or JSON; field lists can be saved for reuse (`POST /extractions`, `docrag extract`, the MCP tool `extract_fields`).
+- **Structured extraction** (opt-in, `EXTRACTION_ENABLED`): select documents, name the fields (a contract's value, its start date, ...) and get a table with one row per document and each value's page (click it to open the passage), saved as CSV or JSON; field lists can be saved for reuse (`POST /extractions`, `docrag extract`, the MCP tool `extract_fields`). A document that fits one prompt takes one model call; a longer one is read through the passages that match each field, its fields asked in groups so that each one's two best passages are read (two calls for twenty fields of a 14,000-character contract, at most one per field with a very small context window).
 - **Versions compared, quotes on the page**: a document's earlier version is compared with the current one section by section; a citation opened on the original PDF shows its quoted passage marked on the page.
 - **Buckets and sign-in**: an S3-compatible bucket kept in step like a watched folder (`S3_BUCKET`); people signed in by your reverse proxy let in without a key (`TRUSTED_HEADER_USER`); OpenTelemetry traces (`OTEL_ENABLED`); the MCP server over HTTP (`docrag-mcp --http`).
 - **Ready-made monitoring**: `docs/observability/` has Prometheus alert rules and a Grafana dashboard over the `/metrics` series, including the last backup, free disk, watched files, failed jobs by kind and overdue URL refreshes. `/health/ready`'s `last_backup` says how many documents that backup holds no original of.
@@ -514,7 +514,8 @@ The same, for a bucket (AWS S3, MinIO, Cloudflare R2, SeaweedFS): set `S3_BUCKET
 `S3_ENDPOINT` (`https://s3.eu-west-1.amazonaws.com`, or `http://minio:9000` with
 `S3_ALLOW_HTTP=true` on a trusted network), `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`
 (a key that can list and read the bucket, nothing more), and optionally `S3_PREFIX`,
-`S3_WORKSPACE`, `S3_INCLUDE`/`S3_EXCLUDE` and `S3_DELETE_MISSING`. Objects are named by
+`S3_WORKSPACE`, `S3_INCLUDE`/`S3_EXCLUDE` (a folder's name leaves out everything in it)
+and `S3_DELETE_MISSING`. Objects are named by
 their key below the prefix (`reports/q1.pdf`; `S3_KEEP_PATHS=false` for the last part
 only), listed every `S3_INTERVAL_SECONDS` (300) and handled as watched files are: read
 once unchanged across two listings, re-indexed when they change, retried, and deleted
@@ -709,6 +710,13 @@ CI runs it too. A corpus can say when its documents were uploaded with a
 `recency_eval.jsonl` (superseded policy versions) and `recency_history_eval.jsonl`
 (questions about the older versions) measure `RECENCY_BOOST_WEIGHT`.
 
+Structured extraction has a set of its own: `make eval-extraction` uploads three invented
+documents longer than one prompt (`eval/corpus_extraction`) to a running server
+(`EXTRACTION_SERVER`, started with `EXTRACTION_ENABLED=true`), asks for
+each one's twenty fields in lists of 1, 5, 10 and 20
+(`eval/datasets/extraction_fields.jsonl`), and reports how many values are
+right, cited from the passage that states them, missed, or invented.
+
 `harness sweep DATASET --grid rerank_min_score=0.1,0.15,0.2 rerank_fallback_count=0,3` ranks
 each question once and replays passage selection under every combination, printing hit@k
 and the no-context rate per row and the `.env` lines of the best (`--rank-by`). `harness
@@ -897,7 +905,8 @@ join the question's before the answer; `model` has one short model call write th
 search instead. Off by default. Measured (pass 44): it
 finds more of the linked passages (chunk recall@6 0.644 → 0.678 on the multi-hop set)
 for about a second more per question, but no more facts stated; chains of three
-documents or more stay out of reach.
+documents or more stay out of reach (following them with a second and third search was
+tried in pass 45: no more facts, so it isn't offered).
 
 **A checklist of questions:** `docrag ask --questions checklist.txt --file contract.pdf`
 answers each line in turn (`POST /questions/batch`). With `--background` the server

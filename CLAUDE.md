@@ -4,7 +4,7 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 44 review passes; version
+DocRAG is feature-complete for its core and has been through 45 review passes; version
 0.2.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.

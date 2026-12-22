@@ -208,9 +208,10 @@ def task_description(request: SummaryRequest) -> str:
     return task
 
 
-def batch_char_budget(settings: AppSettings) -> int:
+def batch_char_budget(settings: AppSettings, reserve_chars: int = 0) -> int:
     """The most passage text one part may hold: ``summary_batch_chars``, lowered to fit
-    the model's context window when it is known."""
+    the model's context window when it is known. ``reserve_chars`` is prompt text the
+    window must hold besides the passages (an extraction's field list)."""
 
     budget = int(settings.summary_batch_chars)
     window = context_window_tokens(settings)
@@ -218,7 +219,7 @@ def batch_char_budget(settings: AppSettings) -> int:
         model, _ = completion_model_and_kwargs(settings)
         answer_tokens = max(effective_max_tokens(settings, model), int(settings.summary_max_tokens))
         room = (window - answer_tokens - _PROMPT_OVERHEAD_TOKENS) * CHARS_PER_TOKEN_ESTIMATE
-        budget = min(budget, room)
+        budget = min(budget, room - reserve_chars)
     return max(budget, _MIN_BATCH_CHARS)
 
 

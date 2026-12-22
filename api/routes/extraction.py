@@ -25,7 +25,13 @@ from api.batch_jobs import (
 from api.dependencies import get_generator, request_grant, require_api_key
 from api.document_names import stored_filename
 from api.errors import public_error_message
-from api.extraction import ExtractionField, ExtractionRow, extract_row, passages_for
+from api.extraction import (
+    ExtractionField,
+    ExtractionRow,
+    fields_size,
+    fold_name,
+    read_row,
+)
 from api.keys import KeyGrant
 from api.llm import LiteLLMGenerator
 from api.notify import notify
@@ -38,7 +44,6 @@ from api.routes.deps import (
     VectorRepositoryDep,
 )
 from api.routes.questions import charge_runs
-from api.run_coordination import drain, wait_for_model
 from api.schemas import (
     CitationResponse,
     ExtractedValueResponse,
@@ -71,6 +76,7 @@ def _row_response(row: ExtractionRow) -> ExtractionRowResponse:
         filename=row.filename,
         error=row.error,
         truncated=row.truncated,
+        prompt_cut=row.prompt_cut,
         values=[
             ExtractedValueResponse(
                 field=value.field,
@@ -108,7 +114,8 @@ def start_extraction(
     fields = [
         ExtractionField(item.name.strip(), item.description.strip()) for item in request.fields
     ]
-    if len({item.name.casefold() for item in fields}) != len(fields):
+    # As the reply is read: "start_date" and "Start date" got one answer between them.
+    if len({fold_name(item.name) for item in fields}) != len(fields):
         raise HTTPException(status_code=422, detail="Each field needs a name of its own.")
     job = _store.add(str(settings.qdrant_collection), filenames, owner=grant.name)
     if job is None:
@@ -117,7 +124,8 @@ def start_extraction(
             detail="As many extractions as allowed are running; wait for one to finish.",
         )
     try:
-        # One model call per document: charged like a batch's questions.
+        # Charged like a batch's questions, one per document. A long document with many
+        # fields takes a few model calls (``field_groups``), known only once it is read.
         charge_runs(http_request, len(filenames), "an extraction counts each of its documents")
     except BaseException:
         _store.discard(job.id)
@@ -125,7 +133,7 @@ def start_extraction(
     _fields[job.id] = fields
     while len(_fields) > 4 * MAX_BATCH_JOBS:
         del _fields[next(iter(_fields))]
-    budget = batch_char_budget(settings)
+    budget = batch_char_budget(settings, fields_size(fields))
 
     def read(filename: str, should_stop: Callable[[], bool]) -> ExtractionRow:
         payloads = repository.chunks_for_filename(
@@ -136,16 +144,12 @@ def start_extraction(
             return ExtractionRow(filename, error="No indexed document by that name.")
 
         def search(query: str) -> list[RerankedChunk]:
-            return list(pipeline.retrieve(query, filenames=[filename]).context_chunks)
+            # Not for_generation: that adds neighbours' text (the budget counts passages)
+            # and, with decomposition, expansion or a hop on, model calls per field.
+            phase = pipeline.retrieve(query, filenames=[filename], for_generation=False)
+            return list(phase.context_chunks)
 
-        passages = passages_for(whole, budget, fields, search)
-        # Its turn at a local model (OLLAMA_MAX_PARALLEL), as a summary's calls wait:
-        # sent straight away, they queued inside Ollama behind people's questions.
-        slot = drain(wait_for_model(settings, should_stop))
-        try:
-            return extract_row(filename, fields, passages, generator, settings)
-        finally:
-            slot.release()
+        return read_row(filename, whole, budget, fields, search, generator, settings, should_stop)
 
     def failed(filename: str, exc: Exception) -> ExtractionRow:
         return ExtractionRow(filename, error=public_error_message(exc))

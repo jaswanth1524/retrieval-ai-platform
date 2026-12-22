@@ -10,6 +10,7 @@ Paragraphs then go through the plain-text parser, which splits and labels them.
 from __future__ import annotations
 
 import re
+import sys
 
 from api.parsers.common import DocumentParseError, DocumentSection, EmptyDocumentError
 from api.parsers.text import parse_plain_text_document
@@ -40,6 +41,19 @@ _SKIPPED_DESTINATIONS = frozenset(
         "colorschememapping",
     }
 )
+# Punctuation RTF writes as a control word ("2019\endash 2024", "isn\rquote t").
+_CHARACTER_WORDS = {
+    "endash": "\u2013",
+    "emdash": "\u2014",
+    "lquote": "\u2018",
+    "rquote": "\u2019",
+    "ldblquote": "\u201c",
+    "rdblquote": "\u201d",
+    "bullet": "\u2022",
+    "enspace": " ",
+    "emspace": " ",
+    "qmspace": " ",
+}
 _TOKEN_RE = re.compile(
     r"\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|([^\\{}\r\n]+)|[\r\n]+"
 )
@@ -74,6 +88,8 @@ def rtf_to_text(source: str) -> str:
         word, number, hex_pair, symbol, brace, text = match.groups()
         if hex_pair is None:
             flush_hex()
+        if brace is not None:
+            pending_skip = 0  # a \uN's fallback ends with its group
         if brace == "{":
             if len(stack) >= _MAX_DEPTH:
                 raise DocumentParseError("The RTF document nests too deeply.")
@@ -93,7 +109,11 @@ def rtf_to_text(source: str) -> str:
                 pending_skip -= 1
                 continue
         if symbol is not None:
-            if symbol == "*":
+            if symbol in "\r\n":
+                # A backslash at a line's end is \par (how macOS writes every paragraph).
+                if not skipping:
+                    out.append("\n\n")
+            elif symbol == "*":
                 skipping = True  # an ignorable destination: {\*\name ...}
             elif not skipping and symbol in "\\{}":
                 out.append(symbol)
@@ -117,9 +137,15 @@ def rtf_to_text(source: str) -> str:
                 binary_until = match.end() + max(0, int(number))
             elif skipping:
                 pass
+            elif word in _CHARACTER_WORDS:
+                if pending_skip:
+                    pending_skip -= 1
+                else:
+                    out.append(_CHARACTER_WORDS[word])
             elif word == "u" and number:
                 code = int(number)
-                out.append(chr(code + 65536 if code < 0 else code))
+                code += 65536 if code < 0 else 0
+                out.append(chr(code) if 0 <= code <= sys.maxunicode else "\ufffd")
                 pending_skip = uc
             elif word in ("par", "sect", "page"):
                 out.append("\n\n")

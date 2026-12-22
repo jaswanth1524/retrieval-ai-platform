@@ -2,10 +2,12 @@
 per document, every value cited (``POST /extractions``).
 
 A document is read whole when it fits one prompt (``batch_char_budget``, the summary's
-part size); a longer one is read through its passages that best match each field (one
-scoped search per field, ``retrieve``). One LLM call per document asks for one line per
-field, ``name: value [n]`` or ``name: NOT FOUND``. A value without a citation of the
-document's passages is kept but marked ``unsupported``; a field the model left out is
+part size), in one LLM call; a longer one is read through its passages that best match
+each field (one scoped search per field, ``retrieve``), its fields asked in as many
+groups as it takes for each field's two best passages to fit (``field_groups``), one LLM
+call per group. A call asks for one line per field, ``name: value [n]`` or ``name: NOT
+FOUND``. A value without a citation of the document's passages is kept but marked
+``unsupported``; a field the model left out is
 ``not_found``. Rows come back as each document is read (``batch_jobs`` runs them).
 """
 
@@ -24,16 +26,25 @@ from api.citations import (
     source_citations,
     strip_citation_markers,
 )
-from api.llm import ChatGenerator, ChatMessage, stopped_at_token_limit
-from api.prompting import format_context_chunk
+from api.llm import (
+    ChatGenerator,
+    ChatMessage,
+    begin_usage,
+    stopped_at_token_limit,
+    was_prompt_cut,
+)
+from api.prompting import format_context_chunk, weighted_length
 from api.reranking import RerankedChunk
+from api.run_coordination import QuestionAbandoned, drain, wait_for_model
 from api.settings import AppSettings
+from api.summarize import _pack, _packed_size
 
 # Fields one extraction may ask for, and documents it may read.
 EXTRACTION_MAX_FIELDS = 20
 EXTRACTION_MAX_DOCUMENTS = 50
-# Passages read per field when a document doesn't fit one prompt.
-PASSAGES_PER_FIELD = 4
+# Best matches each field is sure to have in its prompt when a document is longer than
+# one: the passage that states a value isn't always the one ranked first for its name.
+SURE_PASSAGES = 2
 
 NOT_FOUND = "NOT FOUND"
 
@@ -69,14 +80,27 @@ class ExtractionRow:
     error: str | None = None
     # The reply stopped at the token limit: fields after the cut are missing.
     truncated: bool = False
+    # The model server read only part of a prompt (OLLAMA_NUM_CTX too small): fields
+    # whose passages it never saw read as not found.
+    prompt_cut: bool = False
+
+
+def _asked(fields: Sequence[ExtractionField]) -> str:
+    return "\n".join(
+        f"- {item.name}" + (f": {item.description}" if item.description else "") for item in fields
+    )
+
+
+def fields_size(fields: Sequence[ExtractionField]) -> int:
+    """The room the field list takes in a prompt, in ``batch_char_budget``'s characters
+    (its fixed allowance is less than twenty fields with descriptions)."""
+
+    return weighted_length(_asked(fields))
 
 
 def extraction_messages(
     fields: Sequence[ExtractionField], filename: str, passages: Sequence[RerankedChunk]
 ) -> list[ChatMessage]:
-    asked = "\n".join(
-        f"- {item.name}" + (f": {item.description}" if item.description else "") for item in fields
-    )
     context = "\n\n".join(
         format_context_chunk(number, chunk) for number, chunk in enumerate(passages, start=1)
     )
@@ -84,7 +108,7 @@ def extraction_messages(
         {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": f"Document: {filename}\n\nSources:\n{context}\n\nFields:\n{asked}",
+            "content": f"Document: {filename}\n\nSources:\n{context}\n\nFields:\n{_asked(fields)}",
         },
     ]
 
@@ -94,6 +118,9 @@ def extraction_messages(
 _LINE_RE = re.compile(
     r"^\s*(?:[-*\u2022]|\d{1,2}[.)])?\s*[`*_]*([^:\n`*]{1,64}?)[`*_]*\s*:\s*(.*?)\s*$"
 )
+# An item of a list written under its field's name, and a citation marker.
+_ITEM_RE = re.compile(r"^\s*(?:[-*\u2022]|\d{1,2}[.)])\s+(.*\S)")
+_CITED_RE = re.compile(r"\[\d[\d\s,\-\u2013]*\]")
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 # The model's "NOT FOUND" (as the prompt asks), with whatever it adds after it ("NOT
 # FOUND in the sources [1]"); a value that only contains the words is a value.
@@ -103,7 +130,7 @@ _NOT_FOUND_RE = re.compile(r"^not\s+found\b", re.IGNORECASE)
 TOKENS_PER_FIELD = 40
 
 
-def _fold(name: str) -> str:
+def fold_name(name: str) -> str:
     """A field name compared without case, and with "_", "-" and spaces alike
     ("start_date" is "Start date")."""
 
@@ -135,7 +162,10 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     a JSON object (some models answer with one whatever they're asked, in a fence or
     after a sentence). None: the JSON said null. With ``wanted`` (folded field names),
     a JSON object naming none of them, or on a wanted field's own line, is part of a
-    value ("formula: {"a": 1} [2]"), not the reply."""
+    value ("formula: {"a": 1} [2]"), not the reply.
+
+    A field whose line gives no value takes the list under it ("parties:", "- Acme
+    [1]", "- Beta [1]"), joined with commas, or the cited line right after it."""
 
     found = _JSON_OBJECT_RE.search(text)
     loaded = None
@@ -146,16 +176,49 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
             loaded = None
     if found is not None and wanted and isinstance(loaded, dict):
         before = _LINE_RE.match(text[: found.start()].rpartition("\n")[2])
-        in_a_value = before is not None and _fold(before.group(1)) in wanted
-        if in_a_value or not any(_fold(str(key)) in wanted for key in loaded):
+        in_a_value = before is not None and fold_name(before.group(1)) in wanted
+        if in_a_value or not any(fold_name(str(key)) in wanted for key in loaded):
             loaded = None
     if isinstance(loaded, dict):
-        return {_fold(str(key)): _json_value(value) for key, value in loaded.items()}
+        return {fold_name(str(key)): _json_value(value) for key, value in loaded.items()}
+    return _line_replies(text, wanted)
+
+
+def _line_replies(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
     replies: dict[str, str | None] = {}
+    # A field whose value is on the lines below its name, and what they gave so far.
+    open_field: str | None = None
+    parts: list[str] = []
     for line in text.splitlines():
+        if not line.strip():
+            continue
         match = _LINE_RE.match(line)
-        if match:
-            replies.setdefault(_fold(match.group(1)), match.group(2))
+        name = fold_name(match.group(1)) if match else ""
+        if match and (not wanted or name in wanted):
+            # "**Parties:**" leaves only the closing "**" as its value.
+            value = match.group(2) if match.group(2).strip("*_` ") else ""
+            # The first value given wins; a name with none ("total:" as a heading over
+            # "- total: 40 [1]") leaves the field open to a later line.
+            unread = not replies.get(name)
+            open_field, parts = (name if unread and not value else None), []
+            if unread:
+                replies[name] = value
+            continue
+        if open_field is None:
+            continue
+        item = _ITEM_RE.match(line)
+        if item:
+            # Its own emphasis and full stop, which joined would stay inside the value.
+            parts.append(re.sub(r"\]\s*\.$", "]", item.group(1).replace("**", "")))
+        elif not parts and match is None and _CITED_RE.search(line):
+            parts.append(line.strip())
+        else:
+            # Prose, or another "label: value" line: not this field's.
+            open_field = None
+            continue
+        replies[open_field] = ", ".join(parts)
+        if not item:
+            open_field = None
     return replies
 
 
@@ -176,11 +239,11 @@ def parse_extraction(
     """Each field's value as the reply gives it, with the passages it cites (and the
     sentence of each it rests on)."""
 
-    replies = _replies(reply, frozenset(_fold(item.name) for item in fields))
+    replies = _replies(reply, frozenset(fold_name(item.name) for item in fields))
     offered = source_citations(passages)
     values: list[ExtractedValue] = []
     for item in fields:
-        raw = replies.get(_fold(item.name)) or ""
+        raw = replies.get(fold_name(item.name)) or ""
         value = _clean_value(raw, len(passages))
         if not value or _NOT_FOUND_RE.match(value):
             values.append(ExtractedValue(item.name, "not_found"))
@@ -204,8 +267,8 @@ def extract_row(
     generator: ChatGenerator,
     settings: AppSettings,
 ) -> ExtractionRow:
-    """One document's row: one LLM call over ``passages``, with room for a line per
-    field; ``truncated`` when the reply still stopped at the token limit (the fields
+    """These fields read out of one document: one LLM call over ``passages``, with room
+    for a line per field; ``truncated`` when the reply still stopped at the token limit (the fields
     after the cut read as not found)."""
 
     if not passages:
@@ -220,30 +283,122 @@ def extract_row(
     )
 
 
-def passages_for(
+class _Group:
+    """Fields asked together, and the passages kept for them within the prompt's room."""
+
+    def __init__(self, room: int) -> None:
+        self.fields: list[ExtractionField] = []
+        # Each field's matches, best first.
+        self.found: list[list[RerankedChunk]] = []
+        self.kept: dict[str, RerankedChunk] = {}
+        self._room = room
+
+    def add(self, chunks: Sequence[RerankedChunk]) -> bool:
+        """Keep ``chunks`` (those not kept already) if they fit; whether they did."""
+
+        new = [chunk for chunk in chunks if chunk.chunk_id not in self.kept]
+        size = sum(_packed_size(chunk) for chunk in new)
+        if size > self._room:
+            return False
+        self.kept.update((chunk.chunk_id, chunk) for chunk in new)
+        self._room -= size
+        return True
+
+
+def field_groups(
     whole: Sequence[RerankedChunk],
     budget: int,
     fields: Sequence[ExtractionField],
     search: Callable[[str], Sequence[RerankedChunk]],
-) -> list[RerankedChunk]:
-    """The passages an extraction reads: the whole document when it fits ``budget``
-    characters, else each field's best matches (``search``), in document order, cut to
-    the budget."""
+) -> list[tuple[list[ExtractionField], list[RerankedChunk]]]:
+    """The prompts one document's extraction takes: the fields each asks, and the
+    passages (in document order) it reads them from.
 
-    if sum(len(chunk.text) for chunk in whole) <= budget:
-        return list(whole)
-    picked: dict[str, RerankedChunk] = {}
+    A document within ``budget`` characters is one prompt over all of it. A longer one
+    is read through each field's best matches (``search``): fields share a prompt for as
+    long as every one's best passages (SURE_PASSAGES) fit it, then its room left goes to
+    their next matches in turn, and last to the passages beside those kept (a value is
+    often stated next to the passage that ranks best for its name). Before, all fields'
+    matches were cut to one prompt in document order, and a field whose passages came
+    late in the document lost them all."""
+
+    if sum(_packed_size(chunk) for chunk in whole) <= budget:
+        return [(list(fields), list(whole))]
+    groups: list[_Group] = []
     for item in fields:
         query = f"{item.name.replace('_', ' ')} {item.description}".strip()
-        for chunk in list(search(query))[:PASSAGES_PER_FIELD]:
-            picked.setdefault(chunk.chunk_id, chunk)
+        # A passage longer than the whole budget is cut to it, as a summary's is.
+        found = [_pack([chunk], budget)[0][0] for chunk in search(query)]
+        best = found[:SURE_PASSAGES]
+        if not groups or not groups[-1].add(best):
+            groups.append(_Group(budget))
+            # Too long together even for a prompt of their own: the best one alone.
+            if not groups[-1].add(best):
+                groups[-1].add(found[:1])
+        groups[-1].fields.append(item)
+        groups[-1].found.append(found)
     order = {chunk.chunk_id: index for index, chunk in enumerate(whole)}
-    chosen = sorted(picked.values(), key=lambda chunk: order.get(chunk.chunk_id, len(order)))
-    kept: list[RerankedChunk] = []
-    room = budget
-    for chunk in chosen:
-        if len(chunk.text) > room:
-            continue
-        kept.append(chunk)
-        room -= len(chunk.text)
-    return kept
+    for group in groups:
+        for rank in range(1, max(map(len, group.found), default=0)):
+            for found in group.found:
+                group.add(found[rank : rank + 1])
+        for chunk_id in list(group.kept):
+            at = order.get(chunk_id)
+            if at is not None:
+                group.add(whole[max(at - 1, 0) : at])
+                group.add(whole[at + 1 : at + 2])
+    return [
+        (
+            group.fields,
+            sorted(group.kept.values(), key=lambda chunk: order.get(chunk.chunk_id, len(order))),
+        )
+        for group in groups
+    ]
+
+
+def _renumbered(value: ExtractedValue, offset: int) -> ExtractedValue:
+    if not offset or not value.sources:
+        return value
+    return dataclasses.replace(
+        value,
+        sources=[
+            dataclasses.replace(source, source_number=source.source_number + offset)
+            for source in value.sources
+        ],
+    )
+
+
+def read_row(
+    filename: str,
+    whole: Sequence[RerankedChunk],
+    budget: int,
+    fields: Sequence[ExtractionField],
+    search: Callable[[str], Sequence[RerankedChunk]],
+    generator: ChatGenerator,
+    settings: AppSettings,
+    should_stop: Callable[[], bool],
+) -> ExtractionRow:
+    """One document's row: ``field_groups``' prompts asked one after the other, each
+    waiting its turn at a local model (OLLAMA_MAX_PARALLEL), as a summary's calls do —
+    sent straight away, they queued inside Ollama behind people's questions. Raises
+    ``QuestionAbandoned`` once ``should_stop`` (the server or its workspace is going)."""
+
+    # Per document: the job reads them all on one thread, and the flag stays set.
+    begin_usage()
+    row = ExtractionRow(filename)
+    offset = 0
+    for asked, passages in field_groups(whole, budget, fields, search):
+        # Checked here too: a hosted provider's wait_for_model never waits, nor looks.
+        if should_stop():
+            raise QuestionAbandoned
+        slot = drain(wait_for_model(settings, should_stop))
+        try:
+            part = extract_row(filename, asked, passages, generator, settings)
+        finally:
+            slot.release()
+        # Numbered on across the groups, so a number is one passage within the row.
+        row.values += [_renumbered(value, offset) for value in part.values]
+        offset += len(passages)
+        row.truncated = row.truncated or part.truncated
+    row.prompt_cut = was_prompt_cut()
+    return row

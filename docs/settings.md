@@ -98,7 +98,7 @@ Hybrid search, fusion, reranking and which passages reach the prompt.
 - **`INSUFFICIENT_CONTEXT_SECOND_HOP`** (true/false; default false) — A second search when an answer says the documents don't cover the question: the question again beside one with the names and figures the first passages hold (each searched on its own, passages taken in turn, as decomposition's parts), and one more answer, kept only when it answers. No extra call when nothing new is found. /questions only (the stream sends its sources before the answer). Measured, not adopted (pass 42); off.
 - **`MULTI_HOP_RETRIEVAL`** ("off" or "entities" or "model"; default `off`) — Multi-hop retrieval: a second search, before the answer, for what the first search's best passage points to (the team a project names, the office a team works from), its passages taken in turn with the question's. "entities": the words of the passage's sentence about the question that the question doesn't hold (no model call); "model": one short LLM call writes that search (or none). The second search's passages count only when they clear the bar. Not for a decomposed question's parts or a trace's rerun; across workspaces, each searches its own (a model call each in "model"). Off (measured, pass 44).
 - **`MULTI_HOP_MAX_TOKENS`** (integer; default `48`; > 0) — Output budget of the "model" mode's call.
-- **`EXTRACTION_ENABLED`** (true/false; default false) — POST /extractions: named fields (a contract's value, its start date, ...) read out of each of up to 50 documents, one LLM call per document, every value cited. Off.
+- **`EXTRACTION_ENABLED`** (true/false; default false) — POST /extractions: named fields (a contract's value, its start date, ...) read out of each of up to 50 documents, every value cited: one LLM call per document, or a few for a long document with many fields. Off.
 - **`QUERY_EXPANSION_COUNT`** (integer; default `3`; ≥ 1, ≤ 8) — Alternative phrasings asked for when QUERY_EXPANSION_ENABLED.
 - **`QUERY_EXPANSION_MAX_TOKENS`** (integer; default `192`; > 0) — Output budget of the query-expansion call.
 
@@ -252,7 +252,7 @@ Keeping the index in step with folders on the server.
 - **`S3_KEEP_PATHS`** (true/false; default true) — Keep the key's folders in the document's name (reports/q1.pdf), else its own name.
 - **`S3_WORKSPACE`** (text; default empty) — The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
 - **`S3_INCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
-- **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above).
+- **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
 
 ## Web sources
 

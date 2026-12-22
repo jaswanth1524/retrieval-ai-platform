@@ -213,7 +213,8 @@ def parse_odt_document(
                 heading = normalize_text(_inline_text(child, styles=styles))
                 if heading:
                     flush()
-                    label = cap_section(heading)
+                    # Without the notes that follow it.
+                    label = cap_section(normalize_text(_inline(child, 0, styles, [])))
                     buffer = [heading]
             elif child.tag == f"{_TEXT}p":
                 paragraph = normalize_text(_inline_text(child, styles=styles))
@@ -232,12 +233,19 @@ def parse_odt_document(
     return sections
 
 
-def _inline_text(
-    element: ElementTree.Element, depth: int = 0, *, styles: HiddenStyles | None = None
-) -> str:
+def _inline_text(element: ElementTree.Element, *, styles: HiddenStyles | None = None) -> str:
     """A paragraph's text with ODF's whitespace elements written out; with ``styles``,
-    without its hidden spans."""
+    without its hidden spans. The notes it refers to follow it, a line each ("Footnote:
+    ..."), as a DOCX's do: read in place, "40" with note 1 became "401"."""
 
+    notes: list[str] = []
+    text = _inline(element, 0, styles, notes)
+    return "\n".join([text, *notes])
+
+
+def _inline(
+    element: ElementTree.Element, depth: int, styles: HiddenStyles | None, notes: list[str]
+) -> str:
     if depth > _MAX_DEPTH:
         return " ".join(element.itertext())
     parts: list[str] = [element.text or ""]
@@ -252,8 +260,17 @@ def _inline_text(
             parts.append("\n")
         elif child.tag in (f"{_TEXT}tracked-changes", f"{_OFFICE}annotation"):
             pass
+        elif child.tag == f"{_TEXT}note":
+            body = child.find(f"{_TEXT}note-body")
+            said = "" if body is None else _inline(body, depth + 1, styles, notes)
+            if said.strip():
+                kind = "Endnote" if child.get(f"{_TEXT}note-class") == "endnote" else "Footnote"
+                notes.append(f"{kind}: {' '.join(said.split())}")
+        elif child.tag in (f"{_TEXT}p", f"{_TEXT}h"):
+            # A text box's paragraphs (or a note's): lines of their own.
+            parts.append(f"\n{_inline(child, depth + 1, styles, notes)}\n")
         else:
-            parts.append(_inline_text(child, depth + 1, styles=styles))
+            parts.append(_inline(child, depth + 1, styles, notes))
         parts.append(child.tail or "")
     return "".join(parts)
 

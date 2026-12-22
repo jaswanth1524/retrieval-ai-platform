@@ -274,6 +274,15 @@ class PathFilter:
         # Only exclusions prune a directory: an include pattern names files.
         return not self._matches(relative, self.exclude)
 
+    def keeps_path(self, relative: str) -> bool:
+        """``keeps_file``, and no folder on the way there excluded: for a source listed
+        flat (a bucket), where there is no walk to prune."""
+
+        parts = relative.split("/")
+        return self.keeps_file(relative) and all(
+            self.keeps_directory("/".join(parts[:end])) for end in range(1, len(parts))
+        )
+
 
 def scan_folder(
     root: Path,

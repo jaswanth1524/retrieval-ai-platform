@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -292,7 +293,8 @@ def read_manifest(bundle: zipfile.ZipFile) -> dict[str, Any]:
         raise MigrateError("The bundle's manifest.json is too large to be one.")
     try:
         manifest = json.loads(bundle.read(info))
-    except (ValueError, RecursionError, zipfile.BadZipFile, OSError):
+    except (ValueError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
+        # RuntimeError: an encrypted member, an unsupported compression, deep nesting.
         raise MigrateError("The bundle's manifest.json can't be read.") from None
     if not isinstance(manifest, dict) or not isinstance(manifest.get("workspaces"), list):
         raise MigrateError("The bundle's manifest.json is not a migration manifest.")

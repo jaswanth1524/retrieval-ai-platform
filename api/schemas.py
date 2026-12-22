@@ -1133,6 +1133,9 @@ class ExtractionRowResponse(BaseModel):
     # The model's reply stopped at the token limit: fields after the cut read as
     # not found (a smaller field list per run, or a higher LLM_MAX_TOKENS, reads them).
     truncated: bool = False
+    # The model server read only part of a prompt (raise OLLAMA_NUM_CTX): fields whose
+    # passages it never saw read as not found.
+    prompt_cut: bool = False
 
 
 class ExtractionStartedResponse(BaseModel):

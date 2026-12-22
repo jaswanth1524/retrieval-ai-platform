@@ -12,7 +12,7 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "sparse_embedding_model": "Qdrant/BM25",
     "reranker_model": "jinaai/jina-reranker-v2-base-multilingual",
-    "chunker_version": 9,
+    "chunker_version": 10,
     "rerank_top_k": 8,
     "query_expansion_enabled": false,
     "query_decomposition_enabled": false,

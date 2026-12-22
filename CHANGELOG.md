@@ -1742,6 +1742,71 @@ No change to answers, retrieval defaults or stored data; no API change. **Re-ind
 - The document viewer's passage and the app's file drop and viewer dock moved out of
   `DocumentViewer.tsx` and `App.tsx` into their own modules.
 
+Pass 45: structured extraction on long documents, other fixes from a read-through, and
+an extraction test set. No change to answer or retrieval settings; the API gains one field.
+**Re-index: recommended** (`docrag reindex --stale`, or by itself with
+`AUTO_REINDEX_STALE`): `CHUNKER_VERSION` is 10, so documents indexed before are listed as
+stale. They keep answering until then. It matters most for RTF files, OpenDocument texts
+with footnotes or text boxes, Word files with non-breaking hyphens and XML files with
+elements named `style`, `script` or `template`, whose text was read wrongly (below).
+
+### Changed (pass 45)
+- `POST /extractions` refuses (422) two fields whose names differ only in case, spaces,
+  `_` or `-` (`start_date` and `Start date`): both columns always got the same value.
+- A long document with many fields takes a few model calls instead of one (below). The
+  rate limit still counts one per document.
+
+### Fixed (pass 45)
+- **Structured extraction on long documents**: the passages for all fields were cut to one
+  prompt in document order, so fields stated late in a document read "not found", and the
+  prompt could be three times its size limit. Fields are now asked in groups in which
+  every field's two best passages fit. On the new test set (qwen2.5, twenty fields at
+  once), right values went from 87% to 100%, and those citing the passage that states them
+  from 81% to 96%; with ten fields at once the latter went from 70% to 98%.
+- **Structured extraction**: a value written as a list under its field's name was read as
+  "not found", and so was one whose name came first as a heading, without its value.
+  Searching a long document no longer calls the model when query expansion,
+  decomposition or multi-hop search is on. A row says when the model server read only
+  part of the prompt (`prompt_cut`).
+- **`S3_EXCLUDE`** left out files by name but not folders: with `drafts` excluded,
+  `drafts/plan.pdf` was still indexed. **Check your bucket's index:** documents already
+  indexed from an excluded folder stay until you delete them (the corpus panel, or
+  `docrag delete NAME`).
+- **`docrag extract`**: Ctrl-C, or an error while following it, left the extraction running
+  on the server. It is cancelled now, and a passing error is retried.
+- **MCP `extract_fields`** marks its table as document text, not instructions, as the
+  other tools do.
+- **`BACKUP_COPY_COMMAND`** no longer receives `METRICS_KEY` in its environment.
+- **Comparing versions**: one changed word in a section of more than 1,500 words was shown
+  as "it was rewritten". The change itself is shown now.
+- **Repeated passages**: when the next sentence didn't fit beside the overlap, the end of a
+  passage was indexed twice, there and as a passage of its own (about one passage in
+  twenty in long Markdown documents). Only the passage of its own holds it now.
+- **`docrag sync --delete`** removed the documents of a subfolder it couldn't read (no
+  permission, a share that dropped out) as if their files were gone. It now deletes
+  nothing, names the folder and exits 1; `--force` deletes anyway.
+- **RTF**: dashes, curly quotes and bullets written as RTF words were dropped ("2019–2024"
+  was indexed as "20192024", "isn't" as "isnt"), and a file saved by macOS TextEdit had
+  its lines run together.
+- **OpenDocument text**: a footnote's number and text were read into the line ("40" with
+  note 1 became "401"). Notes follow their paragraph now, as in Word files, and a text
+  box's paragraphs are separate lines.
+- **Word**: a non-breaking hyphen was dropped ("clause 4-5" read as "clause 45").
+- **XML**: the text of elements named `style`, `script` or `template` was dropped.
+- **Files refused whole for one odd part** are read now: a JSON Lines file with a raw
+  U+2028, U+2029 or U+0085 in a string, a PowerPoint deck with a shape without geometry
+  or a notes page without a text box, a mail (and the mailbox holding it) with a malformed
+  address header, and a web page with a malformed `<![…>`.
+- **Sitemaps**: one malformed URL in the list failed the whole import. It is left out.
+- A damaged zip sent to `/documents/archive`, `/import`, `/backups/verify` or
+  `/admin/migrate/import` could give a 500; it is refused as not a zip, and
+  `docrag migrate verify` reports a damaged bundle instead of ending in a traceback.
+- `docrag import --background` and the other commands that follow an import no longer give
+  up at the first dropped connection.
+
+### Development (pass 45)
+- `make eval-extraction` scores structured extraction against documents with known values.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

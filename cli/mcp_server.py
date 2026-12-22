@@ -412,6 +412,8 @@ def format_extraction(job: dict[str, Any]) -> str:
             continue
         if row.get("truncated"):
             notes.append(f"{name}: the reply was cut off; fields after the cut may be missing")
+        if row.get("prompt_cut"):
+            notes.append(f"{name}: the model read only part of the prompt; fields may be missing")
         values = {value.get("field"): value for value in row.get("values") or []}
         cells = []
         for field in fields:
@@ -429,7 +431,7 @@ def format_extraction(job: dict[str, Any]) -> str:
     head = f"Extraction {state}: {job.get('done', 0)} of {job.get('total', 0)} documents read."
     if job.get("error"):
         head += f" {job['error']}"
-    return "\n".join([head, "", *lines, *([""] + notes if notes else [])])
+    return "\n".join([head, "", UNTRUSTED_NOTE, "", *lines, *([""] + notes if notes else [])])
 
 
 def _run_extraction(
@@ -748,7 +750,8 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
 
         fields: one per item, "name" or "name: what to look for" (e.g. "value: the total
         contract value, with its currency"), up to 20. filenames: the documents, up to
-        50. One model call per document; a long list takes minutes."""
+        50. One model call per document, or a few for a long document with many fields;
+        a long list takes minutes."""
 
         parsed = [_extraction_field(spec) for spec in fields if spec.strip()]
         if not parsed or not filenames:

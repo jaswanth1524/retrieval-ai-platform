@@ -64,8 +64,10 @@ def parse_pptx_document(
                 for shape in _shapes(slide.shapes, 0)
                 if shape.shape_id != title_id and (text := _shape_text(shape))
             ]
-            if slide.has_notes_slide:
-                notes = normalize_text(slide.notes_slide.notes_text_frame.text or "")
+            # None when the notes page has no text placeholder.
+            frame = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
+            if frame is not None:
+                notes = normalize_text(frame.text or "")
                 if notes:
                     parts.append(f"Notes: {notes}")
             text = normalize_text("\n".join(parts))
@@ -94,10 +96,10 @@ def parse_pptx_document(
 def _shapes(shapes: Iterable[Any], depth: int) -> Iterator[Any]:
     """Every shape, group members included, in the order they are drawn."""
 
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
-
     for shape in shapes:
-        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        # By its element: ``shape_type`` raises on a shape with no geometry, and one such
+        # shape refused the whole deck.
+        if shape._element.tag.endswith("}grpSp"):  # noqa: SLF001
             if depth < _MAX_GROUP_DEPTH:
                 yield from _shapes(shape.shapes, depth + 1)
             continue

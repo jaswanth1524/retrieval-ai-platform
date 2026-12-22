@@ -133,6 +133,7 @@ _SERVER_SECRETS = frozenset(
         "OPENAI_API_KEY",
         "OPENAI_COMPATIBLE_API_KEY",
         "ANTHROPIC_API_KEY",
+        "METRICS_KEY",
         "NOTIFY_URL",
     }
 )

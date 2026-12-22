@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import posixpath
+import zlib
 from dataclasses import replace
 from io import BytesIO
 from urllib.parse import unquote
@@ -54,7 +55,8 @@ def parse_epub_document(filename: str, content: bytes) -> list[DocumentSection]:
                 except EmptyDocumentError:
                     continue
                 sections.extend(replace(section, page=position) for section in chapter)
-    except BadZipFile as exc:
+    except (BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
+        # RuntimeError: an encrypted member, or a compression zipfile can't read.
         raise DocumentParseError(f"Could not parse EPUB '{filename}'.") from exc
     if not sections:
         raise EmptyDocumentError(f"EPUB '{filename}' has no extractable text.")

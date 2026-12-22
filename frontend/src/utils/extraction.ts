@@ -5,6 +5,22 @@ import { toCsv } from './csv';
 /** The server's limit (EXTRACTION_MAX_FIELDS). */
 export const MAX_EXTRACTION_FIELDS = 20;
 
+/** A name as the server compares them (``fold_name``): without case, and with "_", "-"
+ *  and spaces alike. */
+function foldName(name: string): string {
+  return name.replace(/[\s_-]+/g, ' ').trim().toLowerCase();
+}
+
+/** What a row's table can't show, in words: '' when it was read whole. */
+export function rowNote(row: ExtractionRowResponse): string {
+  return [
+    row.truncated ? 'reply cut off: fields after the cut may be missing' : '',
+    row.prompt_cut ? 'the model read only part of the prompt: fields may be missing' : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
 /** ``name: what to look for`` lines as fields (a line without a colon is a name). */
 export function parseFields(text: string): { name: string; description: string }[] {
   const seen = new Set<string>();
@@ -18,8 +34,9 @@ export function parseFields(text: string): { name: string; description: string }
       .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
       .slice(0, 64)
       .trim();
-    if (!name || seen.has(name.toLowerCase())) continue;
-    seen.add(name.toLowerCase());
+    const folded = foldName(name);
+    if (!folded || seen.has(folded)) continue;
+    seen.add(folded);
     fields.push({ name, description: rest.join(':').trim().slice(0, 300) });
   }
   return fields.slice(0, MAX_EXTRACTION_FIELDS);
@@ -43,7 +60,7 @@ export function extractionCsv(job: ExtractionResponse): string {
       if (value?.status === 'unsupported') return 'no source cited';
       return (value?.sources ?? []).map((source) => `p. ${source.page}`).join('; ');
     }),
-    row.error ?? (row.truncated ? 'reply cut off: fields after the cut may be missing' : ''),
+    row.error ?? rowNote(row),
   ]);
   return toCsv(headers, rows);
 }

@@ -87,7 +87,7 @@ from api.workspaces import (
     validate_name,
     workspace_of,
 )
-from api.zip_safety import too_many_entries
+from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
 
@@ -572,7 +572,7 @@ def migrate_import(
             spool.close()
 
     try:
-        with zipfile.ZipFile(spool) as bundle:
+        with open_zip(spool) as bundle:
             manifest = read_manifest(bundle)
     except (zipfile.BadZipFile, OSError) as exc:
         discard()

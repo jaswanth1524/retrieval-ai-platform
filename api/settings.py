@@ -823,7 +823,8 @@ class AppSettings(BaseSettings):
     multi_hop_max_tokens: PositiveInt = 48
 
     # POST /extractions: named fields (a contract's value, its start date, ...) read out
-    # of each of up to 50 documents, one LLM call per document, every value cited. Off.
+    # of each of up to 50 documents, every value cited: one LLM call per document, or a
+    # few for a long document with many fields. Off.
     extraction_enabled: bool = False
 
     # Zero-citation retry (default ON): if a non-insufficient answer comes back with no
@@ -939,7 +940,7 @@ class AppSettings(BaseSettings):
     s3_workspace: str = ""
     # Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
     s3_include: str = Field(default="", max_length=4000)
-    # Glob patterns of keys to leave out (see above).
+    # Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
     s3_exclude: str = Field(default="", max_length=4000)
 
     # POST /documents/from-url (off by default): the server downloads a document from a
