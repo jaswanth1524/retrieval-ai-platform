@@ -905,7 +905,8 @@ join the question's before the answer; `model` has one short model call write th
 search instead. Off by default. Measured (pass 44): it
 finds more of the linked passages (chunk recall@6 0.644 → 0.678 on the multi-hop set)
 for about a second more per question, but no more facts stated; chains of three
-documents or more stay out of reach.
+documents or more stay out of reach (following them with a second and third search was
+tried in pass 45: no more facts, so it isn't offered).
 
 **A checklist of questions:** `docrag ask --questions checklist.txt --file contract.pdf`
 answers each line in turn (`POST /questions/batch`). With `--background` the server
