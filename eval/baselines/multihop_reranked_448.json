@@ -1,0 +1,653 @@
+{
+  "aggregate": {
+    "chunk": {
+      "hit@1": 0.9333333333333333,
+      "hit@3": 1.0,
+      "hit@6": 1.0,
+      "mrr": 0.9666666666666667,
+      "ndcg@1": 0.9333333333333333,
+      "ndcg@3": 0.7185332686894592,
+      "ndcg@6": 0.7099547221390732,
+      "recall@1": 0.3944444444444445,
+      "recall@3": 0.6444444444444444,
+      "recall@6": 0.6444444444444444
+    },
+    "filename": {
+      "hit@1": 1.0,
+      "hit@3": 1.0,
+      "hit@6": 1.0,
+      "mrr": 1.0,
+      "ndcg@1": 1.0,
+      "ndcg@3": 0.8307289165694863,
+      "ndcg@6": 0.8356241931191367,
+      "recall@1": 0.4277777777777778,
+      "recall@3": 0.7666666666666667,
+      "recall@6": 0.788888888888889
+    },
+    "unanswerable": {
+      "no_context_rate": 0.0
+    }
+  },
+  "fingerprint": {
+    "archived_document_penalty": 0.3,
+    "arm": "reranked",
+    "chunk_overlap_tokens": 100,
+    "chunk_size_tokens": 448,
+    "chunker_version": 9,
+    "context_diversity_enabled": true,
+    "context_diversity_max_similarity": 0.6,
+    "context_neighbor_max_chars": 0,
+    "context_neighbor_radius": 1,
+    "dense_passage_prefix": "",
+    "dense_query_instruction": "Represent this sentence for searching relevant passages: ",
+    "dense_retrieval_limit": 50,
+    "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
+    "fused_top_n": 50,
+    "min_section_words": 40,
+    "platform_machine": "arm64",
+    "qdrant_quantization": "none",
+    "query_decomposition_enabled": false,
+    "query_decomposition_max_parts": 3,
+    "query_expansion_count": 3,
+    "query_expansion_enabled": false,
+    "recency_boost_weight": 0.0,
+    "rerank_candidates": 40,
+    "rerank_dense_blend": 0.5,
+    "rerank_dense_blend_below": 0.3,
+    "rerank_fallback_count": 3,
+    "rerank_max_passage_chars": 800,
+    "rerank_min_score": 0.15,
+    "rerank_relative_floor": 0.0,
+    "rerank_top_k": 8,
+    "reranker_batch_size": 8,
+    "reranker_model": "jinaai/jina-reranker-v2-base-multilingual",
+    "reranker_onnx_file": "auto",
+    "rrf_k": 60,
+    "sparse_embedding_model": "Qdrant/BM25",
+    "sparse_language": "english",
+    "sparse_retrieval_limit": 50
+  },
+  "k_values": [
+    1,
+    3,
+    6
+  ],
+  "latency_ms": {
+    "mean": 2262.6,
+    "p50": 2303.7,
+    "p95": 2655.7
+  },
+  "per_question": [
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.6131471927654584,
+        "ndcg@6": 0.6131471927654584,
+        "recall@1": 0.5,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 70.2,
+        "rerank_ms": 2261.0,
+        "search_ms": 5.3,
+        "total_ms": 2340.4
+      },
+      "question": "Who leads the team that runs Project Kestrel?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.6131471927654584,
+        "ndcg@6": 0.6131471927654584,
+        "recall@1": 0.5,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.2,
+        "rerank_ms": 1957.5,
+        "search_ms": 5.5,
+        "total_ms": 1973.6
+      },
+      "question": "On which weekday is the team behind Project Heron on site?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.2,
+        "rerank_ms": 2079.7,
+        "search_ms": 3.9,
+        "total_ms": 2095.1
+      },
+      "question": "Which office does the team running Project Wren work from?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.3,
+        "rerank_ms": 2316.5,
+        "search_ms": 5.1,
+        "total_ms": 2328.3
+      },
+      "question": "Who leads the team behind the brand refresh?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 5.3,
+        "rerank_ms": 2441.2,
+        "search_ms": 4.4,
+        "total_ms": 2456.6
+      },
+      "question": "On which weekday is the team running the billing migration on site?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.6131471927654584,
+        "ndcg@6": 0.6131471927654584,
+        "recall@1": 0.5,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.6131471927654584,
+        "ndcg@6": 0.6131471927654584,
+        "recall@1": 0.5,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 5.1,
+        "rerank_ms": 2378.1,
+        "search_ms": 3.4,
+        "total_ms": 2390.1
+      },
+      "question": "Who approves a purchase of 1,500 euros by the support team?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.46927872602275644,
+        "ndcg@6": 0.46927872602275644,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.3333333333333333,
+        "recall@6": 0.3333333333333333
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.46927872602275644,
+        "ndcg@6": 0.46927872602275644,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.3333333333333333,
+        "recall@6": 0.3333333333333333
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.6,
+        "rerank_ms": 2070.2,
+        "search_ms": 5.1,
+        "total_ms": 2082.9
+      },
+      "question": "Who approves a purchase of 4,000 euros by the design team?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.8,
+        "rerank_ms": 2153.0,
+        "search_ms": 5.0,
+        "total_ms": 2166.5
+      },
+      "question": "On which date is the data platform team's office closed for a holiday?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.6131471927654584,
+        "ndcg@6": 0.6131471927654584,
+        "recall@1": 0.5,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.6131471927654584,
+        "ndcg@6": 0.6131471927654584,
+        "recall@1": 0.5,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.8,
+        "rerank_ms": 1996.3,
+        "search_ms": 4.3,
+        "total_ms": 2010.3
+      },
+      "question": "What is the address of the office the apps team works from?"
+    },
+    {
+      "chunk": {
+        "hit@1": 0.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 0.5,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.38685280723454163,
+        "ndcg@6": 0.38685280723454163,
+        "recall@1": 0.0,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.5,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 6.7,
+        "rerank_ms": 2010.3,
+        "search_ms": 6.7,
+        "total_ms": 2026.6
+      },
+      "question": "Which public holiday closes the support team's office?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7653606369886217,
+        "ndcg@6": 0.7653606369886217,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.6666666666666666,
+        "recall@6": 0.6666666666666666
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@6": 1.0,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 1.0,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.6,
+        "rerank_ms": 2314.2,
+        "search_ms": 7.8,
+        "total_ms": 2330.8
+      },
+      "question": "Who leads the office where the data warehouse team works?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7039180890341347,
+        "ndcg@6": 0.7039180890341347,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.6666666666666666,
+        "recall@6": 0.6666666666666666
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7653606369886217,
+        "ndcg@6": 0.9674679834891693,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.6666666666666666,
+        "recall@6": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.3,
+        "rerank_ms": 2284.5,
+        "search_ms": 10.8,
+        "total_ms": 2303.7
+      },
+      "question": "Who leads the office where Project Lark's team works?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.46927872602275644,
+        "ndcg@6": 0.46927872602275644,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.3333333333333333,
+        "recall@6": 0.3333333333333333
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.46927872602275644,
+        "ndcg@6": 0.46927872602275644,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.3333333333333333,
+        "recall@6": 0.3333333333333333
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 5.9,
+        "rerank_ms": 2542.1,
+        "search_ms": 4.4,
+        "total_ms": 2559.6
+      },
+      "question": "Who approves a 1,000 euro purchase for the mobile app project?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7653606369886217,
+        "ndcg@6": 0.6366824387328317,
+        "recall@1": 0.25,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7653606369886217,
+        "ndcg@6": 0.6366824387328317,
+        "recall@1": 0.25,
+        "recall@3": 0.5,
+        "recall@6": 0.5
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 8.6,
+        "rerank_ms": 2480.5,
+        "search_ms": 6.6,
+        "total_ms": 2500.9
+      },
+      "question": "Who approves a 5,000 euro purchase for Project Osprey?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7653606369886217,
+        "ndcg@6": 0.7653606369886217,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.6666666666666666,
+        "recall@6": 0.6666666666666666
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@6": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 0.7653606369886217,
+        "ndcg@6": 0.7653606369886217,
+        "recall@1": 0.3333333333333333,
+        "recall@3": 0.6666666666666666,
+        "recall@6": 0.6666666666666666
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 5.2,
+        "rerank_ms": 2040.9,
+        "search_ms": 8.2,
+        "total_ms": 2057.8
+      },
+      "question": "What is the address of the office of the team running the customer-support chatbot?"
+    },
+    {
+      "latency_ms": {
+        "embed_ms": 7.7,
+        "rerank_ms": 2633.4,
+        "search_ms": 8.2,
+        "total_ms": 2655.7
+      },
+      "no_context": false,
+      "question": "What is Project Heron's budget?"
+    },
+    {
+      "latency_ms": {
+        "embed_ms": 4.9,
+        "rerank_ms": 2318.6,
+        "search_ms": 10.0,
+        "total_ms": 2336.1
+      },
+      "no_context": false,
+      "question": "Who leads the Berlin office?"
+    },
+    {
+      "latency_ms": {
+        "embed_ms": 3.6,
+        "rerank_ms": 2089.7,
+        "search_ms": 11.5,
+        "total_ms": 2111.8
+      },
+      "no_context": false,
+      "question": "When does the Lisbon office close for Christmas?"
+    }
+  ],
+  "question_count": 18
+}
