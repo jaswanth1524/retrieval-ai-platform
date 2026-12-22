@@ -709,6 +709,13 @@ CI runs it too. A corpus can say when its documents were uploaded with a
 `recency_eval.jsonl` (superseded policy versions) and `recency_history_eval.jsonl`
 (questions about the older versions) measure `RECENCY_BOOST_WEIGHT`.
 
+Structured extraction has a set of its own: `make eval-extraction` uploads three invented
+documents longer than one prompt (`eval/corpus_extraction`) to a running server
+(`EXTRACTION_SERVER`, started with `EXTRACTION_ENABLED=true`), asks for
+each one's twenty fields in lists of 1, 5, 10 and 20
+(`eval/datasets/extraction_fields.jsonl`), and reports how many values are
+right, cited from the passage that states them, missed, or invented.
+
 `harness sweep DATASET --grid rerank_min_score=0.1,0.15,0.2 rerank_fallback_count=0,3` ranks
 each question once and replays passage selection under every combination, printing hit@k
 and the no-context rate per row and the `.env` lines of the best (`--rank-by`). `harness
