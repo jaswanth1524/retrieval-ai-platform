@@ -112,3 +112,25 @@ test('a duplicate keeps itself and deletes its copy', async ({ page, api }) => {
   await expect(page.locator('[data-corpus-card="copy.md"]')).toHaveCount(0);
   expect(api.documents).toEqual(['guide.md']);
 });
+
+test('a card keeps its height when it loses focus', async ({ page, api }) => {
+  // The card's remembered size was dropped while it was focused (the size rule sat under
+  // :not(:focus-within)), so off-screen again it shrank to 64px and moved what was below.
+  api.documents = ['a.pdf', 'b.pdf', 'c.pdf'];
+  await page.goto('/');
+  await page.getByTestId('rail-corpus').click();
+  const card = page.locator('.corpus-panel__card').last();
+  await card.waitFor();
+  // The bulk bar comes in above the cards and pushes the last one out of view.
+  await page.getByTestId('corpus-select-all').check();
+  await page.mouse.move(0, 0);
+  const before = await card.evaluate((element) => element.getBoundingClientRect().height);
+  await card.locator('input[type=checkbox]').focus();
+  // Measured as the focus goes, as a click's press and release would see it.
+  const after = await card.evaluate(async (element) => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    await new Promise(requestAnimationFrame);
+    return element.getBoundingClientRect().height;
+  });
+  expect(after).toBe(before);
+});
