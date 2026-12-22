@@ -107,7 +107,7 @@ from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
 from api.workspaces import storage_label, workspace_of
-from api.zip_safety import too_many_entries
+from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
 
@@ -287,7 +287,7 @@ def _restore_in_background(
     then restore it on the import thread, waiting for room instead of deferring."""
 
     try:
-        with zipfile.ZipFile(path) as archive:
+        with open_zip(path) as archive:
             if "manifest.json" not in archive.namelist():
                 raise BackupImportError("The archive has no manifest.json; it isn't a backup.")
     except (zipfile.BadZipFile, OSError, BackupImportError) as exc:

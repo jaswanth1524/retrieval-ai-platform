@@ -709,7 +709,11 @@ def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
     checksum) and snapshot. Nothing is sent. Exit 1 when something is wrong."""
 
     import zipfile
+    import zlib
 
+    # What a damaged zip or member raises (RuntimeError: encrypted, or a version or
+    # compression this Python can't read).
+    unreadable = (zipfile.BadZipFile, zlib.error, EOFError, OSError, ValueError, RuntimeError)
     problems: list[str] = []
     workspaces: list[dict[str, Any]] = []
     try:
@@ -756,9 +760,7 @@ def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
                             problems.append(f"{name}: {damaged} in its backup is damaged")
                 except (
                     KeyError,
-                    zipfile.BadZipFile,
-                    ValueError,
-                    OSError,
+                    *unreadable,
                     AttributeError,  # a manifest that isn't an object
                     TypeError,
                 ) as exc:
@@ -769,10 +771,10 @@ def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
                     try:
                         with bundle.open(str(snapshot)) as handle:
                             _read_through(handle)
-                    except (KeyError, zipfile.BadZipFile, OSError) as exc:
+                    except (KeyError, *unreadable) as exc:
                         problems.append(f"{name}: its index snapshot can't be read ({exc})")
                 workspaces.append(found)
-    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+    except unreadable as exc:
         problems.append(f"{path}: {exc}")
     if args.json:
         print(

@@ -82,7 +82,7 @@ from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.upload import read_upload_within_limit
 from api.workspaces import document_key, workspace_of
-from api.zip_safety import too_many_entries
+from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
 
@@ -241,7 +241,7 @@ def upload_archive(
             repository, settings, queue, raw_store, file, given_tags, keep_paths
         )
     try:
-        archive = zipfile.ZipFile(file.file)
+        archive = open_zip(file.file)
     except (zipfile.BadZipFile, OSError) as exc:
         raise HTTPException(status_code=400, detail="That file isn't a zip archive.") from exc
     with archive:
@@ -490,7 +490,7 @@ def start_archive_import(
             record.unlink(missing_ok=True)
 
     try:
-        with zipfile.ZipFile(spool) as archive:
+        with open_zip(spool) as archive:
             _archive_members(archive, settings)
     except (zipfile.BadZipFile, OSError) as exc:
         cleanup()

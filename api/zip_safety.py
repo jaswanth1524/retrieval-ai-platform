@@ -11,7 +11,9 @@ size (not the count), so both are bounded here.
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 from typing import IO
+from zipfile import BadZipFile, ZipFile
 
 _EOCD = b"PK\x05\x06"
 _EOCD64_LOCATOR = b"PK\x06\x07"
@@ -78,6 +80,18 @@ def central_directory(upload: IO[bytes]) -> tuple[int, int] | None:
             upload.seek(0)
         except (OSError, ValueError):
             pass
+
+
+def open_zip(source: IO[bytes] | Path) -> ZipFile:
+    """``ZipFile(source)`` for reading, whose only complaint about a damaged one is
+    ``BadZipFile``: the library also raises NotImplementedError (an entry asking for a
+    newer zip version) and UnicodeDecodeError (a name that isn't the UTF-8 it says),
+    each of which was a 500."""
+
+    try:
+        return ZipFile(source)
+    except (NotImplementedError, ValueError, struct.error) as exc:
+        raise BadZipFile(str(exc)) from exc
 
 
 def too_many_entries(upload: IO[bytes], limit: int, name_bytes: int = 128) -> bool:
