@@ -20,15 +20,11 @@ import type { DocumentChunkResponse, DocumentContentResponse } from '../api/type
 import { useDialog } from '../hooks/useDialog';
 import { CITATION_WINDOW_RADIUS, takePrefetchedContent } from '../utils/contentPrefetch';
 import './DocumentViewer.css';
-import { pageLabel } from '../utils/pages';
-import { copyText } from '../utils/clipboard';
 import ViewerOutline from './ViewerOutline';
-import MarkedText from './MarkedText';
-import { MAX_QUESTION_CHARS } from '../utils/limits';
 import SkeletonRows from './SkeletonRows';
 import Icon from './Icon';
 import FindBar from './viewer/FindBar';
-import FoundText from './viewer/FoundText';
+import ViewerPassage from './viewer/ViewerPassage';
 import { useOriginalPreview } from '../hooks/viewer/useOriginalPreview';
 import OriginalPane from './viewer/OriginalPane';
 import type { PdfQuotePaneProps } from './viewer/PdfQuotePane';
@@ -761,121 +757,32 @@ function DocumentViewer({
           {(chunks ?? []).map((chunk) => {
             // Scrolled to either way; marked as the cited passage only when it is one.
             const isAnchor = chunkId !== null && chunk.chunk_id === chunkId;
-            const isTarget = isAnchor && !resume;
             return (
-              <div
+              <ViewerPassage
                 key={chunk.chunk_id}
-                ref={isAnchor ? targetRef : undefined}
-                className={`document-viewer__chunk${
-                  isTarget ? ' document-viewer__chunk--target' : ''
-                }${currentMatch?.chunk_id === chunk.chunk_id ? ' document-viewer__chunk--found' : ''}`}
-                data-chunk-id={chunk.chunk_id}
-                data-quote-filename={filename}
-                // A passage read in another workspace: a quote saved from it is that one's.
-                data-quote-workspace={workspace}
-                data-quote-source={`${filename}, ${pageLabel(chunk.page, chunk.page_end)}${
-                  chunk.section ? `, ${chunk.section}` : ''
-                }`}
-                // Focusable from script only: where focus goes when a load button goes.
-                tabIndex={-1}
-                data-testid="viewer-chunk"
-              >
-                <div className="document-viewer__chunk-meta mono">
-                  {pageLabel(chunk.page, chunk.page_end)} &middot; {chunk.section}
-                  {onAskAboutPassage && asking?.chunkId !== chunk.chunk_id && (
-                    <button
-                      type="button"
-                      className="document-viewer__ask"
-                      onClick={() => setAsking({ chunkId: chunk.chunk_id, question: '' })}
-                      aria-label={`Ask about this passage (${pageLabel(chunk.page, chunk.page_end)})`}
-                      data-testid="viewer-ask"
-                    >
-                      Ask about this
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="document-viewer__ask"
-                    onClick={() =>
-                      void copyText(
-                        `${chunk.text.trim()}\n— ${filename}, ${pageLabel(chunk.page, chunk.page_end)}` +
-                          (chunk.section ? `, ${chunk.section}` : ''),
-                      ).then((copied) => setCopiedChunk(copied ? chunk.chunk_id : null))
-                    }
-                    aria-label={`Copy this passage with where it comes from (${pageLabel(chunk.page, chunk.page_end)})`}
-                    data-testid="viewer-copy-quote"
-                  >
-                    {copiedChunk === chunk.chunk_id ? 'Copied' : 'Copy with citation'}
-                  </button>
-                  {onCollect && (
-                    <button
-                      type="button"
-                      className="document-viewer__ask"
-                      onClick={() => onCollect(chunk)}
-                      aria-label={`Add this passage to the basket (${pageLabel(chunk.page, chunk.page_end)})`}
-                      data-testid="viewer-collect"
-                    >
-                      Add to basket
-                    </button>
-                  )}
-                  {onFindSimilar && (
-                    <button
-                      type="button"
-                      className="document-viewer__ask"
-                      onClick={() =>
-                        onFindSimilar(
-                          chunk.chunk_id,
-                          `${filename} ${pageLabel(chunk.page, chunk.page_end)}`,
-                        )
-                      }
-                      aria-label={`Passages like this one (${pageLabel(chunk.page, chunk.page_end)})`}
-                      data-testid="viewer-similar"
-                    >
-                      Similar
-                    </button>
-                  )}
-                </div>
-                {onAskAboutPassage && asking?.chunkId === chunk.chunk_id && (
-                  <form
-                    className="document-viewer__ask-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const question = asking.question.trim();
-                      if (!question) return;
-                      onAskAboutPassage(question, chunk.chunk_id);
-                      setAsking(null);
-                    }}
-                  >
-                    <input
-                      autoFocus
-                      value={asking.question}
-                      maxLength={MAX_QUESTION_CHARS}
-                      onChange={(event) =>
-                        setAsking({ chunkId: chunk.chunk_id, question: event.target.value })
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          event.stopPropagation();
-                          askClosedRef.current = chunk.chunk_id;
-                          setAsking(null);
-                        }
-                      }}
-                      placeholder="Your question about this passage…"
-                      aria-label="Question about this passage"
-                      data-testid="viewer-ask-input"
-                    />
-                    <button type="submit" disabled={!asking.question.trim()} data-testid="viewer-ask-submit">
-                      Ask
-                    </button>
-                  </form>
-                )}
-                <ChunkText
-                  text={chunk.text}
-                  ranges={rangesByChunk.get(chunk.chunk_id)}
-                  current={currentMatch?.chunk_id === chunk.chunk_id ? currentMatch.start : null}
-                  quotes={isTarget ? highlights : undefined}
-                />
-              </div>
+                chunk={chunk}
+                filename={filename}
+                workspace={workspace}
+                anchorRef={isAnchor ? targetRef : undefined}
+                isTarget={isAnchor && !resume}
+                found={currentMatch?.chunk_id === chunk.chunk_id}
+                ranges={rangesByChunk.get(chunk.chunk_id)}
+                current={currentMatch?.chunk_id === chunk.chunk_id ? currentMatch.start : null}
+                highlights={highlights}
+                asking={asking?.chunkId === chunk.chunk_id ? asking.question : null}
+                onAskingChange={(question) =>
+                  setAsking(question === null ? null : { chunkId: chunk.chunk_id, question })
+                }
+                onAskClosed={() => {
+                  askClosedRef.current = chunk.chunk_id;
+                  setAsking(null);
+                }}
+                copied={copiedChunk === chunk.chunk_id}
+                onCopied={(copied) => setCopiedChunk(copied ? chunk.chunk_id : null)}
+                onAskAboutPassage={onAskAboutPassage}
+                onFindSimilar={onFindSimilar}
+                onCollect={onCollect}
+              />
             );
           })}
           {chunks && hiddenAfter > 0 && (
@@ -911,30 +818,3 @@ function DocumentViewer({
 // Memoized: App re-renders on every frame of a streaming answer, and an open viewer
 // holds up to every passage of a document.
 export default memo(DocumentViewer);
-
-/** A passage's text: marked where Find matched it, or where the answer quoted it.
- *  Memoized: a keystroke in Find, an ask box opening or a copy redrew every loaded
- *  passage's text (up to 2000 of them). */
-const ChunkText = memo(function ChunkText({
-  text,
-  ranges,
-  current,
-  quotes,
-}: {
-  text: string;
-  ranges: Array<[number, number]> | undefined;
-  current: number | null;
-  quotes: string[] | undefined;
-}) {
-  return (
-    <p className="document-viewer__chunk-text" dir="auto">
-      {ranges ? (
-        <FoundText text={text} ranges={ranges} current={current} />
-      ) : quotes?.length ? (
-        <MarkedText text={text} quotes={quotes} className="document-viewer__quote" testId="viewer-quote" />
-      ) : (
-        text
-      )}
-    </p>
-  );
-});
