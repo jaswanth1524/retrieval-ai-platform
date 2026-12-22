@@ -211,6 +211,7 @@ def answer_cache_key(
         int(settings.rerank_max_passage_chars),
         str(settings.rerank_passage_window),
         bool(settings.insufficient_context_second_hop),
+        str(settings.multi_hop_retrieval),
         corpus_state(settings, filenames, tags),
     )
 

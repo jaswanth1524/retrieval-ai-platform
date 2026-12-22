@@ -102,6 +102,8 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "query_decomposition_max_parts",
             "query_decomposition_max_tokens",
             "insufficient_context_second_hop",
+            "multi_hop_retrieval",
+            "multi_hop_max_tokens",
             "extraction_enabled",
             "query_expansion_count",
             "query_expansion_max_tokens",
