@@ -21,10 +21,11 @@
     }
   },
   "fingerprint": {
+    "archived_document_penalty": 0.3,
     "arm": "reranked",
     "chunk_overlap_tokens": 100,
     "chunk_size_tokens": 448,
-    "chunker_version": 9,
+    "chunker_version": 10,
     "context_diversity_enabled": true,
     "context_diversity_max_similarity": 0.6,
     "context_neighbor_max_chars": 0,
@@ -35,14 +36,18 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "fused_top_n": 50,
     "min_section_words": 40,
+    "platform_machine": "arm64",
     "qdrant_quantization": "none",
-    "query_expansion_count": 3,
-    "query_expansion_enabled": false,
     "query_decomposition_enabled": false,
     "query_decomposition_max_parts": 3,
+    "query_expansion_count": 3,
+    "query_expansion_enabled": false,
     "recency_boost_weight": 0.0,
-    "rerank_candidates": 50,
+    "rerank_candidates": 40,
+    "rerank_dense_blend": 0.5,
+    "rerank_dense_blend_below": 0.3,
     "rerank_fallback_count": 3,
+    "rerank_max_passage_chars": 800,
     "rerank_min_score": 0.15,
     "rerank_relative_floor": 0.0,
     "rerank_top_k": 8,
@@ -61,6 +66,11 @@
     6,
     8
   ],
+  "latency_ms": {
+    "mean": 214.3,
+    "p50": 154.1,
+    "p95": 515.6
+  },
   "per_question": [
     {
       "filename": {
@@ -80,6 +90,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 56.4,
+        "rerank_ms": 444.9,
+        "search_ms": 3.6,
+        "total_ms": 515.6
       },
       "question": "What retrieval strategy does DocRAG use?"
     },
@@ -102,6 +121,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 2.7,
+        "rerank_ms": 148.1,
+        "search_ms": 2.3,
+        "total_ms": 156.8
+      },
       "question": "What is the default dense embedding model?"
     },
     {
@@ -122,6 +150,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.0,
+        "rerank_ms": 144.0,
+        "search_ms": 2.2,
+        "total_ms": 152.1
       },
       "question": "What must every answer include?"
     },
@@ -144,6 +181,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.4,
+        "rerank_ms": 143.4,
+        "search_ms": 2.0,
+        "total_ms": 152.3
+      },
       "question": "Which generation provider is the default?"
     },
     {
@@ -165,6 +211,15 @@
         "recall@6": 1.0,
         "recall@8": 1.0
       },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.3,
+        "rerank_ms": 146.6,
+        "search_ms": 2.3,
+        "total_ms": 154.9
+      },
       "question": "What happens on an embedding tag mismatch?"
     },
     {
@@ -185,6 +240,15 @@
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.4,
+        "rerank_ms": 145.9,
+        "search_ms": 1.8,
+        "total_ms": 154.1
       },
       "question": "How are follow-up questions handled with conversation memory?"
     }

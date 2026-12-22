@@ -342,9 +342,13 @@ CORE_EXTENSIONS = SUPPORTED_EXTENSIONS - IMAGE_EXTENSIONS
 # (``chunking.join_units``) so a citation quotes one row. Chunk boundaries are
 # unchanged and only table chunks' text differs; a bump would have made every document
 # stale and re-embedded (vector reuse keys on the fingerprint) for that.
+# v10: no passage is only a repeat of the end of the one before it (the overlap, when the
+# next sentence didn't fit beside it: 5% of the passages of a long Markdown document); the
+# one before gives that text up. RTF, ODT, DOCX and XML text that was read wrongly (dropped
+# dashes, notes run into numbers) is read right.
 # Stamped on every point (``DocumentChunk.chunker_version``); a document whose points
 # carry an older version is listed as stale, and re-indexing it applies this one.
-CHUNKER_VERSION = 9
+CHUNKER_VERSION = 10
 
 # The smallest share of CHUNK_SIZE_TOKENS a window keeps for text, whatever the
 # filename › section prefix costs. Without a floor a long name left one token per

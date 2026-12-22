@@ -394,10 +394,17 @@ def _window_units(units: list[_Unit], budget: int, overlap: int) -> list[list[_U
     guaranteeing forward progress). The next window starts by stepping back over the
     trailing units whose token sum is within ``overlap`` — but never so far that the
     window fails to advance by at least one unit.
+
+    When the next unit doesn't fit beside that overlap, the overlap is a window of its
+    own, and the window before gives those units up: both held them, so one passage was
+    a repeat of the other's end. Dropping the short one instead was measured and is
+    worse: the reranker reads only the start of a passage (``RERANK_MAX_PASSAGE_CHARS``),
+    so sentences left at the end of a long one were found 70% of the time, not 100%.
     """
 
     windows: list[list[_Unit]] = []
     start = 0
+    reached = 0  # where the window before this one ends
     total = len(units)
     while start < total:
         end = start
@@ -414,6 +421,16 @@ def _window_units(units: list[_Unit], budget: int, overlap: int) -> list[list[_U
         while next_start > start + 1 and overlap_tokens + units[next_start - 1].tokens <= overlap:
             next_start -= 1
             overlap_tokens += units[next_start].tokens
+        if next_start < end and overlap_tokens + units[end].tokens > budget:
+            if next_start > reached:
+                windows[-1] = units[start:next_start]
+            else:
+                # Shortened, this window would itself repeat the one before it: the next
+                # one carries only the units that fit instead.
+                while next_start < end and overlap_tokens + units[end].tokens > budget:
+                    overlap_tokens -= units[next_start].tokens
+                    next_start += 1
+        reached = start + len(windows[-1])
         start = next_start
 
     return windows
