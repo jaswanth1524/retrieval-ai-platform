@@ -91,6 +91,7 @@ from api.llm import (
     was_degraded,
     was_prompt_cut,
 )
+from api.multi_hop import entity_bridge_query, model_bridge_query
 from api.passage_selection import (
     _select_passages,
     without_recency_for_the_past,
@@ -715,8 +716,13 @@ class PipelineCore(TraceRecording):
         expand_neighbours: bool = True,
         tag_lookup: Future[list[str]] | None = None,
         shared_also: SharedSearch | None = None,
+        hop: bool = True,
     ) -> RetrievalPhase:
         """Run retrieve -> rerank -> neighbor-expand.
+
+        ``hop`` (MULTI_HOP_RETRIEVAL on): a second search for what the best passage
+        points to, before neighbour expansion (``_retrieve_with_hop``); false for that
+        search itself.
 
         ``tag_lookup`` (the stored tag spellings, already asked for) and ``shared_also``
         (``also_search`` searched once already) let a compound question's parts share
@@ -767,6 +773,28 @@ class PipelineCore(TraceRecording):
                 collect_leg_ranks=collect_leg_ranks,
                 also_search=also_search,
                 expand_neighbours=expand_neighbours,
+            )
+        if (
+            hop
+            and effective_settings.multi_hop_retrieval != "off"
+            and for_generation
+            and not picked
+            and seed is None
+        ):
+            return self._retrieve_with_hop(
+                question,
+                effective_settings,
+                filenames,
+                tags,
+                should_stop,
+                narrow=narrow,
+                also_search=also_search,
+                expansion=expansion,
+                traced=traced,
+                collect_leg_ranks=collect_leg_ranks,
+                expand_neighbours=expand_neighbours,
+                tag_lookup=tag_lookup,
+                shared_also=shared_also,
             )
         self._repository.ensure_ready(effective_settings)
         # Looked up alongside embedding (and, for a sync answer, query expansion), which
@@ -976,6 +1004,9 @@ class PipelineCore(TraceRecording):
                 expand_neighbours=False,
                 tag_lookup=tag_lookup,
                 shared_also=shared_also,
+                # A split question (or INSUFFICIENT_CONTEXT_SECOND_HOP's pair) is its
+                # own multi-search: no bridge per part (a model call each in "model").
+                hop=False,
             )
             for part in questions
         ]
@@ -984,6 +1015,107 @@ class PipelineCore(TraceRecording):
             merged, effective_settings, expand_neighbours, narrow=narrow
         )
         return merge_parts(phases, questions, decompose_ms, expanded, context_expansion_ms)
+
+    def _bridge_query(
+        self,
+        question: str,
+        passages: Sequence[RerankedChunk],
+        settings: AppSettings,
+        should_stop: Callable[[], bool] | None,
+    ) -> tuple[str | None, float]:
+        """MULTI_HOP_RETRIEVAL's second search, and the milliseconds it took to write."""
+
+        started = time.monotonic()
+        if settings.multi_hop_retrieval == "model":
+            slot = drain(wait_for_model(settings, should_stop))
+            try:
+                query = model_bridge_query(question, passages, self._generator, settings)
+            finally:
+                slot.release()
+        else:
+            query = entity_bridge_query(question, passages)
+        return query, (time.monotonic() - started) * 1000
+
+    def _retrieve_with_hop(
+        self,
+        question: str,
+        effective_settings: AppSettings,
+        filenames: Sequence[str] | None,
+        tags: Sequence[str] | None,
+        should_stop: Callable[[], bool] | None,
+        *,
+        expand_neighbours: bool,
+        narrow: PassageFilter | None,
+        also_search: str | None,
+        **options: Any,
+    ) -> RetrievalPhase:
+        """MULTI_HOP_RETRIEVAL: the question's retrieval, then a search for what its best
+        passage points to (``api.multi_hop``), reranked against that search; the two
+        kept lists taken in turn (as a compound question's parts), then widened with
+        neighbours once. The second search counts only when its passages clear the bar
+        (a weak fallback would push the question's own passages down); without a bridge
+        query, or with none clearing it, the question's retrieval alone."""
+
+        first = self._retrieve_and_rerank(
+            question,
+            effective_settings,
+            filenames,
+            tags,
+            should_stop,
+            narrow=narrow,
+            also_search=also_search,
+            expand_neighbours=False,
+            hop=False,
+            **options,
+        )
+        bridge: str | None = None
+        bridge_ms = 0.0
+        if first.context_chunks and not first.below_min_score:
+            bridge, bridge_ms = self._bridge_query(
+                question, first.context_chunks, effective_settings, should_stop
+            )
+        phases = [first]
+        if bridge is not None:
+            second = self._retrieve_and_rerank(
+                bridge,
+                effective_settings,
+                filenames,
+                tags,
+                should_stop,
+                narrow=narrow,
+                expansion=([], 0.0),
+                traced=options.get("traced"),
+                collect_leg_ranks=bool(options.get("collect_leg_ranks", False)),
+                expand_neighbours=False,
+                hop=False,
+            )
+            if second.context_chunks and not second.below_min_score:
+                phases.append(second)
+        if len(phases) == 1:
+            expanded, expansion_ms = self._expand_context(
+                first.context_chunks, effective_settings, expand_neighbours, narrow=narrow
+            )
+            return dataclasses.replace(
+                first,
+                context_chunks=expanded,
+                context_expansion_ms=expansion_ms,
+                query_expansion_ms=first.query_expansion_ms + bridge_ms,
+            )
+        merged = take_in_turn(phases, int(effective_settings.rerank_top_k))
+        expanded, expansion_ms = self._expand_context(
+            merged, effective_settings, expand_neighbours, narrow=narrow
+        )
+        # The trace lists the question (or its QUERY_EXPANSION variants), then the bridge.
+        merged_phase = merge_parts(
+            phases,
+            [question, str(bridge)],
+            first.query_expansion_ms + bridge_ms,
+            expanded,
+            expansion_ms,
+        )
+        return dataclasses.replace(
+            merged_phase, query_variants=[*(first.query_variants or [question]), str(bridge)]
+        )
 
     def _retrieve_for_answer(
         self,
@@ -1144,6 +1276,9 @@ class PipelineCore(TraceRecording):
             for_generation=True,
             narrow=narrow,
             also_search=trace.question if query != trace.question else None,
+            # No LLM call here (MULTI_HOP_RETRIEVAL=model would make one); the trace
+            # doesn't record the bridge either.
+            hop=False,
         )
         # What reached the prompt, fitted as the answer was (without its history, which
         # a trace doesn't keep): passages the window left out are left out again.

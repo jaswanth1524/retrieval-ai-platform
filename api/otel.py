@@ -98,9 +98,7 @@ def _start(settings: AppSettings) -> bool:
     provider.add_span_processor(QueryNamesOnly())
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
-    HTTPXClientInstrumentor().instrument(  # type: ignore[no-untyped-call]
-        tracer_provider=provider, request_hook=_without_query
-    )
+    HTTPXClientInstrumentor().instrument(tracer_provider=provider, request_hook=_without_query)
     _provider = provider
     _tracer = provider.get_tracer("docrag")
     logger.info("Tracing to OpenTelemetry as %s.", settings.otel_service_name)

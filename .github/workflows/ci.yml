@@ -40,6 +40,10 @@ jobs:
         # 3.12 is what the Docker image runs; 3.13 keeps requires-python honest.
         python-version: ["3.12", "3.13"]
     name: backend (python ${{ matrix.python-version }})
+    permissions:
+      contents: read
+      # On main: the merged pull request's labels (the baseline guard's accept-eval-drop).
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -127,6 +131,22 @@ jobs:
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           uv run python -m eval.baseline_guard --base-ref "$BASE_SHA" ${ACCEPT:+"$ACCEPT"}
 
+      # The same on main, against the commit before the push: a direct push, or a merge
+      # whose pull request ran no guard (a stacked one, merged into a merged branch). A
+      # merge of a pull request labelled accept-eval-drop was let through there.
+      - name: Eval baselines are no lower than main's before the push
+        if: matrix.python-version == '3.12' && github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[].labels[].name] | join(",")' || true)
+          ACCEPT=""
+          case ",$labels," in *,accept-eval-drop,*) ACCEPT="--accept" ;; esac
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          uv run python -m eval.baseline_guard --base-ref "$BEFORE" ${ACCEPT:+"$ACCEPT"}
+
       - name: Validate eval datasets
         if: matrix.python-version == '3.12'
         run: make validate-evals
@@ -140,7 +160,11 @@ jobs:
         # ships, and ragas carries advisories with no fixed release to move to.
         run: |
           uv export --frozen --extra ocr --extra mcp --no-hashes --no-emit-project > "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit==2.10.1 --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
+          # CVE-2026-137940 (Pillow 13.0.0, no fixed release yet): ImageMath's divide and
+          # modulo crash on a crafted image; nothing here or in the dependencies calls
+          # ImageMath. Remove it here and in the Makefile once Pillow ships a fix.
+          uvx pip-audit==2.10.1 --disable-pip --no-deps --ignore-vuln CVE-2026-137940 \
+            -r "$RUNNER_TEMP/requirements.txt"
 
   qdrant:
     # The unit suite runs Qdrant in-process (":memory:"), which never exercises the
@@ -559,11 +583,78 @@ jobs:
         with:
           fail-on-severity: high
 
+  eval-prod:
+    # The retrieval evals at production chunking (448 tokens) with the pinned
+    # distractors, plus the multi-hop and multilingual sets, each against its
+    # baseline (make eval-retrieval-prod). Minutes of ingest and reranking: weekly and
+    # by hand, not on every pull request.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.20.3@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
+        ports:
+          - 6333:6333
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The distractors are read from a pinned commit (eval/distractors.py).
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --locked --extra test
+
+      - name: Wait for Qdrant
+        run: |
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:6333/readyz && exit 0
+            sleep 1
+          done
+          exit 1
+
+      - name: Name the models to cache
+        # The qdrant job's key: one cache for both.
+        id: models
+        run: |
+          key=$(uv run python -c "
+          import importlib.metadata as m
+          from api.settings import AppSettings as S
+          s = S(_env_file=None)
+          parts = [s.dense_embedding_model, s.sparse_embedding_model, s.reranker_model,
+                   s.reranker_onnx_file, m.version('fastembed')]
+          print('-'.join(parts).replace('/', '_'))
+          ")
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Cache embedding and reranker models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cache/fastembed
+            ~/.cache/huggingface
+          key: models-${{ runner.os }}-${{ steps.models.outputs.key }}
+
+      - name: Retrieval evals at production chunking vs baselines
+        run: |
+          export FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed"
+          make eval-retrieval-prod EVAL_QDRANT_URL=http://127.0.0.1:6333
+
   secret-scan:
     # A key, token or password committed by mistake is caught on the pull request that
-    # adds it, before it reaches main (gitleaks over the pull request's commits). A
+    # adds it, before it reaches main (gitleaks over the pull request's commits), and on
+    # a push to main (the pushed commits: a direct push never had a pull request). A
     # personal account's repository needs no GITLEAKS_LICENSE.
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

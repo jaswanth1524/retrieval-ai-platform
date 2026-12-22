@@ -578,6 +578,12 @@ def settings_fingerprint(
             if settings.insufficient_context_second_hop
             else {}
         ),
+        # A second search for what the first one's best passage points to.
+        **(
+            {"multi_hop_retrieval": str(settings.multi_hop_retrieval)}
+            if settings.multi_hop_retrieval != "off"
+            else {}
+        ),
         # Chunk ids (and so chunk-level scores) depend on these.
         "chunk_size_tokens": int(settings.chunk_size_tokens),
         "chunk_overlap_tokens": int(settings.chunk_overlap_tokens),

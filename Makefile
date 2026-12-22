@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -66,9 +66,13 @@ validate-evals:
 	done
 	uv run python -m eval.make_mixed_corpus --check
 
+# Ignored: CVE-2026-137940 (Pillow 13.0.0, no fixed release yet): ImageMath's divide and
+# modulo crash on a crafted image; nothing here or in the dependencies calls ImageMath.
+# Remove it here and in ci.yml once Pillow ships a fix.
+AUDIT_IGNORE = --ignore-vuln CVE-2026-137940
 audit:
 	req=$$(mktemp) && uv export --frozen --extra ocr --extra mcp --no-hashes --no-emit-project > "$$req" \
-		&& uvx pip-audit==2.10.1 --disable-pip --no-deps -r "$$req"; \
+		&& uvx pip-audit==2.10.1 --disable-pip --no-deps $(AUDIT_IGNORE) -r "$$req"; \
 		status=$$?; rm -f "$$req"; exit $$status
 
 frontend:
@@ -146,6 +150,30 @@ eval-retrieval-prod:
 		$(PROD_ENV) uv run python -m eval.harness retrieval eval/datasets/$${set}_eval.jsonl \
 			--baseline eval/baselines/$${set}_reranked_448.json --max-regression 0.06 || exit 1; \
 	done
+	$(MAKE) eval-multihop-prod eval-multilingual-prod
+
+# The multi-hop set (its four documents with the distractors) and the multilingual set
+# (es, de, fr, pt, it on their own) at production chunking, each in its own collection
+# so the sets above keep theirs. CI runs all of this weekly (the eval-prod job). One
+# multi-hop question is 0.067 of its 15, so that set allows one.
+eval-multihop-prod:
+	uv run python -m eval.distractors $(DISTRACTORS_DIR)
+	uv run python -c "from qdrant_client import QdrantClient; \
+		QdrantClient(url='$(EVAL_QDRANT_URL)').delete_collection('eval_prod_multihop')"
+	$(PROD_ENV:eval_prod=eval_prod_multihop) uv run python -m eval.harness ingest \
+		eval/corpus_multihop $(DISTRACTORS_DIR)
+	$(PROD_ENV:eval_prod=eval_prod_multihop) uv run python -m eval.harness retrieval \
+		eval/datasets/multihop_eval.jsonl --k 1 --k 3 --k 6 \
+		--baseline eval/baselines/multihop_reranked_448.json --max-regression 0.07
+
+eval-multilingual-prod:
+	uv run python -c "from qdrant_client import QdrantClient; \
+		QdrantClient(url='$(EVAL_QDRANT_URL)').delete_collection('eval_prod_multilingual')"
+	$(PROD_ENV:eval_prod=eval_prod_multilingual) uv run python -m eval.harness ingest \
+		eval/corpus_multilingual
+	$(PROD_ENV:eval_prod=eval_prod_multilingual) uv run python -m eval.harness retrieval \
+		eval/datasets/multilingual_eval.jsonl \
+		--baseline eval/baselines/multilingual_reranked_448.json --max-regression 0.06
 
 # e.g. make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS="--resume"
 eval-answer: eval-ingest

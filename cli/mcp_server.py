@@ -381,6 +381,9 @@ def _make_call(client_factory: Callable[[], DocragClient]) -> ToolCall:
 # How long extract_fields follows its job before stopping it, and how often it looks.
 EXTRACT_TOOL_MAX_SECONDS = 900.0
 _EXTRACT_POLL_SECONDS = 2.0
+# A poll answered 429/503 or not at all (no status) is tried again, this many times in all.
+_EXTRACT_POLL_ATTEMPTS = 4
+_EXTRACT_RETRY_STATUSES = (None, 429, 502, 503, 504)
 
 
 def _extraction_field(spec: str) -> dict[str, str]:
@@ -438,19 +441,43 @@ def _run_extraction(
     started = client.start_extraction(fields, filenames)
     extraction_id = str(started["extraction_id"])
     deadline = time.monotonic() + EXTRACT_TOOL_MAX_SECONDS
-    while True:
-        job = client.extraction(extraction_id)
-        if job.get("state") in ("done", "cancelled", "failed"):
-            return format_extraction(job)
-        if should_stop() or time.monotonic() > deadline:
-            # Not left running on the server once nobody reads it.
-            job = client.cancel_extraction(extraction_id)
-            if should_stop():
-                raise Cancelled
-            return format_extraction(job) + (
-                f"\n\nStopped after {EXTRACT_TOOL_MAX_SECONDS:.0f} s; the rows above were read."
-            )
-        time.sleep(_EXTRACT_POLL_SECONDS)
+    finished = False
+    failures = 0
+    try:
+        while True:
+            try:
+                job = client.extraction(extraction_id)
+            except DocragError as exc:
+                # A busy or briefly unreachable server: look again, a few times.
+                failures += 1
+                if exc.status_code not in _EXTRACT_RETRY_STATUSES or (
+                    failures >= _EXTRACT_POLL_ATTEMPTS
+                ):
+                    raise
+                time.sleep(_EXTRACT_POLL_SECONDS * failures)
+                continue
+            failures = 0
+            if job.get("state") in ("done", "cancelled", "failed"):
+                finished = True
+                return format_extraction(job)
+            if should_stop() or time.monotonic() > deadline:
+                # Not left running on the server once nobody reads it.
+                job = client.cancel_extraction(extraction_id)
+                finished = True
+                if should_stop():
+                    raise Cancelled
+                return format_extraction(job) + (
+                    f"\n\nStopped after {EXTRACT_TOOL_MAX_SECONDS:.0f} s; the rows above were read."
+                )
+            time.sleep(_EXTRACT_POLL_SECONDS)
+    finally:
+        if not finished:
+            # Following it failed (an error, a cancelled call): the job would otherwise
+            # go on spending a model call per document with nobody reading it.
+            try:
+                client.cancel_extraction(extraction_id)
+            except Exception:  # noqa: BLE001, S110 - best effort; the first error is the one to report
+                pass
 
 
 def _add_read_tools(server: MCPServer, call: ToolCall) -> None:

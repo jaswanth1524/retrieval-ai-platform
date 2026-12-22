@@ -142,9 +142,6 @@ test('fields are extracted from the selected documents as a table', async ({ pag
   // second card's box moved between Playwright's scroll and its click.
   await page.getByTestId('corpus-select-all').check();
   await expect(page.getByTestId('corpus-bulk')).toContainText('2 selected');
-  // The last checkbox keeps focus, and its card is taller while it has it: losing it
-  // on the press shrank the scrolled panel under the pointer before the release.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.getByTestId('corpus-bulk-extract').click();
   const dialog = page.getByTestId('extraction-dialog');
   await dialog.getByTestId('extraction-fields').fill('value: the total contract value');

@@ -908,10 +908,16 @@
 }
 
 /* A large corpus lays out and paints only the cards near the viewport. Not the one
-   being used: containment would clip its menu and the focus ring. */
+   being used: containment would clip its menu and the focus ring. The size rule is on
+   every card: under the :not() selector, hovering or focusing a card dropped the size
+   the browser remembered for it, and once off-screen again it shrank to 64px (moving
+   whatever sat below it, e.g. the bulk bar under the pointer). */
+.corpus-panel__card {
+  contain-intrinsic-size: auto 64px;
+}
+
 .corpus-panel__card:not(:hover):not(:focus-within) {
   content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
 }
 
 /* Hidden while the viewer it opened shows (the backdrop's display: flex beat [hidden]). */

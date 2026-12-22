@@ -810,6 +810,18 @@ class AppSettings(BaseSettings):
     # Measured, not adopted (pass 42); off.
     insufficient_context_second_hop: bool = False
 
+    # Multi-hop retrieval: a second search, before the answer, for what the first
+    # search's best passage points to (the team a project names, the office a team works
+    # from), its passages taken in turn with the question's. "entities": the words of
+    # the passage's sentence about the question that the question doesn't hold (no
+    # model call); "model": one short LLM call writes that search (or none). The second
+    # search's passages count only when they clear the bar. Not for a decomposed
+    # question's parts or a trace's rerun; across workspaces, each searches its own (a
+    # model call each in "model"). Off (measured, pass 44).
+    multi_hop_retrieval: Literal["off", "entities", "model"] = "off"
+    # Output budget of the "model" mode's call.
+    multi_hop_max_tokens: PositiveInt = 48
+
     # POST /extractions: named fields (a contract's value, its start date, ...) read out
     # of each of up to 50 documents, one LLM call per document, every value cited. Off.
     extraction_enabled: bool = False

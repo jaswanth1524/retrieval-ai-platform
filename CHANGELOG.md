@@ -1707,6 +1707,41 @@ answers, retrieval or stored data; the API gains one field. **Re-index: none.**
   which re-runs it.
 - TypeScript 7.
 
+Pass 44: fixes from a read-through of pass 43, opt-in multi-hop retrieval, upkeep and CI.
+No change to answers, retrieval defaults or stored data; no API change. **Re-index: none.**
+
+### Fixed
+- **MCP `extract_fields`**: a failed check on the extraction (the server busy or briefly
+  gone) ended the tool with the job still running on the server, a model call per
+  document with nobody reading it. Busy replies are retried; giving up, or a cancelled
+  call, stops the job.
+- **Structured extraction**: a line reply whose value held braces (`formula: {"a": 1}`)
+  was read as a JSON reply naming none of the fields, so every field read "not found".
+  One whose braces held another field's name (`config: {"vendor": "x"}`) replaced that
+  field's value.
+- **Corpus panel**: a card shrank when it lost focus (its remembered size was dropped
+  while focused), moving what sat below it, such as the bulk bar under the pointer.
+
+### Added
+- `MULTI_HOP_RETRIEVAL` (`off` by default; `entities` or `model`): before answering, a
+  second search for what the best passage points to ("run by the data platform team"
+  for "who leads the team that runs Project Kestrel?"), its passages taken in turn with
+  the question's. Measured on the
+  multi-hop set (production chunking with distractors): `entities` lifts chunk recall@6
+  0.644 → 0.678 and cited precision, but not facts stated (0.533 either way, qwen2.5 and
+  gpt-4o-mini), at about 1 s more per question; `model` changed nothing. Off by default.
+
+### Development
+- CI: secret scanning (gitleaks) and the eval baseline guard also run on pushes to
+  `main`; a weekly `eval-prod` job runs the production-chunking retrieval evals
+  (`make eval-retrieval-prod`), now with the multi-hop and multilingual sets against
+  baselines of their own.
+- Dependencies: FastAPI 0.168.3, uvicorn 0.58, pypdf 7.4.2, LiteLLM 1.114.2, mcp 2.4,
+  OpenTelemetry 1.46.2, vite 8.4.4, Playwright 1.66.1 and other patch releases.
+  `tokenizers` stays at 0.23 (fastembed and LiteLLM require < 1.0).
+- The document viewer's passage and the app's file drop and viewer dock moved out of
+  `DocumentViewer.tsx` and `App.tsx` into their own modules.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

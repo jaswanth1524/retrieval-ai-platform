@@ -64,22 +64,16 @@ import { useInspectorVisibility } from './hooks/useInspectorVisibility';
 import { useCorpus } from './hooks/useCorpus';
 import { useResponsiveLayout } from './hooks/useResponsiveLayout';
 import { useToasts } from './hooks/useToasts';
-import { useWindowFileDrop } from './hooks/useWindowFileDrop';
+import { useDroppedUploads } from './hooks/useDroppedUploads';
+import { useViewerDock } from './hooks/useViewerDock';
 import { NOTIFY_STORAGE_KEY, useBackgroundNotice } from './hooks/useBackgroundNotice';
 import { sourceChange } from './utils/citationFreshness';
 import { copyText } from './utils/clipboard';
 import { usageTotal } from './utils/deepLink';
 import { formatCost } from './utils/cost';
 import { withCitationFootnotes } from './utils/exportChat';
-import { folderPickNote, pickFolderFiles, unchangedNote, withoutUnchanged } from './utils/folderFiles';
 import { initialProvider } from './utils/providers';
 import { readStored, writeStored } from './utils/safeStorage';
-import {
-  acceptedExtensions,
-  uploadExtensions,
-  DEFAULT_MAX_UPLOAD_BYTES,
-  validateUploads,
-} from './utils/uploadValidation';
 import { readTrash } from './utils/trash';
 import { takeHistoryReminder } from './utils/historyBackup';
 import { otherUsableProviders } from './utils/providers';
@@ -105,8 +99,6 @@ import {
 // The corpus panel is its own chunk too, but fetched right after the first paint
 // (App's effect below), not on first open: the upload shortcut clicks its file input.
 
-// The document viewer docked beside the conversation ("true"), kept per browser.
-const VIEWER_DOCK_STORAGE_KEY = 'docrag-viewer-docked';
 
 function App() {
   const [selectedProvider, setSelectedProvider] = useState<LlmProvider>('ollama');
@@ -147,15 +139,7 @@ function App() {
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const { tooNarrowForInspector, roomyEnoughForInspector, panelCollapsed } = useResponsiveLayout();
   // The document viewer docked beside the conversation (wide windows, by choice; kept).
-  const [viewerDockPreferred, setViewerDockPreferred] = useState(
-    () => readStored(VIEWER_DOCK_STORAGE_KEY) === 'true',
-  );
-  const toggleViewerDock = useStableHandler(() => {
-    setViewerDockPreferred((docked) => {
-      writeStored(VIEWER_DOCK_STORAGE_KEY, docked ? null : 'true');
-      return !docked;
-    });
-  });
+  const { dockPreferred: viewerDockPreferred, toggleDock: toggleViewerDock } = useViewerDock();
   // Reopening on a new turn should follow the conversation again rather than resurface
   // whatever trace row was last clicked.
   const { inspectorOpen, showInspector, closeInspector, toggleInspector } = useInspectorVisibility(
@@ -620,69 +604,14 @@ function App() {
 
   const apiReachable = apiStatus === 'ok';
 
-  // Files dropped anywhere outside the corpus panel's own dropzone upload directly
-  // (that dropzone stages them for review instead).
-  // A dropped folder: its documents only (one per name, at most MAX_FOLDER_FILES),
-  // with a note of what was left out rather than one rejection per stray file.
-  const uploadFolder = useStableHandler(async (files: File[]) => {
-    const pick = pickFolderFiles(files, acceptedExtensions(config?.supported_extensions));
-    // Hashing a big folder takes seconds: say so at once, and send it to the workspace
-    // it was dropped in (a switch meanwhile sent it to the new one).
-    const droppedIn = getWorkspace();
-    if (pick.files.length > 0) {
-      showPanel('corpus');
-      pushToast({
-        tone: 'info',
-        title: `Checking ${pick.files.length} file${pick.files.length === 1 ? '' : 's'} from the folder…`,
-      });
-    }
-    const changed = await withoutUnchanged(pick.files, api.missingDocuments, uploadTags);
-    if (getWorkspace() !== droppedIn) {
-      pushToast({
-        tone: 'warn',
-        title: 'Folder not uploaded',
-        body: 'The workspace changed while its files were checked. Drop the folder again.',
-      });
-      return;
-    }
-    pick.files = changed.files;
-    const note = [folderPickNote(pick), unchangedNote(changed.unchanged)].filter(Boolean).join(' ') || null;
-    const maxBytes = config?.max_upload_bytes ?? DEFAULT_MAX_UPLOAD_BYTES;
-    const { accepted, rejected } = validateUploads(
-      pick.files,
-      maxBytes,
-      acceptedExtensions(config?.supported_extensions),
-    );
-    if (note || rejected.length > 0) {
-      pushToast({
-        tone: 'warn',
-        title: `${accepted.length} file${accepted.length === 1 ? '' : 's'} from the folder uploading`,
-        body: [note, ...rejected.map((item) => item.message)].filter(Boolean).join(' '),
-      });
-    }
-    if (accepted.length > 0) {
-      showPanel('corpus');
-      void handleUpload(accepted);
-    }
+  const fileDragActive = useDroppedUploads({
+    enabled: apiReachable && !readOnly,
+    config,
+    uploadTags,
+    onUpload: handleUpload,
+    showPanel,
+    pushToast,
   });
-  const fileDragActive = useWindowFileDrop(apiReachable && !readOnly, (files) => {
-    const { accepted, rejected } = validateUploads(
-      files,
-      config?.max_upload_bytes ?? DEFAULT_MAX_UPLOAD_BYTES,
-      uploadExtensions(config?.supported_extensions),
-    );
-    if (rejected.length > 0) {
-      pushToast({
-        tone: 'warn',
-        title: `${rejected.length} file${rejected.length === 1 ? '' : 's'} not uploaded`,
-        body: rejected.map((item) => item.message).join(' '),
-      });
-    }
-    if (accepted.length > 0) {
-      showPanel('corpus');
-      void handleUpload(accepted);
-    }
-  }, uploadFolder);
   const booted = apiStatus === 'ok' || apiStatus === 'unauthorized';
   const {
     connectionLost,
