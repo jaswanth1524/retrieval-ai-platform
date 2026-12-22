@@ -130,10 +130,12 @@ def _json_value(value: object) -> str | None:
     return str(value)
 
 
-def _replies(text: str) -> dict[str, str | None]:
+def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str | None]:
     """``name -> value`` (folded names) from the reply's ``name: value`` lines, or from
     a JSON object (some models answer with one whatever they're asked, in a fence or
-    after a sentence). None: the JSON said null."""
+    after a sentence). None: the JSON said null. With ``wanted`` (folded field names),
+    a JSON object naming none of them, or on a wanted field's own line, is part of a
+    value ("formula: {"a": 1} [2]"), not the reply."""
 
     found = _JSON_OBJECT_RE.search(text)
     loaded = None
@@ -141,6 +143,11 @@ def _replies(text: str) -> dict[str, str | None]:
         try:
             loaded = json.loads(found.group(0))
         except ValueError:
+            loaded = None
+    if found is not None and wanted and isinstance(loaded, dict):
+        before = _LINE_RE.match(text[: found.start()].rpartition("\n")[2])
+        in_a_value = before is not None and _fold(before.group(1)) in wanted
+        if in_a_value or not any(_fold(str(key)) in wanted for key in loaded):
             loaded = None
     if isinstance(loaded, dict):
         return {_fold(str(key)): _json_value(value) for key, value in loaded.items()}
@@ -169,7 +176,7 @@ def parse_extraction(
     """Each field's value as the reply gives it, with the passages it cites (and the
     sentence of each it rests on)."""
 
-    replies = _replies(reply)
+    replies = _replies(reply, frozenset(_fold(item.name) for item in fields))
     offered = source_citations(passages)
     values: list[ExtractedValue] = []
     for item in fields:
