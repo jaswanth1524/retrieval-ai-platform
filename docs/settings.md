@@ -252,7 +252,7 @@ Keeping the index in step with folders on the server.
 - **`S3_KEEP_PATHS`** (true/false; default true) — Keep the key's folders in the document's name (reports/q1.pdf), else its own name.
 - **`S3_WORKSPACE`** (text; default empty) — The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
 - **`S3_INCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
-- **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above).
+- **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
 
 ## Web sources
 

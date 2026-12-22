@@ -514,7 +514,8 @@ The same, for a bucket (AWS S3, MinIO, Cloudflare R2, SeaweedFS): set `S3_BUCKET
 `S3_ENDPOINT` (`https://s3.eu-west-1.amazonaws.com`, or `http://minio:9000` with
 `S3_ALLOW_HTTP=true` on a trusted network), `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`
 (a key that can list and read the bucket, nothing more), and optionally `S3_PREFIX`,
-`S3_WORKSPACE`, `S3_INCLUDE`/`S3_EXCLUDE` and `S3_DELETE_MISSING`. Objects are named by
+`S3_WORKSPACE`, `S3_INCLUDE`/`S3_EXCLUDE` (a folder's name leaves out everything in it)
+and `S3_DELETE_MISSING`. Objects are named by
 their key below the prefix (`reports/q1.pdf`; `S3_KEEP_PATHS=false` for the last part
 only), listed every `S3_INTERVAL_SECONDS` (300) and handled as watched files are: read
 once unchanged across two listings, re-indexed when they change, retried, and deleted

@@ -940,7 +940,7 @@ class AppSettings(BaseSettings):
     s3_workspace: str = ""
     # Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
     s3_include: str = Field(default="", max_length=4000)
-    # Glob patterns of keys to leave out (see above).
+    # Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
     s3_exclude: str = Field(default="", max_length=4000)
 
     # POST /documents/from-url (off by default): the server downloads a document from a

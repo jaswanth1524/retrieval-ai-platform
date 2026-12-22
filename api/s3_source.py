@@ -258,7 +258,7 @@ class S3Source:
                     continue
                 name = stored
                 present.add(name)
-                if not path_filter.keeps_file(relative):
+                if not path_filter.keeps_path(relative):
                     continue
                 size = int(item.findtext(f"{_NS}Size") or 0)
                 if size > max_bytes:
