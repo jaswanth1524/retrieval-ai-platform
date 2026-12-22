@@ -28,15 +28,15 @@ describe('sectionDiff', () => {
   });
 
   it('pairs repeated headings in order, and gives up word by word on a huge section', () => {
-    const long = Array.from({ length: 1600 }, (_, n) => `w${n}`).join(' ');
+    const words = (letter: string) => Array.from({ length: 1600 }, (_, n) => `${letter}${n}`).join(' ');
     const diff = sectionDiff(
       [
         { section: 'Page', text: 'one' },
-        { section: 'Page', text: long },
+        { section: 'Page', text: words('w') },
       ],
       [
         { section: 'Page', text: 'one' },
-        { section: 'Page', text: `${long} more` },
+        { section: 'Page', text: words('v') },
       ],
     );
     expect(diff.map((item) => item.status)).toEqual(['same', 'changed']);

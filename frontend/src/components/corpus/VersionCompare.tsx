@@ -77,7 +77,7 @@ export default function VersionCompare({ filename, version, workspace }: Version
             {item.status !== 'changed' && <span> ({item.status})</span>}
           </h4>
           {item.parts === null ? (
-            <p>This section is too long to compare word by word: it was rewritten.</p>
+            <p>This section is too long to compare word by word.</p>
           ) : (
             <p className="corpus-panel__diff" dir="auto">
               {item.parts.map((part, at) =>

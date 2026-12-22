@@ -6,15 +6,28 @@ export interface DiffPart {
   text: string;
 }
 
-/** Past this many words a side, no diff is made (the table is words × words). */
+/** Past this many differing words a side, no diff is made (the table is words × words). */
 export const MAX_DIFF_WORDS = 1500;
 
 /** The words of ``before`` and ``after`` matched up (longest common subsequence), as
  *  runs of unchanged, removed and added text, whitespace kept with the word before it;
- *  null when either text is longer than ``MAX_DIFF_WORDS``. */
+ *  null when more than ``MAX_DIFF_WORDS`` of either lie between the words the texts
+ *  start with and those they end with (one word changed in a long section is a diff). */
 export function wordDiff(before: string, after: string): DiffPart[] | null {
-  const a = tokens(before);
-  const b = tokens(after);
+  const allBefore = tokens(before);
+  const allAfter = tokens(after);
+  const shorter = Math.min(allBefore.length, allAfter.length);
+  let head = 0;
+  while (head < shorter && word(allBefore[head]) === word(allAfter[head])) head += 1;
+  let tail = 0;
+  while (
+    tail < shorter - head &&
+    word(allBefore[allBefore.length - 1 - tail]) === word(allAfter[allAfter.length - 1 - tail])
+  ) {
+    tail += 1;
+  }
+  const a = allBefore.slice(head, allBefore.length - tail);
+  const b = allAfter.slice(head, allAfter.length - tail);
   if (a.length > MAX_DIFF_WORDS || b.length > MAX_DIFF_WORDS) return null;
   // lengths[i][j]: the longest common run of a[i:] and b[j:], one row at a time.
   const width = b.length + 1;
@@ -31,8 +44,9 @@ export function wordDiff(before: string, after: string): DiffPart[] | null {
   const push = (kind: DiffPart['kind'], text: string) => {
     const last = parts[parts.length - 1];
     if (last && last.kind === kind) last.text += text;
-    else parts.push({ kind, text });
+    else if (text) parts.push({ kind, text });
   };
+  push('same', allAfter.slice(0, head).join(''));
   let i = 0;
   let j = 0;
   while (i < a.length && j < b.length) {
@@ -50,6 +64,7 @@ export function wordDiff(before: string, after: string): DiffPart[] | null {
   }
   for (; i < a.length; i += 1) push('removed', a[i]);
   for (; j < b.length; j += 1) push('added', b[j]);
+  push('same', allAfter.slice(allAfter.length - tail).join(''));
   return parts;
 }
 
