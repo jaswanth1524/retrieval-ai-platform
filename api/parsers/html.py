@@ -138,12 +138,27 @@ def parse_html_document(
     return sections
 
 
+# "<![x>": what a browser takes for a comment, up to the next ">".
+_BOGUS_COMMENT = re.compile(r"<!\[(?!CDATA\[)[^>]*>?")
+
+
+def parsed_markup(text: str) -> Any:
+    """``text`` parsed leniently. A ``<![x>`` the parser rejects (failing the whole
+    document) is left out, as a browser leaves it out."""
+
+    from bs4 import BeautifulSoup
+    from bs4.exceptions import ParserRejectedMarkup
+
+    try:
+        return BeautifulSoup(text, "html.parser")
+    except ParserRejectedMarkup:
+        return BeautifulSoup(_BOGUS_COMMENT.sub(" ", text), "html.parser")
+
+
 def _visible_soup(text: str) -> Any:
     """``text`` parsed, without scripts/styles (``_HTML_STRIP_TAGS``) or hidden elements."""
 
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(text, "html.parser")
+    soup = parsed_markup(text)
     for element in soup(list(_HTML_STRIP_TAGS)):
         element.decompose()
     for element in [tag for tag in soup.find_all(True) if _is_hidden(tag)]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from xml.etree import ElementTree
 
 from api.parsers.common import (
     DocumentParseError,
@@ -106,7 +107,9 @@ def parse_jsonl_document(filename: str, text: str) -> list[DocumentSection]:
     writes a list's items (``Record 3 › key: value``)."""
 
     records: list[Any] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Only "\n" ends a record: a JSON string may hold a raw U+2028 or U+0085, which
+    # splitlines() would cut it at.
+    for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         if len(records) >= _MAX_JSONL_RECORDS:
@@ -143,14 +146,21 @@ def parse_xml_document(filename: str, content: bytes, text: str) -> list[Documen
     """XML read for its text: every element's text on its own line, the markup gone.
     A DTD or entity declaration is refused (billion laughs, external entities)."""
 
-    from bs4 import BeautifulSoup
+    from bs4.element import CData, NavigableString, Script, Stylesheet, TemplateString
 
     from api.parsers.common import declares_dtd
+    from api.parsers.html import parsed_markup
 
     if declares_dtd(content):
         raise DocumentParseError(f"'{filename}' declares a DTD or entities; it is not read.")
-    soup = BeautifulSoup(text, "html.parser")
-    lines = [" ".join(piece.split()) for piece in soup.get_text("\n").splitlines()]
+    try:
+        read = "\n".join(ElementTree.fromstring(text).itertext())  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+    except (ElementTree.ParseError, ValueError):
+        # Not well-formed: read leniently. As HTML, whose <style>, <script> and <template>
+        # aren't text; here they are elements like any other.
+        texts = (NavigableString, CData, Script, Stylesheet, TemplateString)
+        read = parsed_markup(text).get_text("\n", types=texts)
+    lines = [" ".join(piece.split()) for piece in read.splitlines()]
     body = "\n\n".join(line for line in lines if line)
     if not body:
         raise EmptyDocumentError(f"XML document '{filename}' has no text to index.")

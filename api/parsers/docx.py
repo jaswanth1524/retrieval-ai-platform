@@ -113,7 +113,7 @@ def parse_docx_document(
             if not text:
                 continue
             paragraph = Paragraph(block, document)
-            style_name = paragraph.style.name if paragraph.style is not None else ""
+            style_name = (paragraph.style.name if paragraph.style is not None else "") or ""
             if style_name.startswith("Heading"):
                 flush()
                 current_section = cap_section(text)
@@ -216,6 +216,8 @@ def _paragraph_text(paragraph: Any, hidden: bool = False, notes: list[str] | Non
                 parts.append(child.text or "")
             elif tag == f"{_W}tab":
                 parts.append("\t")
+            elif tag == f"{_W}noBreakHyphen":
+                parts.append("-")
             elif tag in (f"{_W}br", f"{_W}cr"):
                 parts.append("\n")
             elif tag != f"{_W}instrText":

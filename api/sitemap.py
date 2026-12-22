@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import SplitResult, unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from fastapi import HTTPException
@@ -92,6 +92,25 @@ class SitemapPages:
 
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
+
+
+def _joined(base_url: str, url: str) -> str:
+    """``url`` made absolute; as it is when it can't be read as one ("http://[x")."""
+
+    try:
+        return urljoin(base_url, url)
+    except ValueError:
+        return url
+
+
+def _split(url: str) -> SplitResult | None:
+    """``url``'s parts, None when it can't be read: one such entry failed the whole
+    sitemap (it is left out, like another site's)."""
+
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return None
 
 
 def listed_urls(xml: bytes, base_url: str) -> tuple[list[str], list[str]]:
@@ -194,8 +213,8 @@ def listed_entries(xml: bytes, base_url: str) -> tuple[list[tuple[str, float | N
     if kind is None:
         raise SitemapError("That URL is not a sitemap or feed (not XML).")
     return (
-        [(urljoin(base_url, url), when) for url, when in zip(pages, changed, strict=True) if url],
-        [urljoin(base_url, url) for url in children if url],
+        [(_joined(base_url, url), when) for url, when in zip(pages, changed, strict=True) if url],
+        [_joined(base_url, url) for url in children if url],
     )
 
 
@@ -209,8 +228,8 @@ def select_pages(
     kept: list[str] = []
     seen: set[str] = set()
     for url in urls:
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or url in seen:
+        parts = _split(url)
+        if parts is None or parts.scheme not in ("http", "https") or url in seen:
             continue
         if same_host and (parts.hostname or "").lower() != host:
             continue
@@ -258,7 +277,11 @@ def read_sitemap(
         # As for pages: a sitemap index (or robots.txt) on one site naming sitemaps on
         # others would have this server fetch whatever hosts it lists.
         host = (urlsplit(listing.final_url).hostname or "").lower()
-        children = [c for c in children if (urlsplit(c).hostname or "").lower() == host]
+        children = [
+            child
+            for child in children
+            if (parts := _split(child)) is not None and (parts.hostname or "").lower() == host
+        ]
     problems: list[tuple[str, str]] = []
     for position, child in enumerate(children[:MAX_CHILD_SITEMAPS]):
         if len(entries) >= limit:
@@ -319,7 +342,7 @@ def _robots_sitemaps(content: bytes, base_url: str) -> list[str]:
     for line in text.splitlines():
         name, _, value = line.partition(":")
         if name.strip().lower() == "sitemap" and value.strip():
-            found.append(urljoin(base_url, value.strip()))
+            found.append(_joined(base_url, value.strip()))
     return list(dict.fromkeys(found))
 
 

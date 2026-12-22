@@ -555,7 +555,14 @@ def parse_document_bytes(
         parsed = PARSERS[suffix](safe_filename, content, settings)
     except DocumentError:
         raise
-    except (ValueError, RecursionError, MemoryError) as exc:
+    except (
+        ValueError,
+        OverflowError,
+        AssertionError,
+        RecursionError,
+        NotImplementedError,
+        MemoryError,
+    ) as exc:
         # A malformed file tripping a library (a bad number in an attribute, nesting
         # past the recursion limit, a declared size too large to allocate) is this
         # document's fault: a "document" error, which the folder watcher gives up on,
