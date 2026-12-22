@@ -9,6 +9,7 @@ import {
   loadFieldLists,
   MAX_EXTRACTION_FIELDS,
   parseFields,
+  rowNote,
   saveFieldList,
   type FieldList,
 } from '../../utils/extraction';
@@ -39,9 +40,10 @@ export interface ExtractionDialogProps {
 }
 
 /** Named fields read out of each selected document in the background (one model call
- *  per document), shown as a table as rows come in: every value with the page it was
- *  read from (opening the passage), or marked when the model cited nothing. Saved as
- *  CSV or JSON; field lists can be kept in this browser and used again. */
+ *  per document, a few for a long one with many fields), shown as a table as rows come
+ *  in: every value with the page it was read from (opening the passage), or marked when
+ *  the model cited nothing. Saved as CSV or JSON; field lists can be kept in this browser
+ *  and used again. */
 export default function ExtractionDialog({
   filenames,
   workspace: openedIn,
@@ -266,10 +268,10 @@ export default function ExtractionDialog({
                     <tr key={row.filename} data-testid="extraction-row">
                       <th scope="row">
                         {row.filename}
-                        {row.truncated && (
+                        {rowNote(row) && (
                           <span className="verify-dialog__note" data-testid="extraction-truncated">
                             {' '}
-                            (reply cut off: fields after the cut may be missing)
+                            ({rowNote(row)})
                           </span>
                         )}
                       </th>

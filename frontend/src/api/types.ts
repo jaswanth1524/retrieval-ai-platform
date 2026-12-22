@@ -1246,6 +1246,8 @@ export interface ExtractionRowResponse {
   error?: string | null;
   /** The model's reply stopped at the token limit: fields after the cut are missing. */
   truncated?: boolean;
+  /** The model server read only part of a prompt: fields it never saw are missing. */
+  prompt_cut?: boolean;
 }
 
 export interface ExtractionStartedResponse {

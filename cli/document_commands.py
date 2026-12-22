@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import functools
 import hashlib
 import json
 import os
 import sys
+import time
 import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -1143,6 +1145,17 @@ def _extraction_fields(specs: Sequence[str]) -> list[dict[str, str]]:
 
 # A row whose reply stopped at the token limit (``truncated``): later fields are missing.
 _CUT_OFF = "the model's reply was cut off; fields after the cut may be missing"
+# A row whose prompt the model server cut (``prompt_cut``).
+_PROMPT_CUT = "the model read only part of the prompt (raise OLLAMA_NUM_CTX); fields may be missing"
+# Polls of an extraction that may fail in a row (a restart, a rate limit) before giving up.
+EXTRACT_POLL_ATTEMPTS = 4
+_EXTRACT_RETRY_STATUSES = (None, 429, 502, 503, 504)
+
+
+def _row_notes(row: dict[str, Any]) -> list[str]:
+    return [
+        note for key, note in (("truncated", _CUT_OFF), ("prompt_cut", _PROMPT_CUT)) if row.get(key)
+    ]
 
 
 def _extracted_value(value: dict[str, Any]) -> str:
@@ -1157,21 +1170,47 @@ def _extracted_pages(value: dict[str, Any]) -> str:
     return "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
 
 
+def follow_extraction(
+    client: DocragClient, extraction_id: str, poll: float, *, sleep: Any = time.sleep
+) -> dict[str, Any]:
+    """An extraction read until it ends; the job. A passing error is retried. Left
+    early (Ctrl-C, an error that stays), the job is cancelled: it would go on spending
+    model calls on the documents left, with nobody reading them."""
+
+    failures = 0
+    try:
+        while True:
+            try:
+                job = client.extraction(extraction_id)
+            except DocragError as exc:
+                failures += 1
+                if (
+                    exc.status_code not in _EXTRACT_RETRY_STATUSES
+                    or failures >= EXTRACT_POLL_ATTEMPTS
+                ):
+                    raise
+                sleep(poll * failures)
+                continue
+            failures = 0
+            if job.get("state") in ("done", "cancelled", "failed"):
+                return job
+            sleep(poll)
+    except BaseException:
+        # Best effort: the first error is the one to report.
+        with contextlib.suppress(Exception):
+            client.cancel_extraction(extraction_id)
+        raise
+
+
 def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """Named fields read out of each document (EXTRACTION_ENABLED), followed until done,
     then written as CSV (a document per row, a field per column, then each value's
     pages) or as the server's JSON. Exit 1 when a document couldn't be read."""
 
     import csv
-    import time
 
     started = client.start_extraction(_extraction_fields(args.field), list(args.doc))
-    extraction_id = str(started["extraction_id"])
-    while True:
-        job = client.extraction(extraction_id)
-        if job.get("state") in ("done", "cancelled", "failed"):
-            break
-        time.sleep(args.poll)
+    job = follow_extraction(client, str(started["extraction_id"]), args.poll)
     if args.format == "json":
         out.write(json.dumps(job, indent=2) + "\n")
     else:
@@ -1186,12 +1225,13 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                     row["filename"],
                     *(_extracted_value(values.get(name, {})) for name in fields),
                     *(_extracted_pages(values.get(name, {})) for name in fields),
-                    row.get("error") or (_CUT_OFF if row.get("truncated") else ""),
+                    row.get("error") or "; ".join(_row_notes(row)),
                 ]
             )
-    cut = [str(row["filename"]) for row in job.get("rows", []) if row.get("truncated")]
-    if cut:
-        print(f"{_CUT_OFF}: {', '.join(cut)}", file=sys.stderr)
+    for note in (_CUT_OFF, _PROMPT_CUT):
+        cut = [str(row["filename"]) for row in job.get("rows", []) if note in _row_notes(row)]
+        if cut:
+            print(f"{note}: {', '.join(cut)}", file=sys.stderr)
     if job.get("state") == "failed":
         print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
         return 1

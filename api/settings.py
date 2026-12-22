@@ -823,7 +823,8 @@ class AppSettings(BaseSettings):
     multi_hop_max_tokens: PositiveInt = 48
 
     # POST /extractions: named fields (a contract's value, its start date, ...) read out
-    # of each of up to 50 documents, one LLM call per document, every value cited. Off.
+    # of each of up to 50 documents, every value cited: one LLM call per document, or a
+    # few for a long document with many fields. Off.
     extraction_enabled: bool = False
 
     # Zero-citation retry (default ON): if a non-insufficient answer comes back with no

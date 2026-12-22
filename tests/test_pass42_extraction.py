@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches, get_generator
-from api.extraction import ExtractionField, parse_extraction, passages_for
+from api.extraction import ExtractionField, field_groups, parse_extraction
 from api.reranking import RerankedChunk
 from tests.routes_http.support import FakeGenerator, hermetic_app, make_settings, upload_and_wait
 
@@ -56,14 +56,16 @@ def test_each_field_is_read_with_its_sources_or_marked_missing_or_unsupported() 
 
 def test_a_long_document_is_read_through_each_fields_best_passages() -> None:
     whole = [_chunk(n, f"passage {n} " + "x" * 50) for n in range(1, 11)]
-    assert passages_for(whole, 10_000, FIELDS, lambda _query: []) == whole
+    assert field_groups(whole, 10_000, FIELDS, lambda _query: []) == [(FIELDS, whole)]
     searched: list[str] = []
 
     def search(query: str) -> list[RerankedChunk]:
         searched.append(query)
         return [whole[7], whole[2]] if "value" in query else [whole[5]]
 
-    picked = passages_for(whole, 200, FIELDS, search)
+    # A passage here takes about 117 of the budget, with the header it is sent under.
+    ((asked, picked),) = field_groups(whole, 400, FIELDS, search)
+    assert asked == FIELDS
     assert searched == ["value the contract value", "start date"]
     assert [chunk.chunk_id for chunk in picked] == ["c3", "c6", "c8"]
 
@@ -241,16 +243,16 @@ def test_a_value_that_says_not_found_is_still_a_value() -> None:
 def test_each_document_waits_its_turn_at_the_local_model(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import api.routes.extraction as routes
+    import api.extraction as extraction
 
     waited: list[str] = []
-    original = routes.wait_for_model
+    original = extraction.wait_for_model
 
     def counting(settings: Any, should_stop: Any) -> Any:
         waited.append("x")
         return (yield from original(settings, should_stop))
 
-    monkeypatch.setattr(routes, "wait_for_model", counting)
+    monkeypatch.setattr(extraction, "wait_for_model", counting)
     assert upload_and_wait(client, "c.md", b"# Terms\nThe value is 1.")["state"] == "done"
     started = client.post(
         "/extractions", json={"fields": [{"name": "value"}], "filenames": ["c.md"]}
