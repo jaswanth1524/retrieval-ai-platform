@@ -333,7 +333,8 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument(
         "--force",
         action="store_true",
-        help="With --delete: delete even when the folder has no files at all.",
+        help="With --delete: delete even when the folder has no files at all, or has "
+        "subfolders that can't be read.",
     )
     sync.add_argument(
         "--adopt",

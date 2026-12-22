@@ -429,19 +429,26 @@ def _unchanged_on_server(
     return unchanged
 
 
-def _names_on_disk(directory: Path, keep_paths: bool = False) -> set[str] | None:
+def _names_on_disk(directory: Path, keep_paths: bool = False) -> tuple[set[str], list[str]]:
     """The name of every file under ``directory``, whatever its type or the filters say
-    (what --delete must not remove); None when the folder can't be listed."""
+    (what --delete must not remove); and the folders that couldn't be read, whose files
+    are not known to be gone (``rglob`` passed over them without a word)."""
 
     names: set[str] = set()
-    try:
-        for path in directory.rglob("*"):
-            if path.is_file() or path.is_symlink():
-                name = path.relative_to(directory).as_posix() if keep_paths else path.name
-                names.add(stored_name_key(name))
-    except OSError:
-        return None
-    return names
+    unreadable: list[str] = []
+
+    def note(error: OSError) -> None:
+        unreadable.append(str(error.filename or directory))
+
+    for folder, subfolders, files in os.walk(directory, onerror=note):
+        here = Path(folder)
+        links = [name for name in subfolders if (here / name).is_symlink()]
+        for name in [*files, *links]:
+            path = here / name
+            names.add(
+                stored_name_key(path.relative_to(directory).as_posix() if keep_paths else name)
+            )
+    return names, unreadable
 
 
 def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -452,7 +459,8 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     --delete only ever removes a document that carries this folder's own tag and whose
     file is no longer anywhere under the folder: a file left out by --include/--exclude
     or of a type no longer accepted is still there, and stays indexed. A folder with no
-    files at all (an unmounted share) deletes nothing without --force."""
+    files at all (an unmounted share), or with a folder in it that can't be read, deletes
+    nothing without --force."""
 
     directory = Path(args.directory)
     if not directory.is_dir():
@@ -513,15 +521,21 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         else:
             changed.append(path)
     cache.save()
-    on_disk = _names_on_disk(directory, args.keep_paths)
+    on_disk, unreadable = _names_on_disk(directory, args.keep_paths)
     gone = sorted(
         name
         for name, document_tags in tags.items()
-        if tag in document_tags and (on_disk is None or stored_name_key(name) not in on_disk)
+        if tag in document_tags and stored_name_key(name) not in on_disk
     )
     # Nothing readable under the folder while documents came from it: an unmounted
-    # share or a wrong path looks exactly like "everything was deleted".
-    stand_down = bool(gone) and not on_disk and not args.force
+    # share or a wrong path looks exactly like "everything was deleted". So does a
+    # folder in it that can't be read, for the documents it held.
+    stand_down = bool(gone) and (not on_disk or bool(unreadable)) and not args.force
+    why = (
+        _SYNC_UNREADABLE.format(folders=", ".join(unreadable))
+        if unreadable
+        else _SYNC_STAND_DOWN.format(directory=directory)
+    )
     if args.dry_run:
         for path in changed:
             print(f"send    {path}", file=out)
@@ -537,7 +551,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             file=out,
         )
         if stand_down and args.delete:
-            print(_SYNC_STAND_DOWN.format(directory=directory), file=out)
+            print(why, file=out)
         return code
     if changed:
         ingest_args = argparse.Namespace(
@@ -575,7 +589,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             code = 1
     deleted = 0
     if args.delete and stand_down:
-        print(_SYNC_STAND_DOWN.format(directory=directory), file=out)
+        print(why, file=out)
         code = 1
     for name in gone if args.delete and not stand_down else []:
         try:
@@ -596,6 +610,12 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
 _SYNC_STAND_DOWN = (
     "nothing deleted: {directory} has no files at all, which is also what an unmounted "
     "or mistyped folder looks like (--force deletes anyway)"
+)
+
+
+_SYNC_UNREADABLE = (
+    "nothing deleted: these folders can't be read, so their documents may not be gone: "
+    "{folders} (--force deletes anyway)"
 )
 
 
