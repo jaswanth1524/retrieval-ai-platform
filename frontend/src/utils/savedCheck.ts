@@ -74,12 +74,19 @@ export function savedKey(item: SavedAnswer): string {
   return `${item.conversationId}:${item.turn.id}`;
 }
 
-/** What a recheck found wrong: a cited document gone, or a sentence it read that is
- *  no longer backed. Not ``still_holds``: that is false for any answer longer than one
+/** Sentences in another language than their passages: only their figures were compared. */
+function inAnotherLanguage(response: RecheckResponse): number {
+  return response.sentences.filter((sentence) => sentence.status === 'other_language').length;
+}
+
+/** What a recheck found wrong: a cited document gone, a sentence it read that is no
+ *  longer backed, or a changed passage it can't hold the answer against (another
+ *  language than the answer's). Not ``still_holds``: that is false for any answer longer than one
  *  recheck reads (``more``). */
 export function noLongerHolds(response: RecheckResponse): boolean {
   return (
     response.sources.some((source) => source.state === 'deleted') ||
+    (response.sources.some((source) => source.state === 'changed') && inAnotherLanguage(response) > 0) ||
     response.sentences.some(
       (sentence) => sentence.status === 'unsupported' || sentence.status === 'numbers_differ',
     )
@@ -88,6 +95,10 @@ export function noLongerHolds(response: RecheckResponse): boolean {
 
 /** A recheck in one line: holds, or what changed and what no longer is backed. */
 export function recheckSummary(response: RecheckResponse): string {
+  const uncompared = inAnotherLanguage(response);
+  if (!noLongerHolds(response) && uncompared > 0) {
+    return 'Its passages haven’t changed. It is in another language than they are, so only its figures were compared.';
+  }
   if (response.still_holds) return 'Still holds: its passages back every sentence.';
   if (response.more && !noLongerHolds(response)) {
     return `Holds so far: its first ${response.sentences.length} sentences are backed (the rest weren’t checked).`;
@@ -100,6 +111,7 @@ export function recheckSummary(response: RecheckResponse): string {
     unbacked ? `${unbacked} sentence${unbacked === 1 ? '' : 's'} no longer backed` : '',
     count('changed') ? `${count('changed')} cited passage${count('changed') === 1 ? '' : 's'} changed` : '',
     count('deleted') ? `${count('deleted')} cited document${count('deleted') === 1 ? '' : 's'} deleted` : '',
+    uncompared ? 'it is in another language than its passages, so only its figures were compared' : '',
     response.more ? `only its first ${response.sentences.length} sentences were checked` : '',
   ].filter(Boolean);
   return `Check it: ${parts.join(', ')}.`;

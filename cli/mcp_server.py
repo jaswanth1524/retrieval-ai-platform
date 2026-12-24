@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import ipaddress
+import logging
 import os
 import re
 import stat
@@ -56,6 +57,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from cli.client import (
+    STATUS_MESSAGES,
     Cancelled,
     DocragClient,
     DocragError,
@@ -136,6 +138,19 @@ def _pages(item: dict[str, Any]) -> str:
     return f"p.{page}-{end}" if end else f"p.{page}"
 
 
+# The CLI's wording names its own commands and flags, which an agent doesn't have.
+_STATUS_MESSAGES = {
+    **STATUS_MESSAGES,
+    "insufficient_context": (
+        "the documents don't answer this; search_passages shows the closest passages, "
+        "or ask without filenames/tags"
+    ),
+    "empty_scope": (
+        "none of the documents or tags it was limited to are indexed; list_documents names them"
+    ),
+}
+
+
 def format_answer(result: StreamResult) -> str:
     """An answer with its numbered sources, as text a model can quote from."""
 
@@ -157,7 +172,7 @@ def format_answer(result: StreamResult) -> str:
     # How it was grounded, so an agent quoting it can check rather than present a
     # refusal, an uncited answer or a weak match as well supported.
     status = done.get("answer_status")
-    notes = grounding_notes(done)
+    notes = grounding_notes(done, _STATUS_MESSAGES)
     if status and status != "answered":
         lines.append(f"\nAnswer status: {status}" + (f" — {'; '.join(notes)}." if notes else "."))
     else:
@@ -810,7 +825,8 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
                 ordinal = chunk.get("chunk_ordinal")
                 last = ordinal if isinstance(ordinal, int) else last + 1
             body = "\n\n".join(blocks)
-            result = f"{filename}: passages of {total}\n{UNTRUSTED_NOTE}\n\n{body}"
+            shown = f"passage {first}" if first == last else f"passages {first}-{last}"
+            result = f"{filename}: {shown} of {total}\n{UNTRUSTED_NOTE}\n\n{body}"
             if isinstance(total, int) and last < total:
                 result += (
                     f"\n\n[Showing passages up to {last} of {total}; more with start={last + 1}.]"
@@ -869,7 +885,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
     async def index_status(workspace: str | None = None) -> str:
         """How DocRAG is doing: whether it is ready (Qdrant, the model, the index), how
         many documents are indexed and how many need re-indexing, the last backup,
-        failing and running indexing jobs, and background imports."""
+        failing and running indexing jobs, and background and sitemap imports."""
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             return index_status_text(client)
@@ -1036,16 +1052,21 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
             if not cited:
                 raise ToolError("sources needs source_number, filename and chunk_id each.")
             result = client.recheck(answer, cited)
-            lines = [
+            lines = [UNTRUSTED_NOTE]
+            lines.extend(
                 f"[{source.get('source_number')}] {source.get('filename')}: {source.get('state')}"
                 for source in result.get("sources") or []
-            ]
+            )
             lines.extend(format_checks(result))
             lines.append("Still holds." if result.get("still_holds") else "No longer holds.")
             return "\n".join(lines)
 
         result: str = await call(work, workspace)
         return result
+
+
+# Finished sitemap imports index_status tells of, when pages of theirs were left out.
+_SITEMAPS_TOLD = 3
 
 
 def index_status_text(client: DocragClient) -> str:
@@ -1101,7 +1122,29 @@ def index_status_text(client: DocragClient) -> str:
             f"Import {item.get('kind')} '{item.get('name')}': {item.get('state')}, "
             f"{item.get('queued', 0)} queued so far"
         )
+    lines.extend(_sitemap_lines(client.sitemap_imports()))
     return "\n".join(lines)
+
+
+def _sitemap_lines(imports: list[dict[str, Any]]) -> list[str]:
+    """The sitemap imports still running, and the latest that left pages out, with why:
+    a page that failed is no indexing job, so list_jobs never shows it."""
+
+    lines: list[str] = []
+    told = 0
+    for item in imports:  # newest first
+        left_out = int(item.get("failed") or 0) + int(item.get("skipped") or 0)
+        if item.get("finished_at") is not None:
+            if not left_out or told == _SITEMAPS_TOLD:
+                continue
+            told += 1
+        lines.append(
+            f"Sitemap import '{item.get('url')}': {item.get('state')}, {item.get('queued', 0)} "
+            f"queued, {item.get('unchanged', 0)} unchanged, {left_out} left out "
+            f"of {item.get('total', 0)}"
+        )
+        lines.extend(f"  {problem}" for problem in (item.get("problems") or [])[:5])
+    return lines
 
 
 def _add_delete_tool(server: MCPServer, call: Call) -> None:
@@ -1202,7 +1245,8 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
                 return "\n".join([f"{len(urls)} page(s) listed:", *lines])
             return (
                 f"Adding {len(urls)} page(s) ({found.get('left_out', 0)} left out) as import "
-                f"{found.get('import_id')}; list_jobs shows each as it is queued."
+                f"{found.get('import_id')}; list_jobs shows each as it is queued, "
+                "index_status the pages that failed."
             )
 
         result: str = await call(work, workspace)
@@ -1322,7 +1366,11 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
                 "answer": answer,
                 "sources": sources,
                 "answer_status": trace.get("answer_status"),
-                "model": trace.get("model"),
+                "asked_at": trace.get("created_at"),
+                "truncated": bool(trace.get("truncated")),
+                # As traced: the fallback provider's, when it answered instead.
+                "model": trace.get("fallback_model")
+                or (trace.get("config") or {}).get("llm_model"),
             }
             share = client.create_share((title or question).strip()[:200], [turn])
             return f"Shared as {share.get('id')} ({len(sources)} source(s))."
@@ -1627,6 +1675,9 @@ def _serve_http(allow_writes: bool, allow_deletes: bool) -> None:
 def main() -> None:
     allow_writes = _switched_on("--allow-writes", "DOCRAG_MCP_ALLOW_WRITES")
     allow_deletes = _switched_on("--allow-deletes", "DOCRAG_MCP_ALLOW_DELETES")
+    # The MCP library logs at INFO, and httpx a line there for every request: a client
+    # keeps that output, document names and all.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     if "--http" in sys.argv[1:]:
         _serve_http(allow_writes, allow_deletes)
         return

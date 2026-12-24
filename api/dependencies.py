@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from functools import lru_cache, update_wrapper
 from typing import Annotated, Literal, cast
 
+import httpx
 from fastapi import Depends, Header, HTTPException, status
 from qdrant_client import QdrantClient
 
@@ -62,6 +63,12 @@ from api.workspaces import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# What building a model raises: fastembed's ValueError (an unknown name, or every
+# download source failed), a disk it can't write to, and the HTTP client's own errors,
+# which fastembed lets through when the connection drops part way.
+_MODEL_LOAD_ERRORS = (ValueError, OSError, httpx.HTTPError)
 
 
 @lru_cache
@@ -140,14 +147,15 @@ def get_embedding_provider() -> LocalEmbeddingProvider:
     settings = get_app_settings()
     try:
         return LocalEmbeddingProvider(settings)
-    except ValueError as exc:
-        # fastembed rejects an unknown model name in the constructor; its message
-        # (supported-model lists) stays in the log, as for the reranker below.
+    except _MODEL_LOAD_ERRORS as exc:
+        # fastembed looks the name up and downloads the model in the constructor; its
+        # message (supported-model lists, paths) stays in the log, as for the reranker.
         logger.warning("Could not load the embedding models.", exc_info=True)
         raise EmbeddingError(
             f"Embedding models '{settings.dense_embedding_model}' / "
             f"'{settings.sparse_embedding_model}' could not be loaded; check "
-            "DENSE_EMBEDDING_MODEL and SPARSE_EMBEDDING_MODEL."
+            "DENSE_EMBEDDING_MODEL and SPARSE_EMBEDDING_MODEL, and that the server can "
+            "reach huggingface.co to download them the first time."
         ) from exc
 
 
@@ -158,11 +166,12 @@ def get_reranker() -> LocalCrossEncoderReranker:
     settings = get_app_settings()
     try:
         return LocalCrossEncoderReranker(settings)
-    except ValueError as exc:
-        # fastembed's message (supported-model lists, paths) stays in the log.
+    except _MODEL_LOAD_ERRORS as exc:
         logger.warning("Could not load the reranker.", exc_info=True)
         raise RerankingError(
-            f"Reranker model '{settings.reranker_model}' could not be loaded; check RERANKER_MODEL."
+            f"Reranker model '{settings.reranker_model}' could not be loaded; check "
+            "RERANKER_MODEL, and that the server can reach huggingface.co to download it "
+            "the first time."
         ) from exc
 
 

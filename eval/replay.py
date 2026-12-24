@@ -167,7 +167,8 @@ class ReplayGenerator:
         self._replies: dict[str, tuple[str, str]] = {}
         self._loose: dict[str, tuple[str, str]] = {}
         self._sources: dict[str, dict[int, str]] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
+        # Not splitlines(): a reply may hold U+2028, which it cuts the JSON at.
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             entry = json.loads(line)

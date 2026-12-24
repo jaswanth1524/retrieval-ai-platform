@@ -1039,6 +1039,44 @@ class QuestionRequest(PassageNarrowing):
         return self
 
 
+# Messages one chat completion request may carry; only the newest are used.
+CHAT_MAX_MESSAGES = 2000
+
+
+class ChatCompletionPart(BaseModel):
+    """One part of a message whose content is a list (text, or an image and so on)."""
+
+    type: str
+    text: str | None = None
+
+
+class ChatCompletionMessage(BaseModel):
+    role: str
+    content: str | list[ChatCompletionPart] | None = None
+
+
+class ChatStreamOptions(BaseModel):
+    include_usage: bool = False
+
+
+class ChatCompletionRequest(BaseModel):
+    """POST /v1/chat/completions: a chat in the OpenAI format. The last message is the
+    question and the ones before it its history. Other fields of the format (model,
+    temperature, max_tokens, tools and so on) are accepted and not used."""
+
+    messages: list[ChatCompletionMessage] = Field(min_length=1, max_length=CHAT_MAX_MESSAGES)
+    model: str | None = None
+    stream: bool | None = False
+    stream_options: ChatStreamOptions | None = None
+    # DocRAG's own: as on POST /questions.
+    filenames: list[RequestFilename] | None = Field(
+        default=None, min_length=1, max_length=REQUEST_FILENAMES_MAX
+    )
+    tags: list[RequestTag] | None = Field(
+        default=None, min_length=1, max_length=MAX_TAGS_PER_DOCUMENT
+    )
+
+
 # Questions one POST /questions/batch answers (each its own retrieval and LLM call).
 BATCH_MAX_QUESTIONS = 20
 
@@ -1087,6 +1125,50 @@ class CitationResponse(BaseModel):
     # On an answer across workspaces (`workspaces`): the workspace the passage is in
     # ("" the default); open it there.
     workspace: str | None = None
+
+
+class ChatCompletionResponseMessage(BaseModel):
+    role: Literal["assistant"] = "assistant"
+    # The answer, with its sources listed under it.
+    content: str
+
+
+class ChatCompletionChoice(BaseModel):
+    index: int = 0
+    message: ChatCompletionResponseMessage
+    finish_reason: str
+
+
+class ChatCompletionUsage(BaseModel):
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+
+
+class ChatCompletionResponse(BaseModel):
+    """An answer as a chat completion, with DocRAG's own fields beside the format's."""
+
+    id: str
+    object: Literal["chat.completion"] = "chat.completion"
+    created: int
+    model: str
+    choices: list[ChatCompletionChoice]
+    usage: ChatCompletionUsage
+    sources: list[CitationResponse]
+    answer_status: str
+    trace_id: str | None = None
+
+
+class ChatModelResponse(BaseModel):
+    id: str
+    object: Literal["model"] = "model"
+    created: int = 0
+    owned_by: str = "docrag"
+
+
+class ChatModelsResponse(BaseModel):
+    object: Literal["list"] = "list"
+    data: list[ChatModelResponse]
 
 
 class BatchAnswerResponse(BaseModel):
@@ -1193,10 +1275,18 @@ class AnswerCheckResponse(BaseModel):
     """One sentence of an answer against the passages it cites (ANSWER_SELF_CHECK)."""
 
     sentence: str
-    # "supported" / "numbers_differ" / "unsupported" / "no_claim", as /questions/verify.
+    # "supported" / "numbers_differ" / "unsupported" / "no_claim", as /questions/verify,
+    # and "other_language": written in another language than the passages it cites, so
+    # only its figures were compared.
     status: str = Field(
         json_schema_extra={
-            "x-extensible-enum": ["supported", "numbers_differ", "unsupported", "no_claim"]
+            "x-extensible-enum": [
+                "supported",
+                "numbers_differ",
+                "unsupported",
+                "no_claim",
+                "other_language",
+            ]
         }
     )
     # The source (its [n]) whose words support it, when one does.
@@ -1646,10 +1736,17 @@ class VerifySentenceResponse(BaseModel):
     # "supported" (a passage says it: ``quote``), "numbers_differ" (a passage says
     # it with other numbers: ``missing_numbers`` are the sentence's it lacks),
     # "unsupported" (no passage found says it), "no_claim" (too short to check).
+    # A recheck also has "other_language" (see AnswerCheckResponse).
     # Extensible.
     status: str = Field(
         json_schema_extra={
-            "x-extensible-enum": ["supported", "numbers_differ", "unsupported", "no_claim"]
+            "x-extensible-enum": [
+                "supported",
+                "numbers_differ",
+                "unsupported",
+                "no_claim",
+                "other_language",
+            ]
         }
     )
     filename: str | None = None
@@ -1703,7 +1800,8 @@ class RecheckResponse(BaseModel):
     # closest passages, searched within it).
     sentences: list[VerifySentenceResponse]
     # No cited document is gone and no sentence is unsupported or states other numbers
-    # (false when the answer had more sentences than were checked).
+    # (false when the answer had more sentences than were checked, or a cited passage
+    # changed and the answer is in another language than it).
     still_holds: bool
     # The answer had more sentences than one recheck looks at (MAX_VERIFY_SENTENCES).
     more: bool = False

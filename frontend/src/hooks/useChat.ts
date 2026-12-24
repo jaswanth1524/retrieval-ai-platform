@@ -17,12 +17,16 @@ import { GENERATING_LABEL, answerStreamHandlers, createDeltaBuffer } from './str
 import { ANSWER_RUN_FIELDS, mergeRegenerated } from '../utils/answerVersions';
 import { sanitizeStyle } from './chat/sanitize';
 import type { ImportItem } from './useConversationActions';
-import { turnCounts, useAnswerQueries, type SavedAnswer } from './chat/answers';
+import { useAnswerQueries, type SavedAnswer } from './chat/answers';
+import { withBusyRetry } from './chat/busyRetry';
+import { conversationsJson } from './chat/persist';
+import { useConversationSummaries } from './chat/summaries';
 import type { AnswerOutcome } from './useBackgroundNotice';
 import { useTurnMarks } from './chat/turnMarks';
 import { useConversationScopes } from './chat/useConversationScopes';
 // Re-exported for the components and tests that import it from here.
 export type { SavedAnswer } from './chat/answers';
+export { BUSY_RETRY_ATTEMPTS, busyRetrySeconds, countDown, withBusyRetry } from './chat/busyRetry';
 
 /** How often streamed answer text is applied (see createDeltaBuffer's use below). */
 export const STREAM_FLUSH_MS = 50;
@@ -34,7 +38,6 @@ import {
   EMPTY_SCOPE,
   TITLE_MAX_CHARS,
   applyDeleteHeldDuringStream,
-  byRecentUse,
   capConversations,
   conversationWorkspace,
   coverageWorthShowing,
@@ -238,66 +241,6 @@ function makeTurn(role: ChatTurn['role'], content: string, sources: ChatTurn['so
 }
 
 const NO_TURNS: ChatTurn[] = [];
-
-/** Times a question refused with 429 is asked again on its own. */
-export const BUSY_RETRY_ATTEMPTS = 3;
-const BUSY_RETRY_MAX_SECONDS = 60;
-
-/** How long to wait before asking again after ``err`` on ``attempt``, or null when it
- *  isn't a busy refusal (or the attempts are used up). */
-export function busyRetrySeconds(err: unknown, attempt: number): number | null {
-  if (!(err instanceof ApiClientError) || err.statusCode !== 429) return null;
-  if (attempt > BUSY_RETRY_ATTEMPTS) return null;
-  return Math.min(Math.max(1, Math.ceil(err.retryAfterSeconds ?? 5)), BUSY_RETRY_MAX_SECONDS);
-}
-
-/** Waits ``seconds``, calling ``onTick`` with the seconds left each second; ends early
- *  (resolving) when ``signal`` aborts. */
-export function countDown(
-  seconds: number,
-  signal: AbortSignal,
-  onTick: (left: number) => void,
-): Promise<void> {
-  return new Promise((resolve) => {
-    let left = seconds;
-    onTick(left);
-    const timer = setInterval(() => {
-      left -= 1;
-      if (left <= 0) done();
-      else onTick(left);
-    }, 1000);
-    const done = () => {
-      clearInterval(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    signal.addEventListener('abort', done);
-  });
-}
-
-/** ``send()``, asked again after a busy refusal (429: every question slot taken, or the
- *  rate limit), up to BUSY_RETRY_ATTEMPTS times: ``onWait`` hears each second of the
- *  wait, ``onResume`` that it is asking again. ``signal`` aborting ends the wait and
- *  rethrows the refusal; any other error is rethrown at once. */
-export async function withBusyRetry(
-  send: () => Promise<void>,
-  signal: AbortSignal,
-  onWait: (left: number) => void,
-  onResume: () => void,
-): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await send();
-      return;
-    } catch (err) {
-      const waitSeconds = busyRetrySeconds(err, attempt);
-      if (waitSeconds === null || signal.aborted) throw err;
-      await countDown(waitSeconds, signal, onWait);
-      if (signal.aborted) throw err;
-      onResume();
-    }
-  }
-}
 
 type DoneArgs = Parameters<NonNullable<QuestionStreamHandlers['onDone']>>;
 
@@ -1035,33 +978,7 @@ export function useChat(): UseChatResult {
   );
 
   const allConversationsJson = useCallback(
-    (label?: string) =>
-      JSON.stringify(
-        {
-          docrag_conversations: storageRef.current.conversations
-            .filter((conversation) => conversation.turns.length > 0)
-            // Only those filed under ``label``, when one is given.
-            .filter(
-              (conversation) =>
-                label === undefined ||
-                (conversation.labels ?? []).some(
-                  (each) => each.toLocaleLowerCase() === label.toLocaleLowerCase(),
-                ),
-            )
-            .sort(byRecentUse)
-            // With its dates: an import keeps them (importConversations), and without
-            // them every imported conversation read as used just now.
-            .map((conversation) => ({
-              title: conversation.title,
-              createdAt: conversation.createdAt,
-              updatedAt: conversation.updatedAt,
-              ...(conversation.labels?.length ? { labels: conversation.labels } : {}),
-              turns: conversation.turns,
-            })),
-        },
-        null,
-        2,
-      ),
+    (label?: string) => conversationsJson(storageRef.current.conversations, label),
     [],
   );
 
@@ -1079,40 +996,7 @@ export function useChat(): UseChatResult {
 
   const { savedAnswers, answersIn, answersCiting } = useAnswerQueries(conversations, storageRef);
 
-  // Keeps the previous array when nothing the list shows changed: `conversations` is a
-  // new array on every streamed frame, and a new summaries array re-rendered the list.
-  const summariesRef = useRef<ConversationSummary[]>([]);
-  const summaries: ConversationSummary[] = useMemo(() => {
-    const next = [...conversations].sort(byRecentUse).map((conversation) => ({
-      id: conversation.id,
-      title: conversation.title,
-      updatedAt: conversation.updatedAt,
-      ...(conversation.pinned ? { pinned: true } : {}),
-      ...(conversation.labels?.length ? { labels: conversation.labels } : {}),
-      ...(conversation.workspace && conversation.turns.length > 0
-        ? { workspace: conversation.workspace }
-        : {}),
-      ...turnCounts(conversation.turns),
-    }));
-    const prev = summariesRef.current;
-    const same =
-      prev.length === next.length &&
-      prev.every(
-        (summary, index) =>
-          summary.id === next[index].id &&
-          summary.title === next[index].title &&
-          summary.updatedAt === next[index].updatedAt &&
-          summary.turnCount === next[index].turnCount &&
-          summary.pinned === next[index].pinned &&
-          summary.labels === next[index].labels &&
-          summary.workspace === next[index].workspace &&
-          summary.savedCount === next[index].savedCount &&
-          summary.firstSavedTurnId === next[index].firstSavedTurnId,
-      );
-    if (same) return prev;
-    summariesRef.current = next;
-    return next;
-  }, [conversations]);
+  const summaries = useConversationSummaries(conversations);
 
   return {
     turns,

@@ -171,6 +171,11 @@ function SearchPanel({
     } catch (err) {
       if (controller.signal.aborted) return;
       setResults(null);
+      // What was said of those results goes with them: picks left behind had an "Add to
+      // basket" that added nothing.
+      setPicked(new Set());
+      setWeak(false);
+      setExplanation(null);
       if (onAuthFailure(err)) return;
       setError(
         // A 429 is the question slots being full, unless it is RATE_LIMIT_PER_MINUTE,

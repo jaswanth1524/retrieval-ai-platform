@@ -540,6 +540,7 @@ def sse_response(
     on_done: Callable[[DoneEvent], None],
     on_error: Callable[[Exception], None],
     what: str,
+    encode: Callable[[dict[str, Any]], str] = sse_event,
 ) -> ClosingStreamingResponse:
     """A question's or summary's events as an SSE response, with keepalives.
 
@@ -547,7 +548,7 @@ def sse_response(
     would never see: the status is committed by the time one can happen. Closing (not a
     plain StreamingResponse): a client that leaves mid-answer closes the frames at once,
     which sets ``stop`` and stops the pipeline thread before its next stage, instead of
-    whenever the generator was collected.
+    whenever the generator was collected. ``encode`` writes an event's frame ("" for none).
     """
 
     async def frames() -> AsyncIterator[str]:
@@ -566,17 +567,18 @@ def sse_response(
                 if event["type"] == "done":
                     # Metrics and the answer checks: off the event loop.
                     await run_in_threadpool(on_done, event)
-                yield sse_event(dict(event))
+                if frame := encode(dict(event)):
+                    yield frame
         except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
             on_error(exc)
             logger.warning("Streamed %s failed: %s", what, exc, exc_info=True)
-            frame: dict[str, Any] = {"type": "error", "detail": public_error_message(exc)}
+            error: dict[str, Any] = {"type": "error", "detail": public_error_message(exc)}
             status_code = stream_error_status(exc)
             if status_code is not None:
                 # The status the same failure gets before the stream starts: a client
                 # tells "that trace is gone" (404) from a failure worth retrying.
-                frame["status_code"] = status_code
-            yield sse_event(frame)
+                error["status_code"] = status_code
+            yield encode(error)
         finally:
             # Sets `stop` when this generator is closed early (the client left).
             await keepalive.aclose()
@@ -998,6 +1000,20 @@ def answer_question_stream(
     settings: SettingsDep,
     spanner: WorkspaceSpannerDep,
 ) -> ClosingStreamingResponse:
+    return stream_question(request, pipeline, slots, settings, spanner)
+
+
+def stream_question(
+    request: QuestionRequest,
+    pipeline: RagPipeline,
+    slots: QuestionSlots,
+    settings: AppSettings,
+    spanner: WorkspaceSpannerDep,
+    encode: Callable[[dict[str, Any]], str] = sse_event,
+) -> ClosingStreamingResponse:
+    """The question's answer stream, its events written by ``encode`` (the OpenAI format
+    of /v1/chat/completions, or this API's own)."""
+
     check_request_provider(request.llm_provider, settings, request.llm_temperature)
     check_rerank_top_k(request.rerank_top_k, settings)
     check_question_text(request.question)
@@ -1059,6 +1075,7 @@ def answer_question_stream(
         on_done=on_done,
         on_error=on_error,
         what="question",
+        encode=encode,
     )
 
 

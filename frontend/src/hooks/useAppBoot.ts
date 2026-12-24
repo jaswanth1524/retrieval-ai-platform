@@ -30,6 +30,9 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
   // large corpus): unknown, not empty. It used to read as "no documents" and disabled
   // the composer under "Upload a document to start." until a reload.
   const [listingFailed, setListingFailed] = useState(false);
+  // A 401 since the corpus was last listed: what is held of it (often nothing) isn't the
+  // server's list. Apart from ``apiStatus``, which a failed or retried /config replaces.
+  const [keyRefused, setKeyRefused] = useState(false);
   const [config, setConfig] = useState<PublicConfigResponse | null>(null);
   // Optimistic until /access answers: a full-key (or keyless) server is the common case.
   const [access, setAccess] = useState<AccessLevel>('full');
@@ -47,6 +50,7 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
   const noteAuthFailure = useStableHandler((err: unknown): boolean => {
     if (err instanceof ApiClientError && err.statusCode === 401) {
       setApiStatus('unauthorized');
+      setKeyRefused(true);
       return true;
     }
     // A 403 for a read-only key (API_READ_KEY, or a named key with level "read"): hide
@@ -59,11 +63,11 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
     return false;
   });
 
-  /** A request succeeded with the key: the key banner can go. */
-  const noteAuthRestored = useCallback(
-    () => setApiStatus((prev) => (prev === 'unauthorized' ? 'ok' : prev)),
-    [],
-  );
+  /** The corpus was listed with the key: the key banner can go. */
+  const noteAuthRestored = useCallback(() => {
+    setKeyRefused(false);
+    setApiStatus((prev) => (prev === 'unauthorized' ? 'ok' : prev));
+  }, []);
 
   /** Ask the server which key this browser holds. An older server without /access
    *  (404) is treated as full access; a 403 on any write corrects that later. */
@@ -212,6 +216,7 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
     apiStatus,
     corpusChecked,
     listingFailed,
+    corpusListed: corpusChecked && !listingFailed && !keyRefused,
     config,
     access,
     keyName,

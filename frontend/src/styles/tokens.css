@@ -40,7 +40,8 @@
   --rail: #141210;
   --rail-2: #1e1b18;
   --rail-text: #eae5db;
-  --rail-dim: #8b8377;
+  /* 4.5:1 on the panel's cards, hovered and open rows too; #8b8377 was 3.5-4.2:1. */
+  --rail-dim: #a0988b;
   --rail-rule: rgba(234, 229, 219, 0.14);
   --ink: #16130f;
   --muted: #5f594e;
@@ -65,6 +66,46 @@
   --skeleton-hi: rgba(20, 18, 15, 0.07);
 }
 
+/* The rail and its panels are dark in both themes: colours that read on them (the dark
+   theme's own). --sunk is a field typed in there: light, it hid the panel's light text. */
+:root[data-theme='light'] :is(.icon-rail, .context-panel) {
+  --dim: var(--rail-dim);
+  --rule: var(--rail-rule);
+  --rule-hi: rgba(234, 229, 219, 0.32);
+  --sunk: var(--rail-hover);
+  --accent: oklch(71% 0.15 45);
+  --accent-ink: #1c0e04;
+  --accent-soft: oklch(71% 0.15 45 / 0.14);
+  --good: oklch(72% 0.13 150);
+  --warn: oklch(80% 0.12 78);
+  --bad: oklch(68% 0.16 27);
+}
+
+/* ...but not on what is light in them (--card or --paper): those keep the page's. Every
+   one is listed; tests/styles/pass46Panels.test.ts finds one that isn't. */
+:root[data-theme='light']
+  :is(
+    .conversation-list__search,
+    .corpus-panel__search,
+    .corpus-panel__tags-input,
+    .corpus-panel__control select,
+    .corpus-panel__url-input,
+    .corpus-panel__workspace-select,
+    .feedback-panel__kind,
+    .traces-panel__search,
+    .lazy-chunk-boundary
+  ) {
+  --dim: var(--page-dim);
+  --rule: var(--page-rule);
+  --rule-hi: var(--page-rule-hi);
+  --accent: var(--page-accent);
+  --accent-ink: var(--page-accent-ink);
+  --accent-soft: var(--page-accent-soft);
+  --good: var(--page-good);
+  --warn: var(--page-warn);
+  --bad: var(--page-bad);
+}
+
 :root {
   --fb: 'Manrope', Helvetica, sans-serif;
   --fm: 'DM Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
@@ -85,6 +126,17 @@
   --rail-raised: rgba(255, 255, 255, 0.035);
   --rail-hover: rgba(255, 255, 255, 0.05);
   --rail-active: rgba(255, 255, 255, 0.09);
+
+  /* The page's colours by another name, for light surfaces in the dark panels (above). */
+  --page-dim: var(--dim);
+  --page-rule: var(--rule);
+  --page-rule-hi: var(--rule-hi);
+  --page-accent: var(--accent);
+  --page-accent-ink: var(--accent-ink);
+  --page-accent-soft: var(--accent-soft);
+  --page-good: var(--good);
+  --page-warn: var(--warn);
+  --page-bad: var(--bad);
 
   /* Motion: quick feedback (hover, press), panels and popovers, drawers and dialogs. The
      reduced-motion rule in global.css shortens all of them to nothing. */

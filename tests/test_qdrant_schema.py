@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from unittest.mock import MagicMock
 
+import grpc
+import httpx
 import pytest
 from qdrant_client import QdrantClient, models
-from qdrant_client.http.exceptions import ResponseHandlingException
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from api import qdrant_schema
 from api.qdrant_schema import (
@@ -252,6 +255,34 @@ def test_ensure_collection_concurrent_cold_calls_create_only_once(
     # which is why every result reports created=True here, not just one).
     assert create_calls == 1
     assert all(result.created for result in results)
+
+
+@pytest.mark.parametrize("over_grpc", [True, False])
+def test_ensure_collection_another_server_created_first(
+    monkeypatch: pytest.MonkeyPatch, over_grpc: bool
+) -> None:
+    """Two servers starting on a new Qdrant: the one that loses uses the winner's."""
+
+    settings = make_settings()
+    client = QdrantClient(":memory:")
+    original_create = client.create_collection
+    refused: Exception = (
+        grpc.RpcError("ALREADY_EXISTS")
+        if over_grpc
+        else UnexpectedResponse(409, "Conflict", b"already exists", httpx.Headers())
+    )
+
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        original_create(*args, **kwargs)
+        raise refused
+
+    monkeypatch.setattr(client, "create_collection", lost)
+    assert ensure_collection(client, settings).created is False
+
+    broken = QdrantClient(":memory:")
+    monkeypatch.setattr(broken, "create_collection", MagicMock(side_effect=refused))
+    with pytest.raises(type(refused)):
+        ensure_collection(broken, settings)
 
 
 def test_make_qdrant_client_sends_the_configured_api_key(monkeypatch: pytest.MonkeyPatch) -> None:

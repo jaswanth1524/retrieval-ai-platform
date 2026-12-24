@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useWorkspaceBrowse, workspaceOptions } from '../hooks/useWorkspaceBrowse';
 import { shortcutLabel } from '../utils/platform';
@@ -63,6 +63,14 @@ function ChatHeader({
   // App keys this component by conversation, so a pending confirm can't carry over to
   // a different conversation.
   const [confirmingClear, setConfirmingClear] = useState(false);
+  // Cancel unmounts with the confirm: focus goes back to Clear, not to <body>.
+  const clearRef = useRef<HTMLButtonElement>(null);
+  const refocusClearRef = useRef(false);
+  useEffect(() => {
+    if (confirmingClear || !refocusClearRef.current) return;
+    refocusClearRef.current = false;
+    clearRef.current?.focus();
+  }, [confirmingClear]);
   // Arrowing through the closed select switches once the keys stop, not per option
   // (each switch started a new conversation), as the workspace bar does.
   const browse = useWorkspaceBrowse(workspace, onSwitchWorkspace ?? NO_SWITCH);
@@ -128,7 +136,10 @@ function ChatHeader({
               tone="main"
               className="chat-header__confirm"
               confirmLabel="Confirm"
-              onCancel={() => setConfirmingClear(false)}
+              onCancel={() => {
+                refocusClearRef.current = true;
+                setConfirmingClear(false);
+              }}
               onConfirm={() => {
                 onClear();
                 setConfirmingClear(false);
@@ -139,6 +150,7 @@ function ChatHeader({
             />
           ) : (
             <button
+              ref={clearRef}
               type="button"
               className="chat-header__action"
               onClick={() => setConfirmingClear(true)}

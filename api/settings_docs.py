@@ -105,6 +105,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "multi_hop_retrieval",
             "multi_hop_max_tokens",
             "extraction_enabled",
+            "chat_completions_enabled",
             "query_expansion_count",
             "query_expansion_max_tokens",
         ),

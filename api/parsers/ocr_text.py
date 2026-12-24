@@ -41,6 +41,32 @@ def _reading_order(lines: list[Sequence[Any]]) -> list[Sequence[Any]]:
     return [item[3] for row in rows for item in sorted(row, key=lambda item: item[1])]
 
 
+# Mean brightness (0-255) of what a transparent picture shows, past which its ink is light.
+_LIGHT_INK = 200
+
+
+def on_background(picture: Any) -> Any:
+    """``picture`` in RGB with what is transparent shown white — black when what it
+    shows is itself nearly white. Converted as it is, a transparent PNG's black text
+    came out black on black."""
+
+    if picture.mode not in ("RGBA", "RGBa", "LA", "La", "PA") and (
+        "transparency" not in picture.info
+    ):
+        return picture.convert("RGB")
+    from PIL import Image, ImageStat
+
+    # Premultiplied modes convert only to their own plain kind.
+    plain = {"RGBa": "RGBA", "La": "LA"}.get(picture.mode)
+    shown = (picture.convert(plain) if plain else picture).convert("RGBA")
+    alpha = shown.getchannel("A")
+    ink = ImageStat.Stat(shown.convert("L"), mask=alpha)
+    light = ink.count[0] > 0 and ink.mean[0] > _LIGHT_INK
+    page = Image.new("RGB", shown.size, "black" if light else "white")
+    page.paste(shown, mask=alpha)
+    return page
+
+
 def ocr_install_hint() -> str:
     """How to get OCR where this server runs. In a container ``uv sync`` is no answer
     (there is no uv in the image, and the filesystem is read-only): the image is rebuilt

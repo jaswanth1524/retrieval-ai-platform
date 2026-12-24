@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import ConfirmInline from '../ConfirmInline';
 import OverflowMenu from '../OverflowMenu';
 import { useCompactActions } from '../../hooks/useCompactActions';
@@ -106,8 +106,21 @@ const DocumentCard = memo(function DocumentCard({
   const [resolving, setResolving] = useState<'confirm' | 'busy' | null>(null);
   // Read when opened: the answers citing it, as they were then.
   const [usage, setUsage] = useState<SavedAnswer[] | null>(null);
+  // Cancel unmounts with the confirm: focus goes back to what asked to delete (the button,
+  // or the menu it is in), not to <body>. Only then: asking to delete another card closes
+  // this one's confirm too, with focus already there.
+  const cardRef = useRef<HTMLElement>(null);
+  const refocusRef = useRef(false);
+  useEffect(() => {
+    if (confirming || !refocusRef.current) return;
+    refocusRef.current = false;
+    cardRef.current
+      ?.querySelector<HTMLElement>('.corpus-panel__remove, .overflow-menu__toggle')
+      ?.focus();
+  }, [confirming]);
   return (
     <article
+      ref={cardRef}
       className={`corpus-panel__card${selected ? ' corpus-panel__card--selected' : ''}`}
       data-testid="corpus-panel-item"
       data-corpus-card={card.filename}
@@ -131,7 +144,10 @@ const DocumentCard = memo(function DocumentCard({
             className="corpus-panel__confirm"
             prompt="Delete?"
             confirmLabel="Confirm"
-            onCancel={onCancelDelete}
+            onCancel={() => {
+              refocusRef.current = true;
+              onCancelDelete();
+            }}
             onConfirm={() => onConfirmDelete(card.filename)}
             busy={deleting}
           />

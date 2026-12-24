@@ -4,11 +4,14 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 45 review passes; version
+DocRAG is feature-complete for its core and has been through 46 review passes; version
 0.2.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
-`CHANGELOG.md` is the user-facing record.
+`CHANGELOG.md` is the user-facing record. `README.md` is the short introduction (keep it
+under about 2,000 words); the detail lives in `docs/`: `features.md`, `architecture.md`,
+`cli.md`, `documents.md`, `operations.md`, `evaluation.md`, `development.md` and the
+generated `settings.md`. Document a new feature there, not in the README.
 
 What exists, by area (details in the history):
 
@@ -37,7 +40,8 @@ What exists, by area (details in the history):
   metrics (`docs/observability/`), readiness and doctor, export/import, scheduled backups,
   consistency check/repair, rebuild from originals, migration, notifications.
 - **Clients**: the React UI (`frontend/`), the CLI (`cli/__main__.py`, also published as
-  `docrag-cli`) and an MCP server (`cli/mcp_server.py`; stdio, or `--http` with a token).
+  `docrag-cli`), an MCP server (`cli/mcp_server.py`; stdio, or `--http` with a token) and
+  an OpenAI-compatible endpoint (`/v1`, `api/routes/openai_compat.py`, `CHAT_COMPLETIONS_ENABLED`).
 - **Eval**: `eval/harness.py` (retrieval, answers, sweeps, record/replay, calibrate),
   datasets and baselines under `eval/`.
 

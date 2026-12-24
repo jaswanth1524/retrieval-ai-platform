@@ -143,6 +143,8 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     // Listings can come back out of order (a slow one started before a delete landing
     // after it put the deleted document back); only the latest one requested applies.
     let listingSequence = 0;
+    // Deletes and tag changes made here: a listing asked for before one doesn't show it.
+    let localChanges = 0;
 
     // The listing last started: one superseded settles with it, so a caller waiting on
     // the older one (a workspace switch's "checked") sees the list that was applied —
@@ -163,9 +165,13 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     const listOnce = async (signal?: AbortSignal): Promise<boolean> => {
       const workspace = getWorkspace();
       const sequence = ++listingSequence;
+      const changesBefore = localChanges;
       const response = await api.listDocuments(signal, workspace);
       // Another workspace's listing, from before a switch.
       if (sequence !== listingSequence || !isCurrent(workspace)) return false;
+      // Changed here since it was asked for: read again, or old tags (or a document just
+      // deleted) came back.
+      if (changesBefore !== localChanges) return listOnce(signal);
       // Unchanged since the last one applied (a 304): nothing to prune or redraw — but the
       // key worked, which clears a rejected key's banner as a full listing would.
       if (response === null) {
@@ -673,8 +679,8 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       deps.current.removeFromScopes([filename], workspace);
       // Deleted from a workspace no longer in use: the list here is another one's.
       if (!isCurrent(workspace)) return;
-      // Any listing already on its way predates the delete.
-      listingSequence += 1;
+      // Any listing already on its way predates the delete: it is read again.
+      localChanges += 1;
       forgetListing(workspace);
       setIndexedFilenames((prev) => prev.filter((name) => name !== filename));
       setDocuments((prev) => {
@@ -701,6 +707,7 @@ export function useCorpus(callbacks: CorpusCallbacks) {
       // Deleted while the request was out: don't bring back a record for it, whose
       // tags would linger in the scope popover. Nor one into another workspace's list.
       if (!isCurrent(workspace) || !indexedRef.current.includes(filename)) return;
+      localChanges += 1;
       forgetListing(workspace);
       setDocuments((prev) => ({
         ...prev,

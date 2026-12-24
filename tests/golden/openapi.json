@@ -144,7 +144,8 @@
        "supported",
        "numbers_differ",
        "unsupported",
-       "no_claim"
+       "no_claim",
+       "other_language"
       ]
      }
     },
@@ -1336,6 +1337,339 @@
      }
     },
     "title": "CalibrateRequest",
+    "type": "object"
+   },
+   "ChatCompletionChoice": {
+    "properties": {
+     "finish_reason": {
+      "title": "Finish Reason",
+      "type": "string"
+     },
+     "index": {
+      "default": 0,
+      "title": "Index",
+      "type": "integer"
+     },
+     "message": {
+      "$ref": "#/components/schemas/ChatCompletionResponseMessage"
+     }
+    },
+    "required": [
+     "message",
+     "finish_reason"
+    ],
+    "title": "ChatCompletionChoice",
+    "type": "object"
+   },
+   "ChatCompletionMessage": {
+    "properties": {
+     "content": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "items": {
+         "$ref": "#/components/schemas/ChatCompletionPart"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content"
+     },
+     "role": {
+      "title": "Role",
+      "type": "string"
+     }
+    },
+    "required": [
+     "role"
+    ],
+    "title": "ChatCompletionMessage",
+    "type": "object"
+   },
+   "ChatCompletionPart": {
+    "description": "One part of a message whose content is a list (text, or an image and so on).",
+    "properties": {
+     "text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type"
+    ],
+    "title": "ChatCompletionPart",
+    "type": "object"
+   },
+   "ChatCompletionRequest": {
+    "description": "POST /v1/chat/completions: a chat in the OpenAI format. The last message is the\nquestion and the ones before it its history. Other fields of the format (model,\ntemperature, max_tokens, tools and so on) are accepted and not used.",
+    "properties": {
+     "filenames": {
+      "anyOf": [
+       {
+        "items": {
+         "maxLength": 1024,
+         "type": "string"
+        },
+        "maxItems": 500,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filenames"
+     },
+     "messages": {
+      "items": {
+       "$ref": "#/components/schemas/ChatCompletionMessage"
+      },
+      "maxItems": 2000,
+      "minItems": 1,
+      "title": "Messages",
+      "type": "array"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "stream": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": false,
+      "title": "Stream"
+     },
+     "stream_options": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ChatStreamOptions"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "maxLength": 128,
+         "type": "string"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     }
+    },
+    "required": [
+     "messages"
+    ],
+    "title": "ChatCompletionRequest",
+    "type": "object"
+   },
+   "ChatCompletionResponse": {
+    "description": "An answer as a chat completion, with DocRAG's own fields beside the format's.",
+    "properties": {
+     "answer_status": {
+      "title": "Answer Status",
+      "type": "string"
+     },
+     "choices": {
+      "items": {
+       "$ref": "#/components/schemas/ChatCompletionChoice"
+      },
+      "title": "Choices",
+      "type": "array"
+     },
+     "created": {
+      "title": "Created",
+      "type": "integer"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "object": {
+      "const": "chat.completion",
+      "default": "chat.completion",
+      "title": "Object",
+      "type": "string"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/CitationResponse"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "trace_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Trace Id"
+     },
+     "usage": {
+      "$ref": "#/components/schemas/ChatCompletionUsage"
+     }
+    },
+    "required": [
+     "id",
+     "created",
+     "model",
+     "choices",
+     "usage",
+     "sources",
+     "answer_status"
+    ],
+    "title": "ChatCompletionResponse",
+    "type": "object"
+   },
+   "ChatCompletionResponseMessage": {
+    "properties": {
+     "content": {
+      "title": "Content",
+      "type": "string"
+     },
+     "role": {
+      "const": "assistant",
+      "default": "assistant",
+      "title": "Role",
+      "type": "string"
+     }
+    },
+    "required": [
+     "content"
+    ],
+    "title": "ChatCompletionResponseMessage",
+    "type": "object"
+   },
+   "ChatCompletionUsage": {
+    "properties": {
+     "completion_tokens": {
+      "title": "Completion Tokens",
+      "type": "integer"
+     },
+     "prompt_tokens": {
+      "title": "Prompt Tokens",
+      "type": "integer"
+     },
+     "total_tokens": {
+      "title": "Total Tokens",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "prompt_tokens",
+     "completion_tokens",
+     "total_tokens"
+    ],
+    "title": "ChatCompletionUsage",
+    "type": "object"
+   },
+   "ChatModelResponse": {
+    "properties": {
+     "created": {
+      "default": 0,
+      "title": "Created",
+      "type": "integer"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "object": {
+      "const": "model",
+      "default": "model",
+      "title": "Object",
+      "type": "string"
+     },
+     "owned_by": {
+      "default": "docrag",
+      "title": "Owned By",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "title": "ChatModelResponse",
+    "type": "object"
+   },
+   "ChatModelsResponse": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/ChatModelResponse"
+      },
+      "title": "Data",
+      "type": "array"
+     },
+     "object": {
+      "const": "list",
+      "default": "list",
+      "title": "Object",
+      "type": "string"
+     }
+    },
+    "required": [
+     "data"
+    ],
+    "title": "ChatModelsResponse",
+    "type": "object"
+   },
+   "ChatStreamOptions": {
+    "properties": {
+     "include_usage": {
+      "default": false,
+      "title": "Include Usage",
+      "type": "boolean"
+     }
+    },
+    "title": "ChatStreamOptions",
     "type": "object"
    },
    "CitationResponse": {
@@ -7607,7 +7941,8 @@
        "supported",
        "numbers_differ",
        "unsupported",
-       "no_claim"
+       "no_claim",
+       "other_language"
       ]
      }
     },
@@ -14563,6 +14898,146 @@
      }
     },
     "summary": "Rerun Trace"
+   }
+  },
+  "/v1/chat/completions": {
+   "post": {
+    "operationId": "create_chat_completion_v1_chat_completions_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChatCompletionRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatCompletionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "The OpenAI-compatible API is off (CHAT_COMPLETIONS_ENABLED)."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Chat Completion"
+   }
+  },
+  "/v1/models": {
+   "get": {
+    "operationId": "list_models_v1_models_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatModelsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "The OpenAI-compatible API is off (CHAT_COMPLETIONS_ENABLED)."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Models"
    }
   },
   "/watch": {

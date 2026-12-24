@@ -351,14 +351,23 @@ _MAX_NAME_BYTES = 255
 
 
 def page_name(url: str, name: str, known: Mapping[str, str | None]) -> str:
-    """The name a sitemap page is stored under: ``name`` (what from-url would pick)
-    unless a document from another source already holds it; then one made from the
-    URL's host and path ("example.com_docs_intro.html"), with a short hash of the URL
+    """The name a sitemap page is stored under: that of the document (of the same type)
+    this URL already has, else ``name`` (what from-url would pick) unless a document from
+    another source already holds it; then one made from the URL's host and path
+    ("example.com_docs_intro.html"), in ``name``'s folder, with a short hash of the URL
     when even that is taken."""
 
-    if name not in known or known[name] == url:
+    if name in known and known[name] == url:
         return name
     extension = PurePosixPath(name).suffix
+    # Under the longer name it was given while another page held ``name``, say: with that
+    # one gone, the page was stored a second time beside its old version.
+    for held, source in known.items():
+        if source == url and PurePosixPath(held).suffix.lower() == extension.lower():
+            return held
+    if name not in known:
+        return name
+    folder = name[: name.rfind("/") + 1]
     parts = urlsplit(url)
     segments = [segment for segment in unquote(parts.path).split("/") if segment]
     if segments and segments[-1].lower().endswith(extension.lower()) and extension:
@@ -367,10 +376,10 @@ def page_name(url: str, name: str, known: Mapping[str, str | None]) -> str:
     if parts.query:
         stem += "_" + parts.query
     stem = re.sub(r"[^\w.\-]+", "_", stem).strip("._") or "page"
-    candidate = _within_limit(stem, extension)
+    candidate = folder + _within_limit(stem, extension)
     if candidate in known and known[candidate] != url:
         digest = hashlib.sha256(url.encode()).hexdigest()[:8]
-        candidate = _within_limit(stem, f"_{digest}{extension}")
+        candidate = folder + _within_limit(stem, f"_{digest}{extension}")
     return candidate
 
 

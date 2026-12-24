@@ -12,7 +12,7 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "sparse_embedding_model": "Qdrant/BM25",
     "reranker_model": "jinaai/jina-reranker-v2-base-multilingual",
-    "chunker_version": 10,
+    "chunker_version": 11,
     "rerank_top_k": 8,
     "query_expansion_enabled": false,
     "query_decomposition_enabled": false,
@@ -64,5 +64,61 @@
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0,
     "cited_chunk_precision": 1.0
-  }
+  },
+  "examples": [
+    {
+      "question": "How far ahead must flights be booked under the travel policy?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "And which class is allowed on long flights?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "What about the hotel cap?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "How many vacation days do full-time staff get?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "Until when can the unused ones be carried over?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "And how long is parental leave?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "Within how many days must receipts be submitted?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "What if I lost one?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "And when is the money paid back?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    }
+  ]
 }

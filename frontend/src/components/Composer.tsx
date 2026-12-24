@@ -146,6 +146,7 @@ function Composer({
     // out after a switch, it sent the next conversation's draft there instead. Its text
     // stays saved as that conversation's draft.
     setSendQueued(false);
+    setPasteCut(false);
     setValue(readDraft(draftKey));
     const save = () => writeDraft(draftKey, valueRef.current);
     // A reload inside the save delay would otherwise lose the last few keystrokes.
@@ -331,6 +332,7 @@ function Composer({
     fillingTemplateRef.current = false;
     onSubmit(trimmed);
     setValue('');
+    setPasteCut(false);
     if (draftKey) writeDraft(draftKey, '');
   };
   // The queued send, once startup is over — or dropped, when it ended unable to send

@@ -273,6 +273,6 @@ def test_the_dev_proxy_covers_every_api_route() -> None:
     paths = json.loads(OPENAPI.read_text())["paths"]
     config = (ROOT / "frontend" / "vite.config.ts").read_text()
     proxy = config[config.index("proxy: {") :]
-    proxied = re.findall(r"'(/[a-z-]+)': 'http://localhost:8000'", proxy)
+    proxied = re.findall(r"'(/[a-z0-9-]+)': 'http://localhost:8000'", proxy)
     missed = sorted({path for path in paths if not path.startswith(tuple(proxied))})
     assert not missed

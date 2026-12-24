@@ -404,7 +404,7 @@ class ScheduledBackup(BackgroundLoop):
                 # restart the gauge had none until the next write, a day away, and
                 # the staleness alert had no series to judge).
                 if name not in self.by_workspace:
-                    backup_last_success_timestamp.labels(workspace=name).set(newest)
+                    self._seed_status(directory, name)
                 self._retry_copy(target, name)
                 continue
             if not self._export_lock.acquire(blocking=False):
@@ -426,6 +426,31 @@ class ScheduledBackup(BackgroundLoop):
                 self._copy(target, name, written[-1])
             self._prune(directory)
         return written
+
+    def _seed_status(self, directory: Path, name: str) -> None:
+        """After a restart: when the newest good backup was written, and the failed
+        check of the newest one, if it failed. Not through ``_note``, which would send
+        the notification again at every restart."""
+
+        backups = backups_in(directory)
+        checks = {backup: self.check_for(backup) for backup in backups}
+        good = [b for b in backups if (check := checks[b]) is None or check.restorable]
+        written = _modified_at(good)
+        if written is not None:
+            backup_last_success_timestamp.labels(workspace=name).set(written)
+        newest = checks[backups[-1]] if backups else None
+        if newest is None or newest.restorable:
+            return
+        error = newest.problems[0][:200] if newest.problems else "its restore drill failed"
+        status = BackupStatus(
+            _modified_at(backups) or self._clock(), name, False, backups[-1].name, error
+        )
+        with self._status_lock:
+            if name in self._forgotten:
+                return
+            self.by_workspace[name] = status
+            self.last = self.last or status
+        backup_last_ok.labels(workspace=name).set(0)
 
     def _copy(self, target: WorkspaceTarget, name: str, backup: Path) -> None:
         """BACKUP_COPY_COMMAND on a backup just written that checked out; a failed copy

@@ -47,6 +47,8 @@ from api.continuation import (
     base_prompt,
     continuation_messages,
     continue_text,
+    put_marker_back,
+    split_marker_at_cut,
 )
 from api.errors import public_error_message
 from api.generation import (
@@ -265,7 +267,10 @@ class StreamingAnswers(PipelineCore):
             )
         begin_usage()
         base = base_prompt(trace.prompt_messages)
-        messages = continuation_messages(base, trace.answer, settings)
+        so_far, marker = (
+            split_marker_at_cut(trace.answer) if trace.citation_backfilled else (trace.answer, "")
+        )
+        messages = continuation_messages(base, so_far, settings)
         all_sources = source_citations(plan.chunks)
         new_trace_id = str(uuid.uuid4())
         yield {
@@ -283,6 +288,7 @@ class StreamingAnswers(PipelineCore):
         parts: list[str] = []
         finished = False
         streamed_all = False
+        before = normalize_citation_markers(so_far or "")
         try:
             yield {
                 "type": "stage",
@@ -298,13 +304,13 @@ class StreamingAnswers(PipelineCore):
             generate_ms = (time.monotonic() - generate_start) * 1000
             # Nothing came: the answer is still cut off where it was, whatever the
             # empty reply's own finish reason says.
-            before = normalize_citation_markers(trace.answer)
             answer, added = continue_text(
                 before,
                 normalize_citation_markers("".join(parts)),
                 prefilled=messages[-1]["role"] == "assistant",
                 check_restart=True,
             )
+            answer = put_marker_back(before, answer, marker)
             # Nothing new: empty (a reasoning model's budget spent thinking) or only
             # what the answer already says (gpt-4o-mini at a small LLM_MAX_TOKENS sent
             # its cut-off words again, twice). Asking again would most likely do the
@@ -331,6 +337,8 @@ class StreamingAnswers(PipelineCore):
                 messages,
                 parts,
                 public_error_message(exc),
+                before=before,
+                marker=marker,
                 cut_off=not streamed_all or stopped_at_token_limit(),
             )
             finished = True
@@ -347,6 +355,8 @@ class StreamingAnswers(PipelineCore):
                     messages,
                     parts,
                     "Stream closed before completion.",
+                    before=before,
+                    marker=marker,
                     cut_off=not streamed_all or stopped_at_token_limit(),
                 )
         status = answer_status(outcome.answer, len(cited), len(plan.chunks))
@@ -422,6 +432,8 @@ class StreamingAnswers(PipelineCore):
         parts: list[str],
         error: str,
         *,
+        before: str,
+        marker: str,
         cut_off: bool,
     ) -> None:
         """Record a Continue that failed or was left part way, as an answer's stream
@@ -429,17 +441,18 @@ class StreamingAnswers(PipelineCore):
         an answer still cut off keeps its prompt, to be continued again (one the model
         finished, then a later step failed, has nothing to continue). Nothing of the
         parent's outcome is carried over: its citations, checks, timings and usage are
-        its own."""
+        its own. ``before`` and ``marker``: the parent's words and the citation added
+        where they were cut (``split_marker_at_cut``)."""
 
         if self._trace_store is None:
             return
-        before = normalize_citation_markers(trace.answer or "")
         answer, _ = continue_text(
             before,
             normalize_citation_markers("".join(parts)),
             prefilled=messages[-1]["role"] == "assistant",
             check_restart=True,
         )
+        answer = put_marker_back(before, answer, marker)
         usage = usage_totals()
         self._trace_store.add(
             replace(
@@ -459,7 +472,8 @@ class StreamingAnswers(PipelineCore):
                 answer_status=None,
                 truncated=cut_off,
                 citation_retry_used=False,
-                citation_backfilled=False,
+                # Still at the cut: the next Continue takes it off again.
+                citation_backfilled=bool(marker) and answer.endswith(marker),
                 unsupported_claims=0,
                 unsupported_numbers=0,
                 prompt_cached=False,

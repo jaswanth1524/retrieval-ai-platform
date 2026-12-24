@@ -438,6 +438,13 @@ CONDENSE_HISTORY_MESSAGES = 4
 CONDENSE_ASSISTANT_CHARS = 1500
 
 
+# What a question may end in: ASCII, Chinese and Japanese, Arabic.
+QUESTION_MARKS = ("?", "\uff1f", "\u061f")
+# A cut takes back at most this much to end on a word: Chinese and Japanese have no
+# spaces, and a cut at the last one kept only the first line of a long answer.
+_LONGEST_WORD_CHARS = 60
+
+
 def clip_text(text: str, limit: int) -> str:
     """``text`` cut to about ``limit`` characters, on a word boundary."""
 
@@ -446,6 +453,8 @@ def clip_text(text: str, limit: int) -> str:
     head = text[:limit]
     # Cut at the last word break; a head with none (one long word, or all blank) whole.
     cut = head.rsplit(None, 1)[0] if len(head.split()) > 1 else head.rstrip()
+    if len(head) - len(cut) > _LONGEST_WORD_CHARS:
+        cut = head.rstrip()
     return f"{cut}…"
 
 
@@ -1028,7 +1037,7 @@ def generate_followups(
     questions = [
         line
         for line in _distinct_lines(raw, question, len(raw))
-        if line.endswith("?") and len(line) <= FOLLOWUP_MAX_CHARS
+        if line.endswith(QUESTION_MARKS) and len(line) <= FOLLOWUP_MAX_CHARS
     ]
     return questions[:count]
 

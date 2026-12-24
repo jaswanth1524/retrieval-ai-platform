@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { TraceDetailResponse } from '../../api/types';
+import { copyText } from '../../utils/clipboard';
 import { formatCost } from '../../utils/cost';
 import TraceRerun from './TraceRerun';
 
@@ -86,22 +87,15 @@ function buildSpans(trace: TraceDetailResponse): Span[] {
 /** The trace and request ids in full, to find this question in the server's logs. */
 function TraceIds({ trace }: TraceTabProps) {
   const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(trace.trace_id).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    );
-  };
+  const copy = () => void copyText(trace.trace_id).then(setCopied);
   return (
     <div className="trace-tab__ids mono" data-testid="trace-ids">
       <span>
         trace <span className="trace-tab__id">{trace.trace_id}</span>
       </span>
-      {navigator.clipboard && (
-        <button type="button" className="trace-tab__copy" onClick={copy} data-testid="trace-copy-id">
-          {copied ? 'copied' : 'copy'}
-        </button>
-      )}
+      <button type="button" className="trace-tab__copy" onClick={copy} data-testid="trace-copy-id">
+        {copied ? 'copied' : 'copy'}
+      </button>
       {trace.request_id && (
         <span>
           request <span className="trace-tab__id">{trace.request_id}</span>
@@ -144,7 +138,7 @@ function TraceTab({ trace }: TraceTabProps) {
           This trace has no timings — the request failed before the pipeline finished.
           {trace.error ? ` (${trace.error})` : ''}
         </p>
-        <TraceIds trace={trace} />
+        <TraceIds key={trace.trace_id} trace={trace} />
       </div>
     );
   }
@@ -158,9 +152,9 @@ function TraceTab({ trace }: TraceTabProps) {
           <> &middot; first token {(trace.timings.first_token_ms / 1000).toFixed(2)}s</>
         ) : null}
       </p>
-      <TraceIds trace={trace} />
-      {/* Keyed by trace: another answer's trace starts with its own settings, not the
-          last trace's numbers and result. */}
+      {/* Keyed by trace, both: another answer's trace starts with its own settings and
+          "copy", not the last trace's numbers and "copied". */}
+      <TraceIds key={`ids-${trace.trace_id}`} trace={trace} />
       {/* A rerun searches one workspace: not for an answer drawn from several. */}
       {!trace.spans?.length && <TraceRerun key={trace.trace_id} trace={trace} />}
       {trace.error && (

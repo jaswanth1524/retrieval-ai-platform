@@ -47,14 +47,22 @@ export function withCitationFootnotes(content: string, sources: CitationResponse
 /** A link back to a cited passage (it opens the viewer there), or none. */
 export type PassageLinkOf = (source: CitationResponse) => string | null;
 
-/** Passage links into this server for the sources of ``workspace``'s answers. */
+/** Passage links into this server for the sources of ``workspace``'s answers. A source
+ *  of an answer across workspaces names its own ("" is the default one). */
 export function passageLinksIn(
   workspace: string,
   here: Pick<Location, 'origin' | 'pathname'> = window.location,
 ): PassageLinkOf {
   return (source) =>
     source.chunk_id
-      ? passageLinkUrl({ filename: source.filename, chunkId: source.chunk_id, workspace }, here)
+      ? passageLinkUrl(
+          {
+            filename: source.filename,
+            chunkId: source.chunk_id,
+            workspace: source.workspace ?? workspace,
+          },
+          here,
+        )
       : null;
 }
 

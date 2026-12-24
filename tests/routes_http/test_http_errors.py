@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import grpc
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
@@ -47,6 +48,7 @@ from tests.routes_http.support import (
     FakeInactiveRpcError,
     RaisingGenerator,
     RaisingReranker,
+    hermetic_app,
     keyed_client,
     make_settings,
     raw_storage_client,
@@ -412,3 +414,57 @@ def test_more_uploads_than_the_job_store_retains_are_503_not_evicted(
         single.shutdown(wait=True)
         monkeypatch.undo()
         clear_dependency_caches()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"question": "cut inside an emoji \\ud83d"}',
+        '{"question": "x", "llm_temperature": NaN}',
+        '{"question": "x", "\\ud83d": 1, "page_min": -Infinity}',
+    ],
+)
+def test_a_refused_request_whose_input_cannot_be_repeated_is_still_a_422(body: str) -> None:
+    clear_dependency_caches()
+    app = hermetic_app(make_settings(), QdrantClient(":memory:"))
+    with TestClient(app, raise_server_exceptions=False) as http:
+        response = http.post(
+            "/questions", content=body, headers={"content-type": "application/json"}
+        )
+        usual = http.post("/questions", json={"question": 5})
+    clear_dependency_caches()
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][0] == "body"
+    assert usual.status_code == 422
+    assert usual.json()["detail"][0]["input"] == 5
+
+
+@pytest.mark.parametrize(
+    "lost", [httpx.ConnectError("[SSL] EOF at /srv/cache"), OSError("no space at /srv/cache")]
+)
+def test_a_model_that_could_not_be_downloaded_says_so(
+    api_context: ApiTestContext, monkeypatch: pytest.MonkeyPatch, lost: Exception
+) -> None:
+    """A fresh server fetches its models on the first request: a dropped connection was
+    a bare 500 (httpx's errors are neither the ``ValueError`` nor the ``OSError``
+    fastembed raises itself)."""
+
+    def unreachable(*_: object, **__: object) -> object:
+        raise lost
+
+    monkeypatch.setattr("api.dependencies.LocalEmbeddingProvider", unreachable)
+    monkeypatch.setattr("api.dependencies.LocalCrossEncoderReranker", unreachable)
+    api_context.app.dependency_overrides.pop(get_embedding_provider)
+    client = TestClient(api_context.app, raise_server_exceptions=False)
+
+    upload = client.post("/documents", files={"file": ("a.md", b"# A\n\ntext")})
+    api_context.app.dependency_overrides[get_embedding_provider] = lambda: api_context.embeddings
+    api_context.app.dependency_overrides.pop(get_reranker)
+    question = client.post("/questions", json={"question": "What is A?"})
+
+    for reply, status in ((upload, 500), (question, 502)):
+        assert reply.status_code == status
+        detail = reply.json()["detail"]
+        assert "could not be loaded" in detail and "huggingface.co" in detail
+        assert "/srv/cache" not in detail

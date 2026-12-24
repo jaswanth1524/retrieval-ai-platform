@@ -352,6 +352,16 @@ def _forget_old_exports(now: float) -> None:
         _forget_export(key)
 
 
+def forget_all_exports() -> None:
+    """At shutdown: which bundle is which is only remembered here, so after a restart one
+    couldn't be downloaded any more, only take up its space (the whole server's data)."""
+
+    with _background_lock:
+        kept = list(_background_exports)
+    for key in kept:
+        _forget_export(key)
+
+
 def _keep_export(import_id: str, path: Path, sha256: str | None = None) -> None:
     """``path`` as the one bundle kept, removed after BACKGROUND_EXPORT_KEEP_SECONDS
     even when no request comes to notice (a timer, not the next export)."""
@@ -690,7 +700,10 @@ def _unpack_workspace(
             except ValidationError:
                 checked = {}
                 status.note(f"{label}: its settings were not valid here; left at the defaults")
-            if checked:
+            if checked and own_settings.get(name):
+                # As its documents: what is here already is never overwritten.
+                status.note(f"{label}: kept the settings it already has here")
+            elif checked:
                 own_settings.put(name, checked)
         collection = str(target.settings.qdrant_collection)
         points = server.client.count(collection_name=collection, exact=True).count
@@ -706,6 +719,7 @@ def _unpack_workspace(
             # Now, not after the originals: an answer cached while the workspace was
             # empty was served until its TTL when storing them failed (or meanwhile).
             bump_corpus_generation(collection=collection)
+            refused: list[str] = []
             stored = store_originals(
                 backup,
                 target.raw_store,
@@ -717,6 +731,7 @@ def _unpack_workspace(
                 indexed_sha256=lambda filename: server.repository.content_sha256_of(
                     target.settings, filename
                 ),
+                rejected=refused,
             )
             bump_corpus_generation(collection=collection)
             documents = len(server.repository.filename_metadata(target.settings))
@@ -725,10 +740,12 @@ def _unpack_workspace(
                 f"{label}: index recovered from its snapshot, nothing embedded again "
                 f"({documents} documents, {stored} originals stored)"
             )
+            for filename in refused:
+                status.note(f"{label}: {filename}: indexed, but its original was refused here")
             return
         status.note(f"{label}: indexed from its originals ({reason})")
         with backup.open("rb") as handle:
-            backup_routes._restore(
+            outcome = backup_routes._restore(
                 handle,
                 server.repository,
                 target.settings,
@@ -738,6 +755,7 @@ def _unpack_workspace(
                 source=f"bundle:{label}",
                 status=status,
             )
+        backup_routes.note_outcome(status, outcome, label, missing_is_failure=True)
     except HTTPException as exc:
         status.failed += 1
         status.note(f"{label}: {exc.detail}")

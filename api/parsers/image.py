@@ -7,6 +7,7 @@ import importlib.util
 import logging
 import warnings
 from io import BytesIO
+from typing import Any
 
 from api.parsers.common import (
     DocumentParseError,
@@ -16,7 +17,7 @@ from api.parsers.common import (
     normalize_text,
     note_parse_warning,
 )
-from api.parsers.ocr_text import ocr_install_hint, ocr_lines
+from api.parsers.ocr_text import ocr_install_hint, ocr_lines, on_background
 from api.parsers.pdf import OCR_MAX_PAGE_PIXELS, _get_ocr_engine
 from api.settings import AppSettings
 
@@ -35,6 +36,26 @@ def ocr_available() -> bool:
     """Whether the ``ocr`` extra is installed, so images can be read at all."""
 
     return importlib.util.find_spec("rapidocr_onnxruntime") is not None
+
+
+_EXIF_ORIENTATION = 0x0112
+
+
+def _upright(frame: Any) -> Any:
+    """``frame`` turned as its EXIF orientation says viewers show it (a phone stores a
+    portrait photo sideways); as it is when it has none, or one that can't be read."""
+
+    from PIL import ImageOps
+
+    try:
+        if frame.getexif().get(_EXIF_ORIENTATION, 1) == 1:
+            return frame
+        return ImageOps.exif_transpose(frame)
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - a sideways picture is still worth reading
+        logger.info("An image's orientation could not be read.", exc_info=True)
+        return frame
 
 
 def parse_image_document(
@@ -103,7 +124,7 @@ def parse_image_document(
                 note_parse_warning(f"Page {number} is too large to read and was skipped.")
                 continue
             try:
-                page = frame.convert("RGB")
+                page = on_background(_upright(frame))
                 pixels = page.width * page.height
                 if pixels > OCR_MAX_PAGE_PIXELS:
                     scale = (OCR_MAX_PAGE_PIXELS / pixels) ** 0.5

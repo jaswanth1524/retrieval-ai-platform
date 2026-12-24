@@ -12,7 +12,7 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "sparse_embedding_model": "Qdrant/BM25",
     "reranker_model": "jinaai/jina-reranker-v2-base-multilingual",
-    "chunker_version": 10,
+    "chunker_version": 11,
     "rerank_top_k": 8,
     "query_expansion_enabled": false,
     "query_decomposition_enabled": false,
@@ -63,5 +63,25 @@
     "unsupported_numbers_mean": 0.0,
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0
-  }
+  },
+  "examples": [
+    {
+      "question": "summary",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "summary",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    },
+    {
+      "question": "How do the meal allowances differ?",
+      "fact_hit": true,
+      "answer_status": "answered",
+      "labelled": true
+    }
+  ]
 }

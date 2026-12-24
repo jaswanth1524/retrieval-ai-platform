@@ -964,6 +964,9 @@ class DocumentSummarizer:
             task=task_description(request),
             started=time.monotonic(),
         )
+        # Every call of this run is counted. Before the reading: a failure there would
+        # otherwise be traced with the request before's fallback model.
+        begin_usage()
         try:
             reading = yield from self._read(run)
             if reading is None:
@@ -1107,8 +1110,6 @@ class DocumentSummarizer:
         # Time spent waiting for the local model (another request had it), left out
         # of generate_ms as a question's is: queueing isn't generating.
         waits: list[float] = []
-        # Every call from here on (notes, the answer, a citation retry) is counted.
-        begin_usage()
         part_total = sum(len(doc_parts) for _, doc_parts in reading.numbered)
         # Everything read fits one part (one document's, or two short ones to
         # compare): answer in one call rather than notes per document plus a combine.

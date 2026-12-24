@@ -217,7 +217,7 @@ def test_tags_are_set_in_place_and_scope_the_hybrid_query(
     )
 
     assert {point.payload["filename"] for point in scoped if point.payload} == {"notes.md"}
-    assert repository.tags_for_filename(settings, "notes.md") == ("legal",)
+    assert repository.carried_details(settings, "notes.md").tags == ("legal",)
     assert repository.filename_metadata(settings)["notes.md"].tags == ("legal",)
     assert "tags" in (client.get_collection(settings.qdrant_collection).payload_schema or {})
 

@@ -98,6 +98,7 @@ export default defineConfig({
       '/config': 'http://localhost:8000',
       '/documents': 'http://localhost:8000',
       '/questions': 'http://localhost:8000',
+      '/v1': 'http://localhost:8000',
       '/traces': 'http://localhost:8000',
       '/feedback': 'http://localhost:8000',
       // Without these the dev server answered with index.html: "Download a backup"

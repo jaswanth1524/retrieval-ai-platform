@@ -214,9 +214,10 @@ class _MetadataFold:
 
     def add(self, payload: dict[str, Any]) -> None:
         self.count += 1
-        page = payload.get("page")
-        if isinstance(page, int):
-            self.max_page = max(self.max_page, page)
+        for key in ("page", "page_end"):  # page_end: a passage that crosses a page break
+            page = payload.get(key)
+            if isinstance(page, int):
+                self.max_page = max(self.max_page, page)
         size = payload.get("byte_size")
         if isinstance(size, int) and self.byte_size is None:
             self.byte_size = size
@@ -636,25 +637,35 @@ class VectorRepository:
         )
         return int(result.count)
 
-    def chunk_ordinal_of(self, settings: AppSettings, filename: str, chunk_id: str) -> int | None:
-        """The ordinal of one chunk of a document, or None when it doesn't exist."""
+    def _first_payload(
+        self, settings: AppSettings, where: models.Filter, fields: list[str]
+    ) -> dict[str, Any] | None:
+        """``fields`` of one point matching ``where``, or None when none does."""
 
         self.ensure_ready(settings, strict=False)
         points, _ = self._call(
             settings,
             "scroll",
             collection_name=settings.qdrant_collection,
-            scroll_filter=models.Filter(
-                must=[
-                    models.FieldCondition(key="filename", match=models.MatchValue(value=filename)),
-                    models.FieldCondition(key="chunk_id", match=models.MatchValue(value=chunk_id)),
-                ]
-            ),
-            with_payload=["chunk_ordinal"],
+            scroll_filter=where,
+            with_payload=fields,
             with_vectors=False,
             limit=1,
         )
-        ordinal = points[0].payload.get("chunk_ordinal") if points and points[0].payload else None
+        return (points[0].payload or {}) if points else None
+
+    def chunk_ordinal_of(self, settings: AppSettings, filename: str, chunk_id: str) -> int | None:
+        """The ordinal of one chunk of a document, or None when it doesn't exist."""
+
+        where = models.Filter(
+            must=[
+                models.FieldCondition(key="filename", match=models.MatchValue(value=filename)),
+                models.FieldCondition(key="chunk_id", match=models.MatchValue(value=chunk_id)),
+            ]
+        )
+        ordinal = (self._first_payload(settings, where, ["chunk_ordinal"]) or {}).get(
+            "chunk_ordinal"
+        )
         return ordinal if isinstance(ordinal, int) and not isinstance(ordinal, bool) else None
 
     def seed_passage(self, settings: AppSettings, chunk_id: str) -> SeedPassage | None:
@@ -741,11 +752,7 @@ class VectorRepository:
         cached = self._cached_metadata(collection, corpus_generation(collection), ttl)
         if cached is not None:
             return dict(cached)
-        with _metadata_lock:
-            scan_lock = _metadata_scan_locks.setdefault(self._client, {}).setdefault(
-                collection, Lock()
-            )
-        with scan_lock:
+        with self._scan_lock(collection):
             # Whoever held the lock may have just stored a fresh listing.
             generation = corpus_generation(collection)
             cached = self._cached_metadata(collection, generation, ttl)
@@ -774,19 +781,27 @@ class VectorRepository:
 
         collection = settings.qdrant_collection
         only = frozenset(names)
-        with _metadata_lock:
-            cached = _metadata_cache.get(self._client, {}).get(collection)
-        if cached is None or not only:
+        if not only:
             return
-        fresh = self._scan_filename_metadata(settings, only=only)
+        # Under the scan lock: a listing being read now would store older rows over these.
+        with self._scan_lock(collection):
+            with _metadata_lock:
+                cached = _metadata_cache.get(self._client, {}).get(collection)
+            if cached is None:
+                return
+            fresh = self._scan_filename_metadata(settings, only=only)
+            with _metadata_lock:
+                entries = _metadata_cache.get(self._client, {})
+                if entries.get(collection) is not cached:
+                    return  # forgotten meanwhile (forget_metadata): the next read has it
+                generation, stored_at, metadata = cached
+                patched = {name: meta for name, meta in metadata.items() if name not in only}
+                patched.update(fresh)
+                entries[collection] = (generation, stored_at, patched)
+
+    def _scan_lock(self, collection: str) -> Lock:
         with _metadata_lock:
-            entries = _metadata_cache.get(self._client, {})
-            if entries.get(collection) is not cached:
-                return  # replaced meanwhile by a newer read, which has the change
-            generation, stored_at, metadata = cached
-            patched = {name: meta for name, meta in metadata.items() if name not in only}
-            patched.update(fresh)
-            entries[collection] = (generation, stored_at, patched)
+            return _metadata_scan_locks.setdefault(self._client, {}).setdefault(collection, Lock())
 
     def _patched_metadata(
         self, settings: AppSettings, generation: int
@@ -837,7 +852,7 @@ class VectorRepository:
         upload time — one scroll, folded together rather than a separate query per
         field (which would turn a page-count add into an N+1 against the corpus list).
 
-        ``page_count`` is ``max(page)`` seen across the filename's points — pages are
+        ``page_count`` is the highest page any of the filename's points reaches — pages are
         1-based per api.documents' parsers, so this is a direct count, not an index.
         ``byte_size``/``uploaded_at`` come from whichever point has them (every chunk
         of one ingest carries the same values — see api.documents.DocumentChunk); a
@@ -865,6 +880,7 @@ class VectorRepository:
             with_payload=[
                 "filename",
                 "page",
+                "page_end",
                 "byte_size",
                 "uploaded_at",
                 "chunker_version",
@@ -892,43 +908,23 @@ class VectorRepository:
         """The content hash one point of ``filename`` carries (one point read), or None
         when it isn't indexed or has none."""
 
-        self.ensure_ready(settings, strict=False)
-        points, _ = self._call(
-            settings,
-            "scroll",
-            collection_name=settings.qdrant_collection,
-            scroll_filter=_single_filename_filter(filename),
-            with_payload=["content_sha256"],
-            with_vectors=False,
-            limit=1,
-        )
-        stored = points[0].payload.get("content_sha256") if points and points[0].payload else None
+        found = self._first_payload(settings, _single_filename_filter(filename), ["content_sha256"])
+        stored = (found or {}).get("content_sha256")
         return stored if isinstance(stored, str) else None
 
     def other_with_content(self, settings: AppSettings, digest: str, filename: str) -> str | None:
         """Another document (not ``filename``) one of whose points carries ``digest``
         (one point read, by the content-hash index), or None."""
 
-        self.ensure_ready(settings, strict=False)
-        points, _ = self._call(
-            settings,
-            "scroll",
-            collection_name=settings.qdrant_collection,
-            scroll_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="content_sha256", match=models.MatchValue(value=digest)
-                    )
-                ],
-                must_not=[
-                    models.FieldCondition(key="filename", match=models.MatchValue(value=filename))
-                ],
-            ),
-            with_payload=["filename"],
-            with_vectors=False,
-            limit=1,
+        where = models.Filter(
+            must=[
+                models.FieldCondition(key="content_sha256", match=models.MatchValue(value=digest))
+            ],
+            must_not=[
+                models.FieldCondition(key="filename", match=models.MatchValue(value=filename))
+            ],
         )
-        name = points[0].payload.get("filename") if points and points[0].payload else None
+        name = (self._first_payload(settings, where, ["filename"]) or {}).get("filename")
         return name if isinstance(name, str) else None
 
     def content_identity(
@@ -937,19 +933,11 @@ class VectorRepository:
         """(content hash, source URL) one point of ``filename`` carries (one point read),
         or None when it isn't indexed: what a refresh checks before it writes."""
 
-        self.ensure_ready(settings, strict=False)
-        points, _ = self._call(
-            settings,
-            "scroll",
-            collection_name=settings.qdrant_collection,
-            scroll_filter=_single_filename_filter(filename),
-            with_payload=["content_sha256", "source_url"],
-            with_vectors=False,
-            limit=1,
+        payload = self._first_payload(
+            settings, _single_filename_filter(filename), ["content_sha256", "source_url"]
         )
-        if not points:
+        if payload is None:
             return None
-        payload = points[0].payload or {}
         digest = payload.get("content_sha256")
         url = payload.get("source_url")
         return (
@@ -1045,22 +1033,6 @@ class VectorRepository:
                 wait=True,
             )
 
-    def uploaded_at_for_filename(self, settings: AppSettings, filename: str) -> float | None:
-        """The stored upload time of an indexed document (one point read), or None."""
-
-        self.ensure_ready(settings, strict=False)
-        points, _ = self._call(
-            settings,
-            "scroll",
-            collection_name=settings.qdrant_collection,
-            scroll_filter=_single_filename_filter(filename),
-            with_payload=["uploaded_at"],
-            with_vectors=False,
-            limit=1,
-        )
-        stamp = points[0].payload.get("uploaded_at") if points and points[0].payload else None
-        return float(stamp) if isinstance(stamp, int | float) else None
-
     def stored_tags(self, settings: AppSettings) -> set[str]:
         """Every distinct tag in the collection, as stored.
 
@@ -1097,27 +1069,19 @@ class VectorRepository:
             tag for metadata in self.filename_metadata(settings).values() for tag in metadata.tags
         }
 
-    def tags_for_filename(self, settings: AppSettings, filename: str) -> tuple[str, ...]:
-        """The tags stored on an indexed document (one point read), or ``()``."""
-
-        return self.carried_details(settings, filename)[0]
-
     def carried_details(self, settings: AppSettings, filename: str) -> CarriedDetails:
         """What a new version of an indexed document keeps from the one it replaces
         (one point read): its tags (or ``()``), the watched folder it came from, and the
         URL it was fetched from with that URL's refresh interval."""
 
-        self.ensure_ready(settings, strict=False)
-        points, _ = self._call(
-            settings,
-            "scroll",
-            collection_name=settings.qdrant_collection,
-            scroll_filter=_single_filename_filter(filename),
-            with_payload=["tags", "watched_from", "source_url", "source_refresh_minutes"],
-            with_vectors=False,
-            limit=1,
+        payload = (
+            self._first_payload(
+                settings,
+                _single_filename_filter(filename),
+                ["tags", "watched_from", "source_url", "source_refresh_minutes"],
+            )
+            or {}
         )
-        payload = points[0].payload if points and points[0].payload else {}
         stored = payload.get("tags")
         tags = (
             tuple(tag for tag in stored if isinstance(tag, str)) if isinstance(stored, list) else ()

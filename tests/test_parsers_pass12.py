@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import types
 from typing import Any
@@ -20,6 +21,7 @@ from api.documents import (
 )
 from api.parsers import image as image_parser
 from api.parsers import pdf as pdf_parser
+from api.parsers.ocr_text import ocr_install_hint
 from tests.factories import make_test_settings
 from tests.samples import odt_bytes
 
@@ -249,7 +251,7 @@ def test_a_tiff_frame_over_the_limit_is_skipped_not_decoded(
 
 def test_without_the_ocr_extra_an_image_says_how_to_get_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", None)
-    with pytest.raises(EmptyDocumentError, match="uv sync --extra ocr"):
+    with pytest.raises(EmptyDocumentError, match=re.escape(ocr_install_hint())):
         image_parser.parse_image_document("scan.png", _image((4, 3)))
 
 

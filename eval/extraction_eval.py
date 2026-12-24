@@ -107,11 +107,14 @@ def _check(example: ExtractionExample, corpus: Path) -> None:
 def score_value(expected: ExpectedField, value: dict[str, Any], texts: dict[str, str]) -> str:
     """How one value came out. A stated field: ``correct``, ``uncited`` (right, citing
     nothing), ``miscited`` (right, citing passages that don't state it), ``wrong`` or
-    ``missed`` (read as not found). One the document doesn't state: ``declined`` or
-    ``invented``. ``texts``: the document's passages by chunk id."""
+    ``missed`` (read as not found). One the document doesn't state: ``declined``,
+    ``invented``, or ``unread`` when no value came back (the document's row failed).
+    ``texts``: the document's passages by chunk id."""
 
     status = value.get("status")
     if not expected.expect:
+        if status is None:
+            return "unread"
         return "declined" if status == "not_found" else "invented"
     if status in (None, "not_found"):
         return "missed"
@@ -125,13 +128,15 @@ def score_value(expected: ExpectedField, value: dict[str, Any], texts: dict[str,
 
 
 def extraction_metrics(outcomes: Iterable[str]) -> dict[str, float]:
-    """Rates over the fields a document states, and over those it doesn't."""
+    """Rates over the fields a document states, and over those it doesn't. ``unread``
+    ones (counted only when there are any) say nothing about the model: in neither."""
 
     counted: dict[str, int] = {}
     for outcome in outcomes:
         counted[outcome] = counted.get(outcome, 0) + 1
     unstated = counted.get("declined", 0) + counted.get("invented", 0)
-    stated = sum(counted.values()) - unstated
+    unread = counted.get("unread", 0)
+    stated = sum(counted.values()) - unstated - unread
     metrics: dict[str, float] = {"stated": stated, "unstated": unstated}
     right = sum(counted.get(name, 0) for name in ("correct", "uncited", "miscited"))
     if stated:
@@ -141,6 +146,8 @@ def extraction_metrics(outcomes: Iterable[str]) -> dict[str, float]:
         metrics["wrong_rate"] = round(counted.get("wrong", 0) / stated, 4)
     if unstated:
         metrics["invented_rate"] = round(counted.get("invented", 0) / unstated, 4)
+    if unread:
+        metrics["unread"] = unread
     return metrics
 
 

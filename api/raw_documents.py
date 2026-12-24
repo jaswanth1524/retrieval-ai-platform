@@ -8,6 +8,7 @@ uploaded, and ``POST /documents/{filename}/reindex`` re-chunks a document from t
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -359,9 +360,15 @@ class RawDocumentStore:
         path = self._path_for(filename)
         # Its earlier versions go with it: they are versions of a document that's gone.
         versions, details = self._versions_dir(filename), self._details_path(filename)
-        shutil.rmtree(versions, ignore_errors=True)
-        details.unlink(missing_ok=True)
-        self._prune_empty_folders(versions.parent, self._directory / VERSIONS_DIR)
+        # Only this document's own files: a subfolder holds the versions of documents in a
+        # folder of the same name ("reports" for "reports/q1.pdf").
+        with contextlib.suppress(OSError):
+            for entry in versions.iterdir():
+                if not entry.is_dir():
+                    entry.unlink(missing_ok=True)
+        if _is_file(details):
+            details.unlink(missing_ok=True)
+        self._prune_empty_folders(versions, self._directory / VERSIONS_DIR)
         self._prune_empty_folders(details.parent, self._directory / DETAILS_DIR)
         if not _is_file(path):
             return False

@@ -8,8 +8,8 @@
   new instance, without asking anyone to upload again.
 - ``feedback.jsonl``: every answer rating, when feedback is on.
 
-Qdrant's own data is backed up with a Qdrant snapshot (README "Backup and upgrade");
-this complements it rather than duplicating vectors a new model would replace anyway.
+Qdrant's own data is backed up with a Qdrant snapshot (docs/operations.md
+"Backup"); this complements it rather than duplicating vectors a new model would replace anyway.
 """
 
 from __future__ import annotations

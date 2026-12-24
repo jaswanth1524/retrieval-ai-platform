@@ -324,6 +324,8 @@ export interface DocumentReindexAllResponse {
   in_progress?: string[];
   /** Could not be queued; the others were. */
   failed?: string[];
+  /** Stale, but no original is kept to re-index from: upload these again. */
+  no_original?: string[];
 }
 
 export interface DocumentJobStatusResponse {
@@ -1128,7 +1130,7 @@ export interface QueryRecheckResponse {
 /** One sentence of an answer against the passages it cites (ANSWER_SELF_CHECK). */
 export interface AnswerCheckResponse {
   sentence: string;
-  /** supported / numbers_differ / unsupported / no_claim (extensible). */
+  /** supported / numbers_differ / unsupported / no_claim / other_language (extensible). */
   status: string;
   source_number?: number | null;
   quote?: string | null;
@@ -1138,7 +1140,7 @@ export interface AnswerCheckResponse {
 /** One sentence checked against the documents (/questions/verify, /questions/recheck). */
 export interface VerifySentenceResponse {
   sentence: string;
-  /** supported / numbers_differ / unsupported / no_claim (extensible). */
+  /** supported / numbers_differ / unsupported / no_claim / other_language (extensible). */
   status: string;
   filename?: string | null;
   page?: number | null;

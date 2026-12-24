@@ -13,7 +13,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 from typing import IO
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 _EOCD = b"PK\x05\x06"
 _EOCD64_LOCATOR = b"PK\x06\x07"
@@ -92,6 +92,21 @@ def open_zip(source: IO[bytes] | Path) -> ZipFile:
         return ZipFile(source)
     except (NotImplementedError, ValueError, struct.error) as exc:
         raise BadZipFile(str(exc)) from exc
+
+
+_UTF8_NAME_FLAG = 0x800
+
+
+def member_name(info: ZipInfo) -> str:
+    """The entry's name; UTF-8 written without the flag that says so (macOS) is read as
+    UTF-8 ("Résumé.txt" was "R├⌐sum├⌐.txt"), and anything else as zipfile reads it."""
+
+    if info.flag_bits & _UTF8_NAME_FLAG:
+        return info.filename
+    try:
+        return info.filename.encode("cp437").decode("utf-8")
+    except UnicodeError:
+        return info.filename
 
 
 def too_many_entries(upload: IO[bytes], limit: int, name_bytes: int = 128) -> bool:

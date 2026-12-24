@@ -36,6 +36,7 @@ build-backend = "hatchling.build"
 only-include = [
   "__init__.py",
   "__main__.py",
+  "answer_changes.py",
   "admin_commands.py",
   "client.py",
   "common.py",
@@ -51,6 +52,7 @@ sources = { "" = "cli" }
 only-include = [
   "__init__.py",
   "__main__.py",
+  "answer_changes.py",
   "admin_commands.py",
   "client.py",
   "common.py",

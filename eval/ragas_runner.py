@@ -203,6 +203,9 @@ def run_ragas_evaluation(
     """
 
     rows = [example.to_ragas_row() for example in require_examples(list(examples))]
+    # One with a reference first: ``datasets`` takes the columns from the first row, and
+    # RAGAS the metrics it allows from the first sample. The rest keep their order.
+    rows.sort(key=lambda row: "reference" not in row)
 
     if evaluate_func is None or dataset_factory is None or metric_objects is None:
         evaluate_func, dataset_factory, metric_objects = load_ragas_runtime(

@@ -176,6 +176,18 @@ _DECLINE_HINTS = (
     "no information",
     "none of these",
     "none of the",
+    # "Contains no rules on dogs", as German and Dutch put "does not contain" (qwen2.5
+    # wrote it), and the usual "isn't mentioned". Folded like the answer.
+    *(
+        _fold(hint)
+        for hint in (
+            *("enthalten keine", "enthält keine", "keine Informationen", "keine Angaben"),
+            *("nicht erwähnt", "erwähnen nicht", "nicht angegeben"),
+            *("bevatten geen", "bevat geen", "geen informatie", "niet vermeld"),
+            *("没有提到", "没有提及", "未提及", "未提到", "没有关于", "没有相关"),
+            *("記載がありません", "記載されていません", "情報がありません", "情報はありません"),
+        )
+    ),
 )
 # A sentence about what the sources are, not what they say: "[1] and [2] discuss
 # inference engineering, while [3] covers an expense policy", "The context focuses on
@@ -205,9 +217,17 @@ _NONE_OF_THEM_SAY_RE = re.compile(
 )
 # Where a sentence turns ("…, but …", "However, …"): what follows is what it ends up
 # saying — something the sources do give, or (again) that they don't.
+# The other languages' words are matched against folded text ("jedoch", "porem"; the
+# Japanese "\u304c" loses its mark). "mais" and "mas" are also "more": not before "de", "que".
+_BUT_WORDS = (
+    r"aber|jedoch|allerdings|pero|sin embargo|cependant|toutefois|ma|tuttavia|porem|contudo|"
+    r"maar|echter|(?:mais|mas)(?!\s+(?:de|do|que|alla)\b)"
+)
 _CONTRAST_RE = re.compile(
     r"(?:,|;)\s*(?:but|however|although|though|except)\b|^\s*(?:but|however|although|though|"
     r"that said|still|nevertheless|nonetheless|instead)\b"
+    rf"|(?:,|;)\s*(?:{_BUT_WORDS})\b|^\s*(?:{_BUT_WORDS})\b"
+    rf"|(?:^|[,、。])\s*(?:但|不过|然而|{_fold('ただし')}|しかし)|{_fold('が、')}"
 )
 _LETTER_RE = re.compile(r"[^\W\d_]")
 # What an opening refusal is about: the sources. "None of the contractors are eligible
@@ -216,6 +236,18 @@ _LETTER_RE = re.compile(r"[^\W\d_]")
 _SOURCES_SUBJECT_RE = re.compile(
     r"\b(?:documents?|context|sources?|passages?|excerpts?|texts?|information|provided|"
     r"policy|policies|handbook|manual|guide|file|pdf)\b"
+    # The same in the languages _INSUFFICIENCY_HINTS knows, folded: documents, sources,
+    # information. Kept in step with _CONTRAST_RE, or a partial answer reads as a refusal.
+    r"|\b(?:dokument(?:e|en|et|y|ach|ow)?|quellen?|informationen|documentos?|documenti|"
+    r"documenten|fuentes?|fontes?|fonti|informacion(?:es)?|informac(?:ao|oes)|"
+    r"informazioni|informatie|informacji)\b|"
+    + "|".join(
+        _fold(word)
+        for word in (
+            *("文書", "資料", "情報", "文档", "文件", "信息", "資訊"),
+            *("문서", "정보", "दस्तावेज", "जानकारी"),
+        )
+    )
 )
 # A figure ("180 euros", "3.5"), not a digit inside a name ("B2B", "GPT4").
 _FIGURE_RE = re.compile(r"(?<![^\W\d_])\d")

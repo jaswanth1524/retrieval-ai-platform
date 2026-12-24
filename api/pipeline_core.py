@@ -94,10 +94,12 @@ from api.llm import (
 from api.multi_hop import entity_bridge_query, model_bridge_query
 from api.passage_selection import (
     _select_passages,
+    recency_ordered,
     without_recency_for_the_past,
 )
 from api.prompt_cache import CachingGenerator, shared_prompt_cache
 from api.prompting import (
+    QUESTION_MARKS,
     FittedPrompt,
     condense_question_detailed,
     decompose_question,
@@ -414,7 +416,7 @@ class PipelineCore(TraceRecording):
         condense_ms = (time.monotonic() - condense_start) * 1000
         if (
             condensed.text
-            and not condensed.text.rstrip().endswith("?")
+            and not condensed.text.rstrip().endswith(QUESTION_MARKS)
             and opens_with_a_refusal(condensed.text)
         ):
             # The model answered from the history ("The documents do not contain ...")
@@ -452,7 +454,9 @@ class PipelineCore(TraceRecording):
 
         if status != "no_context" or not (run.filenames or run.tags):
             return status
-        if self.scope_matches_nothing(run.filenames, run.tags, settings):
+        # Across workspaces: a file only one of them has is not a typo.
+        searched = [spanned for _, spanned in self._spanned] or [settings]
+        if all(self.scope_matches_nothing(run.filenames, run.tags, each) for each in searched):
             return "empty_scope"
         return status
 
@@ -1163,6 +1167,18 @@ class PipelineCore(TraceRecording):
             )
             phases.append(in_workspace(phase, name, prefixed=name != first))
         merged, strong = best_across_workspaces(phases, int(effective_settings.rerank_top_k))
+        narrow = options.get("narrow")
+        if strong and not (narrow is not None and narrow.chunk_ids):
+            # Merged by score alone, an archived document came back ahead of the one that
+            # replaced it: each workspace's own order, applied again to the whole.
+            ordering = without_recency_for_the_past(
+                effective_settings, question, options.get("also_search")
+            )
+            merged = recency_ordered(
+                merged,
+                float(ordering.recency_boost_weight),
+                float(ordering.archived_document_penalty),
+            )
         merged, expansion_ms = self._expand_spanned(merged, scopes, expand, options)
         return merge_workspaces(phases, merged, expansion_ms, strong=strong)
 

@@ -79,6 +79,7 @@ from api.routes import documents as documents_routes
 from api.routes import documents_write as documents_write_routes
 from api.routes import extraction as extraction_routes
 from api.routes import feedback as feedback_routes
+from api.routes import openai_compat as openai_compat_routes
 from api.routes import ops as ops_routes
 from api.routes import questions as questions_routes
 from api.routes import search as search_routes
@@ -87,6 +88,7 @@ from api.routes import traces as traces_routes
 from api.routes import watch as watch_routes
 from api.routes import workspaces as workspaces_routes
 from api.routes.extraction import extraction_store
+from api.routes.migrate import forget_all_exports
 from api.scheduled_backup import ScheduledBackup
 from api.security_headers import SecurityHeadersMiddleware
 from api.settings import AppSettings
@@ -652,7 +654,8 @@ def requeue_interrupted_jobs(settings: AppSettings) -> list[str]:
                     fetched = fetch_document(
                         job.source_url,
                         workspace_settings,
-                        filename=job.filename,
+                        # Without its folders, as a refresh (documents_url.py).
+                        filename=job.filename.rpartition("/")[2],
                         has_room=queue.backlog.has_room,
                     )
                 accepted = enqueue_refetched(
@@ -708,18 +711,51 @@ def start_url_refresher(settings: AppSettings) -> UrlRefresher:
     return refresher
 
 
-def resume_imports(settings: AppSettings) -> list[str]:
+# How long cut-off imports wait for a Qdrant still starting (a host reboot starts both at
+# once). Under RESUME_WAIT_SECONDS, which the lost-index check waits for them.
+QDRANT_WAIT_SECONDS = 240.0
+
+
+def _qdrant_answers(stop: threading.Event | None) -> bool:
+    """Whether Qdrant answers within QDRANT_WAIT_SECONDS."""
+
+    stop = stop or threading.Event()
+    deadline = time.monotonic() + QDRANT_WAIT_SECONDS
+    while not stop.is_set():
+        try:
+            get_qdrant_client().get_collections()
+        except Exception:  # noqa: BLE001 - still starting
+            if time.monotonic() >= deadline:
+                return False
+            stop.wait(2.0)
+        else:
+            return True
+    return False
+
+
+def resume_imports(settings: AppSettings, stop: threading.Event | None = None) -> list[str]:
     """Run again each background import a restart cut off (IMPORT_SPOOL_DIR keeps its
     file and a record of what it was): the new imports' ids. One whose workspace is
-    gone, or that can't start now, is dropped with its file and logged."""
+    gone, or whose file is bad, is dropped with its file and logged; while Qdrant doesn't
+    answer they are all kept for the next start."""
 
     directory = spool_directory(settings.import_spool_dir)
     if directory is None:
         return []
+    started: list[str] = []
+    leftovers = leftover(directory)
+    if not leftovers:
+        return started
+    # Before any of them starts: every failure below removes the import's file.
+    if not _qdrant_answers(stop):
+        logger.warning(
+            "Qdrant is unreachable: %d interrupted import(s) kept for the next start.",
+            len(leftovers),
+        )
+        return started
     repository = VectorRepository(get_qdrant_client())
     token_counter = get_token_counter()
-    started: list[str] = []
-    for record_path, record, spool in leftover(directory):
+    for record_path, record, spool in leftovers:
         kind, name = str(record.get("kind")), str(record.get("name") or "import")
         workspace = str(record.get("workspace") or "")
 
@@ -1042,7 +1078,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
             def resume_then_say_so() -> None:
                 try:
-                    resume_imports(settings)
+                    resume_imports(settings, lost_index_stop)
                 finally:
                     imports_resumed.set()
 
@@ -1080,6 +1116,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             each.stop()
         shutdown_imports()
         shutdown_background_imports()
+        forget_all_exports()
         set_audit_store(None)
         set_notifier(None)
         uninstall_llm_http_client()
@@ -1115,6 +1152,8 @@ def create_app() -> FastAPI:
     # Inside CORS (add_middleware wraps outward), so its 401/413 answers still carry CORS
     # headers for a separately-hosted frontend.
     app.add_middleware(RequestGuardMiddleware)
+    # Outside the guard: a refused key is an error the client shows too.
+    app.add_middleware(openai_compat_routes.OpenAIErrorsMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_allow_origins,
@@ -1126,7 +1165,13 @@ def create_app() -> FastAPI:
         # separately-hosted-frontend fallback documented in .env.example) was therefore
         # impossible. The single-origin Docker path never preflights, which is why this
         # went unnoticed.
-        allow_headers=["Content-Type", "X-API-Key", "X-Request-ID", "X-Workspace"],
+        allow_headers=[
+            "Content-Type",
+            "X-API-Key",
+            "Authorization",
+            "X-Request-ID",
+            "X-Workspace",
+        ],
         expose_headers=["X-Request-ID"],
     )
     # Outside CORS and the guard, so their rejections carry the headers too.
@@ -1161,6 +1206,7 @@ def register_routes(app: FastAPI) -> None:
     watch_routes.register(app)
     shares_routes.register(app)
     extraction_routes.register(app)
+    openai_compat_routes.register(app)
 
 
 app = create_app()

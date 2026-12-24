@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import logging
+import math
+from typing import Any
 
 import grpc
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
@@ -39,6 +44,7 @@ logger = logging.getLogger(__name__)
 def register_exception_handlers(app: FastAPI) -> None:
     """Register domain exception handlers."""
 
+    app.add_exception_handler(RequestValidationError, invalid_request_handler)
     app.add_exception_handler(DocumentError, bad_request_handler)
     app.add_exception_handler(UploadTooLargeError, payload_too_large_handler)
     app.add_exception_handler(IngestionError, bad_gateway_handler)
@@ -62,6 +68,33 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(JobNotFoundError, not_found_handler)
     app.add_exception_handler(TraceNotFoundError, not_found_handler)
     app.add_exception_handler(DocumentNotFoundError, not_found_handler)
+
+
+async def invalid_request_handler(request: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's 422, also when the refused input it repeats can't be sent back: half an
+    emoji (a text cut inside one) or NaN, which JSON has no way to write, made it a 500."""
+
+    assert isinstance(exc, RequestValidationError)
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:  # UnicodeEncodeError is one
+        return JSONResponse(
+            status_code=422, content={"detail": _writable(jsonable_encoder(exc.errors()))}
+        )
+
+
+def _writable(value: Any) -> Any:
+    """``value`` with what a JSON response can't hold written as text."""
+
+    if isinstance(value, dict):
+        return {_writable(key): _writable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_writable(item) for item in value]
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
 
 
 async def bad_request_handler(request: Request, exc: Exception) -> JSONResponse:

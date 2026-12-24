@@ -55,7 +55,7 @@
   padding: 0 3px;
   border-radius: 8px;
   background: var(--warn);
-  /* Dark on the dark theme's light amber, white on the light theme's deep one. */
+  /* Dark, on the amber the rail has in both themes. */
   color: var(--accent-ink);
   font-size: 9px;
   line-height: 15px;

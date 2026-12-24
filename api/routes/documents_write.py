@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
-from typing import Annotated
+from typing import IO, Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -82,7 +82,7 @@ from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.upload import read_upload_within_limit
 from api.workspaces import document_key, workspace_of
-from api.zip_safety import open_zip, too_many_entries
+from api.zip_safety import member_name, open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
 
@@ -338,7 +338,8 @@ def _queue_archive_members(
     for info in members:
         if status is not None and status.cancel.is_set():
             break
-        member_path = info.filename.replace("\\", "/").lstrip("/")
+        shown = member_name(info)
+        member_path = shown.replace("\\", "/").lstrip("/")
         # Its base name, or with keep_paths its whole path in the zip.
         base = member_path if keep_paths else PurePosixPath(member_path).name
         reason = _archive_skip_reason(info, base, seen, limit)
@@ -357,7 +358,7 @@ def _queue_archive_members(
                     reason = str(exc)
         if reason is not None:
             if reason:  # hidden files and folders' metadata are skipped silently
-                skip(info.filename, reason)
+                skip(shown, reason)
             continue
         seen.add(base.casefold())
         if status is not None:
@@ -378,14 +379,14 @@ def _queue_archive_members(
             RuntimeError,
             NotImplementedError,
         ):
-            skip(info.filename, "It is damaged.")
+            skip(shown, "It is damaged.")
             continue
         # The header's size isn't trusted: what it expands to is counted — only for
         # a member that is kept (one past the limit is skipped, not budgeted).
         if len(content) <= limit:
             budget -= len(content)
         if len(content) > limit or budget < 0:
-            skip(info.filename, "Too large (MAX_UPLOAD_BYTES, or the zip past MAX_IMPORT_BYTES).")
+            skip(shown, "Too large (MAX_UPLOAD_BYTES, or the zip past MAX_IMPORT_BYTES).")
             continue
         while True:
             try:
@@ -406,7 +407,7 @@ def _queue_archive_members(
                     deferred.append(name)
                     accepted = None
                 else:
-                    skip(info.filename, str(exc.detail))
+                    skip(shown, str(exc.detail))
                     accepted = None
             break
         if accepted is None:
@@ -432,8 +433,34 @@ def _archive_in_background(
     directory = spool_directory(settings.import_spool_dir)
     require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
-    spool = spool_upload(file.file, "docrag-import-", directory)
-    name = file.filename or "archive.zip"
+    return spool_and_start(
+        file.file,
+        file.filename or "archive.zip",
+        directory,
+        repository,
+        settings,
+        queue,
+        raw_store,
+        given_tags,
+        keep_paths,
+    )
+
+
+def spool_and_start(
+    source: IO[bytes],
+    name: str,
+    directory: Path | None,
+    repository: VectorRepository,
+    settings: AppSettings,
+    queue: IngestQueue,
+    raw_store: RawDocumentStore | None,
+    given_tags: tuple[str, ...] | None,
+    keep_paths: bool,
+) -> ArchiveUploadResponse:
+    """Copy a zip (uploaded, or fetched from a URL) into ``directory``, record it there
+    so a restart can resume it (IMPORT_SPOOL_DIR), and start its background import."""
+
+    spool = spool_upload(source, "docrag-import-", directory)
     record = None
     if directory is not None:
         try:

@@ -206,6 +206,17 @@ def sse_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
 DRILL_READ_TIMEOUT_SECONDS = 660.0
 
 
+def _sendable(name: str) -> str:
+    """``name``; a DocragError when it isn't UTF-8 (possible on Linux), which no request
+    can carry: the traceback ended a whole folder's upload."""
+
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise DocragError("its name is not valid UTF-8; rename it") from exc
+    return name
+
+
 class DocragClient:
     """Thin wrapper over the endpoints the CLI and the MCP server use."""
 
@@ -221,6 +232,10 @@ class DocragClient:
         workspace: str | None = None,
     ) -> None:
         url = (base_url or os.environ.get("DOCRAG_URL") or DEFAULT_URL).rstrip("/")
+        try:
+            httpx.URL(url)
+        except httpx.InvalidURL as exc:  # a mistyped port, say: not an httpx.HTTPError
+            raise DocragError(f"{url!r} is not a server URL: {exc}") from exc
         key = api_key if api_key is not None else os.environ.get("DOCRAG_API_KEY", "")
         # Sent per request, not set on the client, so an injected client (tests pass the
         # app's own TestClient) gets it too without being changed.
@@ -355,9 +370,13 @@ class DocragClient:
             body["llm_provider"] = provider
         body.update({k: v for k, v in (options or {}).items() if v is not None})
         # No read limit: the server answers nothing until every question is done
-        # (minutes each on a local model).
+        # (minutes each on a local model). A 429 comes before any is answered.
         result: dict[str, Any] = self._json(
-            "POST", "/questions/batch", json=body, timeout=httpx.Timeout(30.0, read=None)
+            "POST",
+            "/questions/batch",
+            json=body,
+            attempts=BUSY_MAX_ATTEMPTS,
+            timeout=httpx.Timeout(30.0, read=None),
         )
         return list(result.get("answers", []))
 
@@ -381,7 +400,9 @@ class DocragClient:
         if provider:
             body["llm_provider"] = provider
         body.update({k: v for k, v in (options or {}).items() if v is not None})
-        result: dict[str, Any] = self._json("POST", "/questions/batch/jobs", json=body)
+        result: dict[str, Any] = self._json(
+            "POST", "/questions/batch/jobs", json=body, attempts=BUSY_MAX_ATTEMPTS
+        )
         return result
 
     def batch_job(self, batch_id: str) -> dict[str, Any]:
@@ -724,6 +745,8 @@ class DocragClient:
         rate limit (429), each with its Retry-After — but not past ``deadline`` (this
         client's clock). ``if_absent``: refused (409) when the name is indexed."""
 
+        filename = _sendable(path.name)
+        stored_as = _sendable(name or filename)
         try:
             content = path.read_bytes()
         except OSError as exc:
@@ -732,14 +755,14 @@ class DocragClient:
             try:
                 response = self._http.post(
                     "/documents",
-                    files={"file": (path.name, content, "application/octet-stream")},
+                    files={"file": (filename, content, "application/octet-stream")},
                     data={
                         **({"tags": list(tags)} if tags else {}),
-                        # A stored name with folders (--keep-paths).
-                        **({"name": name} if name else {}),
+                        # Always sent: httpx percent-encodes a quote in the file's own
+                        # name above, and it was stored as %22. It may carry folders.
+                        "name": stored_as,
                         **({"if_absent": "true"} if if_absent else {}),
-                    }
-                    or None,
+                    },
                     headers=self._headers,
                 )
             except httpx.HTTPError as exc:
@@ -861,12 +884,19 @@ class DocragClient:
             self._sleep(poll_seconds)
 
     def upload_archive(
-        self, path: Path, *, tags: Sequence[str] = (), background: bool = False
+        self,
+        path: Path,
+        *,
+        tags: Sequence[str] = (),
+        background: bool = False,
+        keep_paths: bool = False,
     ) -> dict[str, Any]:
         """A zip of documents, each indexed as its own (POST /documents/archive); with
         ``background`` the server queues every document as room frees and returns an
-        ``import_id`` (``wait_for_import``)."""
+        ``import_id`` (``wait_for_import``). ``keep_paths``: named by their path in the
+        zip, not their base name."""
 
+        filename = _sendable(path.name)
         try:
             content = path.read_bytes()
         except OSError as exc:
@@ -875,10 +905,11 @@ class DocragClient:
         result: dict[str, Any] = self._json(
             "POST",
             "/documents/archive",
-            files={"file": (path.name, content, "application/zip")},
+            files={"file": (filename, content, "application/zip")},
             data={
                 **({"tags": list(tags)} if tags else {}),
                 **({"background": "true"} if background else {}),
+                **({"keep_paths": "true"} if keep_paths else {}),
             }
             or None,
             attempts=BUSY_MAX_ATTEMPTS,
@@ -1144,6 +1175,7 @@ class DocragClient:
     def preview(self, path: Path) -> dict[str, Any]:
         """How the server would index ``path`` (sections, passages), indexing nothing."""
 
+        filename = _sendable(path.name)
         try:
             content = path.read_bytes()
         except OSError as exc:
@@ -1151,7 +1183,7 @@ class DocragClient:
         try:
             response = self._http.post(
                 "/documents/preview",
-                files={"file": (path.name, content, "application/octet-stream")},
+                files={"file": (filename, content, "application/octet-stream")},
                 headers=self._headers,
             )
         except httpx.HTTPError as exc:
@@ -1429,7 +1461,7 @@ class DocragClient:
             result: dict[str, Any] = self._json(
                 "POST",
                 "/import",
-                files={"file": (archive.name, handle, "application/zip")},
+                files={"file": (_sendable(archive.name), handle, "application/zip")},
                 data={"background": "true"} if background else None,
             )
         return result
@@ -1490,7 +1522,9 @@ class DocragClient:
             raise DocragError(f"Cannot read {archive}: {exc.strerror or exc}") from exc
         with handle:
             result: dict[str, Any] = self._json(
-                "POST", "/backups/verify", files={"file": (archive.name, handle, "application/zip")}
+                "POST",
+                "/backups/verify",
+                files={"file": (_sendable(archive.name), handle, "application/zip")},
             )
         return result
 
@@ -1580,7 +1614,7 @@ class DocragClient:
             result: dict[str, Any] = self._json(
                 "POST",
                 "/admin/migrate/import",
-                files={"file": (bundle.name, handle, "application/zip")},
+                files={"file": (_sendable(bundle.name), handle, "application/zip")},
             )
         return result
 
@@ -1677,19 +1711,21 @@ STATUS_MESSAGES = {
     "uncited": "answered without citing its sources — check it against the documents",
     "empty_scope": (
         "none of the documents or tags it was limited to are indexed — check the "
-        "--file/--tag names (`docrag list`)"
+        "--file/--tag names (`docrag documents`)"
     ),
 }
 REFUSED_STATUSES = frozenset({"insufficient_context", "no_context", "empty_scope"})
 
 
-def grounding_notes(done: dict[str, Any]) -> list[str]:
+def grounding_notes(
+    done: dict[str, Any], messages: Mapping[str, str] = STATUS_MESSAGES
+) -> list[str]:
     """What to know about how an answer (a ``done`` frame) was grounded, as sentences."""
 
     notes: list[str] = []
     status = done.get("answer_status")
-    if isinstance(status, str) and status in STATUS_MESSAGES:
-        notes.append(STATUS_MESSAGES[status])
+    if isinstance(status, str) and status in messages:
+        notes.append(messages[status])
     elif done.get("weak_matches"):
         notes.append("weak match: no passage matched the question closely; check the sources")
     if done.get("citation_backfilled"):

@@ -98,7 +98,9 @@ def _drop_restart(before: str, after: str) -> tuple[str, bool]:
     shared = 0
     while shared < min(len(original), len(head)) and original[shared] == head[shared]:
         shared += 1
-    return head[shared:], False
+    # All of ``before`` repeated: what is left goes on exactly where it was cut ("€1" and
+    # "20 per night").
+    return head[shared:], shared == len(original)
 
 
 # Punctuation a Chinese or Japanese clause starts after.
@@ -236,6 +238,32 @@ def continue_text(
     if finishes_word and not prefilled:
         return before + added, added
     return join_continuation(before, added, prefilled=prefilled), added
+
+
+_MARKER_AT_CUT_RE = re.compile(r"\s*\[\d+\]\s*$")
+# What follows a sentence that was whole where the answer was cut: its full stop, a new
+# line, or nothing.
+_SENTENCE_OVER_RE = re.compile(r"[ \t]*(?:\n|$|[.!?。！？])")
+
+
+def split_marker_at_cut(answer: str) -> tuple[str, str]:
+    """A cut-off answer whose citations were added afterwards (``backfill_citations``)
+    as the model's own words and the marker added where it was cut, or ``""``: gone on
+    from as it stood, "with up to [1]" read "with up to [1]5 unused days"."""
+
+    found = _MARKER_AT_CUT_RE.search(answer)
+    return (answer[: found.start()], found[0].rstrip()) if found else (answer, "")
+
+
+def put_marker_back(before: str, answer: str, marker: str) -> str:
+    """``answer`` (``before`` and its continuation) with ``split_marker_at_cut``'s marker
+    where it was, if the sentence ended there; elsewhere it would stand mid-sentence."""
+
+    head = before.rstrip()
+    rest = answer[len(head) :]
+    if marker and answer.startswith(head) and _SENTENCE_OVER_RE.match(rest):
+        return f"{head}{marker}{rest}"
+    return answer
 
 
 class AutoContinuing:

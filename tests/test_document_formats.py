@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import codecs
+import re
 from io import BytesIO
 from typing import Any
 
@@ -16,6 +17,7 @@ from api.documents import (
     chunk_sections,
     parse_document_bytes,
 )
+from api.parsers.ocr_text import ocr_install_hint
 from api.parsers.pdf import _table_to_markdown
 from api.settings import AppSettings
 from tests.factories import make_test_settings
@@ -149,7 +151,8 @@ def test_parse_pdf_without_text_and_no_ocr_extra_points_at_install(
 
     # The rapidocr extra is not installed in the dev environment, so OCR import fails
     # and the error must point the user at the install command.
-    with pytest.raises(EmptyDocumentError, match="uv sync --extra ocr"):
+    # (another one when the tests themselves run in a container).
+    with pytest.raises(EmptyDocumentError, match=re.escape(ocr_install_hint())):
         parse_document_bytes("scanned.pdf", b"not a real pdf")
 
 

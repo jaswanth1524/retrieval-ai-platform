@@ -1,7 +1,7 @@
 """Shell completion for ``docrag``, written from its own argument parser.
 
     docrag completion bash > ~/.local/share/bash-completion/completions/docrag
-    docrag completion zsh  > "${fpath[1]}/_docrag"     # or: eval "$(docrag completion zsh)"
+    echo 'eval "$(docrag completion zsh)"' >> ~/.zshrc
 
 Generated rather than hand-written, so a new command or flag completes as soon as it
 exists; no extra dependency (argcomplete would add one and run Python on every Tab).

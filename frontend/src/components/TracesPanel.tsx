@@ -136,7 +136,9 @@ function TracesPanel({
           title="Pick two traces to see what differs between them"
           data-testid="traces-compare"
         >
-          {comparing === null ? 'compare…' : comparing.length === 0 ? 'pick two…' : 'pick one more…'}
+          {comparing === null
+            ? 'compare…'
+            : ['pick two…', 'pick one more…', 'stop comparing'][comparing.length]}
         </button>
         {onExport && (
           <button
@@ -175,8 +177,9 @@ function TracesPanel({
           className={`traces-panel__row${comparing?.includes(trace.trace_id) ? ' traces-panel__row--picked' : ''}`}
           onClick={() => {
             if (comparing === null) onSelect(trace.trace_id);
-            else if (comparing.length < 2 && !comparing.includes(trace.trace_id)) {
-              setComparing([...comparing, trace.trace_id]);
+            else if (!comparing.includes(trace.trace_id)) {
+              // A third pick starts a new pair.
+              setComparing(comparing.length < 2 ? [...comparing, trace.trace_id] : [trace.trace_id]);
             }
           }}
           aria-pressed={comparing !== null ? comparing.includes(trace.trace_id) : undefined}

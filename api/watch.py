@@ -284,6 +284,13 @@ class PathFilter:
         )
 
 
+def _shown(path: Path | str) -> str:
+    """``path`` as text that can be sent: a name that isn't UTF-8 reads as surrogate
+    escapes, which no JSON answer can carry."""
+
+    return os.fsencode(path).decode("utf-8", "replace")
+
+
 def scan_folder(
     root: Path,
     max_bytes: int,
@@ -307,7 +314,7 @@ def scan_folder(
     def unreadable_directory(exc: OSError) -> None:
         nonlocal incomplete
         incomplete = True
-        problems.append(f"{exc.filename or root}: cannot be listed ({exc.strerror or exc})")
+        problems.append(f"{_shown(exc.filename or root)}: cannot be listed ({exc.strerror or exc})")
 
     # followlinks stays False: a linked directory is not descended into, for the same
     # reason linked files are skipped below.
@@ -342,22 +349,22 @@ def scan_folder(
                 continue  # removed since the directory was listed: it is gone
             except OSError as exc:
                 incomplete = True
-                problems.append(f"{path}: {exc}")
+                problems.append(f"{_shown(path)}: {exc}")
                 continue
             except DocumentError as exc:
-                problems.append(f"{path}: {exc}")
+                problems.append(f"{_shown(path)}: {exc}")
                 continue
             if stat.S_ISLNK(info.st_mode):
-                problems.append(f"{path}: a symbolic link; only regular files are indexed")
+                problems.append(f"{_shown(path)}: a symbolic link; only regular files are indexed")
                 continue
             if not stat.S_ISREG(info.st_mode):
-                problems.append(f"{path}: not a regular file")
+                problems.append(f"{_shown(path)}: not a regular file")
                 continue
             if info.st_size > max_bytes:
-                problems.append(f"{path}: larger than MAX_UPLOAD_BYTES ({max_bytes})")
+                problems.append(f"{_shown(path)}: larger than MAX_UPLOAD_BYTES ({max_bytes})")
                 continue
             if stored in found:
-                problems.append(f"{path}: another file is already indexed as '{stored}'")
+                problems.append(f"{_shown(path)}: another file is already indexed as '{stored}'")
                 continue
             found[stored] = FileState(path, info.st_size, info.st_mtime)
     return FolderScan(found, problems, incomplete)

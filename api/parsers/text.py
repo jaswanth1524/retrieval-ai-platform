@@ -59,7 +59,7 @@ class _FenceTracker:
 _MIN_MARKDOWN_HEADINGS_FOR_TXT_SNIFF = 2
 
 
-_TEXT_DECODE_FALLBACKS: tuple[str, ...] = ("utf-8-sig", "cp1252", "latin-1")
+_TEXT_DECODE_FALLBACKS: tuple[str, ...] = ("utf-8-sig", "cp1252")
 
 
 _TEXT_BOMS: tuple[tuple[bytes, str], ...] = (
@@ -96,8 +96,56 @@ def declared_html_charset(content: bytes) -> str | None:
     return None if name.startswith(("utf-16", "utf-32")) else name
 
 
-def decode_text_document(filename: str, content: bytes, declared: str | None = None) -> str:
-    """Decode a text-like document, falling back across common encodings.
+# encoding="..." in the <?xml ...?> declaration a file starts with.
+_XML_ENCODING_RE = re.compile(
+    rb"""\A\s*<\?xml[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9_.:-]+)""", re.IGNORECASE
+)
+
+
+def declared_xml_encoding(content: bytes) -> str | None:
+    """The encoding an XML file declares, when its bytes aren't valid UTF-8 — a file
+    converted to UTF-8 often keeps its old declaration."""
+
+    match = _XML_ENCODING_RE.search(content[:_META_SNIFF_BYTES])
+    if match is None:
+        return None
+    try:
+        content.decode("utf-8")
+        return None
+    except UnicodeDecodeError:
+        label = match.group(1).decode("ascii")
+    # The declaration was read as single bytes, so it can't be one of these.
+    return None if label.lower().startswith(("utf-16", "utf-32", "ucs-")) else label
+
+
+# What browsers read a label as when a page uses characters its own codec lacks: one
+# "①" in a "shift_jis" page garbled all of it.
+_WEB_SUPERSETS = {"gb2312": "gb18030", "gbk": "gb18030", "shift_jis": "cp932", "euc_kr": "cp949"}
+
+
+def decode_declared(content: bytes, label: str) -> str | None:
+    """``content`` under the charset it declares, read as browsers read that label;
+    None when Python doesn't know it or the bytes don't decode under it."""
+
+    try:
+        declared = codecs.lookup(label).name
+    except LookupError:
+        return None
+    # "iso-8859-1" means windows-1252 on the web: its curly quotes, dashes and euro sign
+    # are control characters in the real thing.
+    order = ("cp1252", declared) if declared == "iso8859-1" else (declared,)
+    for codec in (*order, _WEB_SUPERSETS.get(declared)):
+        try:
+            if codec is not None:
+                return content.decode(codec)
+        except (LookupError, UnicodeError):  # "undefined" raises plain UnicodeError
+            continue
+    return None
+
+
+def read_text(content: bytes, declared: str | None = None) -> str:
+    """``content`` decoded, falling back across common encodings; UnicodeDecodeError
+    only when it doesn't decode as its own byte-order mark says.
 
     ``utf-8-sig`` only tolerates a BOM, not a different encoding — a `.txt`/`.md`
     file saved as cp1252 or latin-1 (common from Windows tools) would otherwise be
@@ -106,37 +154,35 @@ def decode_text_document(filename: str, content: bytes, declared: str | None = N
     always-succeeding fallback rather than a real "unsupported encoding" signal.
     """
 
-    text: str | None = None
     # A byte-order mark names the encoding outright. UTF-16 ("Unicode" in Notepad's
     # save dialog) otherwise fell through to cp1252/latin-1 and indexed as mojibake
     # interleaved with NULs. UTF-32 first: its little-endian BOM starts with UTF-16's.
     for bom, encoding in _TEXT_BOMS:
         if content.startswith(bom):
-            try:
-                text = content.decode(encoding)
-            except UnicodeDecodeError as exc:
-                raise DocumentParseError(
-                    f"Could not decode text document '{filename}' as {encoding}."
-                ) from exc
-            break
-    if text is None and declared:
-        # What the document says it is (an HTML <meta charset>): Shift_JIS, GBK or
-        # windows-1251 pages otherwise fell through to cp1252 and indexed as mojibake.
+            return content.decode(encoding)
+    # What the document says it is (an HTML <meta charset>): Shift_JIS, GBK or
+    # windows-1251 pages otherwise fell through to cp1252 and indexed as mojibake.
+    text = decode_declared(content, declared) if declared else None
+    if text is not None:
+        return text
+    for encoding in _TEXT_DECODE_FALLBACKS:
         try:
-            text = content.decode(declared)
-        except (UnicodeDecodeError, LookupError):
-            text = None
-    for encoding in _TEXT_DECODE_FALLBACKS if text is None else ():
-        try:
-            text = content.decode(encoding)
+            return content.decode(encoding)
         except UnicodeDecodeError:
             continue
-        else:
-            break
+    return content.decode("latin-1")
 
-    if text is None:
-        raise DocumentParseError(f"Could not decode text document '{filename}'.")
 
+def decode_text_document(filename: str, content: bytes, declared: str | None = None) -> str:
+    """Decode a text-like document (``read_text``), normalized; an empty or binary one
+    is refused."""
+
+    try:
+        text = read_text(content, declared)
+    except UnicodeDecodeError as exc:
+        raise DocumentParseError(
+            f"Could not decode text document '{filename}' as {exc.encoding}."
+        ) from exc
     text = normalize_text(text)
     if not text:
         raise EmptyDocumentError(f"Document '{filename}' has no extractable text.")
