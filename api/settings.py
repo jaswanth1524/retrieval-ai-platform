@@ -171,7 +171,8 @@ class AppSettings(BaseSettings):
     # export, fastembed's registered file for any other model. "" : always fastembed's
     # registered file (jina: fp32 onnx/model.onnx). Anything else: that path in the repo.
     # int8 jina measured 2.5x faster than fp32 with 40% less memory, 81-83% of the same
-    # top-6 context and no question losing its context (README "Latency").
+    # top-6 context and no question losing its context (docs/architecture.md
+    # "Latency").
     reranker_onnx_file: str = "auto"
     # ONNX Runtime intra-op threads per session; 0 keeps ORT's default (all cores).
     # Lowering these makes a lone question SLOWER — their value is stopping ingest
@@ -650,7 +651,7 @@ class AppSettings(BaseSettings):
     # Neighbours are most of the prompt, and prefill is most of the wait before the first
     # token. 300 was measured only at CHUNK_SIZE_TOKENS=96 (about 1s less prefill on
     # qwen2.5, same answers on 11 questions); at the default chunk size it would drop
-    # most of each neighbour, which hasn't been measured (README "Latency").
+    # most of each neighbour, which hasn't been measured (docs/architecture.md "Latency").
     context_neighbor_max_chars: int = Field(default=0, ge=0)
 
     # Post-rerank diversity/dedup: after scoring, drop a survivor that is a near-
@@ -826,6 +827,12 @@ class AppSettings(BaseSettings):
     # of each of up to 50 documents, every value cited: one LLM call per document, or a
     # few for a long document with many fields. Off.
     extraction_enabled: bool = False
+
+    # /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat
+    # clients that know that format (its base URL is http://<this server>/v1, its key
+    # API_KEY or any other key of this server). Each message is asked as a question over
+    # the documents, with the sources listed under the answer. Off.
+    chat_completions_enabled: bool = False
 
     # Zero-citation retry (default ON): if a non-insufficient answer comes back with no
     # [n] citation markers though sources were available, retry once with a stricter

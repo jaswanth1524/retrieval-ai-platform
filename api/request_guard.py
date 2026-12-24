@@ -58,6 +58,7 @@ GUARDED_PREFIXES = (
     "/admin",
     "/shares",
     "/extractions",
+    "/v1",
     "/docs",
     "/redoc",
 )
@@ -381,6 +382,25 @@ def repeated_sign_in_header(settings: AppSettings, raw_headers: list[tuple[bytes
     return names.count(name) > 1 or names.count(PROXY_SECRET_HEADER) > 1
 
 
+def _read_bearer_key(scope: Scope, settings: AppSettings) -> str | None:
+    """On ``/v1``, a key sent as ``Authorization: Bearer`` (all an OpenAI client can send)
+    becomes the request's X-API-Key, so everything after this judges it as one. An
+    X-API-Key sent as well is the one that counts, as is a user the proxy signed in: such
+    a client always sends some bearer key. Returns why the request is refused, or None."""
+
+    raw = scope.get("headers", [])
+    sent = [value for name, value in raw if name.lower() == b"authorization"]
+    if len(sent) > 1:
+        return "Send a single Authorization header."
+    headers = {name.lower(): value for name, value in raw}
+    if not sent or b"x-api-key" in headers or signed_in_user(settings, headers) is not None:
+        return None
+    scheme, _, key = sent[0].strip().partition(b" ")
+    if scheme.lower() == b"bearer" and key.strip():
+        scope["headers"] = [*raw, (b"x-api-key", key.strip())]
+    return None
+
+
 def signed_in_user(settings: AppSettings, headers: Mapping[bytes, bytes]) -> str | None:
     """The user TRUSTED_HEADER_USER names, when the proxy's secret came with it and no
     X-API-Key did (a key is judged as a key); None otherwise: without the secret the
@@ -497,6 +517,11 @@ class RequestGuardMiddleware:
             return
 
         settings = self._settings(scope)
+        if path.startswith("/v1/"):
+            refused = _read_bearer_key(scope, settings)
+            if refused is not None:
+                await _reject(send, 400, refused)
+                return
         raw_headers = scope.get("headers", [])
         headers = {key.lower(): value for key, value in raw_headers}
         if settings.cross_site_guard:

@@ -1,0 +1,113 @@
+"""``/v1``: DocRAG as an OpenAI-compatible server (CHAT_COMPLETIONS_ENABLED), for chat
+clients that know that format. Each request is asked as ``/questions`` asks it."""
+
+from __future__ import annotations
+
+import time
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
+
+from api.dependencies import require_api_key
+from api.openai_format import (
+    MODEL_ID,
+    ChatChunks,
+    ChatRequestError,
+    completion_id,
+    finish_reason,
+    question_and_history,
+    sources_text,
+    usage,
+)
+from api.routes.deps import QuestionSlotsDep, RagPipelineDep, SettingsDep, WorkspaceSpannerDep
+from api.routes.questions import answer_question, stream_question
+from api.schemas import (
+    ChatCompletionChoice,
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ChatCompletionResponseMessage,
+    ChatCompletionUsage,
+    ChatModelResponse,
+    ChatModelsResponse,
+    QuestionRequest,
+)
+from api.settings import AppSettings
+
+router = APIRouter()
+
+_OFF = "The OpenAI-compatible API is off (CHAT_COMPLETIONS_ENABLED)."
+
+
+def _require_enabled(settings: AppSettings) -> None:
+    if not settings.chat_completions_enabled:
+        raise HTTPException(status_code=404, detail=_OFF)
+
+
+@router.get(
+    "/v1/models",
+    response_model=ChatModelsResponse,
+    dependencies=[Depends(require_api_key)],
+    responses={404: {"description": _OFF}},
+)
+def list_models(settings: SettingsDep) -> ChatModelsResponse:
+    _require_enabled(settings)
+    return ChatModelsResponse(data=[ChatModelResponse(id=MODEL_ID)])
+
+
+@router.post(
+    "/v1/chat/completions",
+    response_model=ChatCompletionResponse,
+    dependencies=[Depends(require_api_key)],
+    responses={404: {"description": _OFF}},
+)
+async def create_chat_completion(
+    request: ChatCompletionRequest,
+    http_request: Request,
+    pipeline: RagPipelineDep,
+    slots: QuestionSlotsDep,
+    settings: SettingsDep,
+    spanner: WorkspaceSpannerDep,
+) -> ChatCompletionResponse | StreamingResponse:
+    _require_enabled(settings)
+    try:
+        text, history = question_and_history(request.messages)
+    except ChatRequestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    question = QuestionRequest(
+        question=text,
+        history=history or None,
+        filenames=request.filenames,
+        tags=request.tags,
+    )
+    if request.stream:
+        options = request.stream_options
+        chunks = ChatChunks(include_usage=options is not None and options.include_usage)
+        return await run_in_threadpool(
+            stream_question, question, pipeline, slots, settings, spanner, chunks
+        )
+    answered = await answer_question(question, http_request, pipeline, slots, settings, spanner)
+    listed = sources_text([source.model_dump() for source in answered.sources])
+    return ChatCompletionResponse(
+        id=completion_id(),
+        created=int(time.time()),
+        model=MODEL_ID,
+        choices=[
+            ChatCompletionChoice(
+                message=ChatCompletionResponseMessage(content=answered.answer + listed),
+                finish_reason=finish_reason(answered.truncated),
+            )
+        ],
+        usage=ChatCompletionUsage(
+            **usage(answered.usage.model_dump() if answered.usage is not None else None)
+        ),
+        sources=answered.sources,
+        answer_status=answered.answer_status,
+        trace_id=answered.trace_id,
+    )
+
+
+def register(app: FastAPI) -> None:
+    """Register the OpenAI-compatible routes."""
+
+    app.include_router(router)

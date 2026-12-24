@@ -79,6 +79,7 @@ from api.routes import documents as documents_routes
 from api.routes import documents_write as documents_write_routes
 from api.routes import extraction as extraction_routes
 from api.routes import feedback as feedback_routes
+from api.routes import openai_compat as openai_compat_routes
 from api.routes import ops as ops_routes
 from api.routes import questions as questions_routes
 from api.routes import search as search_routes
@@ -1165,6 +1166,7 @@ def create_app() -> FastAPI:
         allow_headers=[
             "Content-Type",
             "X-API-Key",
+            "Authorization",
             "X-Request-ID",
             "X-Workspace",
         ],
@@ -1202,6 +1204,7 @@ def register_routes(app: FastAPI) -> None:
     watch_routes.register(app)
     shares_routes.register(app)
     extraction_routes.register(app)
+    openai_compat_routes.register(app)
 
 
 app = create_app()
