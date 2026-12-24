@@ -139,8 +139,10 @@
    viewport. The row is a fixed-height flex line of nowrap controls, so once they stop
    fitting the trailing ones clip off the right edge — no wrap, no scroll, no way to
    reach them. Each step sheds the lowest-value element left rather than shrinking
-   everything below a comfortable target, so the title keeps its room the longest. */
-@container chat (max-width: 980px) {
+   everything below a comfortable target, so the title keeps its room the longest.
+   Each starts with some 30 px to spare: the labels are wider in Linux's fonts than in
+   macOS's, where steps that just fitted ran over the edge. */
+@container chat (max-width: 1040px) {
   .chat-header__palette-label {
     display: none;
   }
@@ -149,7 +151,7 @@
 /* Tokens and cost: a hosted model's label is twice a local one's, and with a workspace
    chooser it pushed the last controls over the inspector (a 1440 px window with both
    panels open). */
-@container chat (max-width: 880px) {
+@container chat (max-width: 900px) {
   .chat-header__usage {
     display: none;
   }
@@ -168,7 +170,7 @@
   }
 }
 
-@container chat (max-width: 600px) {
+@container chat (max-width: 700px) {
   /* Clear's confirm is two buttons where Clear was one; next to Export it pushed the
      mode switch off the edge. Export steps aside only while the confirm is open. */
   .chat-header__actions:has(.chat-header__confirm) .chat-header__action {
@@ -176,7 +178,7 @@
   }
 }
 
-@container chat (max-width: 540px) {
+@container chat (max-width: 600px) {
   /* ⌘K opens it, and it has a rail entry. */
   .chat-header__palette {
     display: none;
@@ -188,7 +190,7 @@
   }
 }
 
-@container chat (max-width: 420px) {
+@container chat (max-width: 460px) {
   .chat-header {
     gap: 4px;
     padding: 0 8px;

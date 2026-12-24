@@ -129,6 +129,7 @@ test('a group’s heading is above its first conversation, not beside it', async
 });
 
 test('the conversation header fits its column at every width, cost and all', async ({ page, api }) => {
+  test.slow(); // Two sweeps of 161 widths.
   // A hosted model's answers show a cost: that label, the workspace chooser and the
   // open inspector together pushed the last controls over the inspector at 1440 px.
   api.config = { workspaces_enabled: true, shares_enabled: true };
@@ -144,10 +145,15 @@ test('the conversation header fits its column at every width, cost and all', asy
   const header = page.locator('.chat-header');
   const tooWide = async () => {
     const found: string[] = [];
-    for (let width = 360; width <= 1640; width += 40) {
+    // Fine steps: the header overflowed in bands of 8 px, between steps of 40.
+    for (let width = 360; width <= 1640; width += 8) {
       await page.setViewportSize({ width, height: 860 });
-      // The panels close or open a moment after the resize.
-      const over = () => header.evaluate((el) => el.scrollWidth - el.clientWidth);
+      // The panels close or open a moment after the resize: two frames, then the width.
+      const over = () =>
+        header.evaluate(async (el) => {
+          for (let i = 0; i < 2; i += 1) await new Promise(requestAnimationFrame);
+          return el.scrollWidth - el.clientWidth;
+        });
       await expect.poll(over, { timeout: 500 }).toBeLessThanOrEqual(0).catch(async () => {
         found.push(`${width}px: ${await over()}`);
       });
