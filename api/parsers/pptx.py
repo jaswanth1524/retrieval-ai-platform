@@ -56,13 +56,14 @@ def parse_pptx_document(
                 continue
             title_shape = slide.shapes.title
             title = normalize_text(title_shape.text_frame.text) if title_shape is not None else ""
-            # By id: python-pptx hands out a new proxy object per lookup. The title is
-            # the section label (and in every chunk's embedded prefix), not body text.
-            title_id = title_shape.shape_id if title_shape is not None else None
+            # By its element: python-pptx hands out a new proxy object per lookup, and a
+            # script that copies shapes leaves two with one id. The title is the section
+            # label (and in every chunk's embedded prefix), not body text.
+            title_element = title_shape._element if title_shape is not None else None  # noqa: SLF001
             parts = [
                 text
                 for shape in _shapes(slide.shapes, 0)
-                if shape.shape_id != title_id and (text := _shape_text(shape))
+                if shape._element is not title_element and (text := _shape_text(shape))  # noqa: SLF001
             ]
             # None when the notes page has no text placeholder.
             frame = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None

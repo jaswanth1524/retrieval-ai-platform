@@ -186,7 +186,8 @@ async def _fetch_again(
             fetch_document,
             job.source_url,
             settings,
-            filename=job.filename,
+            # Only its type is used: it is queued under job.filename.
+            filename=job.filename.rpartition("/")[2],
             has_room=queue.backlog.has_room,
         ),
     )

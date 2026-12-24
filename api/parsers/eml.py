@@ -13,13 +13,18 @@ from api.parsers.common import (
     DocumentSection,
     EmptyDocumentError,
     cap_section,
+    clean_text,
     normalize_text,
 )
 from api.parsers.html import parse_html_document
+from api.parsers.text import declared_html_charset, read_text
 
 logger = logging.getLogger(__name__)
 
 _HEADERS = ("Subject", "From", "To", "Cc", "Date")
+# A text part's charset when it names none that says anything (the last is how a mailer
+# running without a locale spells ASCII).
+_NO_CHARSET = (None, "us-ascii", "ascii", "ansi_x3.4-1968")
 
 
 def parse_eml_document(filename: str, content: bytes) -> list[DocumentSection]:
@@ -73,8 +78,13 @@ def _message_sections(filename: str, message: EmailMessage) -> list[DocumentSect
         )
 
     body = message.get_body(preferencelist=("plain", "html"))
+    text = _part_text(body) if body is not None else ""
+    if body is not None and not clean_text(text).strip():
+        # Some mailers send a blank plain part beside the real HTML one.
+        html = message.get_body(preferencelist=("html",))
+        if html is not None:
+            body, text = html, _part_text(html)
     if body is not None:
-        text = _part_text(body)
         if body.get_content_subtype() == "html":
             try:
                 # The subject, not the HTML's <title> (often generic or absent), labels
@@ -98,6 +108,16 @@ def _message_sections(filename: str, message: EmailMessage) -> list[DocumentSect
 def _part_text(part: MIMEPart) -> str:
     """A text part's content, decoded; an unknown charset falls back to UTF-8."""
 
+    if part.get_content_charset() in _NO_CHARSET:
+        # get_content() reads these as ASCII and replaces every other byte, but a body
+        # that says nothing of its charset is mostly UTF-8 or windows-1252.
+        payload = part.get_payload(decode=True)
+        if isinstance(payload, bytes):
+            html = part.get_content_subtype() == "html"
+            try:
+                return read_text(payload, declared_html_charset(payload) if html else None)
+            except UnicodeDecodeError:  # not what its byte-order mark says
+                return payload.decode("utf-8", errors="replace")
     try:
         content = part.get_content()
     except (LookupError, UnicodeError):

@@ -63,6 +63,7 @@ from api.parsers.structured import (
 from api.parsers.subtitles import parse_subtitles_document
 from api.parsers.text import (
     declared_html_charset,
+    declared_xml_encoding,
     decode_text_document,
     looks_like_markdown,
     parse_markdown_document,
@@ -226,7 +227,8 @@ def _parse_tsv(
 def _parse_xml(
     filename: str, content: bytes, settings: AppSettings | None
 ) -> list[DocumentSection]:
-    return parse_xml_document(filename, content, decode_text_document(filename, content))
+    text = decode_text_document(filename, content, declared_xml_encoding(content))
+    return parse_xml_document(filename, content, text)
 
 
 def _parse_code(
@@ -346,9 +348,13 @@ CORE_EXTENSIONS = SUPPORTED_EXTENSIONS - IMAGE_EXTENSIONS
 # next sentence didn't fit beside it: 5% of the passages of a long Markdown document); the
 # one before gives that text up. RTF, ODT, DOCX and XML text that was read wrongly (dropped
 # dashes, notes run into numbers) is read right.
+# v11: files read wrongly before are read right: PDF first and last lines ending in a number
+# ("Invoice No: 1042") and wrapped table cells, declared charsets other than UTF-8, ODF text
+# boxes, comments and merged cells, CSV with Excel's "sep=" line, rolling subtitles, mail
+# with a blank plain part. Text that was read right, and every chunk of it, is unchanged.
 # Stamped on every point (``DocumentChunk.chunker_version``); a document whose points
 # carry an older version is listed as stale, and re-indexing it applies this one.
-CHUNKER_VERSION = 10
+CHUNKER_VERSION = 11
 
 # The smallest share of CHUNK_SIZE_TOKENS a window keeps for text, whatever the
 # filename › section prefix costs. Without a floor a long name left one token per
@@ -780,6 +786,10 @@ def normalize_filename(filename: str) -> str:
         raise UnsupportedDocumentError("Document filename is required.")
     if safe_filename in {".", ".."} or any(ord(char) < 32 for char in safe_filename):
         raise UnsupportedDocumentError("Document filename is not valid.")
+    try:
+        safe_filename.encode("utf-8")
+    except UnicodeEncodeError:  # a name on disk in another encoding (surrogate escapes)
+        raise UnsupportedDocumentError("Document filename is not valid UTF-8.") from None
     return safe_filename
 
 

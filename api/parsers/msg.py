@@ -24,6 +24,7 @@ from api.parsers.common import (
     normalize_text,
 )
 from api.parsers.html import parse_html_document
+from api.parsers.text import declared_html_charset, read_text
 
 logger = logging.getLogger(__name__)
 
@@ -147,11 +148,11 @@ def parse_msg_document(filename: str, content: bytes) -> list[DocumentSection]:
         )
     elif html:
         try:
-            sections.extend(
-                parse_html_document(
-                    filename, html.decode("utf-8", errors="replace"), default_section=label
-                )
-            )
+            markup = read_text(html, declared_html_charset(html))
+        except UnicodeDecodeError:  # not what its byte-order mark says
+            markup = html.decode("utf-8", errors="replace")
+        try:
+            sections.extend(parse_html_document(filename, markup, default_section=label))
         except EmptyDocumentError:
             pass
     if attachments:

@@ -32,6 +32,7 @@ quietly replace another document by naming itself ``handbook.pdf``.
 from __future__ import annotations
 
 import codecs
+import email.utils
 import functools
 import ipaddress
 import re
@@ -51,11 +52,14 @@ from urllib.parse import unquote, urljoin, urlsplit
 import httpx
 
 from api.documents import (
+    MARKUP_TEXT_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
     DocumentError,
     normalize_filename,
     validate_upload_filename,
 )
+from api.parsers.structured import CODE_EXTENSIONS
+from api.parsers.text import decode_declared
 from api.settings import AppSettings
 
 MAX_REDIRECTS = 3
@@ -105,6 +109,13 @@ _TYPE_EXTENSIONS = {
     "image/jpeg": ".jpg",
     "image/tiff": ".tiff",
 }
+
+# A web page served at a source file's address (/index.php, a code host's
+# /blob/main/README.md) is the page, not the source: indexed as what its URL names, its
+# tags, scripts and hidden text became passages. Not .pdf (a sign-in page there should
+# fail), .json or .csv (scripts often serve those as text/html).
+_PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+_SOURCE_EXTENSIONS = CODE_EXTENSIONS | MARKUP_TEXT_EXTENSIONS | {".md", ".markdown", ".txt"}
 
 Resolver = Callable[[str, int], list[str]]
 
@@ -412,14 +423,16 @@ def _with_declared_charset(body: bytes, content_type: str) -> bytes:
     match = re.search(r"charset\s*=\s*\"?([A-Za-z0-9_.:-]+)", params, re.IGNORECASE)
     if match is None or body.startswith(codecs.BOM_UTF8):
         return body
-    try:
-        text = body.decode(match.group(1))
-    except (LookupError, UnicodeDecodeError):
+    text = decode_declared(body, match.group(1))
+    if text is None:
         return body
     # An XML declaration naming the old encoding would make an XML parser (a sitemap, a
     # feed) misread the UTF-8 bytes: it now names what they are.
     text = _XML_DECLARED_ENCODING_RE.sub(r"\1UTF-8\2", text, count=1)
-    return codecs.BOM_UTF8 + text.encode("utf-8")
+    try:
+        return codecs.BOM_UTF8 + text.encode("utf-8")
+    except UnicodeEncodeError:  # half a surrogate pair (utf-7 can spell one)
+        return body
 
 
 # encoding="..." in a leading <?xml ...?> declaration (quotes kept).
@@ -448,12 +461,27 @@ def _requested_name(url: str, content_type: str) -> str | None:
 
 
 def _name_from_disposition(value: str | None) -> str | None:
+    """The file name a Content-Disposition gives: ``filename*`` (the real one, decoded)
+    before the ASCII ``filename`` sent beside it for old clients (RFC 6266)."""
+
     if not value:
         return None
     message = Message()
     message["content-disposition"] = value
-    name = message.get_filename()
-    return name.strip() or None if name else None
+    names = [
+        given
+        for key, given in message.get_params([], "content-disposition")
+        if key.lower() == "filename"
+    ]
+    # An encoded one is parsed into (charset, language, value).
+    for given in sorted(names, key=lambda name: not isinstance(name, tuple)):
+        try:
+            name = email.utils.collapse_rfc2231_value(given).strip()
+        except UnicodeError:  # a charset that decodes nothing ("undefined")
+            continue
+        if name:
+            return name
+    return None
 
 
 def choose_filename(
@@ -469,14 +497,17 @@ def choose_filename(
 
     content_kind = content_type.split(";", 1)[0].strip().lower()
     candidate = (given or "").strip() or _name_from_disposition(disposition) or ""
-    if not candidate:
+    from_url = not candidate
+    if from_url:
         path = PurePosixPath(unquote(urlsplit(url).path))
         candidate = path.name or (urlsplit(url).hostname or "document")
     candidate = re.sub(r"[\x00-\x1f/\\]+", "_", candidate)
     # A zip of documents (POST /documents/archive-from-url) is the one type accepted
     # then, and only then.
     wanted = frozenset({".zip"}) if archive else SUPPORTED_EXTENSIONS
-    if PurePosixPath(candidate).suffix.lower() not in wanted:
+    suffix = PurePosixPath(candidate).suffix.lower()
+    page_at_source_url = from_url and content_kind in _PAGE_TYPES and suffix in _SOURCE_EXTENSIONS
+    if suffix not in wanted or page_at_source_url:
         extension = _TYPE_EXTENSIONS.get(content_kind)
         # An image without the ocr extra installed: not a type this server indexes.
         if extension is None or extension not in wanted:

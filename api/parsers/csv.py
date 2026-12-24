@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 
 from api.parsers.common import (
     DocumentParseError,
@@ -13,6 +14,9 @@ from api.parsers.common import (
 from api.settings import AppSettings
 
 _DEFAULT_CSV_ROWS_PER_SECTION = 50
+
+# The line Excel writes first to name the file's separator; it doesn't show it as a row.
+_SEP_LINE_RE = re.compile(r'"?sep=([^\w\s"]|\t)"?[ \t]*(?:\r?\n|$)', re.IGNORECASE)
 
 # A cell may be as long as an upload may be large (MAX_UPLOAD_BYTES is 50 MB).
 _FIELD_SIZE_LIMIT = 1 << 27
@@ -35,14 +39,22 @@ def parse_csv_document(
         else _DEFAULT_CSV_ROWS_PER_SECTION
     )
     given = delimiter
+    declared = _SEP_LINE_RE.match(text)
+    if declared is not None:
+        given = given or declared.group(1)
+        text = text[declared.end() :]
+    skip_space = False
     try:
         # Only real separators: left to guess, the sniffer split a one-column file of
         # prose ("title\nalpha beta\ngamma delta") on the letter "l".
         dialect = csv.Sniffer().sniff(text[:2048], delimiters=",;\t|")
         delimiter = dialect.delimiter
+        # Name, "a, b": without it the quotes are text, and the cell is cut at its comma.
+        skip_space = bool(dialect.skipinitialspace)
     except csv.Error:
         delimiter = ","
     if given is not None:
+        skip_space = skip_space and delimiter == given
         delimiter = given  # .tsv: tab-separated, whatever the first rows look like
     # A stream with newline="", as the csv module requires: str.splitlines() cut quoted
     # multi-line cells apart and also split on \u2028/\x0c inside a cell.
@@ -50,7 +62,9 @@ def parse_csv_document(
     # upload cap already bounds the input.
     if csv.field_size_limit() < _FIELD_SIZE_LIMIT:
         csv.field_size_limit(_FIELD_SIZE_LIMIT)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    reader = csv.reader(
+        io.StringIO(text, newline=""), delimiter=delimiter, skipinitialspace=skip_space
+    )
     try:
         # Numbered before blank rows are dropped, so a section label names the rows a
         # spreadsheet shows ("Rows 4-9"), not positions among the non-blank ones.

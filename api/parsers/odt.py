@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from io import BytesIO
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -27,6 +28,7 @@ _TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 _TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 _STYLE = "{urn:oasis:names:tc:opendocument:xmlns:style:1.0}"
 _PRESENTATION = "{urn:oasis:names:tc:opendocument:xmlns:presentation:1.0}"
+_DRAW = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
 
 
 class HiddenStyles:
@@ -121,8 +123,11 @@ _BLOCK_CONTAINERS = frozenset(
         f"{_TEXT}list-item",
         f"{_TEXT}list-header",
         f"{_TEXT}index-body",
+        f"{_TEXT}numbered-paragraph",
     }
 )
+# Text boxes and drawn shapes anchored to the page sit beside the paragraphs, not in one.
+_PAGE_ANCHORED = frozenset({f"{_DRAW}frame", f"{_DRAW}custom-shape", f"{_DRAW}g"})
 # Never body text: the record of deleted tracked changes, and generated tables of
 # contents' templates.
 _SKIPPED = frozenset(
@@ -222,6 +227,14 @@ def parse_odt_document(
                     buffer.append(paragraph)
             elif child.tag == f"{_TABLE}table":
                 buffer.extend(_table_rows(child, styles))
+            elif child.tag in _PAGE_ANCHORED:
+                # Its paragraphs only: a picture's title is no text of the document.
+                boxed = "\n".join(
+                    normalize_text(_inline_text(paragraph, styles=styles))
+                    for paragraph in _visible_paragraphs(child, styles)
+                ).strip()
+                if boxed:
+                    buffer.append(boxed)
             elif child.tag in _BLOCK_CONTAINERS:
                 visit(child, depth + 1)
 
@@ -290,12 +303,15 @@ def _visible_paragraphs(
     element: ElementTree.Element, styles: HiddenStyles | None, depth: int = 0
 ) -> list[ElementTree.Element]:
     """The paragraphs and headings under ``element``, in order, without those hidden
-    themselves or inside a hidden section (a table cell's, a slide frame's)."""
+    themselves, inside a hidden section or in a comment (a table cell's, a slide
+    frame's)."""
 
     found: list[ElementTree.Element] = []
     for child in element:
         if styles is not None and styles.hides_text(child):
             continue
+        if child.tag == f"{_OFFICE}annotation":
+            continue  # a comment on the cell, not its value
         if child.tag in (f"{_TEXT}p", f"{_TEXT}h"):
             found.append(child)
         elif depth < _MAX_DEPTH:
@@ -303,19 +319,73 @@ def _visible_paragraphs(
     return found
 
 
-def row_cells(row: ElementTree.Element, styles: HiddenStyles | None = None) -> list[str]:
+# A table's cells merged down into the rows not read yet, by column: how many rows each
+# still covers, and its text.
+MergedDown = dict[int, tuple[int, str]]
+# Rows and columns a count is followed over (past any spreadsheet's own most).
+_MAX_POSITION = 1 << 30
+# Merges are tracked in this many columns (a spreadsheet's most), this many at a time:
+# each is looked at again on every row it covers.
+_MAX_MERGE_COLUMN = 16_384
+_MAX_OPEN_MERGES = 1_000
+
+
+def merges_of(table: ElementTree.Element) -> MergedDown | None:
+    """What ``row_cells`` tracks a table's merges in, from its first row on; None (cells
+    are read as written) for a table holding another, whose rows are read among its own."""
+
+    nested = any(inner is not table for inner in table.iter(f"{_TABLE}table"))
+    return None if nested else {}
+
+
+def row_cells(
+    row: ElementTree.Element,
+    styles: HiddenStyles | None = None,
+    above: MergedDown | None = None,
+    unseen: Collection[int] = (),
+) -> list[str]:
     """A table row's cells in their columns: a run of repeated cells (blank ones
     included, and cells covered by a merge) takes as many columns as it says, up to
     ``_MAX_REPEATED_CELLS``, so a value after a blank run stays under its own header.
-    Trailing blank cells are padding, not columns, and are dropped."""
+    Trailing blank cells are padding, not columns, and are dropped.
+
+    With ``above`` (``merges_of``, passed for every row of the table in turn), a cell
+    under one merged down has its text, as in XLSX and DOCX. Only in a row with a value
+    of its own to show, outside the ``unseen`` (hidden) columns: a merge adds no rows.
+    """
 
     cells: list[str] = []
+    covered: dict[int, str] = {}
+    rows = _count(row, f"{_TABLE}number-rows-repeated", _MAX_POSITION)
+    position = 0  # the real column: ``cells`` falls behind it after a long run
     for cell in row:
         if cell.tag not in (f"{_TABLE}table-cell", f"{_TABLE}covered-table-cell"):
             continue
         text = _cell_text(cell, styles) if cell.tag == f"{_TABLE}table-cell" else ""
-        repeat = _count(cell, f"{_TABLE}number-columns-repeated", _MAX_REPEATED_CELLS)
-        cells.extend([text] * repeat)
+        repeat = _count(cell, f"{_TABLE}number-columns-repeated", _MAX_POSITION)
+        if above and position < _MAX_MERGE_COLUMN:
+            span = range(position, position + repeat)
+            for column in (
+                [at for at in span if at in above]
+                if repeat <= len(above)
+                else [at for at in above if at in span]
+            ):
+                left, shown = above.pop(column)
+                if cell.tag != f"{_TABLE}covered-table-cell":
+                    continue  # the merge ended early: this cell is the row's own
+                if column - position < _MAX_REPEATED_CELLS:
+                    covered[len(cells) + column - position] = shown
+                if left > rows:
+                    above[column] = (left - rows, shown)
+        if above is not None and text.strip() and len(above) < _MAX_OPEN_MERGES:
+            left = _count(cell, f"{_TABLE}number-rows-spanned", _MAX_POSITION) - rows
+            if left > 0 and position < _MAX_MERGE_COLUMN:
+                above[position] = (left, text)
+        cells.extend([text] * min(repeat, _MAX_REPEATED_CELLS))
+        position += repeat
+    if any(value.strip() for at, value in enumerate(cells) if at not in unseen):
+        for at, shown in covered.items():
+            cells[at] = shown
     while cells and not cells[-1].strip():
         cells.pop()
     return cells
@@ -323,8 +393,9 @@ def row_cells(row: ElementTree.Element, styles: HiddenStyles | None = None) -> l
 
 def _table_rows(table: ElementTree.Element, styles: HiddenStyles | None = None) -> list[str]:
     rows: list[list[str]] = []
+    above = merges_of(table)
     for row in table.iter(f"{_TABLE}table-row"):
-        cells = row_cells(row, styles)
+        cells = row_cells(row, styles, above)
         if any(cells):
             rows.append(cells)
     if len(rows) < 2:

@@ -23,7 +23,7 @@ from api.parsers.common import (
     note_parse_warning,
     render_row,
 )
-from api.parsers.ocr_text import ocr_install_hint, ocr_lines
+from api.parsers.ocr_text import ocr_install_hint, ocr_lines, on_background
 from api.settings import AppSettings
 
 logger = logging.getLogger(__name__)
@@ -80,6 +80,8 @@ def parse_pdf_document(
                 empty_pages.append(page_number)
             continue
         table_blocks = tables_by_page.get(page_number, [])
+        # Before the tables go in: a page starting with one was cited as "[Table]".
+        label_from = text
         if table_blocks:
             text = _place_tables(text, table_blocks, rows_named=bool(limits.pdf_table_rows))
         if not text:
@@ -88,7 +90,7 @@ def parse_pdf_document(
         section = DocumentSection(
             filename=filename,
             page=page_number,
-            section=infer_section(text, skip=kept_once),
+            section=infer_section(label_from or text, skip=kept_once),
             text=text,
         )
         if len(text) < _STAMP_MAX_CHARS and _draws_a_large_image(reader.pages[page_number - 1]):
@@ -409,13 +411,20 @@ _RUNNING_MIN_SHARE = 0.6
 # "3/40"), or one at either end set off by a separator or a page word ("ACME Handbook |
 # 3", "Handbook 2024 — Page 3", "3 · ACME"). "Article 3" or "Notice period is 3 days"
 # is not one: matched with the digits ignored, such a line was dropped from every page.
-_PAGE_WORD = r"(?:page|pg\.?|p\.|seite|página|pagina)"
+_PAGE_WORD = r"(?:page|pg\.?|p\.|seite|página|pagina)(?:\s+no\.?)?"
 _PAGE_NUMBER = rf"(?:{_PAGE_WORD}\s*)?#(?:\s*(?:of|/|von|de|di|sur)\s*#)?"
 _SEPARATOR = r"[-–—|•·:]"
+# What sets a bare number off from other text. Not ":" ("Invoice No: 1042", "14:00") nor
+# a dash written against a character ("INV-1042", "2024-03-04"), which made every page
+# lose its invoice number or date — but "ACME -3-" has one on each side.
+_SET_OFF = r"(?:[|•·]|(?<!\S)[-–—](?!\S))"
+_BETWEEN_DASHES = r"(?<!\S)[-–—]#[-–—](?!\S)"
 _PAGE_NUMBER_LINE_RE = re.compile(
     rf"^(?:{_SEPARATOR}\s*)*{_PAGE_NUMBER}(?:\s*{_SEPARATOR})*$"
-    rf"|(?:{_SEPARATOR}|\s{_PAGE_WORD})\s*{_PAGE_NUMBER}(?:\s*{_SEPARATOR})*$"
-    rf"|^(?:{_SEPARATOR}\s*)*{_PAGE_NUMBER}\s*{_SEPARATOR}"
+    rf"|(?:{_SET_OFF}|(?:^|\s|{_SEPARATOR}){_PAGE_WORD}\s*{_SEPARATOR}?)\s*{_PAGE_NUMBER}"
+    rf"(?:\s*{_SEPARATOR})*$"
+    rf"|{_BETWEEN_DASHES}$|^{_BETWEEN_DASHES}"
+    rf"|^(?:{_SEPARATOR}\s*)*{_PAGE_NUMBER}\s*{_SET_OFF}"
     rf"|^{_PAGE_WORD}\s*#"
 )
 
@@ -535,9 +544,11 @@ def strip_running_lines_keeping_first(
     return cleaned, kept_once
 
 
-# A number at either end of a line, set off by a space: "26 Chapter 1", "Your App 27".
+# A number at either end of a line, set off by a space: "26 Chapter 1", "Your App 27";
+# not after a colon, where it is a value ("Invoice No: 1042", numbered in step with the
+# pages).
 _LEADING_NUMBER_RE = re.compile(r"^(\d{1,4})\s+(?=\S)")
-_TRAILING_NUMBER_RE = re.compile(r"(?<=\S)\s+(\d{1,4})$")
+_TRAILING_NUMBER_RE = re.compile(r"(?<=[^\s:])\s+(\d{1,4})$")
 
 
 def _without_page_number(line: str, page_number: int, offsets: set[int]) -> str:
@@ -685,6 +696,39 @@ def _cells_in_line(line: str, cells: set[str], row_sizes: dict[str, int]) -> int
     return row_sizes.get(key, -1)
 
 
+# A wrapped cell is looked for over at most this many lines.
+_MAX_WRAPPED_LINES = 6
+
+
+def _longest_run(
+    lines: list[str], cells: set[str], row_sizes: dict[str, int]
+) -> tuple[int, int, int]:
+    """The run of consecutive lines that covers most of a table's cells, as (cells
+    covered, first line, line after the last): each line a cell or a row of the table,
+    or the next few joined, for a cell the page wraps ("Paris and", "suburbs")."""
+
+    best = (0, 0, 0)
+    # From the end back, so each line knows the best run starting on any line after it
+    # ("Paris" may be a cell, or how the wrapped "Paris and suburbs" starts).
+    runs = [(0, index) for index in range(len(lines) + 1)]
+    for index in range(len(lines) - 1, -1, -1):
+        joined = ""
+        for end in range(index + 1, min(index + _MAX_WRAPPED_LINES, len(lines)) + 1):
+            if not lines[end - 1].strip() and end > index + 1:
+                break
+            joined = f"{joined} {lines[end - 1]}"
+            got = _cells_in_line(joined, cells, row_sizes)
+            if got < 0:
+                continue
+            covered, last = runs[end]
+            covered += got
+            if covered > runs[index][0]:
+                runs[index] = (covered, last)
+        if runs[index][0] and runs[index][0] >= best[0]:
+            best = (runs[index][0], index, runs[index][1])
+    return best
+
+
 def table_block(block: str, *, rows: bool) -> str:
     """A Markdown table as indexed: as it is, or (PDF_TABLE_ROWS) one line per row,
     each naming its columns from the first row. Still opening with "|", where the
@@ -703,9 +747,9 @@ def _place_tables(text: str, blocks: list[str], *, rows_named: bool = False) -> 
     """Put each ``[Table]`` block where its cells are in the page's text, instead of
     the text layer's copy of them. The text layer reads a ruled table as loose lines
     ("City", "Meal", "Paris", "60", … or "Paris 60 180"): the table was indexed twice,
-    once without its columns. A run of lines that are each a cell or a row of the table
-    and covers most of its cells is replaced; a table whose cells aren't found as such a
-    run is added after the text, as before."""
+    once without its columns. A run of lines that are the table's cells or rows (a cell
+    may wrap) and covers most of its cells is replaced; a table whose cells aren't found
+    as such a run is added after the text, as before."""
 
     lines = text.split("\n") if text else []
     leftover: list[str] = []
@@ -720,18 +764,8 @@ def _place_tables(text: str, blocks: list[str], *, rows_named: bool = False) -> 
         }
         total = sum(1 for row in rows for cell in row if cell.strip())
 
-        best = (0, 0, 0)  # covered, start, end (exclusive)
-        start = covered = 0
-        for index, line in enumerate(lines):
-            got = _cells_in_line(line, cells, row_sizes)
-            if got < 0:
-                start, covered = index + 1, 0
-                continue
-            covered += got
-            if covered > best[0]:
-                best = (covered, start, index + 1)
-        if total and best[0] * 10 >= total * 6:
-            _, first, last = best
+        covered, first, last = _longest_run(lines, cells, row_sizes)
+        if total and covered * 10 >= total * 6:
             lines[first:last] = ["", f"[Table]\n{table_block(block, rows=rows_named)}", ""]
         else:
             leftover.append(block)
@@ -817,7 +851,7 @@ def read_images(images: Sequence[bytes], settings: AppSettings, budget: int) -> 
                     # A JPEG decodes straight at a smaller scale; others are unchanged.
                     shrink = (OCR_MAX_PAGE_PIXELS / declared) ** 0.5
                     opened.draft("RGB", (int(opened.width * shrink), int(opened.height * shrink)))
-                picture = opened.convert("RGB")
+                picture = on_background(opened)
             pixels = picture.width * picture.height
             if pixels > OCR_MAX_PAGE_PIXELS:
                 scale = (OCR_MAX_PAGE_PIXELS / pixels) ** 0.5
@@ -911,6 +945,7 @@ def _ocr_pdf_pages(
                     page_number,
                     exc_info=True,
                 )
+                note_parse_warning(f"The size of page {page_number} couldn't be read: not read.")
                 page.close()
                 continue
             if resolution is None:
@@ -921,6 +956,7 @@ def _ocr_pdf_pages(
                     page.width,
                     page.height,
                 )
+                note_parse_warning(f"Page {page_number} is too large to OCR and was skipped.")
                 page.close()
                 continue
             try:
@@ -941,6 +977,7 @@ def _ocr_pdf_pages(
                     page_number,
                     exc_info=True,
                 )
+                note_parse_warning(f"OCR failed on page {page_number}: not read.")
                 continue
             finally:
                 # A page keeps its parsed objects cached until closed; a long scan

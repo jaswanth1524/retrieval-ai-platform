@@ -14,7 +14,15 @@ from api.parsers.common import (
     check_zip_expanded_size,
     refuse_zip_xml_dtd,
 )
-from api.parsers.odt import _TABLE, HiddenStyles, _count, read_odf, row_cells, warn_hidden
+from api.parsers.odt import (
+    _TABLE,
+    HiddenStyles,
+    _count,
+    merges_of,
+    read_odf,
+    row_cells,
+    warn_hidden,
+)
 from api.parsers.xlsx import _sheet_sections
 from api.settings import AppSettings
 
@@ -78,14 +86,17 @@ def parse_ods_document(
         left_out: set[int] = set()
         records: list[tuple[int, list[str]]] = []
         number = 0
+        above = merges_of(table)
         for row in table.iter(f"{_TABLE}table-row"):
             if styles is not None and row.get(f"{_TABLE}visibility") in ("collapse", "filter"):
                 repeat = _count(row, f"{_TABLE}number-rows-repeated", 1 << 30)
                 if any(value.strip() for value in row_cells(row)):
                     hidden_rows += min(repeat, _MAX_REPEATED_ROWS)
+                # A merge that starts or goes on here covers the shown rows after it.
+                row_cells(row, styles, above)
                 number += repeat
                 continue
-            values = row_cells(row, styles)
+            values = row_cells(row, styles, above, unseen)
             if unseen:
                 left_out.update(i for i in unseen if i < len(values) and values[i].strip())
                 values = [value for i, value in enumerate(values) if i not in unseen]

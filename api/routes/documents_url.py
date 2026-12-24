@@ -41,11 +41,7 @@ from api.documents import (
     normalize_document_name,
     normalize_tags,
 )
-from api.imports import (
-    remember,
-    spool_directory,
-    spool_upload,
-)
+from api.imports import spool_directory
 from api.repository import VectorRepository
 from api.routes.deps import (
     IngestQueueDep,
@@ -57,7 +53,7 @@ from api.routes.documents_common import (
     _fetch_for_ingest,
     _url_fetch_slots,
 )
-from api.routes.documents_write import _ENTRIES_PER_DOCUMENT, start_archive_import
+from api.routes.documents_write import _ENTRIES_PER_DOCUMENT, spool_and_start
 from api.schemas import (
     ArchiveUploadResponse,
     ArchiveUrlIngestRequest,
@@ -134,9 +130,10 @@ def checked_folder(folder: str | None) -> str | None:
 
 
 def in_folder(fetched: FetchedDocument, folder: str | None) -> FetchedDocument:
-    """``fetched`` named under ``folder`` (unchanged without one)."""
+    """``fetched`` named under ``folder`` (unchanged without one, or for a page that is
+    as it was: a 304 brings no name)."""
 
-    if folder is None:
+    if folder is None or fetched.not_modified:
         return fetched
     return dataclasses.replace(
         fetched, filename=normalize_document_name(f"{folder}/{fetched.filename}")
@@ -324,42 +321,18 @@ async def upload_archive_from_url(
             detail=f"The zip lists far more entries than {settings.max_archive_members} "
             "documents could need (MAX_ARCHIVE_MEMBERS); split it.",
         )
-    spool = await run_in_threadpool(
-        spool_upload, io.BytesIO(fetched.content), "docrag-import-", directory
+    return await run_in_threadpool(
+        spool_and_start,
+        io.BytesIO(fetched.content),
+        fetched.filename,
+        directory,
+        repository,
+        settings,
+        queue,
+        raw_store,
+        given_tags,
+        request.keep_paths,
     )
-    record = None
-    if directory is not None:
-        try:
-            record = remember(
-                directory,
-                {
-                    "kind": "archive",
-                    "name": fetched.filename,
-                    "workspace": workspace_of(settings),
-                    "tags": list(given_tags) if given_tags is not None else None,
-                    "keep_paths": request.keep_paths,
-                },
-                spool,
-            )
-        except BaseException:
-            # As an uploaded archive: no record, nothing to resume or remove the zip.
-            spool.unlink(missing_ok=True)
-            raise
-    started = await run_in_threadpool(
-        functools.partial(
-            start_archive_import,
-            spool,
-            fetched.filename,
-            repository,
-            settings,
-            queue,
-            raw_store,
-            given_tags,
-            record=record,
-            keep_paths=request.keep_paths,
-        )
-    )
-    return ArchiveUploadResponse(jobs=[], skipped=[], deferred=[], import_id=started.id)
 
 
 # The server downloads the document (URL_INGEST_ENABLED, off by default) and it
@@ -528,8 +501,9 @@ async def refresh_document_from_url(
             fetch_document,
             meta.source_url,
             settings,
-            # Its own name, whatever the server calls it now.
-            filename=name,
+            # Its own name, whatever the server calls it now; without its folders, which
+            # a fetched name can't carry (a long one was refused).
+            filename=name.rpartition("/")[2],
             has_room=queue.backlog.has_room,
             etag=meta.source_etag,
             last_modified=meta.source_last_modified,

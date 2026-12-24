@@ -302,7 +302,8 @@ class UrlRefresher(BackgroundLoop):
             fetched = self._fetch(
                 url,
                 target.settings,
-                filename=name,
+                # Only its type is used: it is queued under ``name``.
+                filename=name.rpartition("/")[2],
                 has_room=queue.backlog.has_room,
                 etag=meta.source_etag,
                 last_modified=meta.source_last_modified,

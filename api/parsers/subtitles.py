@@ -17,6 +17,9 @@ _TIMING_RE = re.compile(
     r"^\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*"
     r"(?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3}"
 )
+# A time per word ("welcome<00:00:02.500><c> to</c>"): automatic captions, which roll —
+# each cue repeats the line before it.
+_WORD_TIME_RE = re.compile(r"<(?:\d{1,3}:)?\d{1,2}:\d{2}\.\d{3}>")
 _TAG_RE = re.compile(r"<[^>]{0,200}>|\{\\[^}]{0,200}\}")
 
 
@@ -31,6 +34,8 @@ def parse_subtitles_document(filename: str, text: str) -> list[DocumentSection]:
     minutes: dict[int, list[str]] = {}
     current: int | None = None
     in_note = False
+    rolling = _WORD_TIME_RE.search(text) is not None
+    last = ""
     for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = raw.strip()
         if not line:
@@ -52,7 +57,8 @@ def parse_subtitles_document(filename: str, text: str) -> list[DocumentSection]:
         if current is None:
             continue  # a cue number (SRT) or identifier (VTT) before its timing
         spoken = " ".join(_TAG_RE.sub("", line).split())
-        if spoken:
+        if spoken and not (rolling and spoken == last):
+            last = spoken
             minutes.setdefault(current, []).append(spoken)
     sections = [
         DocumentSection(
