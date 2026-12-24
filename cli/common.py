@@ -50,6 +50,8 @@ def terminal_safe(stream: TextIO) -> TextIO:
 
 # `ask --strict`: the documents don't answer the question (a script can tell).
 EXIT_NOT_ANSWERED = 3
+# `ask --questions --since`: an answer isn't what it was.
+EXIT_CHANGED = 4
 
 
 def _wait_limit(args: argparse.Namespace) -> float | None:

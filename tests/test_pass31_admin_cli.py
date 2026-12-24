@@ -144,8 +144,8 @@ def test_backup_restore_reports_jobs_or_follows_a_background_one(followed: list[
         "rejected": [],
     }
     assert _run(admin.cmd_backup, client, action="restore", target="b") == (
-        0,
-        "1 documents queued, 0 already indexed, 1 deferred\n",
+        1,  # one of its documents isn't restored
+        "deferred: 2\n1 documents queued, 0 already indexed, 1 deferred\n",
     )
     client.restore_stored_backup.return_value = {"jobs": [], "rejected": ["x"]}
     code, text = _run(admin.cmd_backup, client, action="restore", target="b")

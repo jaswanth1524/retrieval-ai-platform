@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -13,15 +14,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
+from cli.answer_changes import changes, read_answers
 from cli.client import (
+    JOB_POLL_MAX_FAILURES,
     REFUSED_STATUSES,
     DocragClient,
     DocragError,
     StreamResult,
+    _transient,
     grounding_notes,
     trim_history,
 )
-from cli.common import EXIT_NOT_ANSWERED
+from cli.common import EXIT_CHANGED, EXIT_NOT_ANSWERED
 
 
 def _print_sources(result: StreamResult, out: TextIO) -> None:
@@ -150,24 +154,30 @@ def question_options(args: argparse.Namespace) -> dict[str, Any]:
 _MARKER_RE = re.compile(r"\[(\d{1,6})\]")
 
 
-def answer_markdown(result: StreamResult) -> str:
+def answer_markdown(result: StreamResult, label: str = "") -> str:
     """The answer as Markdown: its ``[n]`` markers as footnotes, each source a footnote
-    with the quotes the answer rests on — ready to paste into a document or a ticket."""
+    with the quotes the answer rests on — ready to paste into a document or a ticket.
+    ``label`` starts each footnote's name, for several answers in one document."""
 
-    answer = _MARKER_RE.sub(r"[^\1]", str(result.done.get("answer", "")).strip())
-    lines = [answer]
+    sources = result.done.get("sources") or []
+    # Only a source's own number: `args[0]` in an answer about code isn't a citation.
+    numbers = {str(source.get("source_number")) for source in sources}
+
+    def footnote(match: re.Match[str]) -> str:
+        return f"[^{label}{match[1]}]" if match[1] in numbers else match[0]
+
+    lines = [_MARKER_RE.sub(footnote, str(result.done.get("answer", "")).strip())]
     notes = grounding_notes(result.done)
     if notes:
         lines.append("")
         lines.extend(f"> {note}" for note in notes)
-    sources = result.done.get("sources") or []
     if sources:
         lines.append("")
     for source in sources:
         page, end = source.get("page"), source.get("page_end")
         pages = f"p.{page}-{end}" if end else f"p.{page}"
         line = (
-            f"[^{source.get('source_number')}]: {source.get('filename')}, {pages}"
+            f"[^{label}{source.get('source_number')}]: {source.get('filename')}, {pages}"
             f" · {source.get('section') or '-'}"
         )
         quotes = [
@@ -238,32 +248,63 @@ def _ask_once(
 BATCH_SIZE = 20
 
 
+def _read_text(path: str) -> str:
+    """The text of a file (``-``: stdin); a DocragError naming one that isn't UTF-8."""
+
+    try:
+        return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        name = "standard input" if path == "-" else path
+        raise DocragError(f"{name} is not UTF-8 text ({exc.reason}, byte {exc.start})") from exc
+
+
 def read_questions(path: str) -> list[str]:
     """A questions file's questions: one per line, blank lines and # comments left out."""
 
-    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
     return [
         line.strip()
-        for line in text.splitlines()
+        for line in _read_text(path).splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
+
+
+_ENDED_EARLY = "not answered (the batch ended early)"
+
+
+def _print_error(exc: DocragError) -> None:
+    code = f" ({exc.status_code})" if exc.status_code else ""
+    print(f"error{code}: {exc}", file=sys.stderr)
 
 
 def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """``ask --questions FILE``: each question answered in turn (POST /questions/batch,
     BATCH_SIZE at a time), with its sources. Exit 1 when one failed; with --strict,
-    EXIT_NOT_ANSWERED when one wasn't answered."""
+    EXIT_NOT_ANSWERED when one wasn't answered. A request that fails after some were
+    answered ends the asking, not the output: the rest are listed as not asked. With
+    --since, EXIT_CHANGED when an answer isn't what it was in that file."""
 
+    since = getattr(args, "since", None)
+    # Read first: a wrong file is said before the questions are paid for.
+    earlier = read_answers(_read_text(since), since) if since else None
     answers: list[dict[str, Any]] = []
+
+    def unanswered(questions: list[str], why: str) -> None:
+        answers.extend({"question": q, "error": why} for q in questions)
+
     if getattr(args, "batch", None) or getattr(args, "background", False):
         client.require_feature("batch_jobs", "background batches")
     if getattr(args, "batch", None):
-        answers = follow_batch(client, args.batch, quiet=args.quiet)
-        job = client.batch_job(args.batch)
-        answers.extend(
-            {"question": f"question {n}", "error": "not answered (the batch ended early)"}
-            for n in range(len(answers) + 1, int(job.get("total", 0)) + 1)
-        )
+        why = _ENDED_EARLY
+        try:
+            job = follow_batch(client, args.batch, quiet=args.quiet)
+        except BatchUnread as exc:
+            if not exc.job.get("answers"):
+                raise
+            _print_error(exc)
+            job, why = exc.job, f"not read ({exc})"
+        answers = list(job.get("answers", []))
+        missing = range(len(answers) + 1, int(job.get("total", 0)) + 1)
+        unanswered([f"question {n}" for n in missing], why)
     else:
         questions = read_questions(args.questions)
         if not questions:
@@ -271,31 +312,60 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
             return 2
         for start in range(0, len(questions), BATCH_SIZE):
             part = questions[start : start + BATCH_SIZE]
+            later = questions[start + BATCH_SIZE :]
             scope = {
                 "filenames": args.file or None,
                 "tags": args.tag or None,
                 "provider": args.provider,
                 "options": question_options(args),
             }
-            if getattr(args, "background", False):
+            try:
+                if not getattr(args, "background", False):
+                    answers.extend(client.ask_batch(part, **scope))
+                    continue
                 started = client.start_batch_job(part, **scope)
-                if not args.quiet:
-                    print(f"batch {started['batch_id']} started", file=sys.stderr)
-                got = follow_batch(client, started["batch_id"], quiet=args.quiet)
-                answers.extend(got)
-                if len(got) < len(part):
-                    # Cancelled or failed part way: the rest isn't asked, and the
-                    # questions it never answered make this a failure.
-                    unanswered = part[len(got) :] + questions[start + BATCH_SIZE :]
-                    answers.extend(
-                        {"question": q, "error": "not answered (the batch ended early)"}
-                        for q in unanswered
-                    )
-                    break
-            else:
-                answers.extend(client.ask_batch(part, **scope))
-    if args.json or getattr(args, "format", None) == "json":
+            except DocragError as exc:
+                if not answers:
+                    raise
+                _print_error(exc)
+                unanswered(part + later, f"not asked ({exc})")
+                break
+            if not args.quiet:
+                print(f"batch {started['batch_id']} started", file=sys.stderr)
+            try:
+                got = follow_batch(client, started["batch_id"], quiet=args.quiet)["answers"]
+            except BatchUnread as exc:
+                read = exc.job.get("answers", [])
+                if not answers and not read:
+                    raise
+                # Asked, and maybe answered since: only the questions after it weren't.
+                _print_error(exc)
+                answers.extend(read)
+                unanswered(part[len(read) :], f"not read ({exc})")
+                unanswered(later, f"not asked (batch {started['batch_id']} couldn't be read)")
+                break
+            answers.extend(got)
+            if len(got) < len(part):
+                # Cancelled or failed part way: the rest isn't asked, and the
+                # questions it never answered make this a failure.
+                unanswered(part[len(got) :] + later, _ENDED_EARLY)
+                break
+    as_json = args.json or getattr(args, "format", None) == "json"
+    if as_json:
         print(json.dumps(answers), file=out)
+    changed = False
+    if earlier is not None:
+        changed = _print_changes(earlier, answers, sys.stderr if as_json else out)
+    elif as_json:
+        pass
+    elif getattr(args, "format", None) == "markdown":
+        for index, item in enumerate(answers, start=1):
+            print(f"## {index}. {item.get('question')}\n", file=out)
+            if item.get("answer") is None:
+                print(f"> error: {item.get('error')}\n", file=out)
+            else:
+                text = answer_markdown(StreamResult(item["answer"], []), f"{index}-")
+                print(f"{text}\n", file=out)
     else:
         for index, item in enumerate(answers, start=1):
             print(f"{index}. {item.get('question')}", file=out)
@@ -310,6 +380,8 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
                         f"p.{source.get('page')}, {source.get('section') or '-'}",
                         file=out,
                     )
+                for note in grounding_notes(answer):
+                    print(f"   ({note})", file=out)
             print(file=out)
     if any(item.get("answer") is None for item in answers):
         return 1
@@ -317,23 +389,66 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
         (item.get("answer") or {}).get("answer_status") in REFUSED_STATUSES for item in answers
     ):
         return EXIT_NOT_ANSWERED
-    return 0
+    return EXIT_CHANGED if changed else 0
+
+
+def _print_changes(
+    earlier: list[dict[str, Any]], answers: list[dict[str, Any]], out: TextIO
+) -> bool:
+    """What --since found, each changed answer as it was and as it is; whether any did."""
+
+    found, new = changes(earlier, answers)
+    for change in found:
+        print(f"{change.question}  ({change.why})", file=out)
+        print(f"   before: {change.before}", file=out)
+        print(f"   now:    {change.now}\n", file=out)
+    failed = [item for item in answers if item.get("answer") is None]
+    for item in failed:
+        print(f"{item.get('question')}\n   error: {item.get('error')}\n", file=out)
+    same = len(answers) - len(found) - new - len(failed)
+    print(
+        f"{len(found)} changed, {same} the same, {new} not asked before, {len(failed)} failed",
+        file=out,
+    )
+    return bool(found)
 
 
 # How often a followed background batch is read.
 BATCH_POLL_SECONDS = 2.0
 
 
+class BatchUnread(DocragError):
+    """A background batch that could no longer be read; ``job`` is its last status read
+    (empty when there was none)."""
+
+    def __init__(self, batch_id: str, exc: DocragError, job: dict[str, Any]) -> None:
+        # A lost server or a limit: the batch goes on there. A 404 says it is gone.
+        hint = f"; `docrag ask --batch {batch_id}` reads it again" if _transient(exc) else ""
+        super().__init__(f"{exc}{hint}", exc.status_code)
+        self.job = job
+
+
 def follow_batch(
     client: DocragClient, batch_id: str, *, quiet: bool = False, sleep: Any = time.sleep
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     """A background batch read until it ends (a progress line per answer on stderr);
-    its answers. Ctrl-C cancels it (the question being answered still finishes)."""
+    its last status, ``answers`` included. A dropped poll is tried again, as a job's is;
+    ``BatchUnread`` when that doesn't help. Ctrl-C cancels it (the question being
+    answered still finishes)."""
 
-    shown = 0
+    shown = failures = 0
+    job: dict[str, Any] = {}
     try:
         while True:
-            job = client.batch_job(batch_id)
+            try:
+                job = client.batch_job(batch_id)
+            except DocragError as exc:
+                failures += 1
+                if not _transient(exc) or failures >= JOB_POLL_MAX_FAILURES:
+                    raise BatchUnread(batch_id, exc, job) from exc
+                sleep(BATCH_POLL_SECONDS)
+                continue
+            failures = 0
             done = int(job.get("done", 0))
             if not quiet and done != shown:
                 print(f"[{done}/{job.get('total')}] answered", file=sys.stderr)
@@ -342,16 +457,21 @@ def follow_batch(
                 if job.get("state") != "done" and not quiet:
                     reason = job.get("error") or job.get("state")
                     print(f"batch {batch_id} ended: {reason}", file=sys.stderr)
-                return list(job.get("answers", []))
+                return {**job, "answers": list(job.get("answers", []))}
             sleep(BATCH_POLL_SECONDS)
     except KeyboardInterrupt:
-        client.cancel_batch_job(batch_id)
+        # Best effort: a server out of reach must not turn the 130 into its own error.
+        with contextlib.suppress(DocragError):
+            client.cancel_batch_job(batch_id)
         raise
 
 
 def cmd_ask(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     if getattr(args, "questions", None) or getattr(args, "batch", None):
         return cmd_ask_many(client, args, out)
+    if getattr(args, "since", None):
+        print("--since compares a file of questions: use it with --questions", file=sys.stderr)
+        return 2
     if not args.question:
         print("ask needs a question, or --questions FILE", file=sys.stderr)
         return 2
@@ -491,6 +611,7 @@ VERIFY_MARKS = {
     "numbers_differ": "num ",
     "unsupported": "??  ",
     "no_claim": "    ",
+    "other_language": "lang ",
 }
 
 
@@ -502,7 +623,7 @@ def format_checks(result: dict[str, Any]) -> list[str]:
     if result.get("empty_scope"):
         lines.append(
             "Nothing was checked: no indexed document matches those files or tags "
-            "(check the names with `docrag list`)."
+            "(check the names with `docrag documents`)."
         )
     for check in result.get("sentences") or []:
         status = str(check.get("status"))
@@ -512,6 +633,10 @@ def format_checks(result: dict[str, Any]) -> list[str]:
             lines.append(f'      {where}: "{" ".join(str(check.get("quote") or "").split())}"')
         if check.get("missing_numbers"):
             lines.append(f"      not in it: {', '.join(check['missing_numbers'])}")
+    if any(c.get("status") == "other_language" for c in result.get("sentences") or []):
+        lines.append(
+            "(lang: in another language than its passages, so only its figures were compared)"
+        )
     if result.get("more"):
         lines.append("(only the first sentences were checked; send the rest separately)")
     return lines
@@ -521,8 +646,7 @@ def cmd_verify(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     """Check a text (a file, or - for stdin) against the documents, sentence by
     sentence: exit 1 when a sentence is unsupported or states other numbers."""
 
-    text = sys.stdin.read() if args.path == "-" else Path(args.path).read_text(encoding="utf-8")
-    result = client.verify(text, args.file, args.tag)
+    result = client.verify(_read_text(args.path), args.file, args.tag)
     if args.json:
         print(json.dumps(result), file=out)
     else:

@@ -69,11 +69,11 @@ from cli.common import _NOT_GIVEN as _NOT_GIVEN
 
 # The commands live in question_commands, document_commands and admin_commands
 # (shared helpers in common); re-exported here for scripts and tests that import them.
+from cli.common import EXIT_CHANGED, terminal_safe
 from cli.common import EXIT_NOT_ANSWERED as EXIT_NOT_ANSWERED
 from cli.common import _follow_import as _follow_import
 from cli.common import _job_error as _job_error
 from cli.common import _wait_limit as _wait_limit
-from cli.common import terminal_safe
 from cli.completion import completion_script
 from cli.config import Profile, ProfileError, load_profile, resolve
 from cli.document_commands import _MAX_TAG_CHARS as _MAX_TAG_CHARS
@@ -309,7 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument(
         "--keep-paths",
         action="store_true",
-        help="Name a file found in a folder by its path under it (reports/q1.pdf).",
+        help="Name a file found in a folder, or in a zip, by its path there (reports/q1.pdf).",
     )
     ingest.add_argument(
         "--skip-unchanged",
@@ -418,6 +418,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--batch",
         metavar="ID",
         help="Read (and follow) a background batch already started.",
+    )
+    ask.add_argument(
+        "--since",
+        metavar="ANSWERS",
+        help="With --questions: show only the answers that changed since this file (the "
+        f"--json output of an earlier run); exit {EXIT_CHANGED} when one did.",
     )
     ask.add_argument("--file", action="append", help="Limit to this document (repeatable).")
     ask.add_argument("--tag", action="append", help="Limit to documents with this tag.")
@@ -887,7 +893,7 @@ def main(
         profile = profile or Profile()
         try:
             flag_key = _flag_key(args)
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             print(f"error: --api-key-file: {exc}", file=sys.stderr)
             return 2
         url = resolve(args.url, "DOCRAG_URL", profile.url)
@@ -903,11 +909,15 @@ def main(
             # The profile's key goes only to the profile's server: --url or DOCRAG_URL
             # pointing elsewhere gets a key given for it, or none.
             key = resolve(flag_key, "DOCRAG_API_KEY", profile.api_key() if own_server else "")
-        client = DocragClient(
-            url,
-            key,
-            workspace=resolve(args.workspace, "DOCRAG_WORKSPACE", profile.workspace),
-        )
+        try:
+            client = DocragClient(
+                url,
+                key,
+                workspace=resolve(args.workspace, "DOCRAG_WORKSPACE", profile.workspace),
+            )
+        except DocragError as exc:  # not a URL
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
     active = client
     try:
         return COMMANDS[args.command](active, args, stream)
@@ -915,7 +925,7 @@ def main(
         code = f" ({exc.status_code})" if exc.status_code else ""
         print(f"error{code}: {exc}", file=sys.stderr)
         return 1
-    except OSError as exc:  # a local file the client didn't already explain
+    except (OSError, UnicodeDecodeError) as exc:  # a local file nothing explained yet
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -931,7 +941,11 @@ def _same_server(url: str | None, profile_url: str | None) -> bool:
     scheme and host."""
 
     def normal(value: str | None) -> str:
-        parts = urlsplit((value or "").strip().rstrip("/"))
+        text = (value or "").strip().rstrip("/")
+        try:
+            parts = urlsplit(text)
+        except ValueError:  # "http://[::1": the client says it isn't a URL
+            return text
         return parts._replace(scheme=parts.scheme.lower(), netloc=parts.netloc.lower()).geturl()
 
     return normal(url) == normal(profile_url)

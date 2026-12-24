@@ -440,7 +440,7 @@ def _rate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
         for candidate in trace.get("candidates") or []
         if candidate.get("cited")
     }
-    client.rate(
+    recorded = client.rate(
         str(trace.get("question") or ""),
         str(trace.get("answer") or ""),
         args.rating,
@@ -449,7 +449,10 @@ def _rate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
         citation_source_number=args.source,
         kind="summary" if trace.get("kind") == "summary" else "question",
     )
-    print(f"recorded a thumbs {args.rating} for {args.trace_id}", file=out)
+    if args.json:
+        print(json.dumps(recorded), file=out)
+    else:
+        print(f"recorded a thumbs {args.rating} for {args.trace_id}", file=out)
     return 0
 
 
@@ -595,6 +598,10 @@ def cmd_backup(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     else:
         for name in rejected:
             print(f"not restored: {name}", file=out)
+        for name in report.get("missing_originals", []):
+            print(f"no original kept: {name}", file=out)
+        for name in report.get("deferred", []):
+            print(f"deferred: {name}", file=out)
         print(
             f"{len(report.get('jobs', []))} documents queued, "
             f"{len(report.get('skipped', []))} already indexed, "
@@ -603,8 +610,9 @@ def cmd_backup(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             file=out,
         )
     # A name given to --only that the backup doesn't hold (a typo) is a failure: it
-    # used to print "0 documents queued" and exit 0.
-    return 1 if rejected else 0
+    # used to print "0 documents queued" and exit 0. A deferred document (the indexing
+    # queue was full) isn't restored either: the same restore run again queues it.
+    return 1 if rejected or report.get("deferred") else 0
 
 
 def cmd_check(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -612,6 +620,8 @@ def cmd_check(client: DocragClient, args: argparse.Namespace, out: TextIO) -> in
     or with ``--repair``, those remedies applied first."""
 
     if args.repair:
+        # --json: the report alone on stdout.
+        said = sys.stderr if args.json else out
         remedies = {
             "originals": "delete_orphan_originals",
             "versions": "delete_orphan_versions",
@@ -619,13 +629,13 @@ def cmd_check(client: DocragClient, args: argparse.Namespace, out: TextIO) -> in
         }
         fixed = client.repair(**{remedies[name]: True for name in args.repair})
         for name in fixed.get("originals_deleted", []):
-            print(f"deleted original: {name}", file=out)
+            print(f"deleted original: {name}", file=said)
         for name in fixed.get("versions_deleted", []):
-            print(f"deleted earlier versions: {name}", file=out)
+            print(f"deleted earlier versions: {name}", file=said)
         for job in fixed.get("reindex_jobs", []):
-            print(f"re-indexing: {job.get('filename')}", file=out)
+            print(f"re-indexing: {job.get('filename')}", file=said)
         for name in fixed.get("left", []):
-            print(f"left as it was: {name}", file=out)
+            print(f"left as it was: {name}", file=said)
     report = client.consistency()
     if args.json:
         print(json.dumps(report), file=out)

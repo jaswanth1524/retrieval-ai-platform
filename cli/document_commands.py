@@ -7,6 +7,7 @@ import contextlib
 import fnmatch
 import functools
 import hashlib
+import io
 import json
 import os
 import sys
@@ -231,7 +232,12 @@ def cmd_ingest(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     # A zip named on the command line: the server indexes each document in it.
     for archive in archives:
         try:
-            report = client.upload_archive(archive, tags=args.tag or (), background=args.background)
+            report = client.upload_archive(
+                archive,
+                tags=args.tag or (),
+                background=args.background,
+                keep_paths=bool(getattr(args, "keep_paths", False)),
+            )
         except DocragError as exc:
             # One zip refused (too large, not a zip): the others still go, and the
             # summary still counts what was indexed.
@@ -323,11 +329,17 @@ _MAX_TAG_CHARS = 40
 _SYNC_DIGEST_CHARS = 8
 
 
+def _utf8(name: str) -> str:
+    """``name`` with ``?`` for what isn't UTF-8 in it (a folder's name on Linux)."""
+
+    return name.encode("utf-8", "replace").decode("utf-8")
+
+
 def legacy_sync_tag(directory: Path) -> str:
     """The tag earlier versions used: the folder's name alone, which two folders of the
     same name shared (so one's --delete removed the other's documents)."""
 
-    name = directory.resolve().name or "root"
+    name = _utf8(directory.resolve().name or "root")
     return (_SYNC_TAG_PREFIX + name)[:_MAX_TAG_CHARS]
 
 
@@ -337,9 +349,12 @@ def sync_tag(directory: Path) -> str:
     ``~/b/docs`` each have their own."""
 
     resolved = directory.resolve()
-    digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:_SYNC_DIGEST_CHARS]
+    digest = hashlib.sha256(str(resolved).encode("utf-8", "surrogatepass")).hexdigest()[
+        :_SYNC_DIGEST_CHARS
+    ]
     room = _MAX_TAG_CHARS - len(_SYNC_TAG_PREFIX) - len(digest) - 1
-    name = (resolved.name or "root").lower()[:room]
+    # A folder name that isn't UTF-8 (Linux) can't be sent as it is; the digest tells it apart.
+    name = _utf8(resolved.name or "root").lower()[:room]
     return f"{_SYNC_TAG_PREFIX}{name}-{digest}"
 
 
@@ -460,12 +475,22 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     file is no longer anywhere under the folder: a file left out by --include/--exclude
     or of a type no longer accepted is still there, and stays indexed. A folder with no
     files at all (an unmounted share), or with a folder in it that can't be read, deletes
-    nothing without --force."""
+    nothing without --force.
+
+    ``--json``: one object on stdout, the lines on stderr."""
 
     directory = Path(args.directory)
     if not directory.is_dir():
         print(f"error: not a directory: {directory}", file=sys.stderr)
         return 2
+    said = sys.stderr if args.json else out
+    skipped: list[dict[str, str]] = []
+    failed: list[dict[str, str]] = []
+
+    def skip(path: Path, reason: str) -> None:
+        skipped.append({"path": str(path), "reason": reason})
+        print(f"skip  {path} ({reason})", file=said)
+
     tag, legacy = sync_tag(directory), legacy_sync_tag(directory)
     config = client.config()
     extensions = {ext.lower() for ext in config.get("supported_extensions", [])}
@@ -486,7 +511,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     for path in files:
         first = local.setdefault(stored_name_key(names[path]), path)
         if first is not path:
-            print(f"skip  {path} (another file is indexed as {names[first]}: {first})", file=out)
+            skip(path, f"another file is indexed as {names[first]}: {first}")
     changed: list[Path] = []
     adopted: list[str] = []
     unchanged = 0
@@ -501,7 +526,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
                 and hashes.get(names[path]) == cache.sha256(path)
             )
         except OSError as exc:
-            print(f"skip  {path} (cannot read it: {exc.strerror or exc})", file=out)
+            skip(path, f"cannot read it: {exc.strerror or exc}")
             continue
         held = tags.get(names[path], [])
         ours = tag in held or legacy in held
@@ -512,10 +537,9 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         elif names[path] in indexed and not ours and not args.adopt:
             # Indexed from somewhere else (an upload, a URL, another folder) with other
             # content: replacing it — and later deleting it — isn't this sync's call.
-            print(
-                f"skip  {path} (a different document named {names[path]} is already "
-                "indexed; --adopt replaces it)",
-                file=out,
+            skip(
+                path,
+                f"a different document named {names[path]} is already indexed; --adopt replaces it",
             )
             code = 1
         else:
@@ -536,11 +560,13 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         if unreadable
         else _SYNC_STAND_DOWN.format(directory=directory)
     )
+    note = {"note": why} if args.delete and stand_down else {}
     if args.dry_run:
+        doomed = gone if args.delete and not stand_down else []
         for path in changed:
-            print(f"send    {path}", file=out)
-        for name in gone if args.delete and not stand_down else []:
-            print(f"delete  {name}", file=out)
+            print(f"send    {path}", file=said)
+        for name in doomed:
+            print(f"delete  {name}", file=said)
         print(
             f"{len(changed)} to send, {unchanged} unchanged"
             + (
@@ -548,11 +574,23 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
                 if args.delete and not stand_down
                 else f", {len(gone)} gone (--delete)"
             ),
-            file=out,
+            file=said,
         )
         if stand_down and args.delete:
-            print(why, file=out)
+            print(why, file=said)
+        if args.json:
+            plan = {
+                "dry_run": True,
+                "to_send": [str(path) for path in changed],
+                "unchanged": unchanged,
+                "to_delete": doomed,
+                "gone": gone,
+                "skipped": skipped,
+                **note,
+            }
+            print(json.dumps(plan), file=out)
         return code
+    indexed_now: list[dict[str, Any]] = []
     if changed:
         ingest_args = argparse.Namespace(
             **{
@@ -565,7 +603,14 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
                 "names": {str(path): names[path] for path in changed},
             }
         )
-        code = cmd_ingest(client, ingest_args, out) or code
+        # --json: what it uploaded becomes part of this command's one object.
+        report = io.StringIO()
+        code = cmd_ingest(client, ingest_args, report if args.json else out) or code
+        if args.json:
+            uploaded = json.loads(report.getvalue() or "{}")
+            indexed_now = uploaded.get("indexed", [])
+            failed += uploaded.get("failed", [])
+            skipped += uploaded.get("skipped", [])
     # An upload with tags replaces a document's tags: the ones it had (set by hand,
     # "hr") are put back beside this folder's, and a document taken over from an older
     # sync is marked as this folder's.
@@ -585,25 +630,40 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         try:
             client.set_tags(name, desired)
         except DocragError as exc:
-            print(f"fail  tags of {name}: {exc}", file=out)
+            print(f"fail  tags of {name}: {exc}", file=said)
+            failed.append({"filename": name, "error": f"tags: {exc}"})
             code = 1
-    deleted = 0
+    deleted: list[str] = []
     if args.delete and stand_down:
-        print(why, file=out)
+        print(why, file=said)
         code = 1
     for name in gone if args.delete and not stand_down else []:
         try:
             client.delete(name)
-            deleted += 1
-            print(f"deleted {name}", file=out)
+            deleted.append(name)
+            print(f"deleted {name}", file=said)
         except DocragError as exc:
-            print(f"fail  delete {name}: {exc}", file=out)
+            print(f"fail  delete {name}: {exc}", file=said)
+            failed.append({"filename": name, "error": f"delete: {exc}"})
             code = 1
     print(
-        f"sync: {len(changed)} sent, {unchanged} unchanged, {deleted} deleted"
+        f"sync: {len(changed)} sent, {unchanged} unchanged, {len(deleted)} deleted"
         + ("" if args.delete or not gone else f", {len(gone)} gone (--delete removes them)"),
-        file=out,
+        file=said,
     )
+    if args.json:
+        result = {
+            "sent": len(changed),
+            "unchanged": unchanged,
+            "deleted": deleted,
+            # Still indexed though their files are gone (no --delete, or it failed).
+            "gone": [name for name in gone if name not in deleted],
+            "indexed": indexed_now,
+            "failed": failed,
+            "skipped": skipped,
+            **note,
+        }
+        print(json.dumps(result), file=out)
     return code
 
 
@@ -629,6 +689,13 @@ def _finished_member(
 
 
 def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    # Refused, not ignored: a "dry run" without --sitemap added the page for real.
+    if getattr(args, "dry_run", False) and (args.archive or not args.sitemap):
+        print("error: --dry-run works with --sitemap only; nothing was sent", file=sys.stderr)
+        return 2
+    if args.archive and (args.folder or args.name):
+        print("error: --archive takes no --folder or --name; nothing was sent", file=sys.stderr)
+        return 2
     if args.archive:
         started = client.add_archive_url(
             args.source_url, tags=args.tag or (), keep_paths=args.keep_paths
@@ -669,9 +736,12 @@ def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         import_id = added.get("import_id")
         if args.wait and import_id:
             status = client.wait_for_sitemap_import(import_id, timeout=_wait_limit(args))
+            # Every page fetched: neither the wait ran out nor someone cancelled it.
+            finished = status.get("finished_at") is not None and status.get("state") != "cancelled"
+            code = 0 if finished and not status.get("failed") else 1
             if args.json:
                 print(json.dumps(status), file=out)
-                return 0 if status.get("failed", 0) == 0 else 1
+                return code
             for problem in status.get("problems", []):
                 print(f"  {problem}", file=out)
             print(
@@ -681,7 +751,7 @@ def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                 f"{'' if status.get('finished_at') is not None else ' so far (still going)'}",
                 file=out,
             )
-            return 0 if status.get("failed", 0) == 0 else 1
+            return code
         if args.json:
             print(json.dumps(added), file=out)
             return 0
@@ -787,6 +857,8 @@ def _follow(
     """Wait for ``jobs`` and print each outcome; 1 when any failed or wasn't followed."""
 
     if not jobs:
+        if args.json:
+            print("[]", file=out)
         return 0
     names = {job["job_id"]: job.get("filename") for job in jobs}
     statuses = client.wait_for_jobs(list(names), timeout=_wait_limit(args))
@@ -812,13 +884,20 @@ def cmd_reindex(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         report = client.reindex_stale()
         jobs, deferred = report.get("jobs", []), report.get("deferred", [])
         busy, failed = report.get("in_progress", []), report.get("failed", [])
-        if not args.json:
-            print(f"{len(jobs)} queued, {len(deferred)} deferred (queue full)", file=out)
-            if busy:
-                print(f"already being indexed: {', '.join(busy)}", file=out)
-            if failed:
-                print(f"could not be queued: {', '.join(failed)}", file=out)
-        return _follow(client, jobs, args, out) or (1 if deferred or failed else 0)
+        no_original = report.get("no_original", [])
+        # Beside --json's one value on stdout, not lost.
+        notes = sys.stderr if args.json else out
+        print(f"{len(jobs)} queued, {len(deferred)} deferred (queue full)", file=notes)
+        if busy:
+            print(f"already being indexed: {', '.join(busy)}", file=notes)
+        if failed:
+            print(f"could not be queued: {', '.join(failed)}", file=notes)
+        if no_original:
+            print(
+                f"no original kept, upload again to re-index: {', '.join(no_original)}",
+                file=notes,
+            )
+        return _follow(client, jobs, args, out) or (1 if deferred or failed or no_original else 0)
     return _follow(client, [client.reindex(args.file)], args, out)
 
 
@@ -1001,7 +1080,8 @@ def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
         return _create_share(client, args, out)
     if args.action == "delete":
         client.delete_share(args.share_id)
-        print(f"deleted {args.share_id}", file=out)
+        said = json.dumps({"deleted": args.share_id}) if args.json else f"deleted {args.share_id}"
+        print(said, file=out)
         return 0
     if args.action == "show":
         share = client.read_share(args.share_id)
@@ -1231,7 +1311,7 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
 
     started = client.start_extraction(_extraction_fields(args.field), list(args.doc))
     job = follow_extraction(client, str(started["extraction_id"]), args.poll)
-    if args.format == "json":
+    if getattr(args, "json", False) or args.format == "json":
         out.write(json.dumps(job, indent=2) + "\n")
     else:
         fields = [str(name) for name in job.get("fields", [])]

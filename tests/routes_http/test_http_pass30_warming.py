@@ -167,6 +167,9 @@ def test_mcp_status_names_the_models_still_loading() -> None:
         def background_imports(self) -> list[Any]:
             return []
 
+        def sitemap_imports(self) -> list[Any]:
+            return []
+
     text = index_status_text(_Client())  # type: ignore[arg-type]
     assert "Status: warming" in text
     assert "Models still loading: reranker" in text
