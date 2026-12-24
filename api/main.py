@@ -1152,6 +1152,8 @@ def create_app() -> FastAPI:
     # Inside CORS (add_middleware wraps outward), so its 401/413 answers still carry CORS
     # headers for a separately-hosted frontend.
     app.add_middleware(RequestGuardMiddleware)
+    # Outside the guard: a refused key is an error the client shows too.
+    app.add_middleware(openai_compat_routes.OpenAIErrorsMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_allow_origins,

@@ -114,6 +114,23 @@ def completion_id() -> str:
     return f"chatcmpl-{uuid.uuid4().hex}"
 
 
+def error_object(detail: Any, status: int) -> dict[str, Any]:
+    """An error as the format has it: chat clients show ``message`` and nothing else.
+    ``detail`` is this API's: a text, or a refused request's list of problems."""
+
+    if isinstance(detail, list):
+        problems = [item for item in detail if isinstance(item, dict)]
+        detail = "; ".join(
+            f"{'.'.join(str(part) for part in item.get('loc', ())[1:])}: {item.get('msg')}"
+            for item in problems
+        )
+    return {
+        "message": str(detail),
+        "type": "invalid_request_error" if status < 500 else "server_error",
+        "code": status,
+    }
+
+
 def finish_reason(truncated: bool) -> str:
     return "length" if truncated else "stop"
 
@@ -157,11 +174,7 @@ class ChatChunks:
             return self._done(event)
         if event["type"] == "error":
             self._finished = True
-            error = {
-                "message": event["detail"],
-                "type": "server_error",
-                "code": event.get("status_code"),
-            }
+            error = error_object(event["detail"], event.get("status_code") or 500)
             return _frame({"error": error}) + _END
         return ""
 

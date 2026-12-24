@@ -3,11 +3,14 @@ clients that know that format. Each request is asked as ``/questions`` asks it."
 
 from __future__ import annotations
 
+import json
 import time
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api.dependencies import require_api_key
 from api.openai_format import (
@@ -15,6 +18,7 @@ from api.openai_format import (
     ChatChunks,
     ChatRequestError,
     completion_id,
+    error_object,
     finish_reason,
     question_and_history,
     sources_text,
@@ -105,6 +109,51 @@ async def create_chat_completion(
         answer_status=answered.answer_status,
         trace_id=answered.trace_id,
     )
+
+
+class OpenAIErrorsMiddleware:
+    """Puts ``error``, where the format has it, beside ``detail`` in every refusal under
+    /v1, whoever refused (the key check and the rate limit do before any route runs):
+    chat clients showed an error without its reason."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            await self._app(scope, receive, send)
+            return
+        start: Message | None = None
+        body = b""
+
+        async def send_error(message: Message) -> None:
+            nonlocal start, body
+            if message["type"] == "http.response.start" and message["status"] >= 400:
+                start = message
+                return
+            if start is None or message["type"] != "http.response.body":
+                await send(message)
+                return
+            body += message.get("body", b"")
+            if message.get("more_body"):
+                return
+            written = _with_error(body, start["status"])
+            headers = MutableHeaders(raw=list(start["headers"]))
+            headers["content-length"] = str(len(written))
+            await send({**start, "headers": headers.raw})
+            await send({"type": "http.response.body", "body": written})
+
+        await self._app(scope, receive, send_error)
+
+
+def _with_error(body: bytes, status: int) -> bytes:
+    try:
+        content = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(content, dict) or "detail" not in content:
+        return body
+    return json.dumps({**content, "error": error_object(content["detail"], status)}).encode()
 
 
 def register(app: FastAPI) -> None:

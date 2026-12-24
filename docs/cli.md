@@ -248,8 +248,8 @@ print(reply.model_extra["sources"])  # file, page, section, chunk_id and text of
   options are accepted and not used: the server's settings decide. Images are refused.
 - Text already streamed can't be taken back. In the rare case that the finished answer
   reads differently, it is sent again under "Corrected answer:".
-- `X-Workspace` picks the workspace, as elsewhere. Errors before an answer starts are this
-  API's own (`{"detail": ...}`).
+- `X-Workspace` picks the workspace, as elsewhere. Errors carry the
+  format's `error` object beside this API's own `detail`.
 - A client in another container or on another machine reaches the server by a name: add it
   to `ALLOWED_HOSTS` (`["host.docker.internal"]`). An address or `localhost` needs nothing.
 - With `FOLLOWUPS_ENABLED`, each answer still makes the extra model call for suggested

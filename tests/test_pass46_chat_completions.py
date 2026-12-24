@@ -238,3 +238,26 @@ def test_the_documents_asked_about_can_be_named() -> None:
             client.chat.completions.create(
                 model="m", messages=QUESTION, extra_body={"filenames": []}
             )
+
+
+def test_a_refusal_says_why_where_chat_clients_look() -> None:
+    with _server(api_key=KEY) as http:
+        with pytest.raises(openai.AuthenticationError) as refused:
+            _openai(http, "wrong").chat.completions.create(model="m", messages=QUESTION)
+        assert refused.value.body == {
+            "message": "Missing or invalid API key.",
+            "type": "invalid_request_error",
+            "code": 401,
+        }
+        image: list[Any] = [{"type": "image_url", "image_url": {"url": "data:,x"}}]
+        with pytest.raises(openai.BadRequestError, match="Only text can be asked"):
+            _openai(http, KEY).chat.completions.create(
+                model="m", messages=[{"role": "user", "content": image}]
+            )
+        with pytest.raises(openai.UnprocessableEntityError) as empty:
+            _openai(http, KEY).chat.completions.create(model="m", messages=[])
+        assert "messages: List should have at least 1 item" in str(empty.value.body)
+        # Beside this API's own field, and only under /v1.
+        key = {"Authorization": "Bearer wrong"}
+        assert set(http.get("/v1/models", headers=key).json()) == {"detail", "error"}
+        assert set(http.get("/documents", headers=key).json()) == {"detail"}
