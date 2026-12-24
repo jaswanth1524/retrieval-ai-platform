@@ -12,7 +12,7 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "sparse_embedding_model": "Qdrant/BM25",
     "reranker_model": "jinaai/jina-reranker-v2-base-multilingual",
-    "chunker_version": 10,
+    "chunker_version": 11,
     "rerank_top_k": 8,
     "query_expansion_enabled": false,
     "query_decomposition_enabled": false,
@@ -60,5 +60,67 @@
     "unsupported_numbers_mean": 0.0,
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0
-  }
+  },
+  "examples": [
+    {
+      "question": "What is the boiling point of mercury?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "Who won the 1998 FIFA World Cup?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "How do I bake sourdough bread at home?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "What is the capital of Mongolia?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "Which programming language should our mobile app be rewritten in?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "What dividend does the company pay per share?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "What dental insurance plan do employees get?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "Are pets allowed in the office?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "What is the company's stock ticker?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "Can I expense a gym membership?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "What is the dress code on Fridays?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    },
+    {
+      "question": "How many sick days do contractors get?",
+      "answer_status": "insufficient_context",
+      "labelled": false
+    }
+  ]
 }

@@ -23,6 +23,9 @@ RETRIEVAL_METRICS = ("hit@1", "mrr")
 _RETRIEVAL_LEVELS = ("filename", "chunk")
 # An answer status that counts as answered from the documents.
 _ANSWERED = "answered"
+# The ones that say the documents don't cover it (eval/answer_eval.py's REFUSED_STATUSES,
+# whose import would load the API's modules here): right for an unanswerable question.
+_REFUSED = frozenset({"no_context", "insufficient_context", "empty_scope"})
 
 
 class RunFileError(ValueError):
@@ -142,10 +145,14 @@ def _answer_change(before: dict[str, Any], after: dict[str, Any]) -> tuple[int, 
     direction = 0
     details: list[str] = []
 
+    # Said by either run: one from before rows carried it doesn't.
+    unanswerable = bool(before.get("expect_no_context") or after.get("expect_no_context"))
+
     def score(row: dict[str, Any]) -> tuple[int, int]:
-        answered = 0 if row.get("error") else 1 if row.get("answer_status") == _ANSWERED else 0
+        status = row.get("answer_status")
+        right = status in _REFUSED if unanswerable else status == _ANSWERED
         fact = 1 if row.get("fact_hit") is True else 0
-        return fact, answered
+        return fact, int(right and not row.get("error"))
 
     old_status = "error" if before.get("error") else before.get("answer_status")
     new_status = "error" if after.get("error") else after.get("answer_status")

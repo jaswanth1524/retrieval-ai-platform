@@ -1103,6 +1103,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "baseline-from":
         data = json.loads(args.run.read_text(encoding="utf-8"))
         baseline = {"fingerprint": data["fingerprint"], "metrics": data["metrics"]}
+        # What ``answer_noise`` pairs the questions on, and no more: without the rows a
+        # gate never said whether a drop is one question going the other way.
+        kept = ("question", "fact_hit", "answer_status", "labelled", "error")
+        rows = [{key: row[key] for key in kept if key in row} for row in data.get("examples", [])]
+        if rows:
+            baseline["examples"] = rows
         args.output.write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
         return 0
     if args.command == "models":

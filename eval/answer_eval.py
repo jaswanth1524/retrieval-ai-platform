@@ -633,8 +633,13 @@ def run_answer_eval(
         },
         # ``labelled``: whether the question names relevant files, which answered_rate
         # is measured over (eval/stats.py reads it for the same questions).
+        # ``expect_no_context``: refusing is the right answer (eval/compare.py).
         "examples": [
-            {**row.to_dict(), "labelled": bool(example.relevant_filenames)}
+            {
+                **row.to_dict(),
+                "labelled": bool(example.relevant_filenames),
+                "expect_no_context": example.expect_no_context,
+            }
             for example, row in zip(examples, rows, strict=True)
         ],
     }
