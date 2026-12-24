@@ -1895,8 +1895,9 @@ pages in an older character set, whose text was read wrongly (below).
   has changed.
 - "1.200 Euro" and "48 000 euros" are the same figure as "1,200" and "48,000" when an
   answer's numbers are checked.
-- A citation after the full stop ("…25 days. [2]") was checked as a sentence of its own,
-  and its sentence against every source instead of the cited one.
+- A citation after the full stop ("…25 days. [2]", also "[1], [2]") was checked as a
+  sentence of its own, and its sentence against every source instead of the cited one.
+  Without a space before it ("…25 days.[1] Next…"), two sentences were checked as one.
 
 ### Fixed (pass 46): operations and the command line
 - **A refused request** whose text holds half an emoji, or `NaN` as a number, answered 500

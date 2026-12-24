@@ -79,7 +79,9 @@ _STOPWORDS_OTHER = frozenset(
     )
     for word in words
 ) - {"son", "come", "also", "plus", "hay", "sin", "par", "todo", "war", "no", "on", "in"}
-_LEADING_MARKERS_RE = re.compile(r"(?:\s*" + _CITATION_RE.pattern + r")+")
+_LEADING_MARKERS_RE = re.compile(
+    r"\s*" + _CITATION_RE.pattern + r"(?:[\s,;]*" + _CITATION_RE.pattern + r")*"
+)
 
 
 _NUMBER_UNITS = {
@@ -349,8 +351,11 @@ def figures_missing_across_languages(missing: set[str]) -> set[str]:
     """Of the figures missing from a passage in another language, those it would have
     written as digits: "5 days" is what "f\u00fcnf Tage" says."""
 
+    # Not int() of a long one: Python refuses to read past 4,300 digits.
     return {
-        number for number in missing if not number.isdecimal() or int(number) > _SPELLED_OUT_MAX
+        number
+        for number in missing
+        if not number.isdecimal() or len(number) > 2 or int(number) > _SPELLED_OUT_MAX
     }
 
 

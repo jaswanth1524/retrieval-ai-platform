@@ -59,12 +59,19 @@ _COMMON_WORDS = {
     }.items()
 }
 _LETTERS_RE = re.compile(r"[^\W\d_]+")
+# Words that stand alone: "e2e", "docs.example.com" and "--file" hold letters that are
+# words in Italian or Portuguese.
+_WHOLE_WORD_RE = re.compile(r"(?<![\w./:@-])[^\W\d_]+(?![\w@]|[./:-]\w)")
 # As much of a text as is read: enough to tell, and a long passage costs no more.
 _SAMPLE_CHARS = 4000
 
 
 def _letters(text: str) -> list[str]:
     return [word.lower() for word in _LETTERS_RE.findall(text[:_SAMPLE_CHARS])]
+
+
+def _whole_words(text: str) -> list[str]:
+    return [word.lower() for word in _WHOLE_WORD_RE.findall(text[:_SAMPLE_CHARS])]
 
 
 def _script(words: list[str]) -> str | None:
@@ -102,11 +109,10 @@ def written_in(text: str) -> str | None:
     """A language's code, a script's name when the text isn't in Latin letters, or None
     when the text doesn't show it."""
 
-    words = _letters(text)
-    script = _script(words)
+    script = _script(_letters(text))
     if script != "latin":
         return script
-    (best, most), (_, next_most) = _common_words(words).most_common(2)
+    (best, most), (_, next_most) = _common_words(_whole_words(text)).most_common(2)
     return best if most >= _MIN_WORDS and most >= next_most * _CLEARLY else None
 
 
@@ -116,11 +122,10 @@ def in_another_language(text: str, passages: Iterable[str]) -> bool:
     language isn't asked: a French sentence may read as Spanish too, and is as clearly
     not English."""
 
-    words = _letters(text)
-    script = _script(words)
+    script = _script(_letters(text))
     if script is None:
         return False
-    counts = _common_words(words) if script == "latin" else Counter[str]()
+    counts = _common_words(_whole_words(text)) if script == "latin" else Counter[str]()
     most = max(counts.values(), default=0)
     checked = False
     for passage in passages:

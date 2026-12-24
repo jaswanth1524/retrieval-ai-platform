@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api.citation_checks import query_spans, unsupported_numbers
+from api.citation_checks import query_spans, unsupported_claims, unsupported_numbers
 from api.citation_markers import SourceCitation
 from api.citation_refusals import answer_status, declines_to_answer
 from api.continuation import _drop_restart, drop_restart
@@ -475,6 +475,14 @@ def test_a_marker_after_the_full_stop_stays_with_its_sentence() -> None:
         "* B [1].",
     ]
     assert sentences_of("A claim.\n\n[1]") == ["A claim. [1]"]
+    assert sentences_of("We get 25 days. [1], [2] Next one.") == [
+        "We get 25 days. [1], [2]",
+        "Next one.",
+    ]
+    assert sentences_of("We get 25 days.[1] Next one.[2]") == [
+        "We get 25 days. [1]",
+        "Next one. [2]",
+    ]
     # A marker a sentence is about is its own.
     assert sentences_of("One. [2] says two.\n[1] Three.") == ["One.", "[2] says two.", "[1] Three."]
     assert sentences_of("[1] Only this.") == ["[1] Only this."]
@@ -491,3 +499,17 @@ def test_the_self_check_holds_such_a_sentence_to_the_source_it_cites() -> None:
         (check.sentence, check.status)
         for check in self_check("Staff get 25 days of paid leave. [9]", [leave])
     ] == [("Staff get 25 days of paid leave. [9]", "unsupported")]
+
+
+@pytest.mark.parametrize("space", ["", " "])
+def test_a_citation_against_the_full_stop_backs_only_its_own_sentence(space: str) -> None:
+    chunks = [
+        _chunk("Full-time employees receive 25 days of paid leave."),
+        _chunk("Office parking costs nothing for visitors."),
+    ]
+    answer = (
+        f"Employees receive 25 days of paid leave.{space}[1] "
+        f"Dogs sleep under 40 wooden bridges.{space}[2]"
+    )
+    assert unsupported_claims(answer, chunks) == 1
+    assert unsupported_numbers(answer, chunks) == 1

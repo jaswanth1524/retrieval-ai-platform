@@ -125,6 +125,23 @@ def test_languages_are_told_by_their_common_words_or_script() -> None:
     assert not in_another_language(GERMAN, [ENGLISH, GERMAN])
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Set ALLOWED_HOSTS to docs.example.com (see --help).",
+        "E2E specs by feature, shared e2e/helpers.ts.",
+        "Set the host to docs.example.com, api.example.com or s3.example.com.",
+    ],
+)
+def test_addresses_and_commands_dont_make_english_another_language(text: str) -> None:
+    assert not in_another_language(text, [ENGLISH])
+
+
+def test_a_figure_too_long_to_read_is_only_another_figure() -> None:
+    answer = f"Die Mitarbeiter erhalten Urlaub und das ist die Regel für {'9' * 5000} Tage [1]."
+    assert _statuses(answer, ENGLISH) == (["numbers_differ"], ["numbers_differ"], 0, 1)
+
+
 def test_the_command_line_says_what_was_compared() -> None:
     sentence: dict[str, Any] = {"sentence": "Es sind zwei Wochen.", "status": "other_language"}
     shown = format_checks({"sentences": [sentence]})

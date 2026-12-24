@@ -208,5 +208,7 @@ def cited_numbers(text: str, max_number: int) -> set[int]:
     return numbers
 
 
-# Answer sentences: after a sentence end, and at every line break (lists, headings).
-_ANSWER_SENTENCE_RE = re.compile(r"(?<=[.!?。！？])\s+|\n+")
+# Answer sentences: after a sentence end, and at every line break (lists, headings). Also
+# before a marker written against the full stop ("…25 days.[1] Next…"): with no space to
+# split at, two sentences were checked as one, each backed by the other's source.
+_ANSWER_SENTENCE_RE = re.compile(r"(?<=[.!?。！？])\s+|\n+|(?<=[.!?])(?=\[\d)")
