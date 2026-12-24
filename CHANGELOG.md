@@ -1807,6 +1807,150 @@ elements named `style`, `script` or `template`, whose text was read wrongly (bel
 ### Development (pass 45)
 - `make eval-extraction` scores structured extraction against documents with known values.
 
+Pass 46: fixes from a full review of the codebase, and a short README. No change to answer
+or retrieval settings; the API only gains two routes. **Re-index: recommended** (`docrag
+reindex --stale`, or by itself with `AUTO_REINDEX_STALE`): `CHUNKER_VERSION` is 11, so
+documents indexed before are listed as stale. They keep answering until then. It matters
+most for PDFs, OpenDocument files, CSV files saved by Excel, subtitles, and mail or web
+pages in an older character set, whose text was read wrongly (below).
+
+### Added (pass 46)
+- `docrag ask --questions FILE --since ANSWERS.json`: shows only the answers that changed
+  since an earlier `--json` run and exits 4 when one did, for a nightly job.
+- `CHAT_COMPLETIONS_ENABLED` (off by default): `/v1/chat/completions` and `/v1/models`, so
+  chat apps and scripts written for the OpenAI format can ask your documents. Answers list
+  their sources; the key is sent as `Authorization: Bearer`. See `docs/cli.md`.
+
+### Changed (pass 46)
+- The README is an eighth of its length. The rest moved to pages under `docs/`: features,
+  architecture, command line, getting documents in, operations, evaluation, development.
+- `docrag backup restore` exits 1 when documents were left out because the indexing queue
+  was full, and names them; `docrag add-url --sitemap --wait` exits 1 when the time ran
+  out or the import was cancelled. Both exited 0.
+- `docrag add-url --dry-run` is refused (exit 2) without `--sitemap`: it added the page for
+  real. So is `--archive` with `--folder` or `--name`, which were ignored.
+- Moving a server keeps the settings of a workspace the target already has, and counts a
+  document whose original the bundle doesn't hold as failed.
+- With `FRONT_MATTER_TAGS`, re-indexing an unchanged Markdown file keeps the tags edited
+  since. Turning the setting on no longer tags files already indexed until they change.
+
+### Fixed (pass 46): data that was lost
+- **Deleting a name that is a folder** (`DELETE /documents/reports`) removed the kept
+  earlier versions of every document in it.
+- **Moving a server** (`docrag migrate`) said "0 failed" for documents it had refused, or
+  had no original of. They are counted and named.
+- **An import cut off by a restart** was deleted when Qdrant wasn't up yet at the next
+  start. The server waits for Qdrant now, and keeps the import if it doesn't answer.
+- **`docrag sync --delete`** deleted a document whose file name holds a `"` on every
+  second run.
+- **A file name that isn't UTF-8** (possible on Linux) stopped a whole watched folder, and
+  ended `docrag ingest` or `docrag sync` in a traceback. That file is named and left out;
+  the others are indexed.
+- **In the browser**: a refused API key emptied the saved scopes of conversations; on load,
+  a newer compact copy could replace a long conversation's full history; and a saved
+  answer switched off the protection of long conversations across tabs.
+
+### Fixed (pass 46): text read wrongly
+- **PDF**: in documents of three pages or more, a first or last line ending in `: 123` or
+  `-123` ("Invoice No: 1042", "2024-03-04", "Total: 12") was taken for a page number and
+  dropped. A table with a wrapped cell was indexed twice.
+- **Web pages** at an address ending in `.php`, `.md` or another code or text suffix were
+  indexed as raw HTML. **Delete and add again** a page already stored that way.
+- **Older character sets** (`iso-8859-1`, `gb2312`, `shift_jis`, `euc-kr`) are read as
+  browsers read them, and an unknown one no longer fails the page or its whole sitemap.
+  XML files in a declared encoding other than UTF-8 are read in it. A web page stored
+  garbled has to be deleted and added again.
+- **Zips made on a Mac** had garbled names for accented letters. Importing one again adds
+  the correctly named document beside the garbled one.
+- **Email** with a blank plain-text part lost its HTML text, and one without a declared
+  character set could be garbled.
+- **OpenDocument**: text boxes anchored to the page and numbered paragraphs were dropped,
+  comments were read as cell values, and a cell merged downwards lost its value on the
+  following rows.
+- **CSV**: Excel's `sep=;` line was read as the header, and a quoted value after a comma
+  and a space was split. **Subtitles** in YouTube's style were indexed twice.
+  **PowerPoint** text boxes sharing the title's id, and **RTF** first-page headers and
+  footers, are read.
+- **OCR**: transparent pictures and sideways phone photos are read, and a page that fails
+  is named in the job's warnings.
+
+### Fixed (pass 46): answers and search
+- **Searching several workspaces**: one that found nothing hid the closest passages of the
+  others; archived documents came first; a document in another searched workspace was
+  called missing; a follow-up search lost its original wording.
+- **"Not in your documents"** is also recognised in German, French, Spanish, Italian,
+  Portuguese, Dutch, Chinese and Japanese when the refusal cites a source, and a partial
+  answer with a real figure is no longer marked as a refusal in them.
+- **Checking an answer**: "between twenty and thirty", "9am", "10GB" and a year in a
+  Japanese question were flagged as unsupported numbers, and `docrag recheck` said
+  unchanged answers no longer held. A check refused as busy no longer counts against the
+  rate limit.
+- **Continue** could split a number ("1 20" for 120). Chinese and Japanese search results
+  are highlighted, and follow-up suggestions ending in "？" are kept.
+- An answer in another language than its documents was marked "not backed by its cited
+  passages", sentence after sentence, and a saved one said to no longer hold: the check
+  compares words, which two languages don't share. Such sentences now have the status
+  `other_language` (in `verification` and `/questions/recheck`) and only their figures are
+  compared; they are not verified. A recheck still says to look again once a cited passage
+  has changed.
+- "1.200 Euro" and "48 000 euros" are the same figure as "1,200" and "48,000" when an
+  answer's numbers are checked.
+- A citation after the full stop ("…25 days. [2]") was checked as a sentence of its own,
+  and its sentence against every source instead of the cited one.
+
+### Fixed (pass 46): operations and the command line
+- **A refused request** whose text holds half an emoji, or `NaN` as a number, answered 500
+  instead of 422, on every route that takes JSON.
+- **`docrag reindex --stale`** and the UI's "Re-index" for all out-of-date documents said
+  nothing of those with no original kept, which have to be uploaded again. They are named,
+  and the command exits 1; with `--json` its notes go to stderr.
+- **Continue on an answer cut mid-sentence** went on after the citation added at the cut
+  ("with up to [1]5 unused days"); it goes on from the model's own last word, also after a
+  Continue that failed part way.
+- **The conversation header ran over the Sources panel** when it showed a hosted model's
+  cost, on ordinary laptop widths (1360 and 1440 px) too. In a narrow column the token and
+  cost label and the scope chip are now hidden; closing a side panel brings them back.
+- **The first upload or question on a new server answered a bare 500** when the
+  connection to Hugging Face dropped while the models were being downloaded; it says the
+  models couldn't be loaded and what to check.
+- **A document whose indexing failed because Qdrant went away** said "unexpected server
+  error"; it says the vector store is unavailable, and is counted as that in the metrics.
+- **A migration bundle written in the background** stayed on disk when the server stopped
+  before it was collected, though nothing could download it any more.
+- A backup drill crashed on the damaged file it should have reported, and a restart cleared
+  the alarm of a failed backup. `docrag doctor` no longer warns that keys can be guessed
+  when wrong keys are already limited. Temporary files of a migration cut off by a crash
+  are removed at the next start.
+- Importing a sitemap again could store a page twice, and lost the `folder` of two pages
+  with one name. Refreshing a document with a long name in a folder always failed. The
+  real name in `Content-Disposition: filename*=` is used. The page count was one short
+  when the last passage ran onto the last page.
+- `docrag ask --questions` lost the finished answers when a later request failed, and
+  ignored `--format markdown`. `docrag ingest --keep-paths` ignored the flag for a zip.
+  `--json` is one JSON value in `extract`, `sync`, `check --repair`, `shares delete` and
+  `feedback rate`. A file that isn't UTF-8, and a mistyped `--url`, give a message instead
+  of a traceback.
+- **Interface**: text in the dark side panels is readable in the light theme; Search,
+  Select, All, Delete no longer deletes the open conversation when it doesn't match; one
+  failed poll no longer hides running jobs; "Why this answer?" describes summaries and
+  picked passages correctly; focus returns to the row after cancelling a delete; and
+  several messages that stayed too long are cleared. On a phone, the menu of a
+  conversation opened behind the rows below it, so Rename couldn't be tapped; and a
+  group's heading ("Pinned") cut off the Delete button of its first conversation.
+- Adding a sitemap to a folder a second time reported its unchanged pages as failed.
+- Two servers starting at once on a new Qdrant over gRPC (compose's setting): the second
+  failed its first request or backup with "already exists".
+- MCP: `index_status` names the pages a sitemap import left out; `recheck_answer` marks its
+  quotes as untrusted text, as the other tools do; `create_share` says an answer was cut
+  off, and when it was asked; notes on an answer name the MCP tools, not `docrag` commands;
+  the server no longer logs every request to stderr; `read_document` says
+  which passages it shows ("passages 2-3 of 6").
+
+### Development (pass 46)
+- `harness diff` scored inventing an answer to an unanswerable question as better than
+  refusing it. The committed answer baselines keep their rows, so a small drop is reported
+  as within noise when it is.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

@@ -85,6 +85,17 @@ def test_the_cli_package_carries_the_same_version_and_matching_pins() -> None:
     assert set(cli["scripts"]) == {"docrag", "docrag-mcp"}
 
 
+def test_the_cli_package_ships_every_module() -> None:
+    """The lists are by hand: a module left out breaks only the installed ``docrag``."""
+
+    with (ROOT / "cli/pyproject.toml").open("rb") as handle:
+        targets = tomllib.load(handle)["tool"]["hatch"]["build"]["targets"]
+    modules = {path.name for path in (ROOT / "cli").glob("*.py")}
+
+    assert set(targets["wheel"]["only-include"]) == modules
+    assert set(targets["sdist"]["only-include"]) == modules | {"pyproject.toml"}
+
+
 def test_the_qdrant_image_is_pinned_to_one_version_everywhere() -> None:
     pattern = re.compile(r"qdrant/qdrant:(v\d+\.\d+\.\d+)")
     files = [".env.example", "docker-compose.yml", ".github/workflows/ci.yml"]
