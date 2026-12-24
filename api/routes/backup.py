@@ -268,6 +268,36 @@ def _opened(source: Path | IO[bytes]) -> Iterator[IO[bytes]]:
     yield source
 
 
+def note_outcome(
+    status: BackgroundImport,
+    outcome: ImportResponse,
+    label: str = "",
+    *,
+    missing_is_failure: bool = False,
+) -> None:
+    """Count and name what a background restore didn't queue; ``label`` (a workspace)
+    starts each note. ``missing_is_failure``: a document without an original counts as
+    failed, not skipped (a move, which the old server's documents must survive)."""
+
+    prefix = f"{label}: " if label else ""
+    status.skipped += len(outcome.skipped)
+    if missing_is_failure:
+        status.failed += len(outcome.missing_originals)
+    else:
+        status.skipped += len(outcome.missing_originals)
+    # Cancelled: a document it was waiting to queue was left out, not refused.
+    left_out = [] if status.cancel.is_set() else outcome.deferred
+    status.failed += len(outcome.rejected) + len(left_out)
+    for filename in outcome.rejected:
+        # "b.txt (not in this backup)" says why already.
+        why = "" if filename.endswith(")") else ": refused by restore's rules (or damaged)"
+        status.note(f"{prefix}{filename}{why}")
+    for filename in outcome.missing_originals:
+        status.note(f"{prefix}{filename}: the backup holds no original of it")
+    for filename in left_out:
+        status.note(f"{prefix}{filename}: not queued (the indexing queue stayed full)")
+
+
 def _restore_in_background(
     path: Path | IO[bytes],
     name: str,
@@ -315,21 +345,7 @@ def _restore_in_background(
                 status=status,
                 only=only,
             )
-        status.skipped += len(outcome.skipped) + len(outcome.missing_originals)
-        # Cancelled: a document it was waiting to queue was left out, not refused.
-        left_out = [] if status.cancel.is_set() else outcome.deferred
-        status.failed += len(outcome.rejected) + len(left_out)
-        for filename in outcome.rejected:
-            # "b.txt (not in this backup)" says why already.
-            status.note(
-                filename
-                if filename.endswith(")")
-                else f"{filename}: refused by restore's rules (or damaged)"
-            )
-        for filename in outcome.missing_originals:
-            status.note(f"{filename}: the backup holds no original of it")
-        for filename in left_out:
-            status.note(f"{filename}: not queued (the indexing queue stayed full)")
+        note_outcome(status, outcome)
 
     started = start_import(
         "restore",

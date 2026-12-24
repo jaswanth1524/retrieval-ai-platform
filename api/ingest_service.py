@@ -160,7 +160,11 @@ class IngestService:
             # still decides; this only saves the work.
             precondition()
         if tags is None and self._settings.front_matter_tags:
-            tags = self._front_matter_tags(filename, content)
+            # New or changed files only: the same bytes again (a re-index) keep the
+            # document's tags, which may have been edited since.
+            name = normalize_document_name(filename)
+            if self._repository.content_sha256_of(self._settings, name) != digest:
+                tags = self._front_matter_tags(filename, content)
         parse_start = time.monotonic()
         sections = parse_with_limit(filename, content, self._settings)
         chunk_start = time.monotonic()

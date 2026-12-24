@@ -272,12 +272,14 @@ def diagnose(
                 "Fine on 127.0.0.1; set API_KEY before exposing it.",
             )
         )
-    elif not int(settings.rate_limit_per_minute):
+    elif not int(settings.failed_key_attempts_per_minute) and not int(
+        settings.rate_limit_per_minute
+    ):
         found.append(
             Finding(
                 "note",
-                "RATE_LIMIT_PER_MINUTE",
-                "With a key and no rate limit (0), a wrong key can be guessed at full speed.",
+                "FAILED_KEY_ATTEMPTS_PER_MINUTE",
+                "With a key and no limit on wrong ones (0), a key can be guessed at full speed.",
             )
         )
 

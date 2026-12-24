@@ -52,3 +52,36 @@ def test_an_interrupted_reindex_is_started_again_and_an_upload_is_not(
     assert [(a["event"], a["job_id"], a["scheduled"]) for a in audited] == [
         ("job.retry", reindex.id, True)
     ]
+
+
+def test_an_interrupted_fetch_asks_for_the_name_without_its_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fetched name can't carry folders: with them, a long one was refused (pass 46)."""
+
+    import api.main as main
+
+    path = str(tmp_path / "jobs.db")
+    before = SqliteIngestJobStore(path, max_retained=10)
+    job = before.create("reports/q1/page.html", kind="url", source_url="https://example.com/a")
+    before.update(job.id, state="embedding")
+    restarted = SqliteIngestJobStore(path, max_retained=10)
+
+    asked: list[str] = []
+
+    def fetch_document(url: str, *args: Any, filename: str, **kwargs: Any) -> None:
+        asked.append(filename)
+
+    def enqueue_refetched(job: Any, *args: Any) -> DocumentJobAcceptedResponse:
+        return DocumentJobAcceptedResponse(job_id="new", filename=job.filename, state="queued")
+
+    monkeypatch.setattr(main, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(main, "fetch_document", fetch_document)
+    monkeypatch.setattr(main, "enqueue_refetched", enqueue_refetched)
+    monkeypatch.setattr(main, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+
+    settings = make_settings(job_store_backend="sqlite", url_ingest_enabled=True)
+    assert main.requeue_interrupted_jobs(settings) == ["new"]
+    assert asked == ["page.html"]

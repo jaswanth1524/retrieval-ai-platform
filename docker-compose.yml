@@ -124,8 +124,8 @@ services:
     security_opt:
       - no-new-privileges:true
     # The reranker peaks around 1.4 GB with the default int8 model and 2.3-2.7 GB with fp32
-    # (RERANKER_ONNX_FILE=; README "Latency"). A cap keeps a runaway request from taking
-    # the whole Docker VM down with it; restart brings it back.
+    # (RERANKER_ONNX_FILE=; docs/architecture.md "Latency"). A cap keeps a runaway request
+    # from taking the whole Docker VM down with it; restart brings it back.
     mem_limit: ${API_MEM_LIMIT:-4g}
     # Parsing runs in child processes: a bound on how many tasks (processes and their
     # threads: model runtimes size thread pools by core count), so a runaway can't
@@ -178,7 +178,7 @@ services:
       - model_cache:/home/app/.cache
       - docrag_data:/app/data
       # Keep the index in step with a host folder: mount it read-only and set
-      # WATCH_DIR=/app/watched in .env (README "Watched folder"). The API runs as uid 1000:
+      # WATCH_DIR=/app/watched in .env (docs/documents.md). The API runs as uid 1000:
       # files only their owner can read must be owned by uid 1000 on the host (or be
       # world-readable), or the watcher skips them.
       # - ./my-documents:/app/watched:ro

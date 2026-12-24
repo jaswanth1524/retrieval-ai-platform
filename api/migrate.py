@@ -26,7 +26,6 @@ import time
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, Any
@@ -306,21 +305,6 @@ def read_manifest(bundle: zipfile.ZipFile) -> dict[str, Any]:
     return manifest
 
 
-@dataclass
-class WorkspaceUnpacked:
-    name: str
-    # "snapshot" (the index came back as it was), "originals" (indexed again from them),
-    # or "skipped" (see note).
-    how: str
-    documents: int = 0
-    note: str = ""
-
-
-@dataclass
-class Unpacked:
-    workspaces: list[WorkspaceUnpacked] = field(default_factory=list)
-
-
 def _extract(bundle: zipfile.ZipFile, member: str, directory: Path | None) -> Path:
     """One member copied to a temporary file (a nested zip, or a snapshot to upload)."""
 
@@ -332,7 +316,10 @@ def _extract(bundle: zipfile.ZipFile, member: str, directory: Path | None) -> Pa
             f"The bundle's {member} expands to {declared // (1024 * 1024)} MB and only "
             f"{free // (1024 * 1024)} MB are free in {folder}."
         )
-    handle = tempfile.NamedTemporaryFile(prefix="docrag-migrate-", delete=False, dir=directory)
+    # ".zip" whatever it holds: imports.leftover sweeps "docrag-*.zip" after a crash.
+    handle = tempfile.NamedTemporaryFile(
+        prefix="docrag-migrate-", suffix=".zip", delete=False, dir=directory
+    )
     path = Path(handle.name)
     try:
         with handle, bundle.open(member) as source:
@@ -358,6 +345,7 @@ def store_originals(
     max_members: int | None = None,
     lock_key: Callable[[str], str] | None = None,
     indexed_sha256: Callable[[str], str | None] | None = None,
+    rejected: list[str] | None = None,
 ) -> int:
     """Put a backup's originals and versions straight into ``raw_store`` (when
     originals are kept here) and its ratings into ``feedback_store``, indexing nothing:
@@ -367,7 +355,8 @@ def store_originals(
     stored under it, as an upload stores one, so one arriving meanwhile isn't
     overwritten half way by the bundle's. ``indexed_sha256`` (a document's indexed
     content hash) keeps one that arrived *before* the bundle's turn: when the stored
-    original is what is indexed and the bundle's is not, the stored one is newer."""
+    original is what is indexed and the bundle's is not, the stored one is newer.
+    ``rejected`` collects the originals refused here (too large, damaged)."""
 
     stored = 0
 
@@ -392,7 +381,7 @@ def store_originals(
         return DocumentJobAcceptedResponse(job_id="", filename=filename, state="queued")
 
     with backup.open("rb") as handle:
-        restore_backup(
+        outcome = restore_backup(
             handle,
             existing_filenames=set(),
             max_original_bytes=max_bytes,
@@ -405,6 +394,8 @@ def store_originals(
             stored=False,
             max_members=max_members,
         )
+    if rejected is not None:
+        rejected.extend(outcome.rejected)
     if raw_store is not None:
         # Their details (tags, sources) are in the recovered index: written beside the
         # originals at the next listing.

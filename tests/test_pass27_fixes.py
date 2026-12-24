@@ -166,7 +166,7 @@ def test_an_archive_from_url_whose_record_cannot_be_written_leaves_no_zip(
         "api.routes.documents_url.fetch_document",
         functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
     )
-    monkeypatch.setattr("api.routes.documents_url.remember", full_disk)
+    monkeypatch.setattr("api.routes.documents_write.remember", full_disk)
     spool = tmp_path / "spool"
     clear_dependency_caches()
     app = hermetic_app(

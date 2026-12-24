@@ -796,7 +796,7 @@ def drill_backup(
                 continue
             try:
                 content = _read_capped(archive, info, max_original_bytes)
-            except _UNREADABLE_MEMBER:
+            except _UnreadableMemberError:  # what _read_capped raises for damage
                 content = None
             if content is None:
                 report.documents.append(

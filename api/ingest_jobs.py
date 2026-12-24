@@ -18,6 +18,7 @@ from api.documents import (
     DocumentSource,
 )
 from api.embeddings import EmbeddingError
+from api.errors import VECTOR_STORE_UNAVAILABLE, is_vector_store_unavailable
 from api.ingestion import (
     ClosedForWorkError,
     IngestionError,
@@ -149,6 +150,9 @@ def cancel_ingest_job(job_id: str) -> CancelOutcome:
 def job_error_message(exc: Exception) -> str:
     if isinstance(exc, INGEST_USER_FACING_ERRORS):
         return str(exc)
+    # Qdrant lost part way arrives as the client's own error, not as ours.
+    if is_vector_store_unavailable(exc):
+        return VECTOR_STORE_UNAVAILABLE
     return "Ingestion failed due to an unexpected server error."
 
 
@@ -169,7 +173,7 @@ def ingest_error_type(exc: Exception) -> str:
         return "embedding"
     if isinstance(exc, CollectionSchemaError):
         return "collection_schema"
-    if isinstance(exc, VectorStoreUnavailableError):
+    if isinstance(exc, VectorStoreUnavailableError) or is_vector_store_unavailable(exc):
         return "vector_store_unavailable"
     return "unexpected"
 

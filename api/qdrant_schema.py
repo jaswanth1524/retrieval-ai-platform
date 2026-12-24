@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from threading import Lock
 from weakref import WeakKeyDictionary
 
+import grpc
 from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
@@ -496,11 +497,13 @@ def _ensure_collection_against_qdrant(
                 created=True,
                 embedding_model_tag=settings.embedding_model_tag,
             )
-        except UnexpectedResponse:
+        except (UnexpectedResponse, grpc.RpcError):
             # A concurrent process (a separate server instance, outside this
             # in-process lock's reach) may have created it between our exists-check
-            # and this call. Fall through to validation only if it genuinely exists
-            # now; otherwise this was a real failure.
+            # and this call. Over gRPC, which compose uses, the refusal is an RpcError:
+            # not caught, it failed the request or backup of the server that lost.
+            # Fall through to validation only if it genuinely exists now; otherwise
+            # this was a real failure.
             if not client.collection_exists(collection_name):
                 raise
 

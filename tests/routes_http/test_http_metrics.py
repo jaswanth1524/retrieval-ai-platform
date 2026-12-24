@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from api.dependencies import get_ingest_backlog
+from api.metrics import question_slots_in_use
 from api.version import app_version
 from tests.routes_http.support import ApiTestContext, keyed_client, upload_and_wait
 
@@ -36,8 +38,12 @@ def test_answers_are_counted_by_grounding_status_including_cache_hits(
 
 
 def test_build_info_and_gauges_are_exported(api_context: ApiTestContext) -> None:
+    # One gauge for the process: tests that take slots by hand leave it raised.
+    question_slots_in_use.set(0)
     assert upload_and_wait(api_context.client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
     api_context.client.get("/documents")
+    # A job reads "done" a moment before its place in the backlog is given back.
+    get_ingest_backlog().wait_for_release(0, timeout=10)
 
     body = api_context.client.get("/metrics").text
 

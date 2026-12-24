@@ -343,8 +343,7 @@ def test_filename_metadata_reports_the_oldest_chunker_version_and_legacy_as_none
     assert metadata["current.md"].chunker_version == 3
     assert metadata["mixed.md"].chunker_version == 2
     assert metadata["legacy.md"].chunker_version is None
-    assert repository.uploaded_at_for_filename(settings, "mixed.md") == 100.0
-    assert repository.uploaded_at_for_filename(settings, "absent.md") is None
+    assert metadata["mixed.md"].uploaded_at == 100.0
 
 
 def test_a_collection_deleted_under_a_running_process_is_recreated_not_a_500() -> None:
