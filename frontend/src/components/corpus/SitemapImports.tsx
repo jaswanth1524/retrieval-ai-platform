@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, apiErrorMessage } from '../../api/client';
+import { ApiClientError, api, apiErrorMessage } from '../../api/client';
 import type { SitemapImportResponse } from '../../api/types';
 
 /** How often imports are read while one runs, and otherwise. */
@@ -16,20 +16,18 @@ const FINISHED_SHOWN_MS = 10 * 60_000;
 export default function SitemapImports({
   workspace,
   canCancel,
-  refreshKey = 0,
 }: {
   workspace: string;
   canCancel: boolean;
-  /** Bumped when an import was just started here: read again at once. */
-  refreshKey?: number;
 }) {
   const [imports, setImports] = useState<SitemapImportResponse[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Kept through a failed poll: one running is still read at the fast pace.
+    let running = false;
     const poll = async () => {
-      let running = false;
       if (document.visibilityState !== 'hidden') {
         try {
           const response = await api.listSitemapImports(controller.signal, workspace);
@@ -40,9 +38,15 @@ export default function SitemapImports({
           );
           setImports(shown);
           running = shown.some((item) => item.finished_at == null);
-        } catch {
+        } catch (err) {
           if (controller.signal.aborted) return;
-          setImports([]); // an older server, or a refused key
+          // An older server (404) or a refused key: nothing to show. A failed poll keeps
+          // what is shown, as BackgroundImports does.
+          const status = err instanceof ApiClientError ? err.statusCode : undefined;
+          if (status !== undefined && status < 500) {
+            setImports([]);
+            running = false;
+          }
         }
       }
       timer = setTimeout(() => void poll(), running ? SITEMAP_RUNNING_POLL_MS : SITEMAP_IDLE_POLL_MS);
@@ -58,7 +62,7 @@ export default function SitemapImports({
       clearTimeout(timer);
       window.removeEventListener(SITEMAP_STARTED_EVENT, now);
     };
-  }, [workspace, refreshKey]);
+  }, [workspace]);
 
   if (imports.length === 0) return null;
   return (

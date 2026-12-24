@@ -195,6 +195,8 @@ describe('useCorpus', () => {
     });
     api.deleteDocument.mockResolvedValue({ filename: 'b.md', points_deleted: 1 });
     await act(() => result.current.handleDeleteDocument('b.md'));
+    // It is asked for again: the delete isn't in it.
+    api.listDocuments.mockResolvedValueOnce({ filenames: ['a.md'], chunk_counts: {} });
     answerSlowListing({ filenames: ['a.md', 'b.md'], chunk_counts: {}, tags: { 'b.md': ['x'] } });
     await act(() => slow);
 

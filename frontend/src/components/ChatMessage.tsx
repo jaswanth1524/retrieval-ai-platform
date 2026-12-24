@@ -467,7 +467,12 @@ function ChatMessage({
               </div>
             )}
             {!engineerMode && !showSkeleton && streamStage === undefined && turn.content && !turn.incomplete && (
-              <WhyThisAnswer turn={turn} weakSupportBelow={weakSupportBelow} />
+              <WhyThisAnswer
+                turn={turn}
+                weakSupportBelow={weakSupportBelow}
+                summary={regenerateTask !== undefined}
+                picked={Boolean(regenerateNarrowing?.chunk_ids?.length)}
+              />
             )}
             {showMeta && timings && (
               <div className="chat-message__engineer-meta mono">

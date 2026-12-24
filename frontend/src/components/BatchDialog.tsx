@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiClientError, api, apiErrorMessage } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 import type { BatchJobResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
+import { useFollowedJob } from '../hooks/useFollowedJob';
 import { batchCsv, batchMarkdown, batchQuestions, MAX_BATCH_QUESTIONS } from '../utils/batch';
 import { downloadFile } from '../utils/exportChat';
 import './SummaryDialog.css';
@@ -9,9 +10,6 @@ import './VerifyDialog.css';
 import { batchStateLabel } from '../utils/stateLabels';
 
 const POLL_MS = 2000;
-// Polls that may fail in a row (backing off) before the dialog stops and offers Resume.
-const MAX_POLL_FAILURES = 5;
-const FINISHED = new Set(['done', 'cancelled', 'failed']);
 
 interface BatchDialogProps {
   /** Documents the conversation is scoped to: the questions are asked of those. */
@@ -42,80 +40,21 @@ export default function BatchDialog({
   const [workspace] = useState(openedIn);
   const dialogRef = useDialog(true, onClose);
   const [text, setText] = useState('');
-  const [job, setJob] = useState<BatchJobResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const alive = useRef(true);
-  useEffect(() => {
-    // Set again on mount: StrictMode (dev) mounts twice, and a flag only ever cleared
-    // dropped every response, leaving the panel on its skeleton.
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      if (timer.current !== null) clearTimeout(timer.current);
-    };
-  }, []);
-  // Answers are on screen: a batch gone from the server leaves them there.
-  const shownRef = useRef(false);
-  shownRef.current = job !== null;
+  const { job, setJob, running, error, setError, lost, clearErrors, follow, resume, reset, alive } =
+    useFollowedJob<BatchJobResponse>({
+      read: (batchId) => api.batch(batchId, undefined, workspace),
+      pollMs: POLL_MS,
+      resumeId: resumeBatchId,
+      onGone: () => onStarted?.(null),
+      lostMessage: 'Lost track of the batch.',
+    });
   const questions = batchQuestions(text);
   const scoped = filenames && filenames.length > 0 ? filenames : undefined;
 
-  // Lost track after several failed polls in a row: Resume follows it again.
-  const [lost, setLost] = useState<string | null>(null);
-  const follow = (batchId: string, failures = 0, delay = POLL_MS) => {
-    // One chain of polls at a time: Resume and Start could each begin one.
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      api
-        .batch(batchId, undefined, workspace)
-        .then((latest) => {
-          if (!alive.current) return;
-          setJob(latest);
-          setError(null);
-          if (!FINISHED.has(latest.state)) follow(batchId);
-        })
-        .catch((err) => {
-          if (!alive.current) return;
-          if (err instanceof ApiClientError && err.statusCode === 404) {
-            // Gone from the server (finished long ago, or a restart): not resumed again.
-            onStarted?.(null);
-            // Reopened onto it with nothing shown yet: the form. Answers on screen stay
-            // (and can still be saved), with the error.
-            if (!shownRef.current) return;
-            setError(apiErrorMessage(err, 'Lost track of the batch.'));
-            // Not running any more as far as anyone can tell: no Stop that would 404
-            // too, and New batch is offered.
-            setJob((current) => (current && !FINISHED.has(current.state) ? { ...current, state: 'failed' } : current));
-            return;
-          }
-          // One failed poll (a blip, a restart) used to stop the dialog following for good.
-          if (failures + 1 < MAX_POLL_FAILURES) {
-            follow(batchId, failures + 1, Math.min(POLL_MS * 2 ** (failures + 1), 30_000));
-            return;
-          }
-          setError(apiErrorMessage(err, 'Lost track of the batch.'));
-          setLost(batchId);
-        });
-    }, delay);
-  };
-  const resume = (batchId: string) => {
-    setLost(null);
-    setError(null);
-    follow(batchId, 0, 0);
-  };
-  // Reopened: the batch started last time, as it is now.
-  useEffect(() => {
-    if (resumeBatchId) follow(resumeBatchId, 0, 0);
-    // Once, on open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const start = () => {
     setStarting(true);
-    setError(null);
-    setLost(null);
+    clearErrors();
     api
       .startBatch(questions, scoped, workspace)
       .then(({ batch_id, total }) => {
@@ -128,7 +67,6 @@ export default function BatchDialog({
       .finally(() => alive.current && setStarting(false));
   };
 
-  const running = job !== null && !FINISHED.has(job.state);
   // Start (or a reopen onto a batch) unmounts the textarea and button that had focus:
   // focus goes to the progress line rather than to the page behind the dialog.
   const progressRef = useRef<HTMLParagraphElement>(null);
@@ -228,7 +166,7 @@ export default function BatchDialog({
             <button
               type="button"
               onClick={() => {
-                setJob(null);
+                reset();
                 setText('');
                 onStarted?.(null);
               }}
@@ -242,7 +180,7 @@ export default function BatchDialog({
               Resume
             </button>
           )}
-          {running && (
+          {running && job && (
             <button
               type="button"
               onClick={() =>

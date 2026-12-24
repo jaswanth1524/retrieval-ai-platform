@@ -40,14 +40,31 @@ export function keepPassageText(incoming: Conversation, mine: Conversation): Con
  *
  * localStorage keeps the last CHAT_STORAGE_MAX_TURNS turns (fewer on a quota fallback).
  * Merged over this tab's longer copy as-is, the next IndexedDB save stored the cut copy
- * and the older turns were gone for good. Only a copy of exactly a cap's length, whose
- * first turn this tab has further in, is treated as cut. */
+ * and the older turns were gone for good. A cut copy is a cap's last turns, after any
+ * saved answers (with their questions) kept from further back; anything else is whole. */
 export function keepOlderTurns(incoming: Conversation, mine: Conversation): Conversation {
-  const length = incoming.turns.length;
-  if (length !== CHAT_STORAGE_MAX_TURNS && length !== CHAT_STORAGE_FALLBACK_TURNS) return incoming;
-  const start = mine.turns.findIndex((turn) => turn.id === incoming.turns[0]?.id);
-  if (start <= 0) return incoming;
-  return { ...incoming, turns: [...mine.turns.slice(0, start), ...incoming.turns] };
+  for (const cap of [CHAT_STORAGE_MAX_TURNS, CHAT_STORAGE_FALLBACK_TURNS]) {
+    const extra = incoming.turns.length - cap;
+    if (extra < 0) continue;
+    const early = incoming.turns.slice(0, extra);
+    const onlySaved = early.every(
+      (turn, index) => turn.saved || (turn.role === 'user' && incoming.turns[index + 1]?.saved),
+    );
+    if (!onlySaved) continue;
+    const start = mine.turns.findIndex((turn) => turn.id === incoming.turns[extra]?.id);
+    // No turns between them that this tab has and the copy lacks: nothing was cut.
+    if (start <= extra) continue;
+    const kept = new Map(early.map((turn) => [turn.id, turn]));
+    const older = mine.turns.slice(0, start).map((turn) => {
+      const theirs = kept.get(turn.id);
+      if (theirs || !turn.saved) return theirs ?? turn;
+      // A cut copy keeps every saved answer: one missing from it was unsaved there.
+      const { saved: _saved, ...unsaved } = turn;
+      return unsaved;
+    });
+    return { ...incoming, turns: [...older, ...incoming.turns.slice(extra)] };
+  }
+  return incoming;
 }
 /** Both tabs' deletes, newest per id, without the ones old enough to forget. */
 function mergeTombstones(
@@ -132,6 +149,14 @@ export function mergeConversations(
         mine ? keepOlderTurns(keepPassageText(conversation, mine), mine) : conversation,
       );
       changed = true;
+    } else if (preferIncomingOnTie && conversation.id !== streamingId) {
+      // On load, localStorage's newer copy wins (a rename just before the tab closed), but
+      // it is the compact one: the turns and passage text it dropped are in IndexedDB's.
+      const filled = keepOlderTurns(keepPassageText(mine, conversation), conversation);
+      if (filled !== mine) {
+        byId.set(conversation.id, filled);
+        changed = true;
+      }
     }
   }
   const tombstonesChanged =

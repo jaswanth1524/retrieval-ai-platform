@@ -29,8 +29,9 @@ export default function BackgroundImports({
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Kept through a failed poll: one running is still read at the fast pace.
+    let running = false;
     const poll = async () => {
-      let running = false;
       if (document.visibilityState !== 'hidden') {
         try {
           const response = await api.listBackgroundImports(controller.signal, workspace);
@@ -47,7 +48,10 @@ export default function BackgroundImports({
           // connection keeps what is shown — a running import and its Cancel button
           // used to vanish on one failed poll.
           const status = err instanceof ApiClientError ? err.statusCode : undefined;
-          if (status !== undefined && status < 500) setImports([]);
+          if (status !== undefined && status < 500) {
+            setImports([]);
+            running = false;
+          }
         }
       }
       timer = setTimeout(() => void poll(), running ? RUNNING_POLL_MS : IDLE_POLL_MS);

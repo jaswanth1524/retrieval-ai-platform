@@ -221,3 +221,33 @@ export function loadStorage(): ChatStorageV2 {
     return emptyStorage();
   }
 }
+
+/** Every conversation (or those filed under ``label``) as the JSON an import reads. */
+export function conversationsJson(conversations: Conversation[], label?: string): string {
+  return JSON.stringify(
+    {
+      docrag_conversations: conversations
+        .filter((conversation) => conversation.turns.length > 0)
+        // Only those filed under ``label``, when one is given.
+        .filter(
+          (conversation) =>
+            label === undefined ||
+            (conversation.labels ?? []).some(
+              (each) => each.toLocaleLowerCase() === label.toLocaleLowerCase(),
+            ),
+        )
+        .sort(byRecentUse)
+        // With its dates: an import keeps them (importConversations), and without
+        // them every imported conversation read as used just now.
+        .map((conversation) => ({
+          title: conversation.title,
+          createdAt: conversation.createdAt,
+          updatedAt: conversation.updatedAt,
+          ...(conversation.labels?.length ? { labels: conversation.labels } : {}),
+          turns: conversation.turns,
+        })),
+    },
+    null,
+    2,
+  );
+}

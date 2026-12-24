@@ -15,6 +15,7 @@ import type { SavedAnswer } from '../hooks/useChat';
 import type { SavedVerdict } from '../hooks/useSavedVerdicts';
 import { SOURCE_CHANGE_HINTS, type SourceChange } from '../utils/citationFreshness';
 import { formatRelativeTime } from '../utils/relativeTime';
+import { isImeComposing } from '../utils/keyboard';
 import { normalized } from '../utils/questions';
 import { sliceWhole } from '../utils/text';
 import './UnansweredPanel.css';
@@ -198,6 +199,14 @@ function SavedPanel({
       root.querySelector<HTMLElement>('[data-testid="saved-filter"], [data-testid="saved-empty"]');
     target?.focus();
   }, [answers]);
+  // The note's field closes: focus goes back to the button that opened it, not to <body>.
+  const closeNote = () => {
+    [...(listRef.current?.querySelectorAll<HTMLElement>('[data-saved-key]') ?? [])]
+      .find((row) => row.dataset.savedKey === editing?.key)
+      ?.querySelector<HTMLElement>('[data-testid="saved-note-edit"]')
+      ?.focus();
+    setEditing(null);
+  };
   const checkableCount = answers.filter((item) => checkable(item, workspace)).length;
   const needle = normalized(useDeferredValue(filter));
   const shown = useMemo(
@@ -305,7 +314,7 @@ function SavedPanel({
                   onSubmit={(event) => {
                     event.preventDefault();
                     onSetNote?.(item.conversationId, item.turn.id, editing.text);
-                    setEditing(null);
+                    closeNote();
                   }}
                 >
                   <textarea
@@ -316,7 +325,10 @@ function SavedPanel({
                     aria-label="Your note on this answer"
                     autoFocus
                     onKeyDown={(event) => {
-                      if (event.key === 'Escape') setEditing(null);
+                      if (isImeComposing(event) || event.key !== 'Escape') return;
+                      // Closes the note only, not the drawer this panel may sit in.
+                      event.stopPropagation();
+                      closeNote();
                     }}
                     data-testid="saved-note-input"
                   />
@@ -324,7 +336,7 @@ function SavedPanel({
                     <button type="submit" data-testid="saved-note-save">
                       Save note
                     </button>
-                    <button type="button" onClick={() => setEditing(null)}>
+                    <button type="button" onClick={closeNote}>
                       Cancel
                     </button>
                   </span>

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ApiClientError, api, apiErrorMessage } from '../../api/client';
+import { api, apiErrorMessage } from '../../api/client';
 import type { ExtractedValueResponse, ExtractionResponse } from '../../api/types';
 import { useDialog } from '../../hooks/useDialog';
+import { useFollowedJob } from '../../hooks/useFollowedJob';
 import {
   deleteFieldList,
   extractionCsv,
@@ -19,9 +20,6 @@ import '../SummaryDialog.css';
 import '../VerifyDialog.css';
 
 const POLL_MS = 1500;
-// Polls that may fail in a row (backing off) before the dialog stops and offers Resume.
-const MAX_POLL_FAILURES = 5;
-const FINISHED = new Set(['done', 'cancelled', 'failed']);
 
 export interface ExtractionDialogProps {
   filenames: string[];
@@ -57,68 +55,22 @@ export default function ExtractionDialog({
   const [workspace] = useState(openedIn);
   const dialogRef = useDialog(!hidden, onClose);
   const [text, setText] = useState('');
-  const [job, setJob] = useState<ExtractionResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { job, setJob, running, error, setError, lost, clearErrors, follow, resume, reset, alive } =
+    useFollowedJob<ExtractionResponse>({
+      read: (id) => api.extraction(id, undefined, workspace),
+      pollMs: POLL_MS,
+      resumeId,
+      onGone: () => onStarted?.(null),
+      lostMessage: 'Lost track of the extraction.',
+    });
   const [starting, setStarting] = useState(false);
-  const [lost, setLost] = useState<string | null>(null);
   const [lists, setLists] = useState<FieldList[]>(() => loadFieldLists());
   const [listName, setListName] = useState('');
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const alive = useRef(true);
-  const shownRef = useRef(false);
-  shownRef.current = job !== null;
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      if (timer.current !== null) clearTimeout(timer.current);
-    };
-  }, []);
   const fields = parseFields(text);
-
-  const follow = (id: string, failures = 0, delay = POLL_MS) => {
-    // One chain of polls at a time: Resume and Start could each begin one.
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      api
-        .extraction(id, undefined, workspace)
-        .then((latest) => {
-          if (!alive.current) return;
-          setJob(latest);
-          setError(null);
-          if (!FINISHED.has(latest.state)) follow(id);
-        })
-        .catch((err) => {
-          if (!alive.current) return;
-          if (err instanceof ApiClientError && err.statusCode === 404) {
-            // Gone from the server (a restart, or forgotten): not resumed again.
-            onStarted?.(null);
-            if (!shownRef.current) return;
-            setError(apiErrorMessage(err, 'Lost track of the extraction.'));
-            setJob((current) => (current && !FINISHED.has(current.state) ? { ...current, state: 'failed' } : current));
-            return;
-          }
-          // One failed poll (a blip, a restart) must not stop the dialog following.
-          if (failures + 1 < MAX_POLL_FAILURES) {
-            follow(id, failures + 1, Math.min(POLL_MS * 2 ** (failures + 1), 30_000));
-            return;
-          }
-          setError(apiErrorMessage(err, 'Lost track of the extraction.'));
-          setLost(id);
-        });
-    }, delay);
-  };
-  // Reopened: the extraction started last time, as it is now.
-  useEffect(() => {
-    if (resumeId) follow(resumeId, 0, 0);
-    // Once, on open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const start = () => {
     setStarting(true);
-    setError(null);
-    setLost(null);
+    clearErrors();
     api
       .startExtraction({ fields, filenames }, workspace)
       .then(({ extraction_id, total }) => {
@@ -149,7 +101,6 @@ export default function ExtractionDialog({
     onOpenSource(source.filename, source.chunk_id, quotes.length ? quotes : undefined, workspace);
   };
 
-  const running = job !== null && !FINISHED.has(job.state);
   const chosen = lists.find((item) => item.name === listName);
   // On the page itself, not inside the corpus panel that opens it: there it took the
   // dark panel's text colour, and in the narrow-screen drawer it was positioned against
@@ -352,11 +303,7 @@ export default function ExtractionDialog({
           {lost !== null && (
             <button
               type="button"
-              onClick={() => {
-                setLost(null);
-                setError(null);
-                follow(lost, 0, 0);
-              }}
+              onClick={() => resume(lost)}
               data-testid="extraction-resume"
             >
               Resume
@@ -366,8 +313,7 @@ export default function ExtractionDialog({
             <button
               type="button"
               onClick={() => {
-                setJob(null);
-                setError(null);
+                reset();
                 onStarted?.(null);
               }}
               data-testid="extraction-new"

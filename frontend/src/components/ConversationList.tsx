@@ -125,14 +125,11 @@ function ConversationList({
     () => listedConversations(conversations, filter, workspaceFilter, labelFilter),
     [conversations, filter, workspaceFilter, labelFilter],
   );
+  const isMatch = (conversation: ConversationSummary) =>
+    !needle || conversation.title.toLowerCase().includes(needle) || matches.has(conversation.id);
   // The active conversation always stays listed, so the list never hides where you are.
   const visible = needle
-    ? ordered.filter(
-        (conversation) =>
-          conversation.id === activeId ||
-          conversation.title.toLowerCase().includes(needle) ||
-          matches.has(conversation.id),
-      )
+    ? ordered.filter((conversation) => conversation.id === activeId || isMatch(conversation))
     : ordered;
   const visibleKey = visible.map((conversation) => conversation.id).join(',');
   // What a bulk action acts on: the picked rows still listed. A search or filter typed
@@ -203,18 +200,19 @@ function ConversationList({
   };
 
   // Conversation whose row should take focus back once its rename field closes from the
-  // keyboard: the field unmounts, which otherwise dropped focus to <body>. Not on blur,
-  // which means focus already went somewhere the user chose.
+  // keyboard, or its delete is cancelled: the field or button unmounts, which otherwise
+  // dropped focus to <body>. Not on blur, which means focus already went somewhere the
+  // user chose.
   const refocusRowIdRef = useRef<string | null>(null);
   useEffect(() => {
     const id = refocusRowIdRef.current;
-    if (editingId !== null || labelingId !== null || id === null) return;
+    if (editingId !== null || labelingId !== null || confirmingDeleteId !== null || id === null) return;
     refocusRowIdRef.current = null;
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-conversation-id]') ?? [])].find(
       (candidate) => candidate.dataset.conversationId === id,
     );
     row?.querySelector<HTMLElement>('.conversation-list__select')?.focus();
-  }, [editingId, labelingId]);
+  }, [editingId, labelingId, confirmingDeleteId]);
 
   const commitEditing = () => {
     if (editingId && draftTitle.trim()) onRename(editingId, draftTitle);
@@ -439,7 +437,9 @@ function ConversationList({
               <button
                 type="button"
                 className="conversation-list__label"
-                onClick={() => setPicked(new Set(visible.map((c) => c.id)))}
+                // Not the open one when the search didn't find it: listed all the same, it
+                // was deleted with the others.
+                onClick={() => setPicked(new Set(visible.filter(isMatch).map((c) => c.id)))}
                 data-testid="conversation-select-all"
               >
                 All
@@ -557,7 +557,10 @@ function ConversationList({
                 className="conversation-list__confirm"
                 prompt="Delete this conversation?"
                 confirmLabel="Delete"
-                onCancel={() => setConfirmingDeleteId(null)}
+                onCancel={() => {
+                  refocusRowIdRef.current = conversation.id;
+                  setConfirmingDeleteId(null);
+                }}
                 onConfirm={() => {
                   refocusIndexRef.current = index;
                   onDelete(conversation.id);

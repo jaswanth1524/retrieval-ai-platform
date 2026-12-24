@@ -37,6 +37,27 @@ export interface BasketPassage {
   addedAt: number;
 }
 
+/** What the basket keeps of a passage of ``filename``: its place, and how it starts. */
+export function basketPassage(
+  filename: string,
+  from: {
+    chunk_id: string;
+    page: number;
+    page_end?: number | null;
+    section: string;
+    text?: string | null;
+  },
+): Omit<BasketPassage, 'workspace' | 'addedAt'> {
+  return {
+    chunkId: from.chunk_id,
+    filename,
+    page: from.page,
+    pageEnd: from.page_end ?? null,
+    section: from.section,
+    snippet: (from.text ?? '').replace(/\s+/g, ' ').slice(0, 200),
+  };
+}
+
 function text(value: unknown, max = MAX_FIELD_CHARS): string | null {
   return typeof value === 'string' && value.length > 0 ? value.slice(0, max) : null;
 }

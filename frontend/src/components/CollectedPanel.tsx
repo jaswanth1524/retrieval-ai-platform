@@ -128,7 +128,6 @@ function CollectedPanel({
               <ConfirmInline
                 prompt="Empty the basket?"
                 confirmLabel="Empty"
-                tone="main"
                 onConfirm={() => {
                   setConfirmClear(false);
                   onClearBasket();

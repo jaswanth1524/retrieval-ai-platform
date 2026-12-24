@@ -25,7 +25,7 @@ import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
 import type { SearchRequestFromElsewhere } from './components/SearchPanel';
-import { clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
+import { basketPassage, clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
 import { downloadFile } from './utils/exportChat';
 import { recallReading } from './utils/readingMemory';
 import { MAX_CONVERSATIONS, MAX_PINNED_CONVERSATIONS } from './hooks/chatPersistence';
@@ -309,6 +309,7 @@ function App() {
     apiStatus,
     corpusChecked,
     listingFailed,
+    corpusListed,
     config,
     access,
     keyName,
@@ -704,8 +705,7 @@ function App() {
   // ...or the passages a search finds for it, without asking the model again.
   const searchForPassages = useStableHandler((question: string) => {
     setSearchRequest({ query: question, id: Date.now() });
-    setRail('search');
-    if (panelCollapsed) setPanelDrawerOpen(true);
+    showPanel('search');
   });
   // Text selected in an answer or in the viewer: the viewer covers the whole window,
   // so it is closed first — the question box and the Search panel are behind it.
@@ -721,8 +721,7 @@ function App() {
   const findSimilarPassages = useStableHandler((chunkId: string, label: string) => {
     setSourceView(null);
     setSearchRequest({ like: { chunkId, label }, id: Date.now() });
-    setRail('search');
-    if (panelCollapsed) setPanelDrawerOpen(true);
+    showPanel('search');
   });
   // Like the composer's Send: not before the app has booted, nor with a refused key —
   // and not while any answer streams (one question at a time; it would be ignored).
@@ -964,7 +963,7 @@ function App() {
     savePreset: saveScopePreset,
     deletePreset: deleteScopePreset,
     applyPreset: applyScopePreset,
-  } = useScopePresets(workspace, indexedFilenames, corpusChecked && !listingFailed, setScope);
+  } = useScopePresets(workspace, indexedFilenames, corpusListed, setScope);
   const saveCurrentScope = useCallback(
     (name: string) => saveScopePreset(name, scope),
     [saveScopePreset, scope],
@@ -977,8 +976,8 @@ function App() {
   // A cited document deleted or uploaded again after the answer: flagged on its card.
   const sourceChangeOf = useCallback(
     (filename: string, answeredAtMs: number) =>
-      sourceChange(filename, answeredAtMs, documents, corpusChecked && !listingFailed),
-    [documents, corpusChecked, listingFailed],
+      sourceChange(filename, answeredAtMs, documents, corpusListed),
+    [documents, corpusListed],
   );
   const [savedVerdicts, noteVerdict] = useSavedVerdicts();
   // A document a saved answer cites uploaded again or deleted: those answers rechecked,
@@ -986,7 +985,7 @@ function App() {
   useSavedAnswerWatch({
     answers: savedAnswers,
     documents,
-    ready: corpusChecked && !listingFailed,
+    ready: corpusListed,
     workspace,
     onChecked: noteVerdict,
     onNoLongerHold: (count, filenames, unchecked) =>
@@ -997,7 +996,7 @@ function App() {
         body: `Rechecked after ${filenames.slice(0, 3).join(', ')}${filenames.length > 3 ? '…' : ''} changed.${
           unchecked ? ` ${unchecked} more citing ${filenames.length === 1 ? 'it' : 'them'} weren’t checked.` : ''
         }`,
-        action: { label: 'Open Saved', run: () => setRail('saved') },
+        action: { label: 'Open Saved', run: () => showPanel('saved') },
       }),
   });
   const { markReviewed, reviewAnswers, reviewCount } = useReviewQueue({
@@ -1062,18 +1061,9 @@ function App() {
       exportJson,
       exportHtml,
       printConversation,
-      searchPassages: () => {
-        setRail('search');
-        if (panelCollapsed) setPanelDrawerOpen(true);
-      },
-      browseTraces: () => {
-        setRail('traces');
-        if (panelCollapsed) setPanelDrawerOpen(true);
-      },
-      showSavedAnswers: () => {
-        setRail('saved');
-        if (panelCollapsed) setPanelDrawerOpen(true);
-      },
+      searchPassages: () => showPanel('search'),
+      browseTraces: () => showPanel('traces'),
+      showSavedAnswers: () => showPanel('saved'),
       exportSavedAnswers,
       restoreBackup: () => restoreInputRef.current?.click(),
       downloadBackup,
@@ -1096,10 +1086,7 @@ function App() {
         setPaletteOpen(false);
         setVerifyText('');
       },
-      showCollected: () => {
-        setRail('collected');
-        if (panelCollapsed) setPanelDrawerOpen(true);
-      },
+      showCollected: () => showPanel('collected'),
       exportCitedSources,
       openAnswerSource,
       showShortcuts: () => {
@@ -1181,29 +1168,11 @@ function App() {
   // Stable: the memoized viewer re-renders only when what it shows changes.
   const collectViewedPassage = useStableHandler((chunk: DocumentChunkResponse) => {
     if (!sourceView) return;
-    collectPassages([
-      {
-        chunkId: chunk.chunk_id,
-        filename: sourceView.filename,
-        page: chunk.page,
-        pageEnd: chunk.page_end ?? null,
-        section: chunk.section,
-        snippet: chunk.text.replace(/\s+/g, ' ').slice(0, 200),
-      },
-    ]);
+    collectPassages([basketPassage(sourceView.filename, chunk)]);
   });
   const [basketFocusKey, setBasketFocusKey] = useState(0);
   const askWithinSources = useStableHandler((sources: CitationResponse[]) => {
-    collectPassages(
-      sources.map((source) => ({
-        chunkId: source.chunk_id,
-        filename: source.filename,
-        page: source.page,
-        pageEnd: source.page_end ?? null,
-        section: source.section,
-        snippet: (source.text ?? '').replace(/\s+/g, ' ').slice(0, 200),
-      })),
-    );
+    collectPassages(sources.map((source) => basketPassage(source.filename, source)));
     showPanel('collected');
     setBasketFocusKey((key) => key + 1);
   });
@@ -1233,16 +1202,7 @@ function App() {
   // Stable props for the memoized panels: an inline arrow, object or array re-rendered
   // them on every streaming flush (20 a second) while an answer came in.
   const collectSearchResults = useStableHandler((results: SearchResultResponse[]) =>
-    collectPassages(
-      results.map((result) => ({
-        chunkId: result.chunk_id,
-        filename: result.filename,
-        page: result.page,
-        pageEnd: result.page_end ?? null,
-        section: result.section,
-        snippet: result.text.replace(/\s+/g, ' ').slice(0, 200),
-      })),
-    ),
+    collectPassages(results.map((result) => basketPassage(result.filename, result))),
   );
   const railBadges = useMemo(
     () => (reviewCount > 0 ? { review: reviewCount } : undefined),
@@ -1724,10 +1684,17 @@ function App() {
       />
       <AppDialogs
         onChunkError={() => {
+          // All of them: the boundary doesn't say whose code is missing, and one left
+          // open drew the notice again, its shortcuts held off by a dialog nobody saw.
           closeInspector();
           setPaletteOpen(false);
           setSettingsOpen(false);
           setSourceView(null);
+          setShortcutsOpen(false);
+          setBatchOpen(false);
+          setVerifyText(null);
+          setSummaryFilenames(null);
+          closeShare();
         }}
         inspector={
           inspectorOpen &&

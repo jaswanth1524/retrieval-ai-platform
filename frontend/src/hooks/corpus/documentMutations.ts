@@ -243,6 +243,17 @@ export function documentMutations({
         body: failed.slice(0, 3).join(', ') + (failed.length > 3 ? ', …' : ''),
       });
     }
+    const noOriginal = response.no_original ?? [];
+    if (noOriginal.length > 0) {
+      deps.current.pushToast({
+        tone: 'warn',
+        title: `${noOriginal.length} document${noOriginal.length === 1 ? '' : 's'} must be uploaded again`,
+        body:
+          'No original is kept to re-index from: ' +
+          noOriginal.slice(0, 3).join(', ') +
+          (noOriginal.length > 3 ? ', …' : ''),
+      });
+    }
     const items: UploadItem[] = response.jobs.map((job) => ({
       id: newId(),
       filename: job.filename,

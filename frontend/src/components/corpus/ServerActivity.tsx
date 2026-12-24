@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { api, apiErrorMessage } from '../../api/client';
+import { ApiClientError, api, apiErrorMessage } from '../../api/client';
 import type { DocumentJobStatusResponse, WatchStatusResponse } from '../../api/types';
 import { formatRelativeTime } from '../../utils/relativeTime';
 import BackgroundImports from './BackgroundImports';
@@ -73,11 +73,16 @@ function ServerActivity({
         // document list, unchanged.
         if ([...running].some((id) => !now.has(id))) finishedRef.current();
         running = now;
-      } catch {
+      } catch (err) {
         if (controller.signal.aborted) return;
-        // An older server, or a refused key: nothing to show.
-        setJobs([]);
-        running = new Set();
+        // An older server (404) or a refused key: nothing to show. A failed poll (a 502, a
+        // dropped connection) keeps what is shown: emptied, a job that ended meanwhile was
+        // never seen to end, and the document list stayed out of date.
+        const status = err instanceof ApiClientError ? err.statusCode : undefined;
+        if (status !== undefined && status < 500) {
+          setJobs([]);
+          running = new Set();
+        }
       }
       // Fast while something runs; otherwise only as often as the watcher is checked.
       timer = setTimeout(

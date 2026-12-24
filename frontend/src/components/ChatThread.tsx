@@ -360,7 +360,13 @@ function ChatThread({
       scrollToBottom();
       return;
     }
-    if (Math.abs(element.scrollTop - autoScrollTopRef.current) <= 1) return;
+    // The thread's own scroll, not the reader's — unless "Latest" shows: then the reader
+    // came back to that very spot by hand, and the button stayed there at the bottom.
+    if (
+      (pinnedRef.current || !showJump) &&
+      Math.abs(element.scrollTop - autoScrollTopRef.current) <= 1
+    )
+      return;
     pinnedRef.current =
       element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_THRESHOLD_PX;
     setShowJump(!pinnedRef.current);

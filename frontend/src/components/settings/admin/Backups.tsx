@@ -67,6 +67,12 @@ export default function Backups({
   const [starting, setStarting] = useState(false);
   const followNewBackup = useCallback((known: string | null, triesLeft: number) => {
     if (pollTimer.current !== null) clearTimeout(pollTimer.current);
+    // Not there yet, or the list couldn't be read (a blip): both count as a try.
+    const again = () => {
+      if (!alive.current) return;
+      if (triesLeft > 1) followNewBackup(known, triesLeft - 1);
+      else setMessage('The backup isn’t listed yet. Press Refresh to look again.');
+    };
     pollTimer.current = setTimeout(() => {
       void api
         .listBackups()
@@ -75,11 +81,11 @@ export default function Backups({
           setListing(response);
           if (newest(response) !== known) {
             setMessage('The backup is written.');
-          } else if (triesLeft > 1) {
-            followNewBackup(known, triesLeft - 1);
+          } else {
+            again();
           }
         })
-        .catch(() => undefined);
+        .catch(again);
     }, BACKUP_POLL_MS);
   }, []);
   if (listing === null) {
@@ -115,7 +121,14 @@ export default function Backups({
       >
         {starting ? 'Starting…' : 'Back up now'}
       </button>{' '}
-      <button type="button" onClick={load} data-testid="backups-refresh">
+      <button
+        type="button"
+        onClick={() => {
+          setMessage(null);
+          load();
+        }}
+        data-testid="backups-refresh"
+      >
         Refresh
       </button>
       {message && (
