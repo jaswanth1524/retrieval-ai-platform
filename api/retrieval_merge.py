@@ -140,15 +140,18 @@ def best_across_workspaces(
 ) -> tuple[list[RerankedChunk], bool]:
     """The workspaces' passages, best rerank score first (one cross-encoder scored
     them all), cut at ``limit``; a workspace whose passages only clear a weak fallback
-    gives none when another's clear its bar. And whether any did."""
+    gives none when another's clear its bar. And whether any did (true when there are no
+    passages at all: nothing found is not a weak match). A workspace that found nothing
+    decides nothing: counted as clearing its bar, it hid the others' closest passages."""
 
-    strong = [phase for phase in phases if not phase.below_min_score]
-    chosen = strong or phases
+    found = [phase for phase in phases if phase.context_chunks]
+    strong = [phase for phase in found if not phase.below_min_score]
+    chosen = strong or found
     merged = sorted(
         (chunk for phase in chosen for chunk in phase.context_chunks),
         key=lambda chunk: -chunk.rerank_score,
     )[:limit]
-    return merged, bool(strong)
+    return merged, bool(strong) or not found
 
 
 def merge_workspaces(

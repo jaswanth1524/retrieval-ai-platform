@@ -11,13 +11,18 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from api.citation_checks import (
+    _LEADING_MARKERS_RE,
+    claim_figures,
+    figures_missing,
+    figures_missing_across_languages,
+)
 from api.citations import (
     _ANSWER_SENTENCE_RE,
     _CITATION_RE,
     SPAN_MIN_SHARED_WORDS,
     SourceCitation,
     _best_span,
-    _claim_numbers,
     _header_numbers,
     _source_numbers,
     _span_index,
@@ -28,8 +33,9 @@ from api.citations import (
     only_declines,
 )
 from api.reranking import RerankedChunk
+from api.text_language import in_another_language
 
-VerifyStatus = Literal["supported", "numbers_differ", "unsupported", "no_claim"]
+VerifyStatus = Literal["supported", "numbers_differ", "unsupported", "no_claim", "other_language"]
 
 # Sentences checked in one request (each is a search and a rerank).
 MAX_VERIFY_SENTENCES = 20
@@ -91,15 +97,29 @@ _CLOSED_SENTENCE_RE = re.compile(r"(?<=[.!?][)\]\"'\u201d\u2019])\s+")
 
 
 def sentences_of(text: str) -> list[str]:
-    """``text``'s sentences (lines and sentence ends), citation markers kept."""
+    """``text``'s sentences (lines and sentence ends), citation markers kept. Markers
+    after the full stop ("…25 days. [2] Next…") stay with the sentence they cite for: on
+    their own they were a sentence no passage backs, and the real one was held against
+    every source instead of its own."""
 
-    pieces = (
-        part
-        for piece in _ANSWER_SENTENCE_RE.split(text)
-        for closed in _CLOSED_SENTENCE_RE.split(piece)
-        for part in cjk_split(closed)
-    )
-    return [piece.strip() for piece in pieces if piece.strip()]
+    found: list[str] = []
+    for line in text.split("\n"):
+        first = True
+        for piece in _ANSWER_SENTENCE_RE.split(line):
+            for closed in _CLOSED_SENTENCE_RE.split(piece):
+                for part in cjk_split(closed):
+                    part = part.strip()
+                    leading = _LEADING_MARKERS_RE.match(part)
+                    if leading is not None and found:
+                        rest = part[leading.end() :].strip()
+                        # "[2] says that …" and a line opening with a marker are about it.
+                        if not rest or not (first or rest[0].islower()):
+                            found[-1] = f"{found[-1]} {leading.group(0).strip()}"
+                            part = rest
+                    if part:
+                        found.append(part)
+                        first = False
+    return found
 
 
 def check_sentence(
@@ -125,7 +145,7 @@ def check_sentence(
         return SentenceCheck(sentence, "no_claim")
     # One reading of numbers for the sentence and the passage alike ("3.5" spaced and
     # unspaced read differently with two).
-    numbers = _claim_numbers(apart(plain))
+    figures = claim_figures(apart(plain))
 
     def stated(text: str, chunk: RerankedChunk) -> set[str]:
         # With what the prompt's source line showed (its file name and section): "the
@@ -141,13 +161,13 @@ def check_sentence(
             continue
         _, start, end = found
         quote = chunk.text[start:end].strip()
-        missing = tuple(sorted(numbers - stated(chunk.text, chunk)))
+        missing = tuple(sorted(figures_missing(figures, stated(chunk.text, chunk))))
         if not missing:
             return SentenceCheck(sentence, "supported", chunk, quote)
         differing.append(SentenceCheck(sentence, "numbers_differ", chunk, quote, missing))
     if together and differing:
         everywhere = set().union(*(stated(chunk.text, chunk) for chunk in chunks))
-        if numbers <= everywhere:
+        if not figures_missing(figures, everywhere):
             return replace(differing[0], status="supported", missing_numbers=())
     # No passage states the numbers itself: one whose neighbours do still supports it
     # (looked at only now, so a passage holding the numbers is the one quoted).
@@ -155,7 +175,8 @@ def check_sentence(
         _prefetch(widen, [check.chunk for check in differing if check.chunk] or chunks)
         for check in differing:
             assert check.chunk is not None
-            if not set(check.missing_numbers) - stated(widen(check.chunk), check.chunk):
+            around = stated(widen(check.chunk), check.chunk) | stated(check.chunk.text, check.chunk)
+            if not figures_missing(figures, around):
                 return replace(check, status="supported", missing_numbers=())
         if not differing:
             # No passage has the words: the text around one may (a question's prompt
@@ -167,11 +188,38 @@ def check_sentence(
                     continue
                 _, start, end = found
                 quote = wide[start:end].strip()
-                missing = tuple(sorted(numbers - stated(wide, chunk)))
+                missing = tuple(sorted(figures_missing(figures, stated(wide, chunk))))
                 if not missing:
                     return SentenceCheck(sentence, "supported", chunk, quote)
                 differing.append(SentenceCheck(sentence, "numbers_differ", chunk, quote, missing))
     return differing[0] if differing else SentenceCheck(sentence, "unsupported")
+
+
+def _across_languages(
+    check: SentenceCheck,
+    prose: str,
+    chunks: Sequence[RerankedChunk],
+    widen: Callable[[RerankedChunk], str] | None,
+) -> SentenceCheck:
+    """An unsupported sentence of an answer (``prose``) in another language than its
+    passages: "other_language", since words can't tell whether they say it (a German
+    answer from an English document was marked as backed by nothing, sentence after
+    sentence). Its figures still can: "numbers_differ" when no passage has one."""
+
+    if check.status != "unsupported" or not in_another_language(
+        prose, [chunk.text for chunk in chunks]
+    ):
+        return check
+    figures = claim_figures(apart(" ".join(_CITATION_RE.sub(" ", check.sentence).split())))
+    stated: set[str] = set()
+    for chunk in chunks:
+        text = widen(chunk) if widen is not None else chunk.text
+        stated |= _source_numbers(apart(chunk.text)) | _source_numbers(apart(text))
+        stated |= _header_numbers(chunk)
+    missing = figures_missing_across_languages(figures_missing(figures, stated))
+    if missing:
+        return replace(check, status="numbers_differ", missing_numbers=tuple(sorted(missing)))
+    return replace(check, status="other_language")
 
 
 class VerifyAbandoned(Exception):
@@ -232,6 +280,7 @@ def self_check(
         for source in sources
     }
     checks: list[SentenceCheck] = []
+    prose = _CITATION_RE.sub(" ", answer)
     for sentence in sentences_of(answer)[:MAX_VERIFY_SENTENCES]:
         # "The documents don't cover the expense policy." claims nothing to look for:
         # flagged as unsupported, it read as a mistake in a partial answer (gpt-4o-mini).
@@ -254,7 +303,7 @@ def self_check(
         )
         if check.status == "unsupported" and meaning is not None and meaning_bar > 0:
             check = _by_meaning(check, chosen, widen, meaning, meaning_bar)
-        checks.append(check)
+        checks.append(_across_languages(check, prose, chosen, widen))
     return checks
 
 
@@ -295,18 +344,27 @@ def recheck(
 
     numbers = sorted(cited)
     sentences = sentences_of(answer)
+    prose = _CITATION_RE.sub(" ", answer)
     checks: list[SentenceCheck] = []
     for sentence in sentences[:MAX_VERIFY_SENTENCES]:
         if should_stop is not None and should_stop():
             raise VerifyAbandoned
+        if only_declines(sentence):  # as self_check: it claims nothing to look for
+            checks.append(SentenceCheck(sentence, "no_claim"))
+            continue
         wanted = sorted(cited_numbers(sentence, max(numbers, default=0)) & set(numbers))
-        if not wanted and _CITATION_RE.search(sentence) and not only_declines(sentence):
+        if not wanted and _CITATION_RE.search(sentence):
             # It cites only sources there are none of: as self_check says, unbacked.
             checks.append(SentenceCheck(sentence, "unsupported"))
             continue
 
-        def search(plain: str, wanted: list[int] = wanted or numbers) -> list[RerankedChunk]:
-            found: list[RerankedChunk] = []
+        against: list[RerankedChunk] = []
+
+        def search(
+            plain: str,
+            wanted: list[int] = wanted or numbers,
+            found: list[RerankedChunk] = against,
+        ) -> list[RerankedChunk]:
             seen: set[str] = set()
             for number in wanted:
                 source = cited[number]
@@ -317,7 +375,14 @@ def recheck(
                         found.append(chunk)
             return found
 
-        checks.append(check_sentence(sentence, search, widen, passages=MAX_RECHECK_PASSAGES))
+        check = check_sentence(
+            sentence,
+            search,
+            widen,
+            passages=MAX_RECHECK_PASSAGES,
+            together=len(wanted) > 1,
+        )
+        checks.append(_across_languages(check, prose, against[:MAX_RECHECK_PASSAGES], widen))
     return checks, len(sentences) > MAX_VERIFY_SENTENCES
 
 

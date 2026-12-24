@@ -106,11 +106,15 @@ def _sentence_response(check: SentenceCheck) -> VerifySentenceResponse:
 
 
 def _search_across(
-    request: SearchRequest, pipeline: RagPipeline, spanned: list[tuple[str, AppSettings]]
+    request: SearchRequest,
+    pipeline: RagPipeline,
+    spanned: list[tuple[str, AppSettings]],
+    also_search: str | None = None,
 ) -> SearchResponse:
     """One query searched in each workspace, the passages merged by rerank score (the
     same cross-encoder scored them all, so the scores compare; no fusion across
-    collections is needed) and cut to the asked number."""
+    collections is needed) and cut to the asked number. ``also_search``: a rewritten
+    follow-up's original wording, searched beside it as in one workspace."""
 
     overrides = AnswerOverrides(rerank_top_k=request.rerank_top_k)
     found: list[tuple[str, RerankedChunk, bool]] = []
@@ -127,6 +131,7 @@ def _search_across(
                 tags=request.tags,
                 for_generation=False,
                 narrow=passage_narrowing(request),
+                also_search=also_search,
             )
         except EmbeddingModelMismatchError as exc:
             raise HTTPException(
@@ -136,8 +141,10 @@ def _search_across(
         embed_ms += phase.embed_ms or 0.0
         search_ms += phase.search_ms or 0.0
         rerank_ms += phase.rerank_ms or 0.0
-        weak = weak and bool(phase.below_min_score)
+        if phase.context_chunks:  # one that found nothing says nothing about the others
+            weak = weak and bool(phase.below_min_score)
         found.extend((name, chunk, bool(phase.below_min_score)) for chunk in phase.context_chunks)
+    weak = weak and bool(found)
     # As an answer across workspaces chooses: a workspace that found only its closest
     # (below its bar) gives none while another's clear theirs.
     kept = [(name, chunk) for name, chunk, below in found if weak or not below]
@@ -197,8 +204,13 @@ def register(app: FastAPI) -> None:
                 return VerifyResponse(sentences=[], empty_scope=True)
         # A search and rerank per sentence: counted as a batch counts its questions.
         sentences = min(len(sentences_of(clean_text(request.text))), MAX_VERIFY_SENTENCES)
-        charge_runs(http_request, sentences, "a check counts each of its sentences")
+        # The slot first: a check refused as busy (429) must not use up the rate limit.
         release = question_slot(slots, count_metric=False)
+        try:
+            charge_runs(http_request, sentences, "a check counts each of its sentences")
+        except BaseException:
+            release()
+            raise
         # A client that leaves stops the check before the next sentence's search,
         # freeing its slot (up to 20 searches and reranks otherwise ran for nobody).
         stop = threading.Event()
@@ -311,7 +323,13 @@ def register(app: FastAPI) -> None:
             # Sentences past the checked ones are unknown: the answer isn't said to hold.
             still_holds=not more
             and all(s.state != "deleted" for s in states)
-            and all(s.status not in ("unsupported", "numbers_differ") for s in sentences),
+            and all(s.status not in ("unsupported", "numbers_differ") for s in sentences)
+            # An answer in another language than its passages holds while they are what
+            # they were; once one changed, its sentences can't be held against it.
+            and not (
+                any(s.state != "unchanged" for s in states)
+                and any(s.status == "other_language" for s in sentences)
+            ),
             more=more,
         )
 
@@ -347,9 +365,9 @@ def register(app: FastAPI) -> None:
                     searched_as = rewritten
             if spanned is not None:
                 across = request.model_copy(update={"query": searched_as or request.query})
-                return _search_across(across, pipeline, spanned).model_copy(
-                    update={"searched_as": searched_as}
-                )
+                return _search_across(
+                    across, pipeline, spanned, request.query if searched_as else None
+                ).model_copy(update={"searched_as": searched_as})
             overrides = AnswerOverrides(rerank_top_k=request.rerank_top_k)
             if request.like_chunk_id is not None:
                 similar = pipeline.retrieve_similar(

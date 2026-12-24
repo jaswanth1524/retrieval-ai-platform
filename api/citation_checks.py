@@ -20,6 +20,7 @@ from api.citation_refusals import (
     opens_with_a_refusal,
 )
 from api.reranking import RerankedChunk
+from api.text_language import in_another_language
 
 # Exact spans. No model involved: each answer sentence's content words are matched
 # against the cited chunk's sentences (and pairs of them, for a claim that spans two),
@@ -105,14 +106,15 @@ def _words(text: str) -> list[str]:
     total = current = 0
     in_number = False
     last_unit = False
+    last_scale = False
     previous_end = 0
 
     def flush() -> None:
-        nonlocal total, current, in_number, last_unit
+        nonlocal total, current, in_number, last_unit, last_scale
         if in_number:
             words.append(str(total + current))
         total = current = 0
-        in_number = last_unit = False
+        in_number = last_unit = last_scale = False
 
     for match in _WORD_RE.finditer(text):
         word = match.group(0).lower()
@@ -121,20 +123,30 @@ def _words(text: str) -> list[str]:
         if in_number and text[previous_end : match.start()].strip(" -\u2010\u2011\u2012"):
             flush()
         previous_end = match.end()
-        if word in _NUMBER_UNITS and last_unit:
-            flush()  # "one two": two numbers, not three
         if word in _NUMBER_UNITS or word in _NUMBER_TENS:
-            current += _NUMBER_UNITS.get(word, 0) + _NUMBER_TENS.get(word, 0)
+            value = _NUMBER_UNITS.get(word, 0) + _NUMBER_TENS.get(word, 0)
+            tens = current % 100
+            # "one two", "twenty thirty": two numbers. Only one to nine join a ten.
+            if last_unit or (tens and not (value < 10 and tens >= 20)):
+                flush()
+            current += value
             in_number = True
             last_unit = word in _NUMBER_UNITS
+            last_scale = False
         elif word in _NUMBER_SCALES and in_number:
-            last_unit = False
             if _NUMBER_SCALES[word] == 1000:
-                total, current = (total + current) * 1000, 0
+                if total:  # "one thousand and two thousand"
+                    words.append(str(total))
+                total, current = current * 1000, 0
             else:
+                if current >= 100:  # "one hundred and two hundred"
+                    words.append(str(total + current // 100 * 100))
+                    total, current = 0, current % 100
                 current = max(current, 1) * 100
-        elif word == "and" and in_number:
-            continue  # "one hundred and five"
+            last_unit = False
+            last_scale = True
+        elif word == "and" and last_scale:
+            continue  # "one hundred and five", not "twenty and thirty"
         else:
             flush()
             words.append(word)
@@ -225,7 +237,10 @@ def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
     """How many of ``answer``'s citing sentences rest on no passage of the sources they
     cite: no span (``_best_span``) in any of them. Out-of-range numbers are ignored; a
     sentence with too few content words to match counts as supported (it claims
-    nothing a span could show)."""
+    nothing a span could show), and so does one in another language than the passages it
+    cites: its words can't be theirs, whatever it says."""
+
+    prose = _CITATION_RE.sub(" ", answer)
 
     unsupported = 0
     previous: tuple[set[str], set[int]] | None = None
@@ -246,7 +261,7 @@ def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
         if not any(
             _best_span(words, _span_index(chunks[number - 1].text)) is not None
             for number in numbers
-        ):
+        ) and not in_another_language(prose, [chunks[number - 1].text for number in numbers]):
             unsupported += 1
     return unsupported
 
@@ -284,11 +299,59 @@ def _claim_numbers(claim: str) -> set[str]:
     return _numbers(_SOURCE_COUNT_RE.sub(" ", claim))
 
 
+# "9am", "10GB": a figure written against its unit, which an answer writes apart ("9 am").
+# In a source only (it adds figures an answer may state); not "1st" or "2nd".
+_UNIT_NUMBER_RE = re.compile(r"\b(\d+)(?!(?:st|nd|rd|th)\b)[^\W\d_]{1,3}\b", re.IGNORECASE)
+_THOUSANDS_BEFORE_UNIT_RE = re.compile(r"(?<=\d)[,\u202f\u00a0'](?=\d{3}[^\W\d_])")
+
+
 def _source_numbers(text: str) -> set[str]:
     found = _numbers(text)
+    ungrouped = _ungrouped(text)
+    if ungrouped != text:
+        found |= _numbers(ungrouped)
+    found.update(_UNIT_NUMBER_RE.findall(_THOUSANDS_BEFORE_UNIT_RE.sub("", text)))
     if _SUBUNIT_RE.search(text):
         found.add("0")
     return found
+
+
+# "1.200" and "48 000": thousands as German, Spanish and French write them. Never the only
+# reading: "1.200" is one and a fifth in English, and a table's "12 249" two figures.
+_GROUPED_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:(?:\.\d{3})+|(?: \d{3})+)(?!\.?\d)")
+
+
+def _ungrouped(text: str) -> str:
+    return _GROUPED_RE.sub(lambda found: re.sub(r"[. ]", "", found.group(0)), text)
+
+
+def claim_figures(claim: str) -> tuple[set[str], ...]:
+    """The numbers a claim states, once for each way of reading them."""
+
+    readings = [_claim_numbers(claim)]
+    ungrouped = _ungrouped(claim)
+    if ungrouped != claim:
+        readings.append(_claim_numbers(ungrouped))
+    return tuple(readings)
+
+
+def figures_missing(figures: Sequence[set[str]], available: set[str]) -> set[str]:
+    """What the claim's likeliest reading states and ``available`` doesn't."""
+
+    return min((reading - available for reading in figures), key=len, default=set())
+
+
+# A figure up to twelve is often written as a word, which only English ones are read from.
+_SPELLED_OUT_MAX = 12
+
+
+def figures_missing_across_languages(missing: set[str]) -> set[str]:
+    """Of the figures missing from a passage in another language, those it would have
+    written as digits: "5 days" is what "f\u00fcnf Tage" says."""
+
+    return {
+        number for number in missing if not number.isdecimal() or int(number) > _SPELLED_OUT_MAX
+    }
 
 
 def _header_numbers(chunk: RerankedChunk) -> set[str]:
@@ -313,7 +376,7 @@ def _question_years(question: str) -> set[str]:
     year being only in the document's upload date. Only years: "Do we get 30 days?"
     answered with "30 days [1]" must still be checked against the passage."""
 
-    return {number for number in _numbers(question) if _YEAR_RE.fullmatch(number)}
+    return {number for number in _numbers(apart(question)) if _YEAR_RE.fullmatch(number)}
 
 
 def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: str = "") -> int:
@@ -325,9 +388,10 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: 
     answer (it repeats the question's numbers); out-of-range citations are ignored."""
 
     asked = _question_years(question)
+    prose = _CITATION_RE.sub(" ", answer)
     found = 0
-    previous: tuple[set[str], set[int]] | None = None
-    sentences: list[tuple[set[str], set[int]]] = []
+    previous: tuple[tuple[set[str], ...], set[int]] | None = None
+    sentences: list[tuple[tuple[set[str], ...], set[int]]] = []
     for piece in _answer_pieces(answer):
         if not piece.strip():
             continue
@@ -336,19 +400,22 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: 
             previous[1].update(cited_numbers(leading.group(0), len(chunks)))
             piece = piece[leading.end() :]
         claim = _LIST_MARKER_RE.sub("", _CITATION_RE.sub(" ", piece))
-        stated = set() if opens_with_a_refusal(claim) else _claim_numbers(apart(claim))
+        stated = () if opens_with_a_refusal(claim) else claim_figures(apart(claim))
         current = (stated, cited_numbers(piece, len(chunks)))
         sentences.append(current)
         previous = current
     for numbers, cited in sentences:
-        if not numbers or not cited:
+        if not cited or not any(numbers):
             continue
         available: set[str] = set(asked)
         for number in cited:
             chunk = chunks[number - 1]
             read = apart(chunk.expanded_text or chunk.text)
             available |= _source_numbers(read) | _header_numbers(chunk)
-        if numbers - available:
+        missing = figures_missing(numbers, available)
+        if missing and in_another_language(prose, [chunks[n - 1].text for n in cited]):
+            missing = figures_missing_across_languages(missing)
+        if missing:
             found += 1
     return found
 
@@ -495,7 +562,7 @@ def query_spans(query: str, text: str, section: str = "") -> tuple[CitationSpan,
     Unlike an answer's spans there is no coverage floor: a query is a few keywords,
     not a claim to support."""
 
-    claim = _content_words(query)
+    claim = claim_words(query)
     if not claim:
         return ()
     needed = 1 if len(claim) < 3 else SPAN_MIN_SHARED_WORDS

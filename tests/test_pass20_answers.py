@@ -113,6 +113,7 @@ def test_a_client_leaving_while_a_continue_waits_for_the_model_ends_quietly(
         prompt_messages=[{"role": "user", "content": "q"}],
         config=None,
         candidates=[],
+        citation_backfilled=False,
     )
     pipeline = SimpleNamespace()
     events = list(
