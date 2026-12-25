@@ -59,6 +59,13 @@ re-index (download a backup, delete every document, restore it):
 | `DENSE_QUERY_INSTRUCTION` | empty | `query: ` |
 | `DENSE_PASSAGE_PREFIX` | empty | `passage: ` |
 | `EMBEDDING_MODEL_TAG` | e.g. `fastembed:paraphrase-multilingual-MiniLM-L12-v2` | e.g. `fastembed:multilingual-e5-large` |
+| `CHUNK_SIZE_TOKENS` | `112` | default (`448`) |
+| `CHUNK_OVERLAP_TOKENS` | `24` | default (`100`) |
+
+The light model reads only the first 128 tokens of a passage. With the default 448 the
+rest of each passage is left out of its vector and only BM25 finds it (the server warns
+about it at startup). On the small set below, whose documents are shorter than that
+limit, 112 found the right document first for 33 of 36 questions and 448 for 34.
 
 Set `SPARSE_LANGUAGE` to the corpus's main language (`german`, `french`, `spanish`,
 `italian`, `dutch`, …) for BM25's stemmer. The collection records the dense model, the

@@ -4,14 +4,15 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 46 review passes; version
+DocRAG is feature-complete for its core and has been through 47 review passes; version
 0.2.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
 `CHANGELOG.md` is the user-facing record. `README.md` is the short introduction (keep it
-under about 2,000 words); the detail lives in `docs/`: `features.md`, `architecture.md`,
-`cli.md`, `documents.md`, `operations.md`, `evaluation.md`, `development.md` and the
-generated `settings.md`. Document a new feature there, not in the README.
+under about 900 words); the detail lives in `docs/`: `features.md`, `architecture.md`,
+`cli.md`, `documents.md`, `operations.md`, `troubleshooting.md`, `evaluation.md`,
+`development.md` and the generated `settings.md`. Document a new feature there, not in
+the README.
 
 What exists, by area (details in the history):
 

@@ -153,8 +153,8 @@ and a settings warning at startup. `docrag notify-test` sends one now.
 ## Backup
 
 The simplest backup is the app's own: `GET /export` (or "Download a backup" in the ⌘K
-palette) and, to restore, `POST /import` with that zip ("Restore documents from a
-backup"). It re-indexes from the stored originals, so it needs `RAW_DOCUMENT_DIR` on
+palette, or `docrag export backup.zip`) and, to restore, `POST /import` with that zip ("Restore documents from a
+backup", or `docrag import backup.zip`). It re-indexes from the stored originals, so it needs `RAW_DOCUMENT_DIR` on
 when the backup was made. A restore skips
 documents already indexed, and one deferred because the indexing queue was full is
 finished by importing the same file again. For a byte-level backup, everything DocRAG
@@ -235,10 +235,10 @@ files again.
 
 ## Upgrading
 
-To upgrade: back up both, then pull the new source and `docker compose up -d --build`
+To upgrade: back up both, then pull the new source and build it (`git pull && docker compose up -d --build`)
 — or, running a published image, set `DOCRAG_VERSION` to the new release and
 `docker compose pull && docker compose up -d`. Bump `QDRANT_IMAGE`
 on its own, after a snapshot — Qdrant reads older storage but not newer. Check
-`CHANGELOG.md` for releases that need a re-index (with originals kept, the corpus panel
-offers ↻ on documents chunked by an older chunker). The IDF modifier is applied to an
+`CHANGELOG.md` for releases that need a re-index (with originals kept: `docrag reindex --stale`, or ↻ in the
+corpus panel on documents chunked by an older chunker). The IDF modifier is applied to an
 existing collection automatically, with no re-ingest.
