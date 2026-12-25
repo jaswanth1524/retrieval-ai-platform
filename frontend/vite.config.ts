@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import react from '@vitejs/plugin-react';
@@ -70,6 +71,19 @@ const CONTENT_SECURITY_POLICY =
   "font-src 'self'; connect-src 'self'; frame-src blob:; object-src 'none'; " +
   "frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
 
+// Test files that need the real window: in a VM context a stream, an abort signal or
+// `document` from outside it fails an `instanceof` or a redefinition. A new test that fails
+// only in the suite with such an error belongs here.
+const OWN_WINDOW_TESTS = [
+  'tests/App.test.tsx',
+  'tests/api/client.test.ts',
+  'tests/components/ChatMessage.test.tsx',
+  'tests/components/RootErrorBoundary.test.tsx',
+  'tests/components/pass28Features.test.tsx',
+];
+// Playwright specs (npm run e2e) — a different runner.
+const NOT_UNIT_TESTS = [...configDefaults.exclude, 'e2e/**'];
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), precompress(), preloadFonts()],
@@ -122,8 +136,26 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
     globals: true,
-    // Playwright specs (npm run e2e) — a different runner.
-    exclude: [...configDefaults.exclude, 'e2e/**'],
+    exclude: NOT_UNIT_TESTS,
+    // One worker per core took no less time and 1 GB more memory.
+    maxWorkers: Math.min(6, availableParallelism()),
+    // jsdom was loaded again for each of some 150 files, which took more CPU than the
+    // tests: a VM context per file keeps them apart and loads it once per worker.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'vm',
+          pool: 'vmThreads',
+          vmMemoryLimit: '512MB',
+          exclude: [...NOT_UNIT_TESTS, ...OWN_WINDOW_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: { name: 'own-window', pool: 'threads', include: OWN_WINDOW_TESTS },
+      },
+    ],
     // `npm run test:coverage` (CI and `make check`). The floors sit a little under what
     // the suite measured when they were set, so a change that drops tests is noticed.
     // Re-set for vitest 5's AST-based v8 counting (pass 41, owner-approved): the same
