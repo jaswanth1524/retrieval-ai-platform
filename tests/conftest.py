@@ -212,3 +212,8 @@ def _drop_log_handlers_added_by_the_test() -> Generator[None]:
             if handler not in before[logger.name]:
                 logger.removeHandler(handler)
                 handler.close()
+
+
+from tests import dependant_memo  # noqa: E402
+
+dependant_memo.install()
