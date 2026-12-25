@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -218,6 +219,31 @@ def test_the_harness_ingests_several_directories_into_one_collection(
     monkeypatch.setattr(harness, "ingest_directory", lambda d, s: 2)
     assert harness.main(["ingest", str(first), str(second)]) == 2
     assert build_parser().parse_args(["ingest", "x"]).directory == [Path("x")]
+
+
+def test_the_harness_parses_in_its_own_process(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A child per document imported the whole harness again: 1.5 s each."""
+
+    from eval import harness
+
+    class Service:
+        def __init__(self, _repository: object, _embedder: object, settings: Any, *_: Any) -> None:
+            timeouts.append(settings.parse_timeout_seconds)
+
+        def ingest(self, filename: str, _content: bytes, **_: Any) -> Any:
+            return SimpleNamespace(filename=filename, chunks_ingested=1)
+
+    timeouts: list[float] = []
+    monkeypatch.setattr("api.pipeline.IngestService", Service)
+    monkeypatch.setattr("api.embeddings.LocalEmbeddingProvider", lambda _settings: None)
+    monkeypatch.setattr("api.qdrant_schema.make_qdrant_client", lambda _settings: None)
+    monkeypatch.setattr("api.chunking.make_token_counter", lambda _model: None)
+    (tmp_path / "a.md").write_text("# A")
+    settings = make_test_settings(parse_timeout_seconds=300)
+    assert harness.ingest_directory(tmp_path, settings) == 0
+    assert timeouts == [0] and settings.parse_timeout_seconds == 300
 
 
 def test_distractors_are_read_from_git_at_the_pinned_commit(
