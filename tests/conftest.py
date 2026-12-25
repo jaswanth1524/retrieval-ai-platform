@@ -117,6 +117,7 @@ def _no_ollama_model_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     (a test that wants an answer passes ``ollama_models=``)."""
 
     monkeypatch.setattr("api.doctor._ollama_models", lambda settings: None)
+    monkeypatch.setattr("api.doctor._ollama_loaded", lambda settings: None)
 
 
 @pytest.fixture(autouse=True)
