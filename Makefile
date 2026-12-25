@@ -200,8 +200,14 @@ eval-record: eval-ingest
 
 eval-replay: eval-ingest
 	for set in $(ANSWER_SETS); do \
-		$(EVAL_ENV) uv run python -m eval.harness answer eval/datasets/$${set}_eval.jsonl \
-			--replay eval/baselines/replies/$$set.jsonl \
+		case $$set in \
+			handbook|unanswerable) allowed=0.06 ;; \
+			chain) allowed=0.12 ;; \
+			*) allowed=0.1 ;; \
+		esac; \
+		LLM_PROVIDER=ollama LLM_MODEL=qwen2.5 $(EVAL_ENV) \
+			uv run python -m eval.harness answer eval/datasets/$${set}_eval.jsonl \
+			--replay eval/baselines/replies/$$set.jsonl --max-regression $$allowed \
 			--baseline eval/baselines/answers_$$set.json --output answers-$$set.json || exit 1; \
 	done
 
