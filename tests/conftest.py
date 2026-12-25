@@ -120,6 +120,16 @@ def _no_ollama_model_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_ollama_preload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test app started with WARMUP_MODELS preloads the LLM too (WARMUP_LLM is on by
+    default): on a machine running Ollama that loaded the developer's real model, 23 GB
+    of it, for OLLAMA_KEEP_ALIVE on every run. ``api.llm``'s own function is untouched,
+    and a test of the preload patches this name itself."""
+
+    monkeypatch.setattr("api.main.preload_ollama_model", lambda settings: None)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_llm_process_state() -> Generator[None]:
     """Each test starts with no measured prompt-read rate and free Ollama slots.
 
