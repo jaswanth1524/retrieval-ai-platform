@@ -195,7 +195,9 @@ def list_documents(
     body = listing.model_dump_json().encode()
     etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
     headers = {"ETag": etag, "Vary": "X-Workspace, X-API-Key", "Cache-Control": "no-cache"}
-    if etag in [tag.strip() for tag in http_request.headers.get("if-none-match", "").split(",")]:
+    # A proxy that compresses the body marks the tag weak (W/"…"): still this listing.
+    held = http_request.headers.get("if-none-match", "").split(",")
+    if etag in [tag.strip().removeprefix("W/") for tag in held]:
         return Response(status_code=304, headers=headers)  # type: ignore[return-value]
     return Response(  # type: ignore[return-value]
         content=body, media_type="application/json", headers=headers

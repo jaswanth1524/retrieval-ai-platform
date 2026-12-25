@@ -64,13 +64,116 @@ def _content_root(soup: Any) -> Any:
     return body
 
 
+# Markup within a word or a sentence: text touching it reads on ("W<b>o</b>rd"). Not
+# <span> (a badge, an icon's label: spaced by a stylesheet) nor <sup> (a footnote's
+# number: "28 days" and "1", not "28 days1").
+_INLINE_TAGS = frozenset(
+    "a abbr b bdi bdo big cite code data del dfn em font i ins kbd mark q s samp small "
+    "strike strong sub time tt u var wbr".split()
+)
+_OPENING_PUNCTUATION = frozenset("([{“‘")
+_CLOSING_PUNCTUATION = frozenset(".,;:!?)]}%’”")
+
+
+def _reads_on(before: Any, after: Any) -> bool:
+    """Whether a browser shows these two texts with nothing between them: one is beside
+    the markup the other is in, and that markup is inline (``_INLINE_TAGS``). Two
+    neighbouring elements ("</a><a>") don't: a stylesheet usually spaces them."""
+
+    def within(text: Any, element: Any) -> bool:
+        for parent in text.parents:
+            if parent is element:
+                return True
+            if parent.name not in _INLINE_TAGS and not (punctuated and parent.name == "span"):
+                return False
+        return False
+
+    punctuated = str(after)[:1] in _CLOSING_PUNCTUATION or str(before)[-1:] in _OPENING_PUNCTUATION
+    if within(after, before.parent) or within(before, after.parent):
+        return True
+    code = before.find_parent(["code", "pre"])
+    return code is not None and code is after.find_parent(["code", "pre"])
+
+
+def _joined(texts: list[Any]) -> str:
+    """The text nodes of one element as it reads, on one line."""
+
+    parts: list[str] = []
+    before: Any = None
+    for text in texts:
+        if before is not None and not _reads_on(before, text):
+            parts.append(" ")
+        parts.append(str(text))
+        before = text
+    return " ".join("".join(parts).split())
+
+
+def _inline_text(element: Any) -> str:
+    """A heading's or a cell's text on one line."""
+
+    from bs4.element import NavigableString
+
+    texts: list[Any] = []
+    for node in element.descendants:
+        if getattr(node, "name", None) is None:
+            if _is_shown(node):
+                texts.append(node)
+        elif node.name not in _INLINE_TAGS and node.name != "span":
+            texts.append(NavigableString(" "))  # an image, a line break, a paragraph
+    return _joined(texts)
+
+
+def _is_shown(text: Any) -> bool:
+    """Not a comment, a doctype or a processing instruction: those aren't rendered, and
+    an invisible <!-- ... --> would otherwise reach the prompt as a source."""
+
+    from bs4.element import CData, PreformattedString
+
+    return not isinstance(text, PreformattedString) or isinstance(text, CData)
+
+
+def _span(cell: Any, name: str) -> int:
+    """How many rows or columns a cell is merged across."""
+
+    try:
+        return max(1, min(int(cell.get(name) or 1), _MAX_SPAN))
+    except ValueError:
+        return 1
+
+
+_MAX_SPAN = 64
+
+
 def _rows_of(table: Any) -> list[list[str]]:
+    """Each row's cells by column. A cell merged down is given to every row it covers,
+    and one merged across keeps its columns (named in all of them in the first row, a
+    header), so the values after it stay under their own headers."""
+
     rows: list[list[str]] = []
+    down: dict[int, tuple[int, str]] = {}  # column -> rows still covered, text
     for row in table.find_all("tr"):
         if row.find_parent("table") is not table:
             continue  # a nested table's rows belong to it
-        cells = row.find_all(["th", "td"], recursive=False)
-        rows.append([" ".join(cell.get_text(" ", strip=True).split()) for cell in cells])
+        # A header's name counts for every column it is merged across.
+        repeated = not rows and row.find("td", recursive=False) is None
+        cells: list[str] = []
+        below: dict[int, tuple[int, str]] = {}
+        for cell in [*row.find_all(["th", "td"], recursive=False), None]:
+            while len(cells) in down:
+                left, merged = down[len(cells)]
+                if left > 1:
+                    below[len(cells)] = (left - 1, merged)
+                cells.append(merged)
+            if cell is None:
+                break
+            text, rowspan = _inline_text(cell), _span(cell, "rowspan")
+            for offset in range(_span(cell, "colspan")):
+                shown = text if offset == 0 or repeated else ""
+                if rowspan > 1:
+                    below[len(cells)] = (rowspan - 1, shown)
+                cells.append(shown)
+        down = below
+        rows.append(cells)
     return [row for row in rows if any(row)]
 
 
@@ -86,7 +189,9 @@ def _render_table(table: Any) -> str:
     if first is not None and first.find("td", recursive=False) is None:
         header, rows = rows[0], rows[1:]
     lines = [f"| {render_row(header, row)}" for row in rows if render_row(header, row)]
-    return "\n".join(lines)
+    caption = table.find("caption", recursive=False)
+    said = _inline_text(caption) if caption is not None else ""
+    return _BLOCK_BREAK.join(part for part in (said, "\n".join(lines)) if part)
 
 
 # An inline style that hides the element: what a browser never shows the reader.
@@ -171,7 +276,7 @@ def _sections(
 ) -> list[DocumentSection]:
     """``body``'s text split on h1-h6, with tables as rows and blocks as paragraphs."""
 
-    from bs4.element import CData, NavigableString, PreformattedString
+    from bs4.element import NavigableString
 
     for table in body.find_all("table"):
         if table.decomposed or table.find_parent("table") is not None:
@@ -184,9 +289,10 @@ def _sections(
     sections: list[DocumentSection] = []
     current_section = cap_section(default_section if default_section else title_tag)
     buffer: list[str] = []
+    before: Any = None  # the last text read, unless something not inline came after it
 
     def flush() -> None:
-        section_text = normalize_text(_BREAK_RUN.sub(_BLOCK_BREAK, " ".join(buffer)))
+        section_text = normalize_text(_BREAK_RUN.sub(_BLOCK_BREAK, "".join(buffer)))
         if section_text:
             sections.append(
                 DocumentSection(
@@ -202,20 +308,29 @@ def _sections(
         name = getattr(element, "name", None)
         if name in _HTML_HEADING_TAGS:
             flush()
-            current_section = cap_section(element.get_text(" ", strip=True))
-            buffer = []
-        elif name is None:  # NavigableString
-            # Comments, doctypes and processing instructions aren't rendered text: an
-            # invisible <!-- ... --> would otherwise reach the prompt as a source.
-            if isinstance(element, PreformattedString) and not isinstance(element, CData):
-                continue
+            current_section = cap_section(_inline_text(element))
+            buffer, before = [], None
+        elif name is not None:
+            if name not in _INLINE_TAGS and name != "span":
+                before = None  # an image, a form field: what follows is apart from it
+        elif _is_shown(element):
             raw = str(element)
             chunk = raw.strip()
-            if chunk:
-                # A rendered table keeps its row lines.
-                buffer.append(chunk if "\n| " not in raw and not chunk.startswith("| ") else raw)
-            elif _BLOCK_BREAK in raw:
+            apart = before is None or not _reads_on(before, element)
+            before = element
+            spaced = not buffer or buffer[-1][-1:].isspace()
+            if not chunk and _BLOCK_BREAK in raw:
                 buffer.append(_BLOCK_BREAK)
+                continue
+            if apart and not spaced:
+                buffer.append(" ")
+                spaced = True
+            # A preformatted block keeps its lines and indentation, a rendered table its rows.
+            if element.find_parent("pre") is None and "\n| " not in raw and chunk[:2] != "| ":
+                lead = " " if raw[:1].isspace() and not spaced else ""
+                raw = f"{lead}{chunk}{' ' if chunk and raw[-1].isspace() else ''}"
+            if raw:
+                buffer.append(raw)
 
     flush()
     return sections

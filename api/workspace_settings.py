@@ -86,10 +86,7 @@ class WorkspaceSettingsStore:
 
     def _put_locked(self, workspace: str, values: dict[str, Any]) -> None:
         kept = _known(values)
-        if kept:
-            self._values[workspace] = kept
-        else:
-            self._values.pop(workspace, None)
+        # The file first: settings that couldn't be saved don't apply until a restart.
         if self._path:
             with self._connect() as conn:
                 if kept:
@@ -99,6 +96,10 @@ class WorkspaceSettingsStore:
                     )
                 else:
                     conn.execute("DELETE FROM workspace_settings WHERE workspace = ?", (workspace,))
+        if kept:
+            self._values[workspace] = kept
+        else:
+            self._values.pop(workspace, None)
 
     def delete_workspace(self, workspace: str) -> int:
         """Forget a deleted workspace's settings; how many rows went (0 or 1)."""

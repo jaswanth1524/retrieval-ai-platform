@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from api.citation_markers import normalize_citation_markers, strip_citation_markers
+from api.citation_retry import strip_echoed_source_headers
 from api.schemas import (
     MAX_QUESTION_CHARS,
     REQUEST_HISTORY_MAX_MESSAGES,
@@ -81,10 +82,11 @@ def question_and_history(
 
 def answer_alone(text: str) -> str:
     """An answer as it was given, without the sources (or a replaced first try) that
-    ``sources_text`` and ``ChatChunks`` wrote around it."""
+    ``sources_text`` and ``ChatChunks`` wrote around it, or a source line the model
+    repeated in it."""
 
     text = _SOURCES_LIST_RE.sub("", text.replace("\r\n", "\n"))
-    return text.rpartition(_CORRECTED_HEADING)[2]
+    return strip_echoed_source_headers(text.rpartition(_CORRECTED_HEADING)[2])
 
 
 def _code(text: str) -> str:
@@ -148,6 +150,10 @@ def usage(tokens: Mapping[str, Any] | None) -> dict[str, int]:
 
 
 def _words(text: str) -> str:
+    """The answer's own words: a source line the model repeats is taken out of a finished
+    answer, and its absence is not another answer."""
+
+    text = strip_echoed_source_headers(text)
     return " ".join(strip_citation_markers(normalize_citation_markers(text)).split())
 
 

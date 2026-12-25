@@ -545,9 +545,15 @@ def _stored_backup(settings: AppSettings, name: str) -> Path:
     return directory / name
 
 
+def _listed_problems(check: BackupCheck | None) -> list[str]:
+    if check is None:
+        return []
+    return [*check.problems, *(["its restore drill failed"] if check.drill_ok is False else [])]
+
+
 def _check_response(check: BackupCheck) -> BackupCheckResponse:
     fields = dataclasses.asdict(check)
-    del fields["drill_ok"]
+    del fields["drill_ok"], fields["copied"]
     return BackupCheckResponse(ok=check.ok, **fields)
 
 
@@ -617,7 +623,7 @@ def list_stored_backups(request: Request, settings: SettingsDep) -> BackupListRe
                 size=stat.st_size,
                 created_at=stat.st_mtime,
                 verified=check.ok if check is not None else None,
-                problems=list(check.problems) if check is not None else [],
+                problems=_listed_problems(check),
             )
         )
     return BackupListResponse(
@@ -690,6 +696,12 @@ def verify_stored_backup(name: str, request: Request, settings: SettingsDep) -> 
         check = verify_backup(handle, int(settings.max_upload_bytes), stored=True)
     # Listed with this result from now on, after a restart too.
     loop: ScheduledBackup | None = getattr(request.app.state, "backup", None)
+    previous = loop.check_for(path) if loop is not None else load_check(path)
+    if previous is not None:
+        # A verify neither drills nor copies: what those found stands. Without it a
+        # backup that failed its drill counted as good again, and pruning removed the
+        # last one that was.
+        check = dataclasses.replace(check, drill_ok=previous.drill_ok, copied=previous.copied)
     if loop is not None:
         loop.record_check(path, check)
     else:
@@ -873,9 +885,12 @@ def list_audit(
         since=since,
         limit=limit,
     )
-    return AuditResponse(
-        entries=[AuditEntryResponse(**dataclasses.asdict(entry)) for entry in entries]
-    )
+    listed = [AuditEntryResponse(**dataclasses.asdict(entry)) for entry in entries]
+    if not grant.everywhere:
+        # A move of the whole server names every workspace, filed under the default one.
+        for item in listed:
+            item.fields.pop("workspaces", None)
+    return AuditResponse(entries=listed)
 
 
 # Risky configurations of this server (api/doctor.py). A report only.

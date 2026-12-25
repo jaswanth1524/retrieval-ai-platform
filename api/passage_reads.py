@@ -54,39 +54,12 @@ def stored_chunk(payload: Mapping[str, object], filename: str) -> RerankedChunk 
     )
 
 
-def passages_now(
-    repository: VectorRepository, settings: AppSettings, filename: str, chunk_ids: Sequence[str]
-) -> tuple[bool, dict[str, RerankedChunk]]:
-    """Whether ``filename`` is indexed now, and which of ``chunk_ids`` it still holds
-    (a chunk id is its text's hash: one present reads as it did)."""
-
-    if filename not in repository.filename_metadata(settings):
-        return False, {}
-    found: dict[str, RerankedChunk] = {}
-    for payload in repository.chunks_for_filename(
-        settings, filename, PassageFilter(chunk_ids=tuple(chunk_ids))
-    ):
-        chunk_id = str(payload.get("chunk_id"))
-        ordinal = payload.get("chunk_ordinal")
-        found[chunk_id] = RerankedChunk(
-            point_id=chunk_id,
-            filename=filename,
-            page=int(payload.get("page") or 1),  # type: ignore[call-overload]
-            section=str(payload.get("section") or ""),
-            chunk_id=chunk_id,
-            text=str(payload.get("text") or ""),
-            retrieval_score=0.0,
-            rerank_score=0.0,
-            chunk_ordinal=ordinal if isinstance(ordinal, int) else None,
-        )
-    return True, found
-
-
 def passages_now_of(
     repository: VectorRepository, settings: AppSettings, by_file: Mapping[str, Sequence[str]]
 ) -> dict[str, tuple[bool, dict[str, RerankedChunk]]]:
-    """``passages_now`` for several documents with two reads in all (the listing and
-    one filtered read of every chunk id), where it was two per document."""
+    """Per document: whether it is indexed now, and which of its chunk ids it still holds
+    (a chunk id is its text's hash: one present reads as it did). Two reads in all, the
+    listing and one filtered read of every chunk id."""
 
     indexed = repository.filename_metadata(settings)
     payloads = repository.passages_by_chunk_id(

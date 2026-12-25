@@ -40,8 +40,13 @@ def originals_to_rebuild(
     return sorted(raw_store.stored_names() - indexed - indexing_now(settings))
 
 
-def _tags(details: dict[str, object]) -> tuple[str, ...]:
-    raw = details.get("tags")
+def _tags(details: dict[str, object]) -> tuple[str, ...] | None:
+    """The tags recorded beside the original; None when none were (an original from
+    before details were kept): its front matter's then apply, as at its upload."""
+
+    if "tags" not in details:
+        return None
+    raw = details["tags"]
     if not isinstance(raw, list):
         return ()
     try:

@@ -117,6 +117,13 @@ _TYPE_EXTENSIONS = {
 _PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _SOURCE_EXTENSIONS = CODE_EXTENSIONS | MARKUP_TEXT_EXTENSIONS | {".md", ".markdown", ".txt"}
 
+# The formats whose parser decodes the file as text, and so reads the byte-order mark
+# put in front of a re-encoded one. An RTF, an email or a mislabelled .docx isn't one:
+# with the mark in front its own parser refused it.
+_DECODED_AS_TEXT = _SOURCE_EXTENSIONS | {
+    ".html", ".htm", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".ipynb", ".srt", ".vtt",
+}  # fmt: skip
+
 Resolver = Callable[[str, int], list[str]]
 
 # Name lookups run here so they can be waited on with a timeout: getaddrinfo takes
@@ -689,12 +696,6 @@ def _fetch(
                 if has_room is not None and not has_room(size if size is not None else limit):
                     raise BacklogFullError
                 downloaded = _read_body(response, limit, host, remaining)
-                body = _with_declared_charset(downloaded, response.headers.get("content-type", ""))
-                # Re-encoded as UTF-8, a Latin-1 or cp1252 page can grow up to 3x: past
-                # the limit (the byte-order mark aside), it is kept as downloaded, so
-                # what is stored and queued stays within MAX_UPLOAD_BYTES.
-                if len(body) > limit + len(codecs.BOM_UTF8):
-                    body = downloaded
                 disposition = response.headers.get("content-disposition")
                 name = choose_filename(
                     current,
@@ -703,6 +704,16 @@ def _fetch(
                     filename,
                     archive=archive,
                 )
+                body = downloaded
+                if PurePosixPath(name).suffix.lower() in _DECODED_AS_TEXT:
+                    body = _with_declared_charset(
+                        downloaded, response.headers.get("content-type", "")
+                    )
+                # Re-encoded as UTF-8, a Latin-1 or cp1252 page can grow up to 3x: past
+                # the limit (the byte-order mark aside), it is kept as downloaded, so
+                # what is stored and queued stays within MAX_UPLOAD_BYTES.
+                if len(body) > limit + len(codecs.BOM_UTF8):
+                    body = downloaded
                 remote_named = not (filename or "").strip() and name != _requested_name(
                     url, response.headers.get("content-type", "")
                 )

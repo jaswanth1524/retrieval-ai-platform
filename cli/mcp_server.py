@@ -37,6 +37,7 @@ agent on another process or machine: at ``http://127.0.0.1:8765/mcp`` (``--host`
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hmac
 import ipaddress
@@ -47,7 +48,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
@@ -1568,12 +1569,8 @@ def _reads_anything(path: Path) -> bool:
 _SYSTEM_FOLDERS = ("/proc", "/sys", "/dev")
 
 
-def _switched_on(flag: str, variable: str) -> bool:
-    return flag in sys.argv[1:] or os.environ.get(variable, "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+def _switched_on(variable: str) -> bool:
+    return os.environ.get(variable, "").strip().lower() in ("1", "true", "yes")
 
 
 # DOCRAG_MCP_TOKEN's shortest accepted length: a guessable token would open every tool.
@@ -1633,25 +1630,44 @@ def http_app(server: MCPServer, token: str, port: int, names: list[str]) -> Any:
     return BearerTokenGuard(server.streamable_http_app(transport_security=security), token)
 
 
-def _option(flag: str, default: str) -> str:
-    arguments = sys.argv[1:]
-    if flag in arguments and arguments.index(flag) + 1 < len(arguments):
-        return arguments[arguments.index(flag) + 1]
-    return default
+def _options(arguments: Sequence[str] | None = None) -> argparse.Namespace:
+    """The command line. An unknown flag stops the server rather than starting one with
+    other rights or another port than the caller thinks."""
+
+    parser = argparse.ArgumentParser(
+        prog="docrag-mcp", description="DocRAG for MCP clients.", allow_abbrev=False
+    )
+    parser.add_argument(
+        "--allow-writes",
+        action="store_true",
+        default=_switched_on("DOCRAG_MCP_ALLOW_WRITES"),
+        help="Offer the tools that add and change documents (DOCRAG_MCP_ALLOW_WRITES).",
+    )
+    parser.add_argument(
+        "--allow-deletes",
+        action="store_true",
+        default=_switched_on("DOCRAG_MCP_ALLOW_DELETES"),
+        help="Offer the tool that deletes a document (DOCRAG_MCP_ALLOW_DELETES).",
+    )
+    parser.add_argument("--http", action="store_true", help="Serve over HTTP, not stdio.")
+    parser.add_argument("--host", default="127.0.0.1", help="With --http (default: %(default)s).")
+    parser.add_argument(
+        "--port", type=int, default=DEFAULT_HTTP_PORT, help="With --http (default: %(default)s)."
+    )
+    parser.add_argument(
+        "--allow-remote", action="store_true", help="Let --host serve other machines."
+    )
+    return parser.parse_args(arguments)
 
 
-def _serve_http(allow_writes: bool, allow_deletes: bool) -> None:
+def _serve_http(options: argparse.Namespace) -> None:
     token = os.environ.get("DOCRAG_MCP_TOKEN", "").strip()
     if len(token) < MIN_TOKEN_CHARS:
         sys.exit(
             f"--http needs DOCRAG_MCP_TOKEN, at least {MIN_TOKEN_CHARS} characters (e.g. "
             "the output of `openssl rand -hex 32`): every client sends it as a bearer token."
         )
-    host = _option("--host", "127.0.0.1")
-    try:
-        port = int(_option("--port", str(DEFAULT_HTTP_PORT)))
-    except ValueError:
-        sys.exit("--port takes a number.")
+    host, port = str(options.host), int(options.port)
     names = list(_LOOPBACK_NAMES)
     if not _is_loopback(host):
         extra = [
@@ -1659,7 +1675,7 @@ def _serve_http(allow_writes: bool, allow_deletes: bool) -> None:
             for name in os.environ.get("DOCRAG_MCP_ALLOWED_HOSTS", "").split(",")
             if name.strip()
         ]
-        if "--allow-remote" not in sys.argv[1:] or not extra:
+        if not options.allow_remote or not extra:
             sys.exit(
                 f"--host {host} serves other machines: pass --allow-remote and name the "
                 "host clients use in DOCRAG_MCP_ALLOWED_HOSTS (comma-separated). Serve it "
@@ -1668,20 +1684,23 @@ def _serve_http(allow_writes: bool, allow_deletes: bool) -> None:
         names += extra
     import uvicorn
 
-    server = build_server(allow_writes=allow_writes, allow_deletes=allow_deletes, local_files=False)
+    server = build_server(
+        allow_writes=options.allow_writes, allow_deletes=options.allow_deletes, local_files=False
+    )
     uvicorn.run(http_app(server, token, port, names), host=host, port=port, log_level="warning")
 
 
 def main() -> None:
-    allow_writes = _switched_on("--allow-writes", "DOCRAG_MCP_ALLOW_WRITES")
-    allow_deletes = _switched_on("--allow-deletes", "DOCRAG_MCP_ALLOW_DELETES")
+    options = _options()
     # The MCP library logs at INFO, and httpx a line there for every request: a client
     # keeps that output, document names and all.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    if "--http" in sys.argv[1:]:
-        _serve_http(allow_writes, allow_deletes)
+    if options.http:
+        _serve_http(options)
         return
-    build_server(allow_writes=allow_writes, allow_deletes=allow_deletes).run("stdio")
+    build_server(allow_writes=options.allow_writes, allow_deletes=options.allow_deletes).run(
+        "stdio"
+    )
 
 
 if __name__ == "__main__":

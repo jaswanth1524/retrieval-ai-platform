@@ -132,7 +132,12 @@ class HFTokenCounter:
             try:
                 from tokenizers import Tokenizer
 
-                self._tokenizer = Tokenizer.from_pretrained(self._model_name)
+                tokenizer = Tokenizer.from_pretrained(self._model_name)
+                # Some models' files cut (or pad) every input to a fixed length: a long
+                # passage counted as 128 tokens, and chunks came out several times too big.
+                tokenizer.no_truncation()
+                tokenizer.no_padding()
+                self._tokenizer = tokenizer
             except Exception as exc:  # noqa: BLE001 - any failure must degrade, not crash ingest
                 self._degraded_at = time.monotonic()
                 logger.warning(

@@ -173,9 +173,12 @@ def read_text(content: bytes, declared: str | None = None) -> str:
     return content.decode("latin-1")
 
 
-def decode_text_document(filename: str, content: bytes, declared: str | None = None) -> str:
+def decode_text_document(
+    filename: str, content: bytes, declared: str | None = None, *, strip: bool = True
+) -> str:
     """Decode a text-like document (``read_text``), normalized; an empty or binary one
-    is refused."""
+    is refused. ``strip=False`` keeps the first line's leading whitespace: in a
+    tab-separated file it is an empty first column."""
 
     try:
         text = read_text(content, declared)
@@ -183,9 +186,11 @@ def decode_text_document(filename: str, content: bytes, declared: str | None = N
         raise DocumentParseError(
             f"Could not decode text document '{filename}' as {exc.encoding}."
         ) from exc
+    indent = _LEADING_BLANK_LINES_RE.sub("", text) if not strip else ""
     text = normalize_text(text)
     if not text:
         raise EmptyDocumentError(f"Document '{filename}' has no extractable text.")
+    text = indent[: len(indent) - len(indent.lstrip())] + text
     if _looks_binary(text):
         # latin-1 decodes any bytes, so an image or archive renamed to .txt was indexed
         # as pages of control characters.
@@ -194,6 +199,8 @@ def decode_text_document(filename: str, content: bytes, declared: str | None = N
         )
     return text
 
+
+_LEADING_BLANK_LINES_RE = re.compile(r"\A(?:[^\S\r\n]*[\r\n]+)+")
 
 # Control characters other than tab, line and page breaks: text has next to none.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
@@ -204,6 +211,13 @@ _BINARY_MAX_SHARE = 0.1
 def _looks_binary(text: str) -> bool:
     sample = text[:_BINARY_SAMPLE_CHARS]
     return len(_CONTROL_CHARS_RE.findall(sample)) > _BINARY_MAX_SHARE * len(sample)
+
+
+# A picture written into the text (Google Docs' Markdown export): hundreds of passages of
+# base64. Its definition line goes whole ("[image1]: <data:image/png;base64,...>").
+_DATA_URI = r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=]{64,}"
+_DATA_URI_LINE_RE = re.compile(rf"^[ \t]*\[[^\]\n]+\]:[ \t]*<?{_DATA_URI}>?[ \t]*$", re.MULTILINE)
+_DATA_URI_RE = re.compile(_DATA_URI)
 
 
 def parse_markdown_document(filename: str, text: str) -> list[DocumentSection]:
@@ -231,7 +245,7 @@ def parse_markdown_document(filename: str, text: str) -> list[DocumentSection]:
                 )
             )
 
-    lines = text.splitlines()
+    lines = _DATA_URI_RE.sub("", _DATA_URI_LINE_RE.sub("", text)).splitlines()
     fences = _FenceTracker()
     index = 0
     while index < len(lines):

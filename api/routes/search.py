@@ -361,7 +361,7 @@ def register(app: FastAPI) -> None:
                 rewritten = pipeline.retrieval_query(
                     request.query, history_messages(request.history)
                 )
-                if rewritten != request.query:
+                if rewritten != request.query.strip():
                     searched_as = rewritten
             if spanned is not None:
                 across = request.model_copy(update={"query": searched_as or request.query})

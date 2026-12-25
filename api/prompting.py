@@ -945,7 +945,7 @@ def _distinct_lines(raw: str, exclude: str, limit: int) -> list[str]:
     seen: set[str] = set()
     lines: list[str] = []
     for line in raw.splitlines():
-        cleaned = _strip_list_marker(line.strip()).strip("\"'").strip()
+        cleaned = _strip_list_marker(line.strip()).strip("\"'*_").strip()
         key = cleaned.lower()
         if not cleaned or key == original or key in seen:
             continue

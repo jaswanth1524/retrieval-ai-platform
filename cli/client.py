@@ -206,6 +206,26 @@ def sse_events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
 DRILL_READ_TIMEOUT_SECONDS = 660.0
 
 
+def _batch_body(
+    questions: list[str],
+    filenames: list[str] | None,
+    tags: list[str] | None,
+    provider: str | None,
+    options: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """What a batch asks, answered at once or in the background."""
+
+    body: dict[str, Any] = {"questions": questions}
+    if filenames:
+        body["filenames"] = filenames
+    if tags:
+        body["tags"] = tags
+    if provider:
+        body["llm_provider"] = provider
+    body.update({k: v for k, v in (options or {}).items() if v is not None})
+    return body
+
+
 def _sendable(name: str) -> str:
     """``name``; a DocragError when it isn't UTF-8 (possible on Linux), which no request
     can carry: the traceback ended a whole folder's upload."""
@@ -260,6 +280,8 @@ class DocragClient:
         """Work in workspace ``name`` from now on ("" or "default" is the default one)."""
 
         space = "" if name in ("", "default") else name
+        if not space.isascii():  # no header can carry it, and no workspace has it
+            raise DocragError(f"No workspace '{space}': names are a-z, 0-9 and hyphens.")
         if space:
             self._headers["X-Workspace"] = space
         else:
@@ -361,14 +383,7 @@ class DocragClient:
     ) -> list[dict[str, Any]]:
         """``POST /questions/batch``: each question's answer (or error), in order."""
 
-        body: dict[str, Any] = {"questions": questions}
-        if filenames:
-            body["filenames"] = filenames
-        if tags:
-            body["tags"] = tags
-        if provider:
-            body["llm_provider"] = provider
-        body.update({k: v for k, v in (options or {}).items() if v is not None})
+        body = _batch_body(questions, filenames, tags, provider, options)
         # No read limit: the server answers nothing until every question is done
         # (minutes each on a local model). A 429 comes before any is answered.
         result: dict[str, Any] = self._json(
@@ -392,14 +407,7 @@ class DocragClient:
         """``POST /questions/batch/jobs``: the same batch answered in the background;
         its ``batch_id`` to follow with ``batch_job``."""
 
-        body: dict[str, Any] = {"questions": questions}
-        if filenames:
-            body["filenames"] = filenames
-        if tags:
-            body["tags"] = tags
-        if provider:
-            body["llm_provider"] = provider
-        body.update({k: v for k, v in (options or {}).items() if v is not None})
+        body = _batch_body(questions, filenames, tags, provider, options)
         result: dict[str, Any] = self._json(
             "POST", "/questions/batch/jobs", json=body, attempts=BUSY_MAX_ATTEMPTS
         )
@@ -751,16 +759,30 @@ class DocragClient:
             content = path.read_bytes()
         except OSError as exc:
             raise DocragError(f"Cannot read {path}: {exc.strerror or exc}") from exc
+        # The name is always sent: httpx percent-encodes a quote in the file's own name,
+        # and it was stored as %22. It may carry folders.
+        file = (filename, content, "application/octet-stream")
+        return self._post_document(file, stored_as, tags, if_absent, deadline)
+
+    def _post_document(
+        self,
+        file: tuple[str, bytes, str],
+        name: str,
+        tags: Sequence[str],
+        if_absent: bool,
+        deadline: float | None = None,
+    ) -> dict[str, Any]:
+        """``POST /documents``, waiting out a full indexing queue (503) or a rate limit
+        (429), but not past ``deadline``."""
+
         for attempt in range(UPLOAD_MAX_ATTEMPTS):
             try:
                 response = self._http.post(
                     "/documents",
-                    files={"file": (filename, content, "application/octet-stream")},
+                    files={"file": file},
                     data={
                         **({"tags": list(tags)} if tags else {}),
-                        # Always sent: httpx percent-encodes a quote in the file's own
-                        # name above, and it was stored as %22. It may carry folders.
-                        "name": stored_as,
+                        "name": name,
                         **({"if_absent": "true"} if if_absent else {}),
                     },
                     headers=self._headers,
@@ -788,31 +810,8 @@ class DocragClient:
         """Index ``text`` as a document named ``name`` (a note), as an upload would.
         ``if_absent``: the server refuses (409) when the name is indexed already."""
 
-        for attempt in range(UPLOAD_MAX_ATTEMPTS):
-            try:
-                response = self._http.post(
-                    "/documents",
-                    files={
-                        "file": (name.rsplit("/", 1)[-1], text.encode("utf-8"), "text/markdown")
-                    },
-                    data={
-                        **({"tags": list(tags)} if tags else {}),
-                        **({"if_absent": "true"} if if_absent else {}),
-                        "name": name,
-                    },
-                    headers=self._headers,
-                )
-            except httpx.HTTPError as exc:
-                raise self._unreachable(exc) from exc
-            # A full indexing queue (503) or a rate limit (429): waited out, as upload().
-            if response.status_code in (429, 503) and attempt + 1 < UPLOAD_MAX_ATTEMPTS:
-                self._sleep(_retry_after(response))
-                continue
-            if response.status_code >= 400:
-                raise DocragError(_detail(response), response.status_code)
-            result: dict[str, Any] = _response_json(response)
-            return result
-        raise DocragError("The indexing queue stayed full.")  # pragma: no cover
+        file = (name.rsplit("/", 1)[-1], text.encode("utf-8"), "text/markdown")
+        return self._post_document(file, name, tags, if_absent)
 
     def add_sitemap(
         self,

@@ -48,6 +48,12 @@ def test_hf_counter_retries_the_tokenizer_after_a_while(monkeypatch: pytest.Monk
         def encode(self, text: str, add_special_tokens: bool = True) -> FakeEncoding:
             return FakeEncoding()
 
+        def no_truncation(self) -> None:
+            pass
+
+        def no_padding(self) -> None:
+            pass
+
     attempts: list[int] = []
 
     def flaky(*args: object, **kwargs: object) -> object:

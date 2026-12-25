@@ -213,25 +213,39 @@ def _answer_pieces(answer: str) -> list[str]:
     return [part for piece in _ANSWER_SENTENCE_RE.split(answer) for part in cjk_split(piece)]
 
 
+def _marker_of_previous(piece: str) -> re.Match[str] | None:
+    """The markers opening ``piece`` that belong to the sentence before it: "...twenty
+    days. [2] Next..." splits after the period. Not in "[2] states that ...", which goes
+    on in lower case: that sentence is about its source."""
+
+    leading = _LEADING_MARKERS_RE.match(piece)
+    if leading is None or piece[leading.end() :].lstrip()[:1].islower():
+        return None
+    return leading
+
+
+def _cited_sentences(answer: str, max_number: int) -> list[tuple[str, set[int]]]:
+    """``answer``'s sentences, each with the source numbers it cites."""
+
+    sentences: list[tuple[str, set[int]]] = []
+    for piece in _answer_pieces(answer):
+        if not piece.strip():
+            continue
+        leading = _marker_of_previous(piece) if sentences else None
+        if leading is not None:
+            sentences[-1][1].update(cited_numbers(leading.group(0), max_number))
+            piece = piece[leading.end() :]
+        sentences.append((piece, cited_numbers(piece, max_number)))
+    return sentences
+
+
 def _claims_by_source(answer: str, max_number: int) -> dict[int, list[set[str]]]:
     """For each cited source number, the content words of every sentence citing it."""
 
     claims: dict[int, list[set[str]]] = {}
-    previous: set[str] | None = None
-    for piece in _answer_pieces(answer):
-        if not piece.strip():
-            continue
-        # "...twenty days. [2] Next..." splits after the period: a marker opening a
-        # piece belongs to the sentence before it.
-        leading = _LEADING_MARKERS_RE.match(piece)
-        if leading is not None and previous is not None:
-            for number in cited_numbers(leading.group(0), max_number):
-                claims.setdefault(number, []).append(previous)
-            piece = piece[leading.end() :]
-        words = claim_words(_CITATION_RE.sub(" ", piece))
-        for number in cited_numbers(piece, max_number):
-            claims.setdefault(number, []).append(words)
-        previous = words
+    for sentence, numbers in _cited_sentences(answer, max_number):
+        for number in numbers:
+            claims.setdefault(number, []).append(claim_words(_CITATION_RE.sub(" ", sentence)))
     return claims
 
 
@@ -245,19 +259,8 @@ def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
     prose = _CITATION_RE.sub(" ", answer)
 
     unsupported = 0
-    previous: tuple[set[str], set[int]] | None = None
-    sentences: list[tuple[set[str], set[int]]] = []
-    for piece in _answer_pieces(answer):
-        if not piece.strip():
-            continue
-        leading = _LEADING_MARKERS_RE.match(piece)
-        if leading is not None and previous is not None:
-            previous[1].update(cited_numbers(leading.group(0), len(chunks)))
-            piece = piece[leading.end() :]
-        current = (claim_words(_CITATION_RE.sub(" ", piece)), cited_numbers(piece, len(chunks)))
-        sentences.append(current)
-        previous = current
-    for words, numbers in sentences:
+    for sentence, numbers in _cited_sentences(answer, len(chunks)):
+        words = claim_words(_CITATION_RE.sub(" ", sentence))
         if not numbers or len(words) < SPAN_MIN_SHARED_WORDS:
             continue
         if not any(
@@ -273,10 +276,40 @@ _THOUSANDS_RE = re.compile(r"(?<=\d)[,\u202f\u00a0'](?=\d{3}\b)")
 _LIST_MARKER_RE = re.compile(r"^\s*(?:\d{1,3}[.)]|[-*\u2022])\s+")
 
 
-def _numbers(text: str) -> set[str]:
-    """The numbers ``text`` states, as digits: "forty-five" and "45" alike, and
-    "1,000" as "1000"."""
+# "09:00" is 9:00 and "2026-03-01" the 1st: not after a decimal point ("0.05").
+_LEADING_ZEROS_RE = re.compile(r"(?<![\d.,])0+(?=\d)")
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+    r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+# A month beside its day or year: "31st of March", "March 31st", "March 2026".
+_DATE_RE = re.compile(
+    rf"\b(?:\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<after>{_MONTH})"
+    rf"|(?P<before>{_MONTH})\.?\s+(?:\d{{1,2}}(?:st|nd|rd|th)?|\d{{4}}))\b",
+    re.IGNORECASE,
+)
+_ORDINAL_RE = re.compile(r"(?<=\d)(?:st|nd|rd|th)\b", re.IGNORECASE)
 
+
+# "2026-03-01", or its "03-01": with no year only a padded month, as "10-12" is a range.
+_ISO_DATE_RE = re.compile(r"\b(?:(\d{4})-(0[1-9]|1[0-2])|(0[1-9]))-(\d{2})\b")
+
+
+def _months_named(text: str) -> set[str]:
+    """The months ``text`` names in a date ("March 1st"), marked as months: a plain "3" in
+    a claim isn't backed by one, only the month of a "2026-03-01"."""
+
+    names = [found["after"] or found["before"] for found in _DATE_RE.finditer(text)]
+    return {f"month {_MONTHS.index(name[:3].lower()) + 1}" for name in names}
+
+
+def _numbers(text: str) -> set[str]:
+    """The numbers ``text`` states, as digits: "forty-five" and "45" alike,
+    "1,000" as "1000", "09" as "9" and the day of "March 31st" as "31"."""
+
+    text = _DATE_RE.sub(lambda found: _ORDINAL_RE.sub("", found.group(0)), text)
+    text = _LEADING_ZEROS_RE.sub("", text)
     # Typographic hyphens join number words too: gpt-5-mini wrote "forty\u2011five".
     plain = _THOUSANDS_RE.sub("", text).translate(_HYPHENS)
     return {word for word in _words(plain) if word.isdigit()}
@@ -297,8 +330,14 @@ _SOURCE_COUNT_RE = re.compile(
 _SUBUNIT_RE = re.compile(r"\b(?:cents?|pence|paise|centimes?)\b", re.IGNORECASE)
 
 
+# "No one", "one of the managers": no figure.
+_ONE_WORD_RE = re.compile(r"\b(?:no one|one of|one another)\b", re.IGNORECASE)
+# "9 am" is what "09:00" says: its minutes.
+_BARE_HOUR_RE = re.compile(r"\b\d{1,2}\s*(?:[ap]\.?m\b|o['\u2019]clock\b|uhr\b)", re.IGNORECASE)
+
+
 def _claim_numbers(claim: str) -> set[str]:
-    return _numbers(_SOURCE_COUNT_RE.sub(" ", claim))
+    return _numbers(_ONE_WORD_RE.sub(" ", _SOURCE_COUNT_RE.sub(" ", claim)))
 
 
 # "9am", "10GB": a figure written against its unit, which an answer writes apart ("9 am").
@@ -313,9 +352,9 @@ def _source_numbers(text: str) -> set[str]:
     if ungrouped != text:
         found |= _numbers(ungrouped)
     found.update(_UNIT_NUMBER_RE.findall(_THOUSANDS_BEFORE_UNIT_RE.sub("", text)))
-    if _SUBUNIT_RE.search(text):
+    if _SUBUNIT_RE.search(text) or _BARE_HOUR_RE.search(text):
         found.add("0")
-    return found
+    return found | _months_named(text)
 
 
 # "1.200" and "48 000": thousands as German, Spanish and French write them. Never the only
@@ -330,10 +369,15 @@ def _ungrouped(text: str) -> str:
 def claim_figures(claim: str) -> tuple[set[str], ...]:
     """The numbers a claim states, once for each way of reading them."""
 
-    readings = [_claim_numbers(claim)]
+    texts = [claim]
     ungrouped = _ungrouped(claim)
     if ungrouped != claim:
-        readings.append(_claim_numbers(ungrouped))
+        texts.append(ungrouped)
+    readings = [_claim_numbers(text) for text in texts]
+    # "2026-03-01" is also the "1 March 2026" a passage may write.
+    months = {f"month {int(found[2] or found[3])}" for found in _ISO_DATE_RE.finditer(claim)}
+    if months:
+        readings += [_claim_numbers(_ISO_DATE_RE.sub(r"\1 \4", text)) | months for text in texts]
     return tuple(readings)
 
 
@@ -395,21 +439,9 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: 
     asked = _question_years(question)
     prose = _CITATION_RE.sub(" ", answer)
     found = 0
-    previous: tuple[tuple[set[str], ...], set[int]] | None = None
-    sentences: list[tuple[tuple[set[str], ...], set[int]]] = []
-    for piece in _answer_pieces(answer):
-        if not piece.strip():
-            continue
-        leading = _LEADING_MARKERS_RE.match(piece)
-        if leading is not None and previous is not None:
-            previous[1].update(cited_numbers(leading.group(0), len(chunks)))
-            piece = piece[leading.end() :]
-        claim = _LIST_MARKER_RE.sub("", _CITATION_RE.sub(" ", piece))
-        stated = () if opens_with_a_refusal(claim) else claim_figures(apart(claim))
-        current = (stated, cited_numbers(piece, len(chunks)))
-        sentences.append(current)
-        previous = current
-    for numbers, cited in sentences:
+    for sentence, cited in _cited_sentences(answer, len(chunks)):
+        claim = _LIST_MARKER_RE.sub("", _CITATION_RE.sub(" ", sentence))
+        numbers = () if opens_with_a_refusal(claim) else claim_figures(apart(claim))
         if not cited or not any(numbers):
             continue
         available: set[str] = set(asked)

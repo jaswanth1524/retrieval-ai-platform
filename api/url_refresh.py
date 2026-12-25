@@ -163,8 +163,8 @@ class UrlRefresher(BackgroundLoop):
         )
         self._state: RefreshStateStore = state if state is not None else MemoryRefreshStateStore()
         # The refreshes it queued, until they finish, with what to record when one
-        # fails: (collection, filename, metadata).
-        self._jobs: OwnedJobs[tuple[str, str, DocumentMetadata]] = OwnedJobs()
+        # fails: (collection, filename, metadata, failures before it).
+        self._jobs: OwnedJobs[tuple[str, str, DocumentMetadata, int]] = OwnedJobs()
 
     def run_pass(self) -> dict[str, int]:
         return self.run_once()
@@ -173,28 +173,35 @@ class UrlRefresher(BackgroundLoop):
         """How many of the jobs this refresher queued are still queued or running; one
         that failed as a document error is recorded as a failed check."""
 
-        def finished(queued: tuple[str, str, DocumentMetadata], job: IngestJob) -> None:
+        def finished(queued: tuple[str, str, DocumentMetadata, int], job: IngestJob) -> None:
             if job.state == "failed" and job.error_type == "document":
                 self._record_failed_job(*queued)
 
         return self._jobs.running(finished)
 
-    def _record_failed_job(self, collection: str, name: str, meta: DocumentMetadata) -> None:
+    def _record_failed_job(
+        self, collection: str, name: str, meta: DocumentMetadata, failures: int
+    ) -> None:
+        # ``failures``: those in a row before this fetch. Queuing it recorded none, so a
+        # page that never indexes was fetched, and told about, at every interval.
         previous = self._state.get_all(collection).get(name)
         if previous is None:
             return  # forgotten since (the document is gone)
-        checked = RefreshState(previous.last_checked, "failed", previous.failures + 1, 0.0)
+        failures += 1
+        checked = RefreshState(previous.last_checked, "failed", failures, 0.0)
         self._state.record(
             collection,
             name,
             dataclasses.replace(checked, next_due=refresh_due(meta, checked, self._every) or 0.0),
         )
         url_refresh_total.labels(outcome="failed").inc()
-        notify(
-            "url_refresh_failed",
-            f"The scheduled refresh of '{name}' fetched a file that couldn't be indexed; "
-            "the indexed version is unchanged.",
-        )
+        if failures == NOTIFY_AFTER_FAILURES:
+            notify(
+                "url_refresh_failed",
+                f"The scheduled refresh of '{name}' has fetched a file that couldn't be "
+                f"indexed {failures} times in a row; the indexed version is unchanged. It "
+                "keeps trying, less often.",
+            )
 
     def run_once(self) -> dict[str, int]:
         """Check what is due in every workspace, earliest due first; how many of each
@@ -253,17 +260,14 @@ class UrlRefresher(BackgroundLoop):
                 if stopped or spent():
                     break
                 assert meta.source_url is not None
-                outcome = self._refresh(target, queue, name, meta.source_url, meta)
+                previous = states.get(name)
+                before = previous.failures if previous is not None else 0
+                outcome = self._refresh(target, queue, name, meta.source_url, meta, before)
                 outcomes[outcome] += 1
                 url_refresh_total.labels(outcome=outcome).inc()
                 if outcome == "deferred":
                     break
-                previous = states.get(name)
-                failures = (
-                    (previous.failures if previous is not None else 0) + 1
-                    if outcome == "failed"
-                    else 0
-                )
+                failures = before + 1 if outcome == "failed" else 0
                 if failures == NOTIFY_AFTER_FAILURES:
                     notify(
                         "url_refresh_failed",
@@ -291,6 +295,7 @@ class UrlRefresher(BackgroundLoop):
         name: str,
         url: str,
         meta: DocumentMetadata,
+        failures: int,
     ) -> str:
         if not queue.backlog.has_room(1) or not fetch_slots.acquire(blocking=False):
             return "deferred"  # the routes' fetches and uploads come first
@@ -344,7 +349,7 @@ class UrlRefresher(BackgroundLoop):
         self._jobs.add(
             queue.job_store,
             accepted.job_id,
-            (target.settings.qdrant_collection, name, meta),
+            (target.settings.qdrant_collection, name, meta, failures),
         )
         audit(
             "document.refresh",

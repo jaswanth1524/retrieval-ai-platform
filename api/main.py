@@ -39,6 +39,7 @@ from api.dependencies import (
 )
 from api.doctor import diagnose
 from api.document_names import (
+    indexing_now,
     known_filenames,
     refuse_near_duplicate_name,
 )
@@ -50,7 +51,7 @@ from api.document_ops import (
     retry_refusal,
 )
 from api.documents import normalize_tags
-from api.embeddings import EmbeddedText
+from api.embeddings import EmbeddedText, EmbeddingError
 from api.error_handlers import register_exception_handlers
 from api.http_metrics import HttpMetricsMiddleware
 from api.imports import leftover, spool_directory
@@ -487,7 +488,13 @@ def start_folder_watcher(settings: AppSettings, source: WatchSource | None = Non
 
     def list_indexed() -> dict[str, float | None]:
         metadata = repository.filename_metadata(settings)
-        return {name: meta.uploaded_at for name, meta in metadata.items()}
+        # A write cut off part way left the new time on the passages it did write: read as
+        # current, the rest of the file was never indexed. (One being written now isn't.)
+        busy = indexing_now(settings)
+        return {
+            name: None if meta.incomplete and name not in busy else meta.uploaded_at
+            for name, meta in metadata.items()
+        }
 
     def list_owned() -> set[str]:
         # Indexed from this folder in an earlier run: still the watcher's to delete
@@ -593,8 +600,16 @@ def start_scheduled_backup(settings: AppSettings) -> ScheduledBackup:
     """Start BACKUP_DIR's backups (api/scheduled_backup.py) of every workspace."""
 
     repository = VectorRepository(get_qdrant_client())
-    targets = workspace_targets(settings, repository, get_token_counter())
     counter = get_token_counter()
+
+    def targets() -> list[WorkspaceTarget]:
+        # Without a queue (``workspace_targets`` builds one): that loads the embedding
+        # models, and a server that can't load them stopped backing up too.
+        found = [settings]
+        if settings.workspaces_enabled:
+            names = list_workspaces(get_qdrant_client(), settings.qdrant_collection)
+            found += [settings_for(settings, name) for name in names]
+        return [WorkspaceTarget(each, raw_store_for(each)) for each in found]
 
     def drill(path: Path, workspace_settings: AppSettings) -> DrillReport:
         return backup_routes.drill_file(
@@ -618,7 +633,9 @@ def start_scheduled_backup(settings: AppSettings) -> ScheduledBackup:
     return backup
 
 
-def requeue_interrupted_jobs(settings: AppSettings) -> list[str]:
+def requeue_interrupted_jobs(
+    settings: AppSettings, stop: threading.Event | None = None
+) -> list[str]:
     """Start again, once, each re-index and URL fetch the last restart cut off
     (REQUEUE_INTERRUPTED_JOBS; the sqlite job store remembers which they were): the new
     jobs' ids. Uploads, imports and version restores can't be (their bytes weren't
@@ -626,6 +643,12 @@ def requeue_interrupted_jobs(settings: AppSettings) -> list[str]:
 
     interrupted = getattr(get_ingest_job_store(), "interrupted_at_open", ())
     if not interrupted:
+        return []
+    if not _qdrant_answers(stop):
+        logger.warning(
+            "Qdrant is unreachable: %d interrupted job(s) left failed, for their Retry.",
+            len(interrupted),
+        )
         return []
     store = get_ingest_job_store()
     repository = VectorRepository(get_qdrant_client())
@@ -635,12 +658,14 @@ def requeue_interrupted_jobs(settings: AppSettings) -> list[str]:
         job = store.get(job_id)
         if job is None or job.kind not in ("reindex", "url") or retry_refusal(job) is not None:
             continue
-        workspace_settings = settings_for(settings, job.workspace) if job.workspace else settings
-        target = workspace_target(workspace_settings, repository, token_counter)
-        queue = target.queue
-        if queue is None:  # pragma: no cover - workspace_target always builds one
-            continue
         try:
+            workspace_settings = (
+                settings_for(settings, job.workspace) if job.workspace else settings
+            )
+            target = workspace_target(workspace_settings, repository, token_counter)
+            queue = target.queue
+            if queue is None:  # pragma: no cover - workspace_target always builds one
+                continue
             if job.kind == "reindex":
                 accepted = reindex_from_original(
                     job.filename, repository, workspace_settings, queue, target.raw_store
@@ -711,7 +736,7 @@ def start_url_refresher(settings: AppSettings) -> UrlRefresher:
     return refresher
 
 
-# How long cut-off imports wait for a Qdrant still starting (a host reboot starts both at
+# How long cut-off imports and jobs wait for a Qdrant still starting (a host reboot starts both at
 # once). Under RESUME_WAIT_SECONDS, which the lost-index check waits for them.
 QDRANT_WAIT_SECONDS = 240.0
 
@@ -814,6 +839,13 @@ def resume_imports(settings: AppSettings, stop: threading.Event | None = None) -
                 )
             else:
                 raise ValueError(f"unknown kind {kind!r}")
+        except EmbeddingError as exc:
+            # The model can't be loaded now: nothing wrong with the import, whose file is
+            # the server's only copy.
+            logger.warning(
+                "Could not resume the %s import %r; kept for the next start: %s", kind, name, exc
+            )
+            continue
         except Exception as exc:  # noqa: BLE001 - one bad leftover must not stop the rest
             logger.warning("Could not resume the %s import %r: %s", kind, name, exc)
             drop()
@@ -1067,7 +1099,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # must not wait for it.
             threading.Thread(
                 target=requeue_interrupted_jobs,
-                args=(settings,),
+                args=(settings, lost_index_stop),
                 name="docrag-requeue",
                 daemon=True,
             ).start()

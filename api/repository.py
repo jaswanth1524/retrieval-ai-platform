@@ -261,6 +261,11 @@ class _MetadataFold:
         url, etag, modified, minutes = (
             self.source if self.source is not None else (None, None, None, None)
         )
+        incomplete = self._incomplete()
+        if incomplete:
+            # Part of a version, or two side by side: sent back to the site, either's
+            # validators got a 304 ("unchanged") and the document was never finished.
+            etag = modified = None
         return DocumentMetadata(
             chunk_count=self.count,
             page_count=self.max_page,
@@ -277,7 +282,7 @@ class _MetadataFold:
             source_last_modified=modified,
             source_refresh_minutes=minutes,
             watched_from=self.watched_from,
-            incomplete=self._incomplete(),
+            incomplete=incomplete,
         )
 
     def _incomplete(self) -> bool:

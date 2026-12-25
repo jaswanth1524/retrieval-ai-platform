@@ -23,6 +23,7 @@ from api.citations import (
     SourceCitation,
     attach_spans,
     cited_numbers,
+    normalize_citation_markers,
     source_citations,
     strip_citation_markers,
 )
@@ -115,8 +116,11 @@ def extraction_messages(
 
 # "name: value" lines, also as list items ("- name:", "1. name:") and with the name in
 # bold or code ("**name**:", "`name`:"), as models write them whatever they're asked.
+# Spaces are taken once and not given back ("*+"): 800 of them, as a model stuck on a
+# space writes, took ten seconds.
 _LINE_RE = re.compile(
-    r"^\s*(?:[-*\u2022]|\d{1,2}[.)])?\s*[`*_]*([^:\n`*]{1,64}?)[`*_]*\s*:\s*(.*?)\s*$"
+    r"^\s*+(?:(?:[-*\u2022]|\d{1,2}[.)])\s*+)?+[`*_]*+\s*+"
+    r"([^\s:`*][^:\n`*]{0,63}?)[`*_]*\s*:\s*(.*?)\s*$"
 )
 # An item of a list written under its field's name, and a citation marker.
 _ITEM_RE = re.compile(r"^\s*(?:[-*\u2022]|\d{1,2}[.)])\s+(.*\S)")
@@ -239,6 +243,7 @@ def parse_extraction(
     """Each field's value as the reply gives it, with the passages it cites (and the
     sentence of each it rests on)."""
 
+    reply = normalize_citation_markers(reply)
     replies = _replies(reply, frozenset(fold_name(item.name) for item in fields))
     offered = source_citations(passages)
     values: list[ExtractedValue] = []

@@ -65,7 +65,7 @@ class _Repository:
 def test_tags_from_details_are_normalised_and_bad_ones_dropped() -> None:
     assert _tags({"tags": [" Finance ", 3]}) == ("Finance",)
     assert _tags({"tags": "finance"}) == ()
-    assert _tags({}) == ()
+    assert _tags({}) is None  # none recorded: the front matter's apply
     # Too many to be a document's tags: none rather than a failed rebuild.
     assert _tags({"tags": [f"t{n}" for n in range(500)]}) == ()
 

@@ -68,6 +68,7 @@ from api.llm import (
     answer_cost_usd,
     begin_usage,
     expected_prefill_ms,
+    fallback_model_used,
     note_degraded,
     reset_finish_reason,
     someone_is_waiting,
@@ -256,6 +257,9 @@ class StreamingAnswers(PipelineCore):
 
         trace = plan.trace
         assert trace.answer is not None and trace.prompt_messages is not None
+        # As a new answer's stream does: the self-check holds the answer to what its
+        # prompt held, not to neighbours the question left out.
+        self._remember_prompt_passages(plan.chunks)
         started = time.monotonic()
         config = trace.config
         if config is not None:
@@ -318,7 +322,7 @@ class StreamingAnswers(PipelineCore):
             nothing_added = not added.strip()
             # Nothing new: the answer is still cut off where it was, whatever the reply's
             # own finish reason says (a repeat that ends in "stop" finishes nothing).
-            truncated = stopped_at_token_limit() or nothing_added
+            cut_off = stopped_at_token_limit() or nothing_added
             outcome, cited = finish_answer(
                 base,
                 answer,
@@ -328,6 +332,9 @@ class StreamingAnswers(PipelineCore):
                 weak_matches=trace.weak_matches,
                 question=trace.question,
             )
+            # Read before that: a citation retry is a call of its own, with its own
+            # finish, which counts only when its answer is the one kept.
+            truncated = stopped_at_token_limit() if outcome.retry_used else cut_off
             finished = True
         except Exception as exc:
             self._store_continue_error(
@@ -396,6 +403,7 @@ class StreamingAnswers(PipelineCore):
                     unsupported_numbers=outcome.unsupported_numbers,
                     prompt_cached=False,
                     prompt_cut=was_prompt_cut(),
+                    fallback_model=fallback_model_used(),
                     usage=usage,
                     cost_usd=answer_cost_usd(settings, usage),
                     error=None,
@@ -478,6 +486,7 @@ class StreamingAnswers(PipelineCore):
                 unsupported_numbers=0,
                 prompt_cached=False,
                 prompt_cut=False,
+                fallback_model=fallback_model_used(),
                 usage=usage,
                 cost_usd=answer_cost_usd(settings, usage),
                 error=error,

@@ -100,6 +100,7 @@ def load_check(backup: Path) -> BackupCheck | None:
             rejected=[str(item) for item in fields.get("rejected", [])],
             # Missing in a record from before drills were kept: not drilled.
             drill_ok=fields.get("drill_ok"),
+            copied=fields.get("copied"),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -301,6 +302,8 @@ class ScheduledBackup(BackgroundLoop):
         # The newest attempt, and each workspace's own last attempt.
         self.last: BackupStatus | None = None
         self.by_workspace: dict[str, BackupStatus] = {}
+        # What those said before a pass that couldn't list the workspaces.
+        self._before_unlisted: tuple[BackupStatus | None, BackupStatus | None] | None = None
         # ``by_workspace`` is written on the backup thread and read and pruned on
         # request threads (readiness, a workspace delete).
         self._status_lock = threading.Lock()
@@ -316,6 +319,7 @@ class ScheduledBackup(BackgroundLoop):
         # Per workspace, the newest backup whose BACKUP_COPY_COMMAND failed: tried
         # again each pass until it copies (the next backup is a day away).
         self._uncopied: dict[str, Path] = {}
+        self._copies = bool(settings.backup_copy_command.strip())
         # Written backups whose attempt isn't noted yet (the drill comes first).
         self._unfinished: dict[Path, tuple[BackupStatus, BackupCheck]] = {}
         # BACKUP_DRILL_SAMPLE's drill of a backup just written (main.py supplies it).
@@ -384,8 +388,12 @@ class ScheduledBackup(BackgroundLoop):
             # Recorded, so readiness and the backup alert see a pass that backed up
             # nothing (it used to fail before any status was noted).
             logger.warning("Could not list the workspaces to back up.", exc_info=True)
+            with self._status_lock:
+                if self._before_unlisted is None:
+                    self._before_unlisted = (self.last, self.by_workspace.get("default"))
             self._note(BackupStatus(self._clock(), "default", False, error=str(exc)[:200]))
             return written
+        self._listed_again()
         with self._status_lock:
             # Listed now, so it exists (again: a workspace created under a deleted name).
             self._forgotten -= {storage_label(workspace_of(t.settings)) for t in targets}
@@ -427,6 +435,21 @@ class ScheduledBackup(BackgroundLoop):
             self._prune(directory)
         return written
 
+    def _listed_again(self) -> None:
+        """Put back the status a failed listing replaced: nothing is wrong with the
+        backups, and the next one, which would clear it, may be a day away."""
+
+        with self._status_lock:
+            if self._before_unlisted is None:
+                return
+            (last, own), self._before_unlisted = self._before_unlisted, None
+            self.last = last
+            if own is None:
+                self.by_workspace.pop("default", None)
+            else:
+                self.by_workspace["default"] = own
+        backup_last_ok.labels(workspace="default").set(1 if own is None or own.ok else 0)
+
     def _seed_status(self, directory: Path, name: str) -> None:
         """After a restart: when the newest good backup was written, and the failed
         check of the newest one, if it failed. Not through ``_note``, which would send
@@ -439,9 +462,15 @@ class ScheduledBackup(BackgroundLoop):
         if written is not None:
             backup_last_success_timestamp.labels(workspace=name).set(written)
         newest = checks[backups[-1]] if backups else None
-        if newest is None or newest.restorable:
+        if newest is None:
             return
-        error = newest.problems[0][:200] if newest.problems else "its restore drill failed"
+        if not newest.restorable:
+            error = newest.problems[0][:200] if newest.problems else "its restore drill failed"
+        elif newest.copied is False and self._copies:
+            self._uncopied[name] = backups[-1]  # tried again by _retry_copy
+            error = "it has not been copied (BACKUP_COPY_COMMAND)"
+        else:
+            return
         status = BackupStatus(
             _modified_at(backups) or self._clock(), name, False, backups[-1].name, error
         )
@@ -459,6 +488,9 @@ class ScheduledBackup(BackgroundLoop):
         status = self.by_workspace.get(name)
         if status is None or not status.ok or status.file != backup.name:
             return
+        if self._copies:
+            # Before it runs: a server stopped part way copies it after the restart.
+            self._keep_copied(backup, False)
         failed = copy_backup(target.settings, backup)
         if failed is not None:
             logger.warning("The backup %s: %s", backup, failed)
@@ -466,6 +498,13 @@ class ScheduledBackup(BackgroundLoop):
             self._note(dataclasses.replace(status, at=self._clock(), ok=False, error=failed))
         else:
             self._uncopied.pop(name, None)
+            if self._copies:
+                self._keep_copied(backup, True)
+
+    def _keep_copied(self, backup: Path, copied: bool) -> None:
+        check = self.check_for(backup)
+        if check is not None:
+            self.record_check(backup, dataclasses.replace(check, copied=copied))
 
     def _retry_copy(self, target: WorkspaceTarget, name: str) -> None:
         """The copy of this workspace's newest backup again, when it failed: a passing
@@ -487,6 +526,7 @@ class ScheduledBackup(BackgroundLoop):
             logger.warning("The backup %s (copy retried): %s", backup, failed)
             return
         self._uncopied.pop(name, None)
+        self._keep_copied(backup, True)
         logger.info("The backup %s was copied on a retry.", backup)
         if status is not None and status.file == backup.name:
             self._note(dataclasses.replace(status, at=self._clock(), ok=True, error=None))
