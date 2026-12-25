@@ -1536,6 +1536,9 @@ def ingest_directory(directory: Path, settings: AppSettings) -> int:
     if not files:
         print(f"error: no supported documents in {directory}", file=sys.stderr)
         return 2
+    # Parsed here, not in a child process with a time limit: that guards a server against
+    # strangers' files, and each child imported this harness again (1.5 s a document).
+    settings = settings.model_copy(update={"parse_timeout_seconds": 0})
     service = IngestService(
         VectorRepository(make_qdrant_client(settings)),
         LocalEmbeddingProvider(settings),
