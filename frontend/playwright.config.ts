@@ -14,7 +14,8 @@ export default defineConfig({
   // (failOnFlakyTests), with the flaky test named in the report.
   retries: process.env.CI ? 1 : 0,
   failOnFlakyTests: !!process.env.CI,
-  workers: process.env.CI ? 2 : undefined,
+  // Locally four browsers, not one per two cores: 3.5 GB instead of 5.8, a few seconds more.
+  workers: process.env.CI ? 2 : 4,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   timeout: 30_000,
   expect: { timeout: 5_000 },
@@ -22,7 +23,9 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    // Every test was filmed and the film thrown away: a third of the CPU. The trace and the
+    // screenshot show a local failure; CI, where nobody can run it again, keeps the video.
+    video: process.env.CI ? 'retain-on-failure' : 'off',
   },
   webServer: {
     command: `npm run build && npx vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
