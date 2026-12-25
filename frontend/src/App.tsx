@@ -76,7 +76,7 @@ import { initialProvider } from './utils/providers';
 import { readStored, writeStored } from './utils/safeStorage';
 import { readTrash } from './utils/trash';
 import { takeHistoryReminder } from './utils/historyBackup';
-import { otherUsableProviders } from './utils/providers';
+import { modelLabelOf, otherUsableProviders } from './utils/providers';
 import SelectionActions from './components/SelectionActions';
 import { sliceWhole } from './utils/text';
 import {
@@ -341,6 +341,7 @@ function App() {
     apiStatus,
     conversationWorkspace,
     activeConversationId,
+    defaultAllowed: !keyWorkspaces || keyWorkspaces.includes('default'),
     newConversation: () => newConversation(),
     relistCorpus,
     noteAuthFailure,
@@ -627,7 +628,7 @@ function App() {
   // What /config reports can change under a running tab: Ollama coming up after boot,
   // a server restarted with other settings. Read again when the services' state, the
   // connection or the server's version changes (not on the first report: boot read it).
-  const healthKey = `${servicesDown.join(',')}|${connectionLost}|${serverVersion ?? ''}`;
+  const healthKey = `${servicesDown.join(',')}|${connectionLost}|${updatedTo ?? serverVersion ?? ''}`;
   const lastHealthKey = useRef<string | null>(null);
   useEffect(() => {
     if (!booted) return;
@@ -692,15 +693,7 @@ function App() {
     () => (config ? otherUsableProviders(selectedProvider, config) : []),
     [config, selectedProvider],
   );
-  const currentModelLabel = config
-    ? selectedProvider === 'ollama'
-      ? config.llm_model
-      : selectedProvider === 'openai_compatible'
-        ? config.openai_compatible_model || 'OpenAI-compatible'
-        : selectedProvider === 'anthropic'
-          ? config.anthropic_model || 'Anthropic'
-          : config.openai_model
-    : undefined;
+  const currentModelLabel = config ? modelLabelOf(selectedProvider, config) : undefined;
 
   // ...or the passages a search finds for it, without asking the model again.
   const searchForPassages = useStableHandler((question: string) => {

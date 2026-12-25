@@ -446,7 +446,7 @@ export function sanitizeScope(value: unknown): ConversationScope | undefined {
   // At most what a question may carry (SEARCH_WORKSPACES_MAX), names as the server
   // allows them; one alone is just the workspace in use.
   const workspaces = strings(raw.workspaces, MAX_SCOPE_WORKSPACES).filter((name) =>
-    /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(name),
+    WORKSPACE_NAME_PATTERN.test(name),
   );
   if (workspaces.length > 1) scope.workspaces = workspaces;
   return scope;

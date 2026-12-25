@@ -485,18 +485,10 @@ class PipelineCore(TraceRecording):
             return False
         return False
 
-    def passages_now(
-        self, filename: str, chunk_ids: Sequence[str]
-    ) -> tuple[bool, dict[str, RerankedChunk]]:
-        """Whether ``filename`` is indexed now, and which of ``chunk_ids`` it still holds
-        (``api.passage_reads.passages_now``)."""
-
-        return passage_reads.passages_now(self._repository, self._settings, filename, chunk_ids)
-
     def passages_now_of(
         self, by_file: Mapping[str, Sequence[str]]
     ) -> dict[str, tuple[bool, dict[str, RerankedChunk]]]:
-        """``passages_now`` for several documents with two reads in all."""
+        """Which of the chunk ids each document still holds (``api.passage_reads``)."""
 
         return passage_reads.passages_now_of(self._repository, self._settings, by_file)
 
@@ -901,8 +893,11 @@ class PipelineCore(TraceRecording):
         rerank_ms = (time.monotonic() - rerank_start) * 1000
         # Read on this thread right after the call: the reranker keeps it per thread.
         rerank_wait_ms = float(getattr(self._reranker, "last_wait_ms", 0.0))
+        kept = diverse_outcome.kept
+        if picked_only and effective_settings.source_dates_in_prompt:
+            kept = [_with_prompt_date(chunk) for chunk in kept]  # not widened, still dated
         expanded, context_expansion_ms = self._expand_context(
-            diverse_outcome.kept,
+            kept,
             effective_settings,
             for_generation and not picked_only and expand_neighbours,
             narrow=narrow,
@@ -1682,46 +1677,53 @@ class PipelineCore(TraceRecording):
                 else None
             )
             if hop_query is not None:
-                hop_phase = self._retrieve_for_answer(
-                    retrieval_query,
-                    effective_settings,
-                    run.overrides,
-                    filenames,
-                    tags,
-                    should_stop,
-                    narrow=run.narrow,
-                    expansion=([], 0.0),
-                    parts=([retrieval_query, hop_query], 0.0),
-                )
-                hop_question, hop_fitted = self._fit_prompt(run, effective_settings, hop_phase)
-                seen = {chunk.point_id for chunk in selected}
-                if any(chunk.point_id not in seen for chunk in hop_fitted.context_chunks):
-                    if slot is None:
-                        slot = drain(wait_for_model(effective_settings, should_stop))
-                    hop_start = time.monotonic()
-                    reset_finish_reason()
-                    hop = generate_grounded_answer(
-                        query=hop_question,
-                        context_chunks=hop_fitted.context_chunks,
-                        generator=generator,
-                        settings=effective_settings,
-                        history=hop_fitted.history or None,
-                        weak_matches=hop_phase.below_min_score,
+                try:
+                    hop_phase = self._retrieve_for_answer(
+                        retrieval_query,
+                        effective_settings,
+                        run.overrides,
+                        filenames,
+                        tags,
+                        should_stop,
+                        narrow=run.narrow,
+                        expansion=([], 0.0),
+                        parts=([retrieval_query, hop_query], 0.0),
                     )
-                    hop_status = answer_status(
-                        hop.answer, len(hop.sources), len(hop_fitted.context_chunks)
-                    )
-                    logger.info("Second hop for an uncovered question: %s", hop_status)
-                    if hop_status == "answered":
-                        phase, fitted, selected, grounded = (
-                            hop_phase,
-                            hop_fitted,
-                            hop_fitted.context_chunks,
-                            hop,
+                    hop_question, hop_fitted = self._fit_prompt(run, effective_settings, hop_phase)
+                    seen = {chunk.point_id for chunk in selected}
+                    if any(chunk.point_id not in seen for chunk in hop_fitted.context_chunks):
+                        if slot is None:
+                            slot = drain(wait_for_model(effective_settings, should_stop))
+                        hop_start = time.monotonic()
+                        reset_finish_reason()
+                        hop = generate_grounded_answer(
+                            query=hop_question,
+                            context_chunks=hop_fitted.context_chunks,
+                            generator=generator,
+                            settings=effective_settings,
+                            history=hop_fitted.history or None,
+                            weak_matches=hop_phase.below_min_score,
                         )
-                        # The answer returned is the hop's: its call's time and finish.
-                        generate_ms = (time.monotonic() - hop_start) * 1000 - hop.citation_retry_ms
-                        truncated = stopped_at_token_limit()
+                        hop_status = answer_status(
+                            hop.answer, len(hop.sources), len(hop_fitted.context_chunks)
+                        )
+                        logger.info("Second hop for an uncovered question: %s", hop_status)
+                        if hop_status == "answered":
+                            phase, fitted, selected, grounded = (
+                                hop_phase,
+                                hop_fitted,
+                                hop_fitted.context_chunks,
+                                hop,
+                            )
+                            # The answer returned is the hop's: its call's time and finish.
+                            generate_ms = (
+                                time.monotonic() - hop_start
+                            ) * 1000 - hop.citation_retry_ms
+                            truncated = stopped_at_token_limit()
+                except GenerationError as exc:
+                    # Best effort: the first answer is finished, and stands.
+                    logger.warning("Second hop failed; the first answer is kept: %s", exc)
+                    note_degraded()
                 # _fit_prompt recorded the hop's passages on the run: the trace (and an
                 # error's) describes the answer returned.
                 run.phase, run.fitted = phase, fitted

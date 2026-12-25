@@ -77,7 +77,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 ├── cli/            # `python -m cli` and the MCP server, over the REST API
 ├── eval/           # retrieval harness, RAGAS runner, fixture corpus, datasets, baselines
 ├── tests/          # backend test suite (golden chunking and OpenAPI snapshots in tests/golden/)
-├── docs/           # design notes
+├── docs/           # these guides, the settings list and the review history
 └── .github/        # CI and release workflows
 ```
 

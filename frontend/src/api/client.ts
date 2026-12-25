@@ -111,8 +111,12 @@ const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 // configured server-side, the header is harmless to send and ignored.
 const API_KEY_STORAGE_KEY = 'docrag-api-key';
 
+// The key as set in this tab when storage wouldn't take it (blocked, or full): kept for
+// the session, or every request went out without it. Null: storage has it.
+let sessionKey: string | null = null;
+
 export function getApiKey(): string {
-  return readStored(API_KEY_STORAGE_KEY) ?? '';
+  return sessionKey ?? readStored(API_KEY_STORAGE_KEY) ?? '';
 }
 
 const apiKeyListeners = new Set<() => void>();
@@ -133,7 +137,7 @@ export function onApiKeyChange(listener: () => void): () => void {
 }
 
 export function setApiKey(key: string): void {
-  writeStored(API_KEY_STORAGE_KEY, key || null);
+  sessionKey = writeStored(API_KEY_STORAGE_KEY, key || null) ? null : key;
   // Another key may see other documents (or a key that failed saw none): every next
   // listing comes in full.
   forgetListing();
@@ -1423,7 +1427,8 @@ export const api = {
   ) =>
     request<DocumentVersionTextResponse>(
       `/documents/${documentPath(filename)}/versions/${encodeURIComponent(version)}/text`,
-      { signal, workspace },
+      // Both versions are read again from their originals: a long PDF takes minutes.
+      { signal, workspace, timeoutMs: LONG_RUNNING_TIMEOUT_MS },
     ),
 
   // Puts an earlier version back: indexed like an upload of those bytes; poll the job.

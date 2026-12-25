@@ -207,7 +207,7 @@ baseline checks) are unit-tested with fakes; the handbook eval runs for real in 
 exact messages sent; `--replay replies.jsonl` answers each call from that file instead, so
 everything around the model — the follow-up rewrite, prompt fitting, citation retry and
 backfill, answer status and spans — runs for real with no LLM. CI replays the handbook,
-follow-up, compare and unanswerable sets this way against `eval/baselines/answers_*.json`
+follow-up, compare, unanswerable, chain and summary sets this way against `eval/baselines/answers_*.json`
 (`--baseline`, `--max-regression`). A call whose passages merely moved (int8 reranker
 scores differ slightly between CPUs) gets the reply recorded for the same question and
 instructions; a changed question, rewrite or prompt is a miss, and that question an

@@ -25,6 +25,7 @@ documents, did), 2 bad arguments, 3 (``ask --strict``) the documents don't answe
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from collections.abc import Sequence
@@ -849,6 +850,10 @@ COMMANDS = {
 }
 
 
+# The shell's code for a program its closed pipe ended (128 + SIGPIPE).
+EXIT_BROKEN_PIPE = 141
+
+
 def _tolerate_unencodable_output() -> None:
     """Print ``?`` for what the console can't encode (cp1252 on Windows has no ``→``)
     instead of dying with UnicodeEncodeError halfway through an answer."""
@@ -920,12 +925,18 @@ def main(
             return 1
     active = client
     try:
-        return COMMANDS[args.command](active, args, stream)
+        code = COMMANDS[args.command](active, args, stream)
+        stream.flush()  # here, not as Python exits, where a closed pipe is a traceback
+        return code
+    except BrokenPipeError:  # `docrag documents | head -1`: the reader has enough
+        with contextlib.suppress(OSError, ValueError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return EXIT_BROKEN_PIPE
     except DocragError as exc:
-        code = f" ({exc.status_code})" if exc.status_code else ""
-        print(f"error{code}: {exc}", file=sys.stderr)
+        status = f" ({exc.status_code})" if exc.status_code else ""
+        print(f"error{status}: {exc}", file=sys.stderr)
         return 1
-    except (OSError, UnicodeDecodeError) as exc:  # a local file nothing explained yet
+    except (OSError, UnicodeError) as exc:  # a local file nothing explained yet
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -960,7 +971,7 @@ def _flag_key(args: argparse.Namespace) -> str | None:
     # One line from stdin, so a command that reads its own input from stdin after the
     # key (chat, verify -) still gets it.
     text = sys.stdin.readline() if path == "-" else Path(path).read_text(encoding="utf-8")
-    lines = text.splitlines()
+    lines = text.removeprefix("\ufeff").splitlines()  # Notepad's byte-order mark
     return lines[0].strip() if lines else ""
 
 

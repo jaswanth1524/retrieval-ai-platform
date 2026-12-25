@@ -228,6 +228,12 @@ def expand_with_neighbors(
         for ordinal, text in parts:
             if previous is not None and ordinal == previous[0] + 1:
                 trimmed = _strip_overlap(previous[1], text, overlap_tokens)
+                if max_chars > 0 and ordinal == chunk.chunk_ordinal and before:
+                    # The neighbour is about to be clipped: words both have are kept in
+                    # the passage itself, which is never cut.
+                    shared = text.removesuffix(trimmed).rstrip()
+                    before[-1] = before[-1].removesuffix(shared).rstrip()
+                    trimmed = text
             else:
                 trimmed = text
             if trimmed:
@@ -239,7 +245,7 @@ def expand_with_neighbors(
                     after.append(trimmed)
             previous = (ordinal, text)
         merged = [
-            _clip_tail("\n\n".join(before), max_chars),
+            _clip_tail("\n\n".join(part for part in before if part), max_chars),
             *center,
             _clip_head("\n\n".join(after), max_chars),
         ]

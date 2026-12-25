@@ -281,6 +281,7 @@ def _summary_row(
         seconds=time.monotonic() - started,
         citation_backfilled=grounded.citation_backfilled,
         unsupported_claims=grounded.unsupported_claims,
+        unsupported_numbers=grounded.unsupported_numbers,
         truncated=grounded.truncated,
         prompt_cut=grounded.prompt_cut,
         usage=grounded.usage,
@@ -496,6 +497,45 @@ def partial_path(output: Path) -> Path:
     return output.with_name(output.name + ".partial.jsonl")
 
 
+def run_fingerprint(settings: AppSettings) -> dict[str, Any]:
+    """What a run's answers were made with."""
+
+    from eval.harness import settings_fingerprint
+
+    return {
+        **settings_fingerprint(settings, "reranked", follow_ups=True),
+        "llm_temperature": float(settings.llm_temperature),
+        "llm_max_tokens": int(settings.llm_max_tokens),
+        "citation_retry_mode": settings.citation_retry_mode,
+        "prompt_token_budget": int(settings.prompt_token_budget),
+        # What the model saw and how it was asked to write: a baseline measured
+        # with other values judges a different run.
+        "max_context_chunks": int(settings.max_context_chunks),
+        "answer_format": settings.answer_format,
+        "answer_language": settings.answer_language,
+        # How much of a conversation a follow-up sees, and whether a cut-off
+        # answer is continued: both change the answers measured.
+        "conversation_max_history_messages": int(settings.conversation_max_history_messages),
+        "auto_continue_max": int(settings.auto_continue_max),
+    }
+
+
+def _other_settings(partial: Path, fingerprint: dict[str, Any]) -> list[str]:
+    """The settings ``partial``'s rows were answered with that aren't this run's (its
+    first line; none for a file from before it was kept)."""
+
+    with partial.open(encoding="utf-8") as lines:
+        try:
+            saved = json.loads(next(lines, "{}")).get("fingerprint") or {}
+        except (ValueError, AttributeError):
+            return []
+    return [
+        f"{key}: {value} (now {fingerprint.get(key)})"
+        for key, value in saved.items()
+        if fingerprint.get(key) != value
+    ]
+
+
 def run_answer_eval(
     examples: Sequence[RetrievalExample],
     collaborators: Collaborators,
@@ -512,7 +552,17 @@ def run_answer_eval(
 
     partial = partial_path(output)
     saved: dict[int, AnswerRow] = {}
+    # Through JSON, as the partial file holds it (a tuple reads back as a list).
+    fingerprint = json.loads(json.dumps(run_fingerprint(collaborators.settings), default=str))
     if resume and partial.exists():
+        other = _other_settings(partial, fingerprint)
+        if other:
+            print(
+                f"error: {partial} holds answers made with other settings: {'; '.join(other)}. "
+                "Run without --resume, or with those settings.",
+                file=sys.stderr,
+            )
+            return 2
         for line in partial.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
@@ -553,6 +603,8 @@ def run_answer_eval(
             )
 
     with partial.open("a", encoding="utf-8") as sink:
+        if sink.tell() == 0:
+            sink.write(json.dumps({"fingerprint": fingerprint}) + "\n")
         for index, example in enumerate(examples):
             if index in saved:
                 rows.append(saved[index])
@@ -595,7 +647,7 @@ def run_answer_eval(
                 f"[{index + 1}/{len(examples)}] {row.answer_status} {row.seconds:.1f}s",
                 flush=True,
             )
-    from eval.harness import resolve_passages, settings_fingerprint
+    from eval.harness import resolve_passages
 
     try:
         passage_ids = resolve_passages(examples, collaborators.repository, collaborators.settings)
@@ -608,20 +660,7 @@ def run_answer_eval(
     # runner reads.
     result = {
         "fingerprint": {
-            **settings_fingerprint(settings, "reranked", follow_ups=True),
-            "llm_temperature": float(settings.llm_temperature),
-            "llm_max_tokens": int(settings.llm_max_tokens),
-            "citation_retry_mode": settings.citation_retry_mode,
-            "prompt_token_budget": int(settings.prompt_token_budget),
-            # What the model saw and how it was asked to write: a baseline measured
-            # with other values judges a different run.
-            "max_context_chunks": int(settings.max_context_chunks),
-            "answer_format": settings.answer_format,
-            "answer_language": settings.answer_language,
-            # How much of a conversation a follow-up sees, and whether a cut-off
-            # answer is continued: both change the answers measured.
-            "conversation_max_history_messages": int(settings.conversation_max_history_messages),
-            "auto_continue_max": int(settings.auto_continue_max),
+            **run_fingerprint(settings),
             "question_count": len(rows),
         },
         "metrics": {name: round(value, 4) for name, value in metrics.items()},

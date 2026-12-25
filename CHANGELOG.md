@@ -1952,6 +1952,118 @@ pages in an older character set, whose text was read wrongly (below).
   refusing it. The committed answer baselines keep their rows, so a small drop is reported
   as within noise when it is.
 
+Pass 47: fixes from another full review, and a README half as long. No change to answer or
+retrieval settings, nor to the API. **Re-index: only the files named here.**
+`CHUNKER_VERSION` stays 11, so nothing is listed as stale and uploading the same file again
+answers "unchanged": run `docrag reindex FILE` (it needs stored originals; without them,
+delete the document and upload it again) for
+
+- PDFs with filled-in form fields;
+- emails (`.eml`, `.mbox`) sent through a mailing list, or with several text parts;
+- CSV and TSV files whose first header cell is empty (pandas writes these);
+- HTML with merged table cells or highlighted code, and Word files with merged table cells,
+  or text boxes inside a table;
+- WebVTT and Teams transcripts;
+- PowerPoint files with SmartArt or equations;
+- Markdown with embedded pictures (a Google Docs export).
+
+An `.eml` file added by URL whose text shows its own headers was stored damaged: delete it
+and add the URL again. So with an `.rtf` or `.mbox` URL that failed to index.
+
+### Changed (pass 47)
+- The README is under 700 words. Its troubleshooting entries are in
+  `docs/troubleshooting.md`.
+- `docrag backup` refuses `--dry-run`, `--only` and `--background` with anything but
+  `restore` (exit 2): `backup delete NAME --dry-run` deleted the backup.
+- `docrag extract` exits 1 when the job was cancelled. `docrag-mcp` refuses flags it
+  doesn't know, and reads `--port=9000`; it ignored both.
+- Files in hidden folders of a zip (`.git/`, `.obsidian/`) are left out, as the folder
+  watcher leaves them out.
+- A key limited to some workspaces no longer sees whole-server moves or can cancel them
+  (404), and its audit lines don't name other workspaces.
+- The light multilingual model reads 128 tokens of a passage, not 512: the server warns
+  when `CHUNK_SIZE_TOKENS` is larger, and `docs/documents.md` gives the sizes to use.
+  Changing them marks its documents as stale.
+- Deleting a shared link asks first.
+
+### Fixed (pass 47): data that was lost
+- A document cut off half way (Qdrant went away while it was written) counted as whole for
+  the folder watcher, URL refresh, sitemap import, re-indexing and `docrag sync`, and was
+  never repaired.
+- Pressing Verify on a backup erased its failed restore drill, and a failed off-site copy
+  was forgotten at a restart.
+- With the embedding model unavailable at startup, interrupted imports were deleted and
+  scheduled backups stopped. Interrupted re-indexing wasn't resumed while Qdrant was still
+  starting.
+- `docrag sync --adopt` tagged a document as its own though its upload had failed, and a
+  later `--delete` removed it. A file renamed only by letter case stayed indexed twice.
+- The eval harness sent `DOCRAG_API_KEY` to another server when `--key-env` named a
+  variable that wasn't set.
+- In the browser: a second tab replaced a long conversation with its shortened copy and
+  saved scopes with an older list; a failed listing could prune scopes.
+
+### Fixed (pass 47): text read wrongly
+- Emails: every text part is read, not only one (a mailing list's footer took the
+  message's place).
+- PDFs: the values typed into form fields. CSV and TSV: an empty first header cell moved
+  every value one column. HTML: merged cells, captions, words split by inline markup, and
+  the lines of highlighted code.
+- Word: values after a merged cell, text boxes read three times, a footnote inside a
+  heading. PowerPoint: SmartArt and boxes holding an equation. Transcripts: the speakers'
+  names, and `&amp;`. Markdown: embedded pictures are no longer indexed as text.
+- A file fetched by URL is re-encoded only when it is read as text.
+- A model's reply padded with hundreds of spaces no longer holds up the server while its
+  extracted fields are read.
+- A web page that keeps failing to index is tried less and less often, and notifies once,
+  not every hour.
+
+### Fixed (pass 47): answers and search
+- `/v1` streaming no longer sends the answer twice when the model repeats a source's
+  header. Continue keeps its button when the answer is still cut off, holds the answer to
+  the pages the question was limited to, and its trace names the right model.
+- With multi-hop search on, a failed second search keeps the finished first answer.
+  `CONTEXT_NEIGHBOR_MAX_CHARS` no longer cuts the start of the passage found.
+- Fewer false warnings: a list's numbers aren't sentences; "2026-03-01" is "March 1",
+  "09:00" is "9:00", "31st" is "31", and "no one" isn't a figure; Polish and Turkish
+  answers over English documents aren't compared word for word. "[2] states that …" is
+  checked against source 2, not credited to the sentence before.
+- "I'm sorry, but the documents do not …" and "do not explicitly state …" are refusals;
+  "The policy states that the allowance does not include alcohol" is an answer.
+- Citations added afterwards no longer break Markdown tables and code blocks. A retry that
+  cites only sources that don't exist no longer replaces the first answer.
+- Extraction reads `【1】`; follow-up suggestions in bold are kept; picked passages keep
+  their date; `/config` survives a malformed `OLLAMA_BASE_URL`.
+
+### Fixed (pass 47): operations and the command line
+- One failed workspace listing no longer reports backups as failing until the next one. A
+  notification that couldn't be sent no longer silences its kind for an hour. Workspace
+  settings that couldn't be saved don't apply. A rebuild keeps front-matter tags. The
+  watcher waits out a workspace that is closed for a moment.
+- The document listing answers 304 behind a compressing proxy.
+- `docrag migrate verify` also reads the bundle's shares and audit log.
+- Error lines instead of tracebacks: a key file saved with a byte-order mark works, a
+  `--workspace` with an accent, a file name that isn't UTF-8 with `--skip-unchanged`, a
+  missing eval dataset, `| head`.
+
+### Fixed (pass 47): the web UI
+- On a phone the Reader/Engineer switch was two blank buttons.
+- An API key works where the browser's storage is blocked or full.
+- A second citation in the same PDF is marked too. The find counter follows the match when
+  more passages load.
+- The question box no longer takes the keyboard when an answer ends while you type
+  elsewhere. Cancel in a confirm gives focus back to its button.
+- A server bundle, batch or extraction started in a dialog goes on being followed when the
+  dialog is closed. Comparing versions of a long document no longer times out at 15 s.
+- Status: finished jobs that couldn't be read aren't "None kept"; "Restore only…" says what
+  was left out; "only partly saved" doesn't flash; a recheck is repeated after a busy
+  server; "Check text" announces numbers that differ; a citation's label names its page.
+- Printing leaves out a docked document.
+
+### Development (pass 47)
+- `harness answer --resume` refuses a partial file written with other settings, and
+  `--server` with `--arm` is refused. `make eval-replay` uses CI's model and tolerances.
+- The summary eval measures wrong numbers; it dropped the count before.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

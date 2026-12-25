@@ -889,7 +889,7 @@ def test_retry_uncited_answer_returns_cited_retry_and_the_messages_it_sent() -> 
     generator = ScriptedGenerator(["Now with citation [1]."])
     prompt = build_grounded_messages("q", [make_chunk("c1", "context text")])
 
-    result = retry_uncited_answer(prompt, "no citation here", generator, make_settings())
+    result = retry_uncited_answer(prompt, "no citation here", generator, make_settings(), 3)
 
     assert result is not None
     answer, sent = result
@@ -906,7 +906,7 @@ def test_retry_uncited_answer_returns_none_when_still_uncited() -> None:
     generator = ScriptedGenerator(["still no citation"])
     prompt = build_grounded_messages("q", [make_chunk("c1", "context text")])
 
-    assert retry_uncited_answer(prompt, "no citation", generator, make_settings()) is None
+    assert retry_uncited_answer(prompt, "no citation", generator, make_settings(), 3) is None
 
 
 def test_finalize_citations_reports_the_retry_prompt_as_what_produced_the_answer() -> None:
@@ -1512,7 +1512,7 @@ def test_the_citation_retry_clips_a_long_first_answer_then_gives_up() -> None:
     generator = ScriptedGenerator(["Cited [1]."])
     tight = _retry_settings(base + 100 + 64 + 10)
     assert retry_messages(prompt, long_answer, tight) is None
-    assert retry_uncited_answer(prompt, long_answer, generator, tight) is None
+    assert retry_uncited_answer(prompt, long_answer, generator, tight, 3) is None
     assert generator.calls == []
 
 

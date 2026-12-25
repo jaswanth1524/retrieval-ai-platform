@@ -135,6 +135,22 @@
   white-space: nowrap;
 }
 
+.chat-header__mode-short {
+  display: none;
+}
+
+.chat-header__workspace select {
+  max-width: 14ch;
+  min-height: 24px;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
 /* Sized against the chat column (see .app-main's container in global.css), not the
    viewport. The row is a fixed-height flex line of nowrap controls, so once they stop
    fitting the trailing ones clip off the right edge — no wrap, no scroll, no way to
@@ -216,6 +232,12 @@
     max-width: 9ch;
   }
 
+  /* Clear's two buttons, the chooser and the mode switch don't all fit a 360 px phone:
+     the chooser steps aside while the confirm is open. */
+  .chat-header:has(.chat-header__confirm) .chat-header__workspace {
+    display: none;
+  }
+
   /* "Reader | Engineer" took 133 px of a phone's 338: short labels here (each button
      keeps its full name for assistive technology). */
   .chat-header__mode-long {
@@ -225,10 +247,6 @@
   .chat-header__mode-short {
     display: inline;
   }
-}
-
-.chat-header__mode-short {
-  display: none;
 }
 
 .chat-header__kbd {
@@ -255,16 +273,4 @@
 .chat-header__inspector-toggle--active {
   background: var(--ink);
   color: var(--paper);
-}
-
-.chat-header__workspace select {
-  max-width: 14ch;
-  min-height: 24px;
-  font: inherit;
-  font-size: 0.78rem;
-  color: var(--ink);
-  background: var(--card);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 1px 4px;
 }

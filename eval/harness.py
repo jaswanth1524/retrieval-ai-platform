@@ -846,7 +846,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         action="append",
         dest="ks",
-        help="Cutoff for hit@k/recall@k (repeatable). Defaults to 1,3,5,8.",
+        help="Cutoff for hit@k/recall@k (repeatable). Defaults to 1,3,5,6,8.",
     )
     retrieval.add_argument("--output", type=Path, help="Optional JSON results path.")
     retrieval.add_argument(
@@ -1129,11 +1129,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         datasets = args.datasets if args.command == "calibrate" else [args.dataset]
         examples = [e for dataset in datasets for e in load_retrieval_dataset(dataset)]
-    except HarnessDataError as exc:
+    except (HarnessDataError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
     if args.command == "retrieval" and args.server:
+        if args.arm != "reranked":
+            print("error: --arm is for a local run: a server searches one way", file=sys.stderr)
+            return 2
         return _server_retrieval(args, examples)
 
     settings = get_settings()
@@ -1364,7 +1367,9 @@ def dataset_from_queries(args: argparse.Namespace) -> int:
     from cli.client import DocragClient, DocragError
     from eval.generate import rows_from_queries, write_jsonl
 
-    key = os.environ.get(args.key_env) or None
+    # "" and not None: without a key the client reads DOCRAG_API_KEY itself, and sent
+    # that server's key to this one when --key-env named a variable that isn't set.
+    key = os.environ.get(args.key_env, "")
     try:
         with DocragClient(args.server, key) as client:
             if args.workspace:
@@ -1390,7 +1395,9 @@ def _server_retrieval(args: argparse.Namespace, examples: Sequence[RetrievalExam
     from cli.client import DocragClient, DocragError
 
     ks = tuple(args.ks) if args.ks else DEFAULT_KS
-    key = os.environ.get(args.key_env) or None
+    # "" and not None: without a key the client reads DOCRAG_API_KEY itself, and sent
+    # that server's key to this one when --key-env named a variable that isn't set.
+    key = os.environ.get(args.key_env, "")
     try:
         with DocragClient(args.server, key) as client:
             if args.workspace:

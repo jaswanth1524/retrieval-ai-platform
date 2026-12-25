@@ -296,7 +296,7 @@ def test_a_failed_citation_retry_marks_the_answer_degraded() -> None:
         {"role": "system", "content": "Answer from the sources."},
         {"role": "user", "content": "Sources:\n[1] a\n\nQuestion: q"},
     ]
-    assert retry_uncited_answer(prompt, "An answer.", _Failing(), make_test_settings()) is None
+    assert retry_uncited_answer(prompt, "An answer.", _Failing(), make_test_settings(), 3) is None
     assert was_degraded()
 
 

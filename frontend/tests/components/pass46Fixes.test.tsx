@@ -15,7 +15,8 @@ import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
 import ServerActivity, { ACTIVE_JOBS_POLL_MS } from '../../src/components/corpus/ServerActivity';
 import TraceTab from '../../src/components/inspector/TraceTab';
 import Backups from '../../src/components/settings/admin/Backups';
-import { SITEMAP_RUNNING_POLL_MS } from '../../src/components/corpus/SitemapImports';
+import { BACKGROUND_IMPORT_STARTED_EVENT } from '../../src/utils/zipOptions';
+import { IMPORT_RUNNING_POLL_MS } from '../../src/components/corpus/useImportPolling';
 import { writeDraft } from '../../src/utils/drafts';
 import { noLongerHolds, recheckSummary } from '../../src/utils/savedCheck';
 import { MAX_QUESTION_CHARS } from '../../src/utils/limits';
@@ -113,13 +114,30 @@ describe('pass 46: a failed poll of the server’s activity', () => {
       imports: [{ ...zip, queued: 7 }],
     } as never);
 
-    await pass(SITEMAP_RUNNING_POLL_MS);
+    await pass(IMPORT_RUNNING_POLL_MS);
     expect(screen.getByTestId('sitemap-import')).toHaveTextContent('2 of 9');
     expect(screen.getByTestId('background-import')).toHaveTextContent('3 queued');
 
-    await pass(SITEMAP_RUNNING_POLL_MS);
+    await pass(IMPORT_RUNNING_POLL_MS);
     expect(screen.getByTestId('sitemap-import')).toHaveTextContent('5 of 9');
     expect(screen.getByTestId('background-import')).toHaveTextContent('7 queued');
+  });
+
+  it('reads imports once per turn after one is started here mid-read', async () => {
+    const { zips } = setup();
+    await pass();
+    // The read under way ends after the one the new import asked for: each went on with
+    // its own timer.
+    let slow!: (value: unknown) => void;
+    zips.mockReturnValueOnce(new Promise((resolve) => (slow = resolve)) as never);
+    await pass(IMPORT_RUNNING_POLL_MS);
+    window.dispatchEvent(new Event(BACKGROUND_IMPORT_STARTED_EVENT));
+    await pass();
+    slow({ imports: [zip] });
+    await pass();
+    const before = zips.mock.calls.length;
+    await pass(IMPORT_RUNNING_POLL_MS);
+    expect(zips.mock.calls.length - before).toBe(1);
   });
 
   it('clears them for a refused key or an older server', async () => {

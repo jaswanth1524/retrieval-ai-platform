@@ -398,6 +398,7 @@ const DocumentCard = memo(function DocumentCard({
                   setResolving('busy');
                   void onDeleteDuplicates(others).finally(() => setResolving(null));
                 }}
+                returnTo="corpus-keep-this"
                 confirmTestId="corpus-keep-this-confirm"
               />
             )}

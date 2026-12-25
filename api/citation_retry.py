@@ -18,7 +18,6 @@ from api.citation_checks import (
     claim_words,
 )
 from api.citation_markers import (
-    _CITATION_RE,
     SourceCitation,
     cited_numbers,
     cited_sources,
@@ -114,12 +113,13 @@ def retry_uncited_answer(
     first_answer: str,
     generator: ChatGenerator,
     settings: AppSettings,
+    source_count: int,
 ) -> tuple[str, list[ChatMessage]] | None:
     """One-shot retry that reminds the model to cite.
 
     Returns ``(cited_answer, messages_actually_sent)``, or None when the retry fails or
-    still produces no citations — in which case the caller keeps the original answer.
-    Never loops.
+    still cites none of the ``source_count`` sources — in which case the caller keeps
+    the original answer. Never loops.
 
     Takes the already-built grounded prompt rather than rebuilding it from
     ``query``/``context_chunks``/``history``: the retry must continue the *same*
@@ -139,7 +139,7 @@ def retry_uncited_answer(
     except GenerationError:
         note_degraded()
         return None
-    if not retried or not _CITATION_RE.search(retried):
+    if not cited_numbers(strip_echoed_source_headers(retried), source_count):
         return None
     return retried, messages
 
@@ -242,6 +242,17 @@ def will_call_llm_for_citations(
 # most of a sentence's content words, and at least three of them, in one source.
 BACKFILL_MIN_SHARED_WORDS = 3
 BACKFILL_MIN_COVERAGE = 0.5
+# Where a marker would break the Markdown: a code block, and a table's header (with the
+# rule under it, which must stay as it is for the table to be one).
+_NO_MARKERS_RE = re.compile(
+    r"^[ \t]*(?P<fence>```|~~~).*?(?:^[ \t]*(?P=fence)|\Z)"
+    # (Each cell's spaces can be read one way only: two ways per blank cell took minutes on
+    # a row of them.)
+    r"|^[^\n|]*\|[^\n]*\n[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*(?::?-+:?[ \t]*)?)+$",
+    re.MULTILINE | re.DOTALL,
+)
+# The end of a table row: its marker goes inside the last cell, not after it.
+_ROW_END_RE = re.compile(r"[.!?]*\s*\|\s*$")
 _SENTENCE_END_RE = re.compile(r"[.!?。！？]+[\"'”’)\]]*\s*$")
 
 
@@ -268,7 +279,10 @@ def _backfill(answer: str, texts: tuple[str, ...]) -> str | None:
     pieces: list[str] = []
     last = 0
     matched = False
+    kept_as_is = [found.span() for found in _NO_MARKERS_RE.finditer(answer)]
     for start, end in sentence_spans(answer):
+        if any(start < last_kept and first < end for first, last_kept in kept_as_is):
+            continue
         sentence = answer[start:end]
         claim = claim_words(sentence)
         if len(claim) < BACKFILL_MIN_SHARED_WORDS or _declines(sentence):
@@ -295,7 +309,7 @@ def _backfill(answer: str, texts: tuple[str, ...]) -> str | None:
                 best = (found[0], number)
         if best is None:
             continue
-        ending = _SENTENCE_END_RE.search(sentence)
+        ending = _ROW_END_RE.search(sentence) or _SENTENCE_END_RE.search(sentence)
         cut = start + (ending.start() if ending else len(sentence.rstrip()))
         pieces.append(answer[last:cut])
         pieces.append(f" [{best[1]}]")
@@ -394,7 +408,9 @@ def finalize_citations(
         # attributing it to generate_ms is what made this stage invisible before.
         retry_start = time.monotonic()
         first_finish = last_finish_reason()
-        retried = retry_uncited_answer(prompt_messages, answer, generator, settings)
+        retried = retry_uncited_answer(
+            prompt_messages, answer, generator, settings, len(all_sources)
+        )
         retry_ms = (time.monotonic() - retry_start) * 1000
         if retried is not None:
             answer, final_messages = retried

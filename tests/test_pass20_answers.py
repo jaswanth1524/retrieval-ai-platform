@@ -115,7 +115,7 @@ def test_a_client_leaving_while_a_continue_waits_for_the_model_ends_quietly(
         candidates=[],
         citation_backfilled=False,
     )
-    pipeline = SimpleNamespace()
+    pipeline = SimpleNamespace(_remember_prompt_passages=lambda chunks: None)
     events = list(
         answer_stream.StreamingAnswers.continue_stream(
             pipeline,  # type: ignore[arg-type]

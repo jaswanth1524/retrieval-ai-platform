@@ -149,9 +149,9 @@ export function mergeConversations(
         mine ? keepOlderTurns(keepPassageText(conversation, mine), mine) : conversation,
       );
       changed = true;
-    } else if (preferIncomingOnTie && conversation.id !== streamingId) {
-      // On load, localStorage's newer copy wins (a rename just before the tab closed), but
-      // it is the compact one: the turns and passage text it dropped are in IndexedDB's.
+    } else if (conversation.id !== streamingId) {
+      // The newer copy wins (a rename just before the tab closed), but it may be the
+      // compact one: the turns and passage text it dropped are in the other.
       const filled = keepOlderTurns(keepPassageText(mine, conversation), conversation);
       if (filled !== mine) {
         byId.set(conversation.id, filled);

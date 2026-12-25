@@ -55,7 +55,7 @@ def check_ollama_reachable(settings: AppSettings) -> bool:
             f"{settings.ollama_base_url.rstrip('/')}/api/tags",
             timeout=OLLAMA_REACHABILITY_TIMEOUT_SECONDS,
         )
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL):
         return False
     return response.is_success
 

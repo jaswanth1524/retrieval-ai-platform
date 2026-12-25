@@ -825,6 +825,7 @@ def clear_dependency_caches() -> None:
 
     clear_key_file_cache()
     _share_store.cache_clear()
+    get_audit_log.cache_clear()
     get_app_settings.cache_clear()
     get_qdrant_client.cache_clear()
     get_embedding_provider.cache_clear()

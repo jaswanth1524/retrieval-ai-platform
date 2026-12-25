@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from api.audit import audit
 from api.dependencies import (
+    request_grant,
     require_api_key,
     require_full_key,
 )
@@ -30,6 +31,7 @@ from api.ingest_jobs import (
     cancel_ingest_job,
 )
 from api.jobs import IngestJob, JobNotFoundError
+from api.keys import KeyGrant
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.routes.deps import (
@@ -63,6 +65,8 @@ from api.url_fetch import (
 from api.workspaces import workspace_of
 
 logger = logging.getLogger("api.routes.documents")
+
+GrantDep = Annotated[KeyGrant, Depends(request_grant)]
 
 router = APIRouter()
 
@@ -295,9 +299,18 @@ def _background_response(status: BackgroundImport) -> BackgroundImportResponse:
     )
 
 
-def _own_background(import_id: str, settings: AppSettings) -> BackgroundImport:
+# Moves of the whole server, listed under the default workspace: their notes name the
+# others, so a key limited to some workspaces neither sees nor stops them.
+_SERVER_MOVES = frozenset({"migrate", "migrate-export"})
+
+
+def _hidden_from(status: BackgroundImport, grant: KeyGrant) -> bool:
+    return status.kind in _SERVER_MOVES and not grant.everywhere
+
+
+def _own_background(import_id: str, settings: AppSettings, grant: KeyGrant) -> BackgroundImport:
     status = background_status_of(import_id, workspace_of(settings))
-    if status is None:
+    if status is None or _hidden_from(status, grant):
         raise HTTPException(status_code=404, detail=f"No import '{import_id}'.")
     return status
 
@@ -308,9 +321,13 @@ def _own_background(import_id: str, settings: AppSettings) -> BackgroundImport:
     response_model=BackgroundImportListResponse,
     dependencies=[Depends(require_api_key)],
 )
-def list_background_imports(settings: SettingsDep) -> BackgroundImportListResponse:
+def list_background_imports(settings: SettingsDep, grant: GrantDep) -> BackgroundImportListResponse:
     return BackgroundImportListResponse(
-        imports=[_background_response(s) for s in background_imports_of(workspace_of(settings))]
+        imports=[
+            _background_response(status)
+            for status in background_imports_of(workspace_of(settings))
+            if not _hidden_from(status, grant)
+        ]
     )
 
 
@@ -319,8 +336,10 @@ def list_background_imports(settings: SettingsDep) -> BackgroundImportListRespon
     response_model=BackgroundImportResponse,
     dependencies=[Depends(require_api_key)],
 )
-def get_background_import(import_id: str, settings: SettingsDep) -> BackgroundImportResponse:
-    return _background_response(_own_background(import_id, settings))
+def get_background_import(
+    import_id: str, settings: SettingsDep, grant: GrantDep
+) -> BackgroundImportResponse:
+    return _background_response(_own_background(import_id, settings, grant))
 
 
 # Stops it before its next document: those already queued go on indexing.
@@ -330,8 +349,10 @@ def get_background_import(import_id: str, settings: SettingsDep) -> BackgroundIm
     status_code=202,
     dependencies=[Depends(require_full_key)],
 )
-def cancel_background_import(import_id: str, settings: SettingsDep) -> BackgroundImportResponse:
-    status = _own_background(import_id, settings)
+def cancel_background_import(
+    import_id: str, settings: SettingsDep, grant: GrantDep
+) -> BackgroundImportResponse:
+    status = _own_background(import_id, settings, grant)
     if status.finished_at is not None:
         raise HTTPException(status_code=409, detail="That import has already finished.")
     cancel_import_run(status)

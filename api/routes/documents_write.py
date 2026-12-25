@@ -555,11 +555,12 @@ def start_archive_import(
 
 
 def _silently_skipped(info: zipfile.ZipInfo) -> bool:
-    """Hidden files and macOS folder metadata: not documents, skipped without a word."""
+    """Hidden files, files in hidden folders (.git, .obsidian: a watched folder leaves
+    them out too) and macOS folder metadata: not documents, skipped without a word."""
 
     parts = PurePosixPath(info.filename.replace("\\", "/")).parts
-    base = parts[-1] if parts else ""
-    return not base or base.startswith(".") or "__MACOSX" in parts
+    hidden = any(part.startswith(".") and part != ".." for part in parts)
+    return not parts or hidden or "__MACOSX" in parts
 
 
 def _archive_skip_reason(

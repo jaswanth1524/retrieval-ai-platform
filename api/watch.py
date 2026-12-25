@@ -49,6 +49,7 @@ from api.documents import (
 from api.metrics import watch_files
 from api.notify import notify
 from api.settings import AppSettings
+from api.workspaces import WorkspaceClosingError
 
 logger = logging.getLogger(__name__)
 
@@ -614,8 +615,9 @@ class FolderWatcher(BackgroundLoop):
                 job_id = self._enqueue(name, content, state.mtime)
             except HTTPException as exc:
                 # The backlog is full (503) or the disk nearly is (507, MIN_FREE_BYTES):
-                # the rest wait too, and this file is tried again next pass.
-                if exc.status_code in (503, 507):
+                # the rest wait too, and this file is tried again next pass. So does a
+                # workspace closed for a moment (being deleted, or a failed delete).
+                if exc.status_code in (503, 507) or isinstance(exc, WorkspaceClosingError):
                     backlog_full = True
                     done["deferred"].append(name)
                     continue
@@ -701,6 +703,7 @@ class FolderWatcher(BackgroundLoop):
             elif job.state == "failed":
                 del self._pending[name]
                 if job.cancelled:
+                    self._retry.pop(name, None)  # nor listed as waiting for a retry
                     continue  # stays sent: not tried again until the file changes
                 self._sent.pop(name, None)
                 logger.warning("Watched folder: indexing %s failed: %s", name, job.error)

@@ -550,7 +550,8 @@ function ChatThread({
   // The assistant turn is created lazily on the first `sources`/`delta` event (see
   // useChat), so while pending is true but the last turn is still the user's question,
   // there's no ChatTurn yet to attach a skeleton to — render a placeholder in its slot.
-  const awaitingFirstEvent = pending && lastTurn?.role !== 'assistant';
+  // (Continue writes into an earlier answer: its text is already on its way.)
+  const awaitingFirstEvent = pending && streamingTurnId === null && lastTurn?.role !== 'assistant';
   const questions = precedingUserTurns(turns);
   let answers = 0;
   const answerNumbers = turns.map((turn) => (turn.role === 'assistant' ? (answers += 1) : 0));

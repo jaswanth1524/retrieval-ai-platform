@@ -56,6 +56,17 @@ _COMMON_WORDS = {
             "worden heeft hebben kan kunnen moet moeten niet geen ook maar dat die deze dit "
             "als per tot om door na binnen elke alle"
         ),
+        # Without the ones that are words of the languages above ("i", "do", "to", "de").
+        "pl": (
+            "w z ze na od po za przez dla bez pod nad przy przed podczas jest są był była "
+            "było być nie jak tego tej tym się który która które którzy lub oraz ale czy że "
+            "już tylko także może mogą musi muszą każdy każda każde jego ich"
+        ),
+        "tr": (
+            "ve veya ile için bir bu şu gibi daha çok her olarak olan olduğu değil değildir "
+            "ama ancak sonra önce göre kadar tarafından ise içinde üzere olmalıdır edilir "
+            "eğer yalnızca tüm"
+        ),
     }.items()
 }
 _LETTERS_RE = re.compile(r"[^\W\d_]+")

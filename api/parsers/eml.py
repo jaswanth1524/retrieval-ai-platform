@@ -32,8 +32,9 @@ def parse_eml_document(filename: str, content: bytes) -> list[DocumentSection]:
 
     The headers come first, as their own section, so "who sent the invoice" and "when"
     are answerable and citable. The body prefers the plain-text part and falls back to
-    the HTML one (through the HTML parser). The subject is the section label of a
-    plain-text body. Attachments are not indexed; their count is logged.
+    the HTML one (through the HTML parser); a message of several parts has each read.
+    The subject is the section label of a plain-text body. Attachments are not indexed;
+    their count is logged.
     """
 
     try:
@@ -77,14 +78,8 @@ def _message_sections(filename: str, message: EmailMessage) -> list[DocumentSect
             )
         )
 
-    body = message.get_body(preferencelist=("plain", "html"))
-    text = _part_text(body) if body is not None else ""
-    if body is not None and not clean_text(text).strip():
-        # Some mailers send a blank plain part beside the real HTML one.
-        html = message.get_body(preferencelist=("html",))
-        if html is not None:
-            body, text = html, _part_text(html)
-    if body is not None:
+    for body in _bodies(message):
+        text = _part_text(body)
         if body.get_content_subtype() == "html":
             try:
                 # The subject, not the HTML's <title> (often generic or absent), labels
@@ -103,6 +98,29 @@ def _message_sections(filename: str, message: EmailMessage) -> list[DocumentSect
     if not sections:
         raise EmptyDocumentError(f"Email '{filename}' has no extractable text.")
     return sections
+
+
+def _bodies(part: MIMEPart) -> list[MIMEPart]:
+    """Every text a reader of ``part`` sees, in order: one of an alternative (plain
+    before HTML), all of a mixed message. Only the first used to be read, so a mailing
+    list's footer hid the HTML message above it."""
+
+    if part.get_content_maintype() == "multipart" and part.get_content_type() not in (
+        "multipart/alternative",
+        "multipart/related",
+    ):
+        return [
+            body
+            for index, child in enumerate(part.iter_parts())
+            # A later part with a file name is an attachment, however it is marked.
+            if not child.is_attachment() and (index == 0 or not child.get_filename())
+            for body in _bodies(child)
+        ]
+    body = part.get_body(preferencelist=("plain", "html"))
+    if body is not None and not clean_text(_part_text(body)).strip():
+        # Some mailers send a blank plain part beside the real HTML one.
+        body = part.get_body(preferencelist=("html",)) or body
+    return [body] if body is not None else []
 
 
 def _part_text(part: MIMEPart) -> str:

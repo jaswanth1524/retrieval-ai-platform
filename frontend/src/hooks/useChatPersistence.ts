@@ -77,6 +77,8 @@ export function useChatPersistence(
   // The state the save last dealt with (queued, or skipped as another tab's own).
   const lastWrittenRef = useRef<ChatStorageV2 | null>(null);
   const chatStoreTimerRef = useRef<number | undefined>(undefined);
+  // How localStorage's compact copy went: it matters once IndexedDB's fails too.
+  const localOutcomeRef = useRef<ReturnType<typeof persistStorage>>('saved');
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -108,7 +110,8 @@ export function useChatPersistence(
           setPersistPartial(false);
         } else {
           // Only localStorage's compact copy (older passage text and turns dropped) is
-          // saved now. This used to pass without a word.
+          // saved now, if that. This used to pass without a word.
+          setPersistError(localOutcomeRef.current === 'failed');
           setPersistPartial(true);
         }
       },
@@ -230,16 +233,19 @@ export function useChatPersistence(
     }
     outsideStreamRef.current = null;
     const outcome = persistStorage(storage);
-    setPersistError(outcome === 'failed');
-    // Without IndexedDB, localStorage's copy is all there is, and it holds only the
-    // most recent conversations.
-    setPersistPartial(
-      outcome === 'partial' ||
-        chatStoreUnreadable ||
-        (outcome === 'saved' &&
-          !chatStoreAvailable() &&
-          storage.conversations.length > LOCAL_STORAGE_MAX_CONVERSATIONS),
-    );
+    localOutcomeRef.current = outcome;
+    // With IndexedDB, its save decides what is said (flushChatStore): "only partly saved"
+    // showed for a moment on every change of a long history that was saved whole.
+    if (!chatStoreAvailable() || chatStoreUnreadable) {
+      setPersistError(outcome === 'failed');
+      // Without IndexedDB, localStorage's copy is all there is, and it holds only the
+      // most recent conversations.
+      setPersistPartial(
+        outcome === 'partial' ||
+          chatStoreUnreadable ||
+          (outcome === 'saved' && storage.conversations.length > LOCAL_STORAGE_MAX_CONVERSATIONS),
+      );
+    }
     if (!chatStoreReady || !chatStoreAvailable() || !chatStoreWritableRef.current) return;
     // Merged in from what another tab just saved: that tab wrote the full history
     // already. Writing it back (and announcing it) made every tab rewrite the whole

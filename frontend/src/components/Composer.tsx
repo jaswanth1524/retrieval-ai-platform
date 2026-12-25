@@ -214,7 +214,12 @@ function Composer({
   const wasPendingRef = useRef(pending);
   useEffect(() => {
     if (wasPendingRef.current && !pending && !disabled && !isCoarsePointer()) {
-      textareaRef.current?.focus();
+      // Only when nothing else has it: a filter being typed in, or a document being read,
+      // lost the keyboard to the question box as the answer ended.
+      const active = document.activeElement;
+      if (!active || active === document.body || wrapRef.current?.contains(active)) {
+        textareaRef.current?.focus();
+      }
     }
     wasPendingRef.current = pending;
   }, [pending, disabled]);

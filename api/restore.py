@@ -576,6 +576,8 @@ class BackupCheck:
     rejected: list[str] = field(default_factory=list)
     # How a scheduled backup's restore drill went; None when it had none.
     drill_ok: bool | None = None
+    # Whether BACKUP_COPY_COMMAND copied it; None when there was no copy to make.
+    copied: bool | None = None
 
     @property
     def ok(self) -> bool:

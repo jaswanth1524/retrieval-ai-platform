@@ -21,6 +21,10 @@ SUMMARY_DOCUMENTS_LIMIT = 10
 _VALID_LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})
 # Longest input the supported embedding models read (bge, e5, MiniLM: 512 tokens).
 _EMBEDDING_MAX_TOKENS = 512
+# Those that read less (as fastembed loads them: the smaller of the tokenizer's limits).
+_EMBEDDING_MODEL_TOKENS = {
+    "sentence-transformers/paraphrase-multilingual-minilm-l12-v2": 128,
+}
 # The characters Qdrant refuses in a collection name (checked against v1.19 and v1.20.3).
 _BAD_COLLECTION_CHARS = re.compile(r'[<>:"/\\|?*\x00]')
 # OpenAI reasoning models (gpt-5 family, o-series) accept a reasoning_effort knob;
@@ -1096,14 +1100,18 @@ class AppSettings(BaseSettings):
     @model_validator(mode="after")
     def _warn_on_settings_that_do_nothing(self) -> "AppSettings":
         log = logging.getLogger(__name__)
-        if self.chunk_size_tokens > _EMBEDDING_MAX_TOKENS:
+        limit = _EMBEDDING_MODEL_TOKENS.get(
+            self.dense_embedding_model.strip().lower(), _EMBEDDING_MAX_TOKENS
+        )
+        if self.chunk_size_tokens > limit:
             # The embedder cuts every longer input to its limit without a word, so the
             # end of each chunk would be indexed for BM25 but never embedded.
             log.warning(
-                "CHUNK_SIZE_TOKENS=%d is past the %d tokens embedding models read; the "
-                "end of every chunk would be left out of its vector.",
+                "CHUNK_SIZE_TOKENS=%d is past the %d tokens %s reads; the end of every "
+                "chunk would be left out of its vector.",
                 self.chunk_size_tokens,
-                _EMBEDDING_MAX_TOKENS,
+                limit,
+                self.dense_embedding_model,
             )
         if self.raw_document_versions and not self.raw_document_dir:
             log.warning(

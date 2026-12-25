@@ -103,7 +103,38 @@ def _normalize_negation(text: str) -> str:
 
     text = text.replace("’", "'")  # curly apostrophe, common in LLM output
     text = re.sub(r"\bcan't\b", "cannot", text)
-    return re.sub(r"n't\b", " not", text)
+    text = re.sub(r"n't\b", " not", text)
+    return _HEDGED_RE.sub(r"\1 not ", text)
+
+
+# "The documents do not explicitly state …": the hints are written without the hedge.
+_HEDGED_RE = re.compile(
+    r"\b(do|does|is|are) not (?:explicitly|directly|specifically|clearly|actually) "
+)
+# "I'm sorry, but the documents do not …", "Leider …": manners before a refusal, whose
+# "but" read as a turn after something given. Matched against folded text.
+_APOLOGY_RE = re.compile(
+    r"^\s*(?:(?:i'm|i am|we're|we are) (?:very |so |truly )?(?:sorry|afraid)|sorry|"
+    r"(?:my )?apologies|i apologi[sz]e|unfortunately|regrettably|"
+    r"(?:es )?tut mir leid|leider|lo siento(?: mucho)?|lamentablemente|desafortunadamente|"
+    r"(?:je suis )?desolee?|malheureusement|mi dispiace|purtroppo|desculpe|lamento|"
+    r"sinto muito|infelizmente|het spijt me|helaas)\b"
+    r"(?: (?:for|about) [^,.;]{1,60})?[\s,.:;!]*(?:(?:but|aber|pero|mais|ma|mas|maar)\b\s*)?"
+)
+
+
+def _judged(sentence: str) -> str:
+    """``sentence`` as the hints are matched against it."""
+
+    return _APOLOGY_RE.sub("", _normalize_negation(_fold(sentence)))
+
+
+def _statements(answer: str) -> list[str]:
+    """The answer's sentences that say something: not a trailing run of bare markers
+    ("… ticker. [1] [3] [4]"), nor an apology alone ("I'm sorry.")."""
+
+    sentences = [answer[start:end] for start, end in sentence_spans(answer)]
+    return [s for s in sentences if _LETTER_RE.search(strip_citation_markers(_judged(s)))]
 
 
 def needs_citation_retry(answer: str, source_count: int) -> bool:
@@ -261,17 +292,36 @@ def _finds_nothing(clause: str) -> bool:
     )
 
 
+# Hints that also state a fact when the sources are only who says it: "The policy states
+# that the allowance does not include alcohol", "Under the policy, none of the …".
+_FACT_HINTS = ("does not include", "do not include", "none of the", "none of these")
+
+
+def _reports_a_fact(text: str) -> bool:
+    """``text`` (as ``_judged``) gives what a source says, and the words that read as a
+    refusal are part of that. Not when what is told is about the sources again ("states
+    that the document does not include …"), or the source doesn't say it."""
+
+    source = _ATTRIBUTED_RE.search(text)
+    if source is None or re.search(r"\b(?:not|no|none)\b", text[: source.end()]):
+        return False
+    told = text[source.end() :]
+    for hint in _FACT_HINTS:
+        told = told.replace(hint, " ")
+    return not _finds_nothing(told) and not _SOURCES_SUBJECT_RE.search(told)
+
+
 def _declines(sentence: str, *, about_the_sources: bool = False) -> bool:
     """The sentence ends by saying the sources don't have it: "The documents don't give
     the rate" or "The context covers travel, but does not mention dividends" — not "…,
     but days carry over until March". ``about_the_sources``: a sentence that only says
     what the sources are about counts too (one with a figure in it gives something)."""
 
-    folded = _normalize_negation(_fold(sentence))
+    folded = _judged(sentence)
     text = strip_citation_markers(folded)
     if about_the_sources and _ABOUT_THE_SOURCES_RE.search(folded) and not _FIGURE_RE.search(text):
         return True
-    return _finds_nothing(_CONTRAST_RE.split(text)[-1])
+    return _finds_nothing(_CONTRAST_RE.split(text)[-1]) and not _reports_a_fact(text)
 
 
 def declines_to_answer(answer: str) -> bool:
@@ -284,16 +334,14 @@ def declines_to_answer(answer: str) -> bool:
     sentence that doesn't decline too, or a "but"/"however" — is a partial answer.
     """
 
-    sentences = [answer[start:end] for start, end in sentence_spans(answer)]
-    # A trailing run of bare markers ("… ticker. [1] [3] [4]") says nothing either way.
-    sentences = [s for s in sentences if _LETTER_RE.search(strip_citation_markers(s))]
+    sentences = _statements(answer)
     if not sentences or not opens_with_a_refusal(sentences[0]):
         return False
     return all(
         _declines(sentence, about_the_sources=True) and not _gives_before_a_contrast(sentence)
         for sentence in sentences[1:]
         if cited_numbers(sentence, _DECLINE_CITATION_CHECK_MAX)
-        or _CONTRAST_RE.search(_fold(sentence.strip()))
+        or _CONTRAST_RE.search(_judged(sentence))
     )
 
 
@@ -304,7 +352,7 @@ def _gives_before_a_contrast(sentence: str) -> bool:
     dropped as a decline). "The context covers travel [1], but does not mention
     dividends" still declines: its first part only says what the sources are about."""
 
-    folded = _fold(sentence.strip())
+    folded = _APOLOGY_RE.sub("", _fold(sentence.strip()))
     parts = _CONTRAST_RE.split(folded, maxsplit=1)
     if len(parts) < 2:
         return False
@@ -323,6 +371,9 @@ def _gives_before_a_contrast(sentence: str) -> bool:
 _REPORTS_THAT_RE = re.compile(
     r"\b(?:mention(?:s|ed)?|state(?:s|d)?|say(?:s)?|said|note(?:s|d)?|indicate(?:s|d)?|"
     r"specif(?:y|ies|ied)|explain(?:s|ed)?) that\b"
+)
+_ATTRIBUTED_RE = re.compile(
+    _REPORTS_THAT_RE.pattern + r"|^\s*(?:according to|under|as per|per)\b[^,]{1,80},"
 )
 
 
@@ -344,7 +395,7 @@ def opens_with_a_refusal(sentence: str) -> bool:
         return False
     # Where the sentence first turns: an aside, or a contrast ("…, but the document does
     # not specify the currency"). What it says before that decides it.
-    text = _normalize_negation(_fold(sentence))
+    text = _judged(sentence)
     first = _CONTRAST_RE.split(_ASIDE_RE.split(text, maxsplit=1)[0], maxsplit=1)[0]
     if first == text or not _LETTER_RE.search(strip_citation_markers(first)):
         return True
@@ -356,8 +407,7 @@ def only_declines(answer: str) -> bool:
     mention fuel cards."), so an uncited answer is a refusal — unlike "The documents do
     not mention fuel cards. Mileage is 30 cents.", which answers part of it."""
 
-    sentences = [answer[start:end] for start, end in sentence_spans(answer)]
-    sentences = [s for s in sentences if _LETTER_RE.search(strip_citation_markers(s))]
+    sentences = _statements(answer)
     return (
         bool(sentences)
         and opens_with_a_refusal(sentences[0])

@@ -12,7 +12,7 @@ describe('CitationCard', () => {
     expect(chip).toHaveTextContent('guide.md');
     expect(chip).toHaveTextContent('p.3');
     expect(chip).toHaveTextContent('Setup');
-    expect(chip).toHaveAccessibleName('Open guide.md at source 1');
+    expect(chip).toHaveAccessibleName(/^Open guide.md at source 1\b.*3.*Setup/);
   });
 
   it('fires onOpen when clicked', async () => {

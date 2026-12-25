@@ -99,7 +99,10 @@ def _names_and_sources(
         names[name] = meta.source_url
         if meta.source_url:
             pages[meta.source_url] = KnownPage(
-                meta.uploaded_at, meta.source_etag, meta.source_last_modified
+                # One cut off part way is fetched again, whatever the sitemap's lastmod.
+                None if meta.incomplete else meta.uploaded_at,
+                meta.source_etag,
+                meta.source_last_modified,
             )
     return names, pages
 

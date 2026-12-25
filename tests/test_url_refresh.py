@@ -445,3 +445,23 @@ def test_a_page_that_changes_into_something_unreadable_backs_off(
     clock.now += hour
     refresher.run_once()
     assert ("https://example.com/a.txt", '"v1"') in remote.asked[asked:]
+
+
+def test_a_page_that_never_indexes_is_asked_for_less_and_less_and_told_about_once(
+    executor: ThreadPoolExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass 47: queuing it reset the count, so it was fetched at every interval for good,
+    with a notification each time."""
+
+    _, _, remote, refresher, clock, _ = _setup(executor, url_refresh_batch=10)
+    told: list[str] = []
+    monkeypatch.setattr("api.url_refresh.notify", lambda event, text: told.append(text))
+    url = "https://example.com/a.txt"
+    remote.pages[url] = (b"\x00\x01\x02\x03" * 64, '"v2"')
+    for _ in range(24):
+        clock.now += 60 * 60.0
+        refresher.run_once()
+        wait_until(lambda: refresher._running() == 0)  # noqa: SLF001
+
+    assert len([asked for asked, _ in remote.asked if asked == url]) == 4  # hours 1, 3, 7, 15
+    assert len(told) == 1 and "3 times in a row" in told[0]

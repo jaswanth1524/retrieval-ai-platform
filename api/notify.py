@@ -179,17 +179,27 @@ class Notifier:
         if more:
             text = f"{text} ({more} more like it since the last notice.)"
         try:
-            self._pool.submit(self._send_logged, event, text)
+            self._pool.submit(self._send_logged, event, text, now)
         except RuntimeError:  # shutting down
             return False
         return True
 
-    def _send_logged(self, event: str, text: str) -> None:
+    def _not_sent(self, event: str, queued_at: float) -> None:
+        """The notice queued then never went out: the next of its kind isn't held back
+        for NOTIFY_MIN_INTERVAL_SECONDS because of it."""
+
+        with self._lock:
+            if self._last_sent.get(event) == queued_at:
+                del self._last_sent[event]
+
+    def _send_logged(self, event: str, text: str, queued_at: float) -> None:
         try:
             self.send(event, text)
         except NotifyError as exc:
+            self._not_sent(event, queued_at)
             logger.warning("Could not send the %s notification: %s", event, exc)
         except Exception:  # noqa: BLE001 - lost in the executor's future otherwise
+            self._not_sent(event, queued_at)
             logger.warning("Could not send the %s notification.", event, exc_info=True)
 
     def send(self, event: str, text: str) -> None:

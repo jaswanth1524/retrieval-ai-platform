@@ -70,6 +70,7 @@ export default function AnswerCache({ version = 0 }: { version?: number }) {
                   (err) => alive.current && setError(apiErrorMessage(err, 'Could not clear the cache.')),
                 );
             }}
+            returnTo="answer-cache-clear"
             confirmTestId="answer-cache-clear-confirm"
           />
         ) : (

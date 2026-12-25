@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, apiErrorMessage } from '../../../api/client';
+import { ApiClientError, api, apiErrorMessage } from '../../../api/client';
 import type {
   AuditEntryResponse,
   DoctorFindingResponse,
@@ -12,6 +12,12 @@ import { downloadFile } from '../../../utils/exportChat';
 
 // How often a server bundle being written in the background is checked on.
 const MIGRATE_POLL_MS = 2000;
+// Reads of it that may fail in a row before it is given up on.
+const MIGRATE_POLL_FAILURES = 4;
+// The bundle being written: Settings closed and opened again goes on following it (it was
+// written, and never downloaded).
+let pendingBundle: string | null = null;
+const WRITING = 'Writing the bundle… (a big server takes a while; you can keep working)';
 
 const CONSISTENCY_SECTIONS: Array<[keyof ConsistencyResponse, string]> = [
   ['originals_without_document', 'Original with no document'],
@@ -154,6 +160,7 @@ export function Consistency() {
                   confirmLabel="Repair"
                   onCancel={() => setConfirming(false)}
                   onConfirm={repair}
+                  returnTo="consistency-repair-run"
                   confirmTestId="consistency-repair-confirm"
                 />
               ) : (
@@ -211,6 +218,7 @@ export function Rebuild() {
       {confirming ? (
         <ConfirmInline
           prompt="Index every original that has no document?"
+          returnTo="rebuild-run"
           confirmLabel="Rebuild"
           tone="main"
           onConfirm={run}
@@ -343,8 +351,8 @@ export function NotifyTest() {
 
 /** The whole server as one file (every workspace, with index snapshots), and back. */
 export function MoveServer() {
-  const [busy, setBusy] = useState<'pack' | 'unpack' | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'pack' | 'unpack' | null>(pendingBundle ? 'pack' : null);
+  const [message, setMessage] = useState<string | null>(pendingBundle ? WRITING : null);
   const [includeShares, setIncludeShares] = useState(false);
   const [includeAudit, setIncludeAudit] = useState(false);
   // The bundle picked to unpack, waiting for its confirm: unpacking replaces what a
@@ -357,10 +365,13 @@ export function MoveServer() {
     // Set again on mount: StrictMode (dev) mounts twice, and a flag only ever cleared
     // dropped every response, leaving the panel on its skeleton.
     alive.current = true;
+    if (pendingBundle) follow(pendingBundle);
     return () => {
       alive.current = false;
       if (timer.current !== null) clearTimeout(timer.current);
     };
+    // Once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const say = (text: string) => alive.current && setMessage(text);
   const finish = () => alive.current && setBusy(null);
@@ -372,14 +383,18 @@ export function MoveServer() {
       .migrateExportDownload(importId)
       .then(({ blob, filename }) => {
         downloadFile(filename, 'application/zip', blob);
+        pendingBundle = null;
         say('The bundle is downloaded.');
         // Arrived whole: the server's copy is removed (it would be kept for a day).
         return api.migrateExportForget(importId).catch(() => undefined);
       })
-      .catch((err) => say(apiErrorMessage(err, 'Could not download the bundle.')))
+      .catch((err) => {
+        pendingBundle = null;
+        say(apiErrorMessage(err, 'Could not download the bundle.'));
+      })
       .finally(finish);
 
-  const follow = (importId: string) => {
+  const follow = (importId: string, failures = 0) => {
     timer.current = setTimeout(() => {
       api
         .backgroundImport(importId, undefined, '')
@@ -389,6 +404,7 @@ export function MoveServer() {
             say('The bundle is written; downloading…');
             void download(importId);
           } else if (status.state === 'failed' || status.state === 'cancelled') {
+            pendingBundle = null;
             say(status.problems?.[0] ?? 'The bundle could not be written.');
             finish();
           } else {
@@ -396,6 +412,14 @@ export function MoveServer() {
           }
         })
         .catch((err) => {
+          if (!alive.current) return;
+          // A blip mustn't lose a bundle that took an hour to write.
+          const gone = err instanceof ApiClientError && err.statusCode === 404;
+          if (!gone && failures + 1 < MIGRATE_POLL_FAILURES) {
+            follow(importId, failures + 1);
+            return;
+          }
+          pendingBundle = null;
           say(apiErrorMessage(err, 'Lost track of the bundle being written.'));
           finish();
         });
@@ -408,8 +432,9 @@ export function MoveServer() {
     api
       .migrateExportStart({ includeShares, includeAudit })
       .then(({ import_id }) => {
-        say('Writing the bundle… (a big server takes a while; you can keep working)');
-        follow(import_id);
+        pendingBundle = import_id;
+        say(WRITING);
+        if (alive.current) follow(import_id);
       })
       .catch((err) => {
         say(apiErrorMessage(err, 'Could not write the bundle.'));
@@ -468,6 +493,7 @@ export function MoveServer() {
             confirmLabel="Unpack"
             onCancel={() => setPending(null)}
             onConfirm={() => unpack(pending)}
+            returnTo="migrate-unpack"
             confirmTestId="migrate-unpack-confirm"
           />
         ) : (

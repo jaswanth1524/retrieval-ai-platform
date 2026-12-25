@@ -53,6 +53,8 @@ function CitationCard({
       // a title, which isn't read).
       aria-label={[
         `Open ${filename} at source ${sourceNumber}`,
+        pageLabel(page, pageEnd),
+        section || null,
         typeof score === 'number' ? `match ${score.toFixed(2)}` : null,
         change ? SOURCE_CHANGE_LABELS[change] : null,
       ]

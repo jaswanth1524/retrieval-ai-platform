@@ -154,7 +154,9 @@ export function useCorpus(callbacks: CorpusCallbacks) {
     const refreshDocuments = (signal?: AbortSignal): Promise<void> => {
       const run: Promise<void> = listOnce(signal).then(async (applied) => {
         if (!applied && latestListing && latestListing !== run) {
-          await latestListing.catch(() => undefined);
+          // Failed, so nothing was listed: said to this caller too, or an empty list was
+          // taken for the corpus and every saved scope lost its files.
+          await latestListing;
         }
       });
       latestListing = run;

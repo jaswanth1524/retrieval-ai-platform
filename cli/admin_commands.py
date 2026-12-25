@@ -488,6 +488,14 @@ def cmd_backup(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     """BACKUP_DIR's backups: list, run one now, verify one (stored, or a local file the
     server reads through), restore one. Exits 1 when a verified backup is damaged."""
 
+    restore_only = ("dry_run", "only", "background")
+    if args.action != "restore" and any(getattr(args, flag, None) for flag in restore_only):
+        # Ignored, `delete NAME --dry-run` deleted the backup.
+        print(
+            "error: --dry-run, --only and --background work with restore only; nothing was sent",
+            file=sys.stderr,
+        )
+        return 2
     if args.action == "list":
         listing = client.backups()
         if args.json:
@@ -700,6 +708,10 @@ def _read_through(handle: Any) -> None:
 _MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 
 
+# What a bundle may hold besides its workspaces (--include-shares, --include-audit).
+_BUNDLE_EXTRAS = {"shares.jsonl": "shared answers", "audit.jsonl": "audit log"}
+
+
 def _capped_member(archive: Any, name: str) -> bytes:
     """Member ``name`` of the open zip ``archive``, or a ValueError past
     ``_MANIFEST_MAX_BYTES`` (by the size it declares and by what it expands to)."""
@@ -716,7 +728,8 @@ def _capped_member(archive: Any, name: str) -> bytes:
 def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
     """``migrate verify FILE``: a bundle read through before it is carried anywhere —
     its manifest, each workspace's backup (its own manifest and every member's
-    checksum) and snapshot. Nothing is sent. Exit 1 when something is wrong."""
+    checksum) and snapshot, the shared answers and the audit log. Nothing is sent. Exit 1
+    when something is wrong."""
 
     import zipfile
     import zlib
@@ -784,6 +797,13 @@ def verify_bundle(path: Path, args: argparse.Namespace, out: TextIO) -> int:
                     except (KeyError, *unreadable) as exc:
                         problems.append(f"{name}: its index snapshot can't be read ({exc})")
                 workspaces.append(found)
+            for member, what in _BUNDLE_EXTRAS.items():
+                if member in bundle.namelist():
+                    try:
+                        with bundle.open(member) as handle:
+                            _read_through(handle)
+                    except unreadable as exc:
+                        problems.append(f"its {what} can't be read ({exc})")
     except unreadable as exc:
         problems.append(f"{path}: {exc}")
     if args.json:

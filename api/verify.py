@@ -96,6 +96,11 @@ class SentenceCheck:
 _CLOSED_SENTENCE_RE = re.compile(r"(?<=[.!?][)\]\"'\u201d\u2019])\s+")
 
 
+# A list item's number, a rule or stray marks: each took one of a check's sentences
+# (MAX_VERIFY_SENTENCES), and a numbered list ran out half way.
+_NOT_A_SENTENCE_RE = re.compile(r"\d{1,3}[.)]|[\W_]+")
+
+
 def sentences_of(text: str) -> list[str]:
     """``text``'s sentences (lines and sentence ends), citation markers kept. Markers
     after the full stop ("…25 days. [2] Next…") stay with the sentence they cite for: on
@@ -116,7 +121,7 @@ def sentences_of(text: str) -> list[str]:
                         if not rest or not (first or rest[0].islower()):
                             found[-1] = f"{found[-1]} {leading.group(0).strip()}"
                             part = rest
-                    if part:
+                    if part and not _NOT_A_SENTENCE_RE.fullmatch(part):
                         found.append(part)
                         first = False
     return found

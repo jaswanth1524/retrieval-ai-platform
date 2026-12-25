@@ -38,6 +38,10 @@ def client() -> Iterator[TestClient]:
     clear_dependency_caches()
 
 
+def _job_state(client: TestClient, job_id: str) -> str:
+    return str(client.get(f"/documents/jobs/{job_id}").json()["state"])
+
+
 def _listed(client: TestClient) -> dict[str, Any]:
     return dict(client.get("/documents").json())
 
@@ -72,7 +76,10 @@ def test_a_zip_indexes_each_supported_member_as_its_own_document(client: TestCli
         "other/guide.md": "Another file in the zip has the same name.",
         "photo.bin": "Not a supported document type.",
     }
-    wait_until(lambda: len(_listed(client)["filenames"]) == 3)
+    # The jobs, not the listing: the in-memory Qdrant can't be read while a job writes.
+    for job in body["jobs"]:
+        wait_until(lambda path=job["job_id"]: _job_state(client, path) == "done")
+    assert len(_listed(client)["filenames"]) == 3
     assert _listed(client)["tags"]["notes.txt"] == ["team"]
 
 

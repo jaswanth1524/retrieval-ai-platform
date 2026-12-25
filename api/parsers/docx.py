@@ -108,15 +108,15 @@ def parse_docx_document(
     for block in _iter_blocks(document.element.body):
         if block.tag == _W_P:
             referenced: list[str] = []
-            text = _paragraph_text(block, hidden, referenced).strip()
-            text = "\n".join([text, *_note_lines(referenced, notes)]).strip()
+            label = _paragraph_text(block, hidden, referenced).strip()
+            text = "\n".join([label, *_note_lines(referenced, notes)]).strip()
             if not text:
                 continue
             paragraph = Paragraph(block, document)
             style_name = (paragraph.style.name if paragraph.style is not None else "") or ""
             if style_name.startswith("Heading"):
                 flush()
-                current_section = cap_section(text)
+                current_section = cap_section(label or text)  # without its footnotes
                 buffer = [text]
             else:
                 buffer.append(text)
@@ -176,6 +176,18 @@ def _iter_blocks(element: Any) -> Iterator[Any]:
             yield from _iter_blocks(child)
 
 
+def _paragraphs(element: Any) -> Iterator[Any]:
+    """Every paragraph under ``element`` (nested tables' too), but none inside another
+    paragraph: ``_paragraph_text`` reads a text box with the paragraph that holds it,
+    and ``iter`` read it a second time, and its ``mc:Fallback`` copy a third."""
+
+    for child in element.iterchildren():
+        if child.tag == _W_P:
+            yield child
+        elif child.tag != _MC_FALLBACK:
+            yield from _paragraphs(child)
+
+
 def _vanished(run: Any) -> bool:
     """A run formatted hidden: ``<w:rPr><w:vanish/>`` (not ``w:val="0"``/``false``)."""
 
@@ -205,7 +217,7 @@ def _paragraph_text(paragraph: Any, hidden: bool = False, notes: list[str] | Non
             if tag == f"{_W}r" and not hidden and _vanished(child):
                 continue
             if tag == _W_TEXT_BOX:
-                for inner in child.iter(_W_P):
+                for inner in _paragraphs(child):
                     text = _paragraph_text(inner, hidden, notes).strip()
                     if text:
                         parts.append(f"\n{text}\n")
@@ -245,7 +257,7 @@ def _notes(document: Any, hidden: bool) -> dict[str, str]:
                 if note.get(f"{_W}type") not in (None, "normal"):
                     continue  # the separator lines, not notes
                 text = " ".join(
-                    t for t in (_paragraph_text(p, hidden).strip() for p in note.iter(_W_P)) if t
+                    t for t in (_paragraph_text(p, hidden).strip() for p in _paragraphs(note)) if t
                 )
                 if text:
                     found[kind + (note.get(f"{_W}id") or "")] = text
@@ -282,20 +294,19 @@ def _header_footer_text(document: Any, hidden: bool) -> str:
         ):
             if part.is_linked_to_previous:
                 continue
-            for paragraph in part._element.iter(_W_P):
-                line = " ".join(_paragraph_text(paragraph, hidden).split())
-                if line and not line.isdigit():
-                    seen.setdefault(line, None)
-            for table in part._element.iter(_W_TBL):
-                for line in _table_text(table, hidden).splitlines():
-                    seen.setdefault(line, None)
+            for block in _iter_blocks(part._element):
+                read = _paragraph_text if block.tag == _W_P else _table_text
+                for raw in read(block, hidden).splitlines():
+                    line = " ".join(raw.split())
+                    if line and not line.isdigit():
+                        seen.setdefault(line, None)
     return normalize_text("\n".join(seen))
 
 
 def _cell_text(cell: Any, hidden: bool = False) -> str:
     return " ".join(
         text
-        for text in (" ".join(_paragraph_text(p, hidden).split()) for p in cell.iter(_W_P))
+        for text in (" ".join(_paragraph_text(p, hidden).split()) for p in _paragraphs(cell))
         if text
     )
 
@@ -308,24 +319,36 @@ def _table_text(table: Any, hidden: bool = False) -> str:
 
     rows = _grid_rows(table, hidden)
     rows = [row for row in rows if any(row)]
-    if len(rows) >= 3 and len(rows[0]) >= 2 and all(rows[0]):
-        header = rows[0]
-        lines = [" | ".join(header), *(render_row(header, row) for row in rows[1:])]
+    # None: a column the cell before it is merged across.
+    named = [cell for cell in rows[0] if cell is not None] if rows else []
+    if len(rows) >= 3 and len(named) >= 2 and all(named):
+        header: list[str] = []
+        for cell in rows[0]:
+            header.append(header[-1] if cell is None else cell)
+        lines = [
+            " | ".join(named),
+            *(render_row(header, [cell or "" for cell in row]) for row in rows[1:]),
+        ]
     else:
-        lines = [" | ".join(cell for cell in row) for row in rows]
+        lines = [" | ".join(cell for cell in row if cell is not None) for row in rows]
     return "\n".join(line for line in lines if line.strip())
 
 
-def _grid_rows(table: Any, hidden: bool) -> list[list[str]]:
+# A row's widest merge read as columns (a real table has far fewer).
+_MAX_SPAN = 64
+
+
+def _grid_rows(table: Any, hidden: bool) -> list[list[str | None]]:
     """Each row's cells' text, a cell under a vertical merge (``w:vMerge`` with no
     ``restart``) given the text of the cell it continues — so "Berlin" keeps the
     "Europe" of the merged Region cell above it. Grid columns are counted with
-    ``w:gridSpan`` so a merge is matched to the right column."""
+    ``w:gridSpan`` so a merge is matched to the right column, and the columns a cell is
+    merged across are None, so the values after it keep theirs."""
 
-    rows: list[list[str]] = []
+    rows: list[list[str | None]] = []
     above: dict[int, str] = {}
     for row in table.iterchildren(_W_TR):
-        texts: list[str] = []
+        texts: list[str | None] = []
         column = 0
         for cell in _row_cells(row):
             properties = cell.find(f"{_W}tcPr")
@@ -345,6 +368,7 @@ def _grid_rows(table: Any, hidden: bool) -> list[list[str]]:
                 text = above.get(column, "")
             above[column] = text
             texts.append(text)
+            texts.extend([None] * (min(span, _MAX_SPAN) - 1))
             column += span
         rows.append(texts)
     return rows

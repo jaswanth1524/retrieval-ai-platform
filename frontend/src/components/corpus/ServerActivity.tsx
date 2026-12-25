@@ -41,6 +41,7 @@ function ServerActivity({
   const [cancelling, setCancelling] = useState<ReadonlySet<string>>(() => new Set());
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [failures, setFailures] = useState<DocumentJobStatusResponse[] | null>(null);
+  const [failuresError, setFailuresError] = useState<string | null>(null);
   // Every finished job (newest first) instead of only the failed ones.
   const [showAllFinished, setShowAllFinished] = useState(false);
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(() => new Set());
@@ -144,9 +145,11 @@ function ServerActivity({
   // while it is closed.
   const readFinished = (everything: boolean) => {
     setFailures(null);
+    setFailuresError(null);
     api.listFinishedJobs(!everything, undefined, workspace).then(
       (response) => setFailures(response.jobs),
-      () => setFailures([]),
+      // Not "None kept": nothing is known of them.
+      (err) => setFailuresError(apiErrorMessage(err, 'Could not read the finished jobs.')),
     );
   };
   const loadFailures = (event: SyntheticEvent<HTMLDetailsElement>) => {
@@ -159,14 +162,19 @@ function ServerActivity({
   const retry = (job: DocumentJobStatusResponse) => {
     setRetryError(null);
     setRetrying((prev) => new Set(prev).add(job.job_id));
+    const settled = () =>
+      setRetrying((prev) => {
+        const next = new Set(prev);
+        next.delete(job.job_id);
+        return next;
+      });
     api.retryDocumentJob(job.job_id, undefined, workspace).then(
-      () => readFinished(showAllFinished),
+      () => {
+        settled();
+        readFinished(showAllFinished);
+      },
       (err) => {
-        setRetrying((prev) => {
-          const next = new Set(prev);
-          next.delete(job.job_id);
-          return next;
-        });
+        settled();
         setRetryError(apiErrorMessage(err, `Could not retry ${job.filename}.`));
       },
     );
@@ -263,7 +271,18 @@ function ServerActivity({
           />{' '}
           finished ones too
         </label>
-        {failures === null ? (
+        {failuresError ? (
+          <p className="corpus-panel__reject" role="alert" data-testid="finished-jobs-error">
+            {failuresError}{' '}
+            <button
+              type="button"
+              className="corpus-panel__job-cancel"
+              onClick={() => readFinished(showAllFinished)}
+            >
+              try again
+            </button>
+          </p>
+        ) : failures === null ? (
           <p className="corpus-panel__watch-note">Loading…</p>
         ) : failures.length === 0 ? (
           <p className="corpus-panel__watch-note">None kept.</p>

@@ -1,4 +1,4 @@
-"""Replies to identical LLM calls, reused (PROMPT_CACHE_SIZE, off by default).
+"""Replies to identical LLM calls, reused (PROMPT_CACHE_SIZE, 256 by default).
 
 The answer cache (``api/answer_cache.py``) keys on the question and its scope, so every
 ingest empties its unscoped entries. This one keys on what is actually sent to the

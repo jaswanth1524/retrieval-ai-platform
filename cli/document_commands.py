@@ -22,6 +22,7 @@ from cli.client import (
     MISSING_BATCH,
     DocragClient,
     DocragError,
+    _sendable,
 )
 from cli.common import _NOT_GIVEN, _follow_import, _job_error, _wait_limit
 
@@ -198,10 +199,14 @@ def cmd_ingest(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
                 skip(path, "unchanged: already indexed with these bytes")
         uploads = [path for path in uploads if path not in unchanged]
 
+    # Which files the server took (cmd_sync reads it): indexed, or still on their way.
+    landed: set[Path] = getattr(args, "landed", set())
+
     def finished(path: Path, status: dict[str, Any]) -> None:
         if status.get("state") != "done":
             fail(path, _job_error(status))
             return
+        landed.add(path)
         result = status.get("result") or {}
         chunks = result.get("chunks_ingested", status.get("chunks_done"))
         warnings = [str(warning) for warning in result.get("warnings") or []]
@@ -229,6 +234,8 @@ def cmd_ingest(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
     for path, status in statuses.items():
         if status.get("state") not in FINISHED_JOB_STATES:
             fail(path, _job_error(status))
+            if status.get("state") != "not_sent":
+                landed.add(path)  # accepted: it goes on indexing after --timeout
     # A zip named on the command line: the server indexes each document in it.
     for archive in archives:
         try:
@@ -430,8 +437,9 @@ def _unchanged_on_server(
     hashed: list[tuple[Path, str]] = []
     for path in files:
         try:
+            _sendable(name_of(path))
             hashed.append((path, cache.sha256(path)))
-        except OSError:
+        except (OSError, DocragError):  # its own upload says what is wrong with it
             continue
     unchanged: set[Path] = set()
     for start in range(0, len(hashed), MISSING_BATCH):
@@ -442,6 +450,20 @@ def _unchanged_on_server(
             return set()
         unchanged.update(path for path, _ in batch if name_of(path) not in missing)
     return unchanged
+
+
+def _spelled_on_disk(directory: Path, name: str, keep_paths: bool) -> bool:
+    """Whether a file under ``directory`` has this name in exactly these letters: on a
+    disk that ignores case, asking for the old spelling of a renamed file finds it."""
+
+    wanted = unicodedata.normalize("NFC", name)
+    return any(
+        unicodedata.normalize(
+            "NFC", path.relative_to(directory).as_posix() if keep_paths else path.name
+        )
+        == wanted
+        for path in directory.rglob("*")
+    )
 
 
 def _names_on_disk(directory: Path, keep_paths: bool = False) -> tuple[set[str], list[str]]:
@@ -504,6 +526,8 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     listing = client.documents()
     hashes: dict[str, str] = listing.get("content_sha256s") or {}
     indexed = set(listing.get("filenames", []))
+    # Cut off part way through a write: they carry the file's hash, but not all of it.
+    incomplete = set(listing.get("incomplete_filenames") or [])
     tags: dict[str, list[str]] = listing.get("tags") or {}
     code = 0
     names = document_names(files, [directory], args.keep_paths)
@@ -514,7 +538,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             skip(path, f"another file is indexed as {names[first]}: {first}")
     changed: list[Path] = []
     adopted: list[str] = []
-    unchanged = 0
+    kept: list[Path] = []
     sizes: dict[str, int] = listing.get("byte_sizes") or {}
     cache = HashCache()
     for path in local.values():
@@ -522,6 +546,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             # The size first: a file of another size has changed, without reading it.
             same = (
                 names[path] in indexed
+                and names[path] not in incomplete
                 and sizes.get(names[path], path.stat().st_size) == path.stat().st_size
                 and hashes.get(names[path]) == cache.sha256(path)
             )
@@ -533,7 +558,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         if legacy in held and tag not in held:
             adopted.append(names[path])  # an older sync's (the name-only tag): marked ours
         if same:
-            unchanged += 1
+            kept.append(path)
         elif names[path] in indexed and not ours and not args.adopt:
             # Indexed from somewhere else (an upload, a URL, another folder) with other
             # content: replacing it — and later deleting it — isn't this sync's call.
@@ -545,11 +570,21 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
         else:
             changed.append(path)
     cache.save()
+    unchanged = len(kept)
     on_disk, unreadable = _names_on_disk(directory, args.keep_paths)
+    current = {stored_name_key(names[path]): names[path] for path in kept}
+
+    def replaced(name: str) -> bool:
+        """The old spelling of a file renamed by letter case only, whose new one is
+        indexed whole: until it is, the old document stays."""
+
+        now = current.get(stored_name_key(name), name)
+        return now != name and not _spelled_on_disk(directory, name, args.keep_paths)
+
     gone = sorted(
         name
         for name, document_tags in tags.items()
-        if tag in document_tags and stored_name_key(name) not in on_disk
+        if tag in document_tags and (stored_name_key(name) not in on_disk or replaced(name))
     )
     # Nothing readable under the folder while documents came from it: an unmounted
     # share or a wrong path looks exactly like "everything was deleted". So does a
@@ -591,6 +626,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             print(json.dumps(plan), file=out)
         return code
     indexed_now: list[dict[str, Any]] = []
+    landed: set[Path] = set()
     if changed:
         ingest_args = argparse.Namespace(
             **{
@@ -601,6 +637,7 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
                 "exclude": None,
                 "background": False,
                 "names": {str(path): names[path] for path in changed},
+                "landed": landed,
             }
         )
         # --json: what it uploaded becomes part of this command's one object.
@@ -615,7 +652,9 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     # "hr") are put back beside this folder's, and a document taken over from an older
     # sync is marked as this folder's.
     wanted = [*(args.tag or []), tag]
-    sent = {names[path] for path in changed}
+    # Only what the server took: tagged as this folder's though its upload failed, the
+    # document already there (--adopt) went with the next --delete.
+    sent = {names[path] for path in landed}
     for name in sorted(sent | set(adopted)):
         before = tags.get(name, [])
         if name in sent:
@@ -647,13 +686,13 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
             failed.append({"filename": name, "error": f"delete: {exc}"})
             code = 1
     print(
-        f"sync: {len(changed)} sent, {unchanged} unchanged, {len(deleted)} deleted"
+        f"sync: {len(sent)} sent, {unchanged} unchanged, {len(deleted)} deleted"
         + ("" if args.delete or not gone else f", {len(gone)} gone (--delete removes them)"),
         file=said,
     )
     if args.json:
         result = {
-            "sent": len(changed),
+            "sent": len(sent),
             "unchanged": unchanged,
             "deleted": deleted,
             # Still indexed though their files are gone (no --delete, or it failed).
@@ -1334,5 +1373,8 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
             print(f"{note}: {', '.join(cut)}", file=sys.stderr)
     if job.get("state") == "failed":
         print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
+        return 1
+    if job.get("state") == "cancelled":
+        print("The extraction was cancelled; its rows are not complete.", file=sys.stderr)
         return 1
     return 1 if any(row.get("error") for row in job.get("rows", [])) else 0

@@ -64,6 +64,7 @@ export default function VersionHistory({
               {confirming === item.version ? (
                 <ConfirmInline
                   prompt="Restore?"
+                  returnTo="corpus-version-restore"
                   confirmLabel="Restore"
                   onCancel={() => setConfirming(null)}
                   onConfirm={() => {

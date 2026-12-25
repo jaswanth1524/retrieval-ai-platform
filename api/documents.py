@@ -141,7 +141,8 @@ def _parse_html(
 def _parse_csv(
     filename: str, content: bytes, settings: AppSettings | None
 ) -> list[DocumentSection]:
-    return parse_csv_document(filename, decode_text_document(filename, content), settings)
+    text = decode_text_document(filename, content, strip=False)
+    return parse_csv_document(filename, text, settings)
 
 
 def _hidden(settings: AppSettings | None) -> bool:
@@ -220,7 +221,10 @@ def _parse_tsv(
     filename: str, content: bytes, settings: AppSettings | None
 ) -> list[DocumentSection]:
     return parse_csv_document(
-        filename, decode_text_document(filename, content), settings, delimiter="\t"
+        filename,
+        decode_text_document(filename, content, strip=False),
+        settings,
+        delimiter="\t",
     )
 
 

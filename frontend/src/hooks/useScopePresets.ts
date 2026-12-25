@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ConversationScope } from './chatPersistence';
 import {
+  SCOPE_PRESETS_STORAGE_KEY,
   prunePresets,
   readScopePresets,
   withPreset,
@@ -18,6 +19,16 @@ export function useScopePresets(
 ) {
   const [presets, setPresets] = useState<ScopePreset[]>(() => readScopePresets(workspace));
   useEffect(() => setPresets(readScopePresets(workspace)), [workspace]);
+  useEffect(() => {
+    // Saved or deleted in another tab: this one's older list was written back over it.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SCOPE_PRESETS_STORAGE_KEY || event.key === null) {
+        setPresets(readScopePresets(workspace));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [workspace]);
   useEffect(() => {
     if (!listed) return;
     setPresets((current) => {

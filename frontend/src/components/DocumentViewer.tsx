@@ -357,9 +357,10 @@ function DocumentViewer({
     const body = bodyRef.current;
     if (!wanted || !body) return;
     const active = document.activeElement;
-    if (active && active !== document.body && body.closest('[role="dialog"]')?.contains(active)) {
-      return; // the button is still there, keeping focus
-    }
+    // The button is still there, keeping focus; or (docked beside the chat, not a dialog)
+    // the reader is typing elsewhere by now.
+    const dialog = body.closest('[role="dialog"]');
+    if (active && active !== document.body && (!dialog || dialog.contains(active))) return;
     [...body.querySelectorAll<HTMLElement>('[data-chunk-id]')]
       .find((element) => element.dataset.chunkId === wanted)
       ?.focus({ preventScroll: true });
@@ -469,12 +470,26 @@ function DocumentViewer({
   }, [findIndex, findQuery, findOpen]);
   // As in a browser's find: typing shows the first match ("1 of N" is where the view
   // is), and Enter then moves to the next.
-  const firstMatchId = findMatches[0]?.chunk_id;
+  // Passages loaded around the match being read move its number, not the view: it went to
+  // the new first match while the counter went on from the old number.
+  const heldMatchRef = useRef<{ query: string; chunkId: string; start: number } | null>(null);
   useEffect(() => {
-    if (firstMatchId) scrollToChunk(firstMatchId);
-    // Only when the query (and so the first match) changes, not on every render.
+    if (findMatches.length === 0) return;
+    const held = heldMatchRef.current;
+    const at =
+      held?.query === activeQuery
+        ? findMatches.findIndex((match) => match.chunk_id === held.chunkId && match.start === held.start)
+        : -1;
+    if (at >= 0) setFindIndex(at);
+    else scrollToChunk(findMatches[findIndex % findMatches.length].chunk_id);
+    // Only when the query or the matches change, not on every step through them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [findQuery, firstMatchId]);
+  }, [activeQuery, findMatches]);
+  useEffect(() => {
+    heldMatchRef.current = currentMatch
+      ? { query: activeQuery, chunkId: currentMatch.chunk_id, start: currentMatch.start }
+      : null;
+  }, [activeQuery, currentMatch]);
   // Closing find puts focus back on the button that opened it (it unmounted with
   // the bar open; focus fell to <body>).
   const findOpenRef = useRef<HTMLButtonElement | null>(null);

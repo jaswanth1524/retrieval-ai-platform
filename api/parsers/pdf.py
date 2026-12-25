@@ -101,10 +101,119 @@ def parse_pdf_document(
 
     if limits.ocr_images_on_text_pages:
         sections = _with_image_text(filename, reader, sections, stamped, limits, max_ocr_pages)
+    # What was typed into a form's fields: not in the page's text, which has only the
+    # labels printed around them. Never a reason not to OCR a page.
+    filled = {
+        number: lines
+        for number, page in enumerate(reader.pages, start=1)
+        if (lines := _form_values(page))
+    }
+    for number in filled.keys() & set(empty_pages) - stamped.keys():
+        stamped[number] = _form_section(filename, number, filled[number])
     sections = _with_ocr(filename, content, sections, stamped, empty_pages, max_ocr_pages, limits)
+    sections = _with_form_values(filename, sections, filled)
     if not sections:
         raise EmptyDocumentError(f"PDF '{filename}' has no extractable text.")
     return sections
+
+
+# Annotation flags: hidden, and not shown on screen. Field flags: a password, and a
+# button that only does something (no value).
+_ANNOTATION_HIDDEN = 1 << 1 | 1 << 5
+_FIELD_PASSWORD = 1 << 13
+_FIELD_PUSH_BUTTON = 1 << 16
+_MAX_FIELD_DEPTH = 16
+
+
+def _form_values(page: Any) -> list[str]:
+    """The filled-in form fields of ``page`` as "label: value" lines, in the page's
+    order. The label is the field's tooltip, else its name. Password fields, signatures
+    and boxes left unticked are left out."""
+
+    try:
+        lines: dict[str, None] = {}
+        annotations = page.get("/Annots")
+        for reference in annotations.get_object() if annotations is not None else []:
+            line = _form_value(reference.get_object())
+            if line:
+                lines[line] = None
+        return list(lines)
+    except Exception:  # noqa: BLE001 - enrichment, never a parse gate
+        logger.info("PDF form fields skipped: they could not be read.", exc_info=True)
+        return []
+
+
+def _form_value(widget: Any) -> str:
+    if widget.get("/Subtype") != "/Widget" or int(widget.get("/F") or 0) & _ANNOTATION_HIDDEN:
+        return ""
+    # A field's type, value and name may be on the widget or on the fields above it.
+    chain = [widget]
+    while (parent := chain[-1].get("/Parent")) is not None and len(chain) < _MAX_FIELD_DEPTH:
+        chain.append(parent.get_object())
+
+    def inherited(key: str) -> Any:
+        value = next((field[key] for field in chain if field.get(key) is not None), None)
+        return value.get_object() if value is not None else None
+
+    kind, flags = inherited("/FT"), int(inherited("/Ff") or 0)
+    if kind == "/Btn":
+        state = str(widget.get("/AS") or "/Off")
+        if flags & _FIELD_PUSH_BUTTON or state == "/Off":
+            return ""
+        chosen = state.removeprefix("/")
+        # A tick box's "on" state has a name nobody sees.
+        text = "yes" if chosen.casefold() in ("yes", "on", "true") or chosen.isdigit() else chosen
+    elif kind in ("/Tx", "/Ch") and not flags & _FIELD_PASSWORD:
+        value = inherited("/V")
+        values = value if isinstance(value, list) else [value]
+        shown = _choice_labels(inherited("/Opt")) if kind == "/Ch" else {}
+        text = ", ".join(
+            shown.get(str(item), str(item)) for item in values if isinstance(item, str)
+        )
+    else:
+        return ""
+    text = " ".join(text.split())
+    if not text:
+        return ""
+    label = inherited("/TU") or next((f["/T"] for f in chain if f.get("/T") is not None), "")
+    label = " ".join(str(label).split()).rstrip(":")
+    return f"{label}: {text}" if label else text
+
+
+def _choice_labels(options: Any) -> dict[str, str]:
+    """What a list shows for each value it stores ("DE": "Germany")."""
+
+    labels: dict[str, str] = {}
+    for option in options or []:
+        pair = option.get_object()
+        if isinstance(pair, list) and len(pair) == 2:
+            labels[str(pair[0])] = str(pair[1])
+    return labels
+
+
+def _form_section(filename: str, page: int, lines: Sequence[str]) -> DocumentSection:
+    text = "\n".join(lines)
+    return DocumentSection(filename=filename, page=page, section=infer_section(text), text=text)
+
+
+def _with_form_values(
+    filename: str, sections: list[DocumentSection], filled: dict[int, list[str]]
+) -> list[DocumentSection]:
+    """``sections`` with each page's form values under its text."""
+
+    result = list(sections)
+    for page, lines in filled.items():
+        at = next((i for i in reversed(range(len(result))) if result[i].page == page), None)
+        if at is None:
+            result.append(_form_section(filename, page, lines))
+            continue
+        held = result[at]
+        # A field also drawn on the page, as some tools save one, is there already.
+        present = set(held.text.splitlines())
+        missing = [line for line in lines if line not in present]
+        if missing:
+            result[at] = replace(held, text="\n".join([held.text, *missing]))
+    return sorted(result, key=lambda section: section.page)
 
 
 # A page with less text than this that draws a large image is a scan with a stamp on it.
