@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from api.embeddings import (
+    DENSE_PASS_SIZE,
     EmbeddingError,
     LocalEmbeddingProvider,
     coerce_dense_vector,
@@ -80,6 +81,7 @@ class EmptySparseModel:
 class RecordingDenseModel:
     def __init__(self) -> None:
         self.seen: list[str] = []
+        self.pass_sizes: list[int] = []
 
     def embed(
         self,
@@ -90,6 +92,7 @@ class RecordingDenseModel:
     ) -> Iterable[object]:
         docs = [documents] if isinstance(documents, str) else list(documents)
         self.seen.extend(docs)
+        self.pass_sizes.append(batch_size)
         return [[0.1, 0.2, 0.3] for _ in docs]
 
 
@@ -113,6 +116,18 @@ class RecordingSparseModel:
         qs = [query] if isinstance(query, str) else list(query)
         self.query_seen.extend(qs)
         return [SparseLike(indices=[2], values=[1.0]) for _ in qs]
+
+
+def test_a_large_ingest_batch_goes_through_the_dense_model_a_few_at_a_time() -> None:
+    """One pass over a whole ingest batch held 1.9 GB (5.9 GB with two at once), and
+    ONNX Runtime never gives it back."""
+
+    settings = make_test_settings()
+    dense = RecordingDenseModel()
+    provider = LocalEmbeddingProvider(settings, dense, RecordingSparseModel())
+    texts = [f"passage {n}" for n in range(settings.ingest_batch_size)]
+    assert len(provider.embed_texts(texts)) == len(texts)
+    assert dense.pass_sizes == [DENSE_PASS_SIZE] and settings.ingest_batch_size > DENSE_PASS_SIZE
 
 
 def test_embed_query_applies_instruction_and_query_side_sparse() -> None:

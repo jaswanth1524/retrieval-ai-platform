@@ -40,6 +40,13 @@ class DenseEmbeddingModel(Protocol):
     ) -> Iterable[object]: ...
 
 
+# Passages per forward pass of the dense model. A pass's memory grows with their number
+# and ONNX Runtime keeps the most it ever used: a whole INGEST_BATCH_SIZE (64) at once
+# held 1.9 GB after one ingest and 5.9 GB after two at the same time, 8 at a time 0.6
+# and 0.95 GB, for the same CPU time (macOS, bge-small, 448-token passages).
+DENSE_PASS_SIZE = 8
+
+
 class SparseEmbeddingModel(Protocol):
     """Embedding model surface used for sparse vectors."""
 
@@ -165,7 +172,12 @@ class LocalEmbeddingProvider:
             dense_future = submit_in_context(
                 self._executor,
                 lambda: self._run_model(
-                    "dense", lambda: list(self.dense_model.embed(passage_texts(texts, prefix)))
+                    "dense",
+                    lambda: list(
+                        self.dense_model.embed(
+                            passage_texts(texts, prefix), batch_size=DENSE_PASS_SIZE
+                        )
+                    ),
                 ),
             )
             sparse_future = submit_in_context(
