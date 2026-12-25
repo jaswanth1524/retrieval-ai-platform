@@ -296,11 +296,12 @@ class AppSettings(BaseSettings):
     # forcing a multi-second reload on the next question. Keeping it resident trades
     # idle RAM for eliminating that reload on every request after the first.
     ollama_keep_alive: str = "30m"
-    # Context window requested from Ollama; 0 leaves it to Ollama. Not a speed knob —
-    # measured on an M1, 8192 vs Ollama's 32768 left prefill/decode speed unchanged
-    # but cut the loaded model from 8.2 GB to 5.3 GB. Too small silently truncates the
-    # front of the prompt (the grounding rules), so leave headroom for history.
-    ollama_num_ctx: int = Field(default=0, ge=0)
+    # Context window requested from Ollama, and what the prompt is fitted to; 0 leaves it
+    # to Ollama's own OLLAMA_CONTEXT_LENGTH: at 131072 llama3.1:8b took 23 GB, at 4096 a
+    # full prompt lost its front (the grounding rules) unnoticed. Not a speed knob. 16384
+    # holds the default six sources with their neighbours and 12 messages of history
+    # (about 13,800 tokens at most); 8192 drops some of them.
+    ollama_num_ctx: int = Field(default=16384, ge=0)
     # How many LLM calls this process sends Ollama at once. Ollama answers one request
     # at a time unless OLLAMA_NUM_PARALLEL says otherwise and queues the rest — where
     # each waiting request's timeout runs, so a second question timed out without ever

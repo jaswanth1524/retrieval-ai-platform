@@ -577,15 +577,19 @@ def test_completion_model_and_kwargs_passes_ollama_keep_alive() -> None:
 
     assert model == "ollama_chat/llama3.1:8b"
     assert kwargs["keep_alive"] == "45m"
-    assert "num_ctx" not in kwargs
 
 
-def test_completion_model_and_kwargs_passes_ollama_num_ctx_only_when_set() -> None:
-    _, kwargs = completion_model_and_kwargs(
-        make_settings(llm_provider="ollama", ollama_num_ctx=8192)
-    )
+def test_ollama_is_always_told_its_context_window_unless_it_is_0() -> None:
+    """Left to Ollama it was 131,072 tokens and 23 GB on one machine, and too small for a
+    full prompt (whose front was then cut) on another."""
 
-    assert kwargs["num_ctx"] == 8192
+    def sent(**settings: Any) -> object:
+        chosen = make_settings(llm_provider="ollama", **settings)
+        return completion_model_and_kwargs(chosen)[1].get("num_ctx")
+
+    assert sent() == 16384
+    assert sent(ollama_num_ctx=8192) == 8192
+    assert sent(ollama_num_ctx=0) is None
 
 
 def test_supports_reasoning_never_consults_litellm_for_ollama_models(
@@ -1609,7 +1613,8 @@ def test_a_hosted_models_context_window_comes_from_the_model_table() -> None:
     # Not configured: no fitting, and no error here (generation reports it).
     assert context_window_tokens(make_settings(llm_provider="openai", openai_api_key="")) == 0
     # Ollama is never looked up: OLLAMA_NUM_CTX or nothing.
-    assert context_window_tokens(make_settings(llm_provider="ollama")) == 0
+    assert context_window_tokens(make_settings(llm_provider="ollama")) == 16384
+    assert context_window_tokens(make_settings(llm_provider="ollama", ollama_num_ctx=0)) == 0
     assert context_window_tokens(make_settings(llm_provider="ollama", ollama_num_ctx=8192)) == 8192
     # An explicit window always wins.
     assert context_window_tokens(make_settings(llm_context_window=4096)) == 4096
