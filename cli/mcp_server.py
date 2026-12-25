@@ -48,7 +48,9 @@ import stat
 import sys
 import threading
 import time
+import tomllib
 from collections.abc import Awaitable, Callable, Sequence
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
@@ -307,6 +309,21 @@ def narrowing(
 WORKSPACE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 
 
+def _package_version() -> str:
+    """This package's version, which clients show beside the server's name: installed
+    (docrag-cli), or read beside this file when run from the repository."""
+
+    try:
+        return metadata.version("docrag-cli")
+    except metadata.PackageNotFoundError:
+        pass
+    try:
+        project = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text("utf-8"))
+        return str(project["project"]["version"])
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return ""
+
+
 def build_server(
     client_factory: Callable[[], DocragClient] = DocragClient,
     *,
@@ -319,7 +336,9 @@ def build_server(
     that deletes from it (see the module docstring). ``local_files`` False (over HTTP)
     leaves out ``add_file``, which reads this machine's files."""
 
-    server: MCPServer = MCPServer(name="docrag", instructions=INSTRUCTIONS)
+    server: MCPServer = MCPServer(
+        name="docrag", instructions=INSTRUCTIONS, version=_package_version()
+    )
     call = _make_call(client_factory)
     _add_read_tools(server, call)
     if allow_writes:

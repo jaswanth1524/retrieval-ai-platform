@@ -514,6 +514,62 @@ def preload_ollama_model(
     response.raise_for_status()
 
 
+def is_ollama_model(wanted: str, name: str) -> bool:
+    """Whether ``wanted`` is Ollama's ``name``: without a tag it means ``:latest``."""
+
+    return name in (wanted, wanted if ":" in wanted else f"{wanted}:latest")
+
+
+def loaded_ollama_model(settings: AppSettings) -> tuple[int, int] | None:
+    """The context window and bytes of ``LLM_MODEL`` as Ollama holds it now, or None when
+    it isn't loaded (or Ollama can't be asked)."""
+
+    try:
+        response = httpx.get(f"{settings.ollama_base_url.rstrip('/')}/api/ps", timeout=2.0)
+        response.raise_for_status()
+        for model in response.json().get("models", []):
+            if is_ollama_model(settings.llm_model.strip(), str(model.get("name", ""))):
+                return int(model["context_length"]), int(model.get("size", 0))
+    except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
+        pass
+    return None
+
+
+# (server, model) -> the window Ollama gave a model that reads less than OLLAMA_NUM_CTX.
+_smaller_windows: dict[tuple[str, str], int] = {}
+
+
+def remember_ollama_window(settings: AppSettings) -> None:
+    """Right after a load with OLLAMA_NUM_CTX: note the window the model really got.
+    Ollama lowers a request past what the model reads (llama3, gemma2: 8192) without a
+    word, and prompts fitted to the larger one lost their front, the grounding rules."""
+
+    asked = int(settings.ollama_num_ctx)
+    held = loaded_ollama_model(settings) if asked > 0 else None
+    if held is None or held[0] <= 0:
+        return
+    key = (settings.ollama_base_url, settings.llm_model)
+    if held[0] >= asked:
+        _smaller_windows.pop(key, None)
+        return
+    _smaller_windows[key] = held[0]
+    logger.warning(
+        "%s reads %d tokens, not OLLAMA_NUM_CTX=%d: prompts are fitted to %d.",
+        settings.llm_model,
+        held[0],
+        asked,
+        held[0],
+    )
+
+
+def ollama_window(settings: AppSettings) -> int:
+    """The context window a prompt to Ollama must fit, or 0 when it is left to Ollama."""
+
+    asked = max(int(settings.ollama_num_ctx), 0)
+    held = _smaller_windows.get((settings.ollama_base_url, settings.llm_model))
+    return min(asked, held) if held is not None else asked
+
+
 def _rate_key(settings: AppSettings) -> tuple[str, str]:
     provider = _provider(settings)
     model = (

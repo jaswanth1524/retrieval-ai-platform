@@ -63,7 +63,12 @@ from api.ingest_jobs import (
     IngestQueue,
 )
 from api.ingest_service import IngestService
-from api.llm import GenerationConfigError, completion_model_and_kwargs, preload_ollama_model
+from api.llm import (
+    GenerationConfigError,
+    completion_model_and_kwargs,
+    preload_ollama_model,
+    remember_ollama_window,
+)
 from api.llm_http import install_llm_http_client, uninstall_llm_http_client, warm_litellm
 from api.logging_config import configure_logging
 from api.metrics import backup_enabled, build_info, watch_index, watch_storage
@@ -336,6 +341,7 @@ def start_llm_preload(
         start = time.monotonic()
         try:
             preload_ollama_model(settings)
+            remember_ollama_window(settings)
         except Exception:  # noqa: BLE001 - logged; the first question loads it instead
             if health is not None:
                 health.forget(frozenset({"llm"}))

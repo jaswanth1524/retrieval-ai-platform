@@ -531,6 +531,20 @@ def cmd_sync(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int
     tags: dict[str, list[str]] = listing.get("tags") or {}
     code = 0
     names = document_names(files, [directory], args.keep_paths)
+    if config.get("raw_documents_enabled"):
+        # With originals kept the server refuses "Report.pdf" beside "report.pdf": a file
+        # renamed by letter case only failed on every sync, and its changes never arrived.
+        # It stays the document it is, under the name it has.
+        spelled = {stored_name_key(name): name for name in indexed if tag in tags.get(name, [])}
+        for path in files:
+            held_as = spelled.get(stored_name_key(names[path]), names[path])
+            if (
+                names[path] not in indexed
+                and held_as != names[path]
+                and not _spelled_on_disk(directory, held_as, args.keep_paths)
+            ):
+                print(f"note  {path} stays indexed as {held_as}", file=said)
+                names[path] = held_as
     local: dict[str, Path] = {}
     for path in files:
         first = local.setdefault(stored_name_key(names[path]), path)

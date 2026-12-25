@@ -154,6 +154,7 @@ def _no_ollama_preload(monkeypatch: pytest.MonkeyPatch) -> None:
     and a test of the preload patches this name itself."""
 
     monkeypatch.setattr("api.main.preload_ollama_model", lambda settings: None)
+    monkeypatch.setattr("api.main.remember_ollama_window", lambda settings: None)
 
 
 @pytest.fixture(autouse=True)
@@ -171,6 +172,7 @@ def _fresh_llm_process_state() -> Generator[None]:
         llm._waiting.clear()
         llm._measured_rates.clear()
         llm._slow_samples.clear()
+        llm._smaller_windows.clear()
         llm._usage_refused.clear()
         from api import pipeline
 

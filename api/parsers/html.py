@@ -142,6 +142,9 @@ def _span(cell: Any, name: str) -> int:
 
 
 _MAX_SPAN = 64
+# Past this many columns merges aren't carried on: a page of cells merged both ways grew
+# by its own width each row, to 49 million characters from 1.5 MB.
+_MAX_COLUMNS = 1000
 
 
 def _rows_of(table: Any) -> list[list[str]]:
@@ -169,7 +172,7 @@ def _rows_of(table: Any) -> list[list[str]]:
             text, rowspan = _inline_text(cell), _span(cell, "rowspan")
             for offset in range(_span(cell, "colspan")):
                 shown = text if offset == 0 or repeated else ""
-                if rowspan > 1:
+                if rowspan > 1 and len(cells) < _MAX_COLUMNS:
                     below[len(cells)] = (rowspan - 1, shown)
                 cells.append(shown)
         down = below
