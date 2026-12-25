@@ -35,15 +35,41 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # per test: a helper's ``monkeypatch.undo()`` reverts what the fixtures below set.
 os.environ["PROCESS_LOCK_PATH"] = ""
 
-import logging  # noqa: E402 - after the environment above, before litellm loads
+import gc  # noqa: E402 - after the environment above, before litellm loads
+import logging  # noqa: E402
 from collections.abc import Generator  # noqa: E402
 
+import fastapi.dependencies.models  # noqa: E402
 import pytest  # noqa: E402
 
 from api.dependencies import get_app_settings  # noqa: E402
 from api.settings import AppSettings  # noqa: E402
 
 _SETTINGS_ENV_VARS = tuple(name.upper() for name in AppSettings.model_fields)
+
+# FastAPI's process-wide caches of what kind of callable a handler is (since 0.168).
+FASTAPI_CALL_CACHES = [
+    value for value in vars(fastapi.dependencies.models).values() if hasattr(value, "cache_clear")
+]
+
+
+def pytest_collection_finish() -> None:
+    """The imported modules and collected tests live to the end of the run: keep the
+    garbage collector from walking their half a million objects on every full pass."""
+
+    gc.collect()
+    gc.freeze()
+
+
+@pytest.fixture(autouse=True)
+def _release_the_tests_apps() -> Generator[None]:
+    """Those caches keep every handler they saw, and a handler's closure its app: each
+    test's app, settings and in-memory Qdrant stayed alive to the end of the run (1.8 GB,
+    walked by the garbage collector again and again)."""
+
+    yield
+    for cached in FASTAPI_CALL_CACHES:
+        cached.cache_clear()
 
 
 @pytest.fixture(autouse=True)
