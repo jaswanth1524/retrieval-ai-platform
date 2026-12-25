@@ -89,6 +89,50 @@ def _ollama_models(settings: AppSettings) -> list[str] | None:
         return None
 
 
+# Between these a loaded context window is neither too small for a full prompt with the
+# default settings (about 8,700 tokens before any history) nor mostly unused memory.
+_SMALL_CONTEXT = 9_000
+_LARGE_CONTEXT = 32_768
+
+
+def _ollama_loaded(settings: AppSettings) -> tuple[int, int] | None:
+    """The context window and bytes of ``LLM_MODEL`` as Ollama holds it now, or None when
+    it isn't loaded (or Ollama can't be asked)."""
+
+    try:
+        response = httpx.get(f"{settings.ollama_base_url.rstrip('/')}/api/ps", timeout=2.0)
+        response.raise_for_status()
+        for model in response.json().get("models", []):
+            if _is_pulled(settings.llm_model.strip(), [str(model.get("name", ""))]):
+                return int(model["context_length"]), int(model.get("size", 0))
+    except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _context_finding(context: int, size: int) -> Finding | None:
+    """What a window Ollama chose itself (OLLAMA_NUM_CTX=0) costs or cuts off."""
+
+    if context > _LARGE_CONTEXT:
+        return Finding(
+            "warning",
+            "OLLAMA_NUM_CTX",
+            f"Ollama holds the model with a {context:,}-token context window "
+            f"({size / 1e9:.0f} GB), far more than a prompt here needs: the memory is "
+            "reserved whether used or not. Set OLLAMA_NUM_CTX=16384, or lower Ollama's own "
+            "OLLAMA_CONTEXT_LENGTH.",
+        )
+    if context < _SMALL_CONTEXT:
+        return Finding(
+            "warning",
+            "OLLAMA_NUM_CTX",
+            f"Ollama holds the model with a {context:,}-token context window: a full prompt "
+            "doesn't fit, and Ollama cuts its front (the grounding rules) without saying so. "
+            "Set OLLAMA_NUM_CTX=16384, which prompts are then fitted to.",
+        )
+    return None
+
+
 def _is_pulled(wanted: str, pulled: list[str]) -> bool:
     """``wanted`` as Ollama resolves it: a name without a tag means ``:latest``."""
 
@@ -114,6 +158,7 @@ def diagnose(
     environ: dict[str, str] | None = None,
     cpu_count: int | None = None,
     ollama_models: Callable[[AppSettings], list[str] | None] | None = None,
+    ollama_loaded: Callable[[AppSettings], tuple[int, int] | None] | None = None,
     index: IndexSize | None = None,
     ocr_installed: Callable[[], bool] | None = None,
     check_bucket: Callable[[AppSettings], str | None] | None = None,
@@ -335,6 +380,12 @@ def diagnose(
                     + (f" ({', '.join(sorted(pulled)[:5])})." if pulled else "."),
                 )
             )
+        loaded = (
+            (ollama_loaded or _ollama_loaded)(settings) if not settings.ollama_num_ctx else None
+        )
+        window = _context_finding(*loaded) if loaded is not None else None
+        if window is not None:
+            found.append(window)
 
     if settings.s3_bucket.strip():
         problem = (check_bucket or _check_bucket)(settings)
