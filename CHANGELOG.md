@@ -2064,6 +2064,38 @@ and add the URL again. So with an `.rtf` or `.mbox` URL that failed to index.
   `--server` with `--arm` is refused. `make eval-replay` uses CI's model and tolerances.
 - The summary eval measures wrong numbers; it dropped the count before.
 
+Pass 48: less memory and CPU, on the server and in development, and long documents that
+small models refused to summarize. The API is unchanged. **Re-index: none.**
+
+### Changed (pass 48)
+- `OLLAMA_NUM_CTX` defaults to 16384; it was 0, which left the context window to Ollama.
+  Where Ollama used its largest, llama3.1:8b took 23 GB and now takes 7; where it used 4096,
+  a full prompt lost its beginning, and the model now takes somewhat more memory. A `.env`
+  with `OLLAMA_NUM_CTX=0` keeps the old behaviour: remove the line to get the new default.
+- `RERANKER_IDLE_UNLOAD_SECONDS` defaults to 1800; it was 0 (never). After half an hour
+  without a question the reranker's 0.7 to 0.8 GB are given back, and the next question
+  waits about half a second longer. `0` keeps it loaded.
+- Indexing gives the embedding model 8 passages at a time, not 64: one document takes about
+  a quarter of the memory. Vectors differ from earlier ones by rounding only, so nothing
+  needs re-indexing.
+
+### Added (pass 48)
+- `docrag doctor` warns when Ollama holds a context window that wastes memory or is too
+  small for a full prompt, while `OLLAMA_NUM_CTX` is 0.
+
+### Fixed (pass 48)
+- Two documents indexed at once could get the server killed for memory at the compose
+  file's default limit of 4 GB.
+- A summary of one long document, with no focus given, could answer that the document
+  doesn't contain enough information: small models (llama3.1:8b, qwen2.5) took up the
+  prompt's offer to call a part irrelevant. It is only offered when the summary has a focus.
+
+### Development (pass 48)
+- The backend suite with coverage takes about a fifth of the CPU it did, and no longer loads
+  the developer's own Ollama model. The UI tests, `make validate-evals`, `make eval-ingest`
+  and `make eval-retrieval` are lighter too.
+- CI writes Docker layer caches on `main` only.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
