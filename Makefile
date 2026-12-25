@@ -107,7 +107,10 @@ EVAL_DATASET ?= eval/datasets/handbook_eval.jsonl
 EVAL_OUT ?= eval-answers.json
 EVAL_ARGS ?=
 LLM ?= ollama_chat/qwen2.5
-EVAL_ENV = LITELLM_MODE=PRODUCTION QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_handbook \
+# Four threads per model: on every core of a 15-core machine the reranker took the same
+# time and up to twice the CPU, for the same scores.
+EVAL_THREADS = RERANKER_THREADS=4 EMBEDDING_THREADS=4
+EVAL_ENV = LITELLM_MODE=PRODUCTION $(EVAL_THREADS) QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_handbook \
 	CHUNK_SIZE_TOKENS=48 CHUNK_OVERLAP_TOKENS=8 MIN_SECTION_WORDS=0
 
 eval-ingest:
@@ -138,7 +141,7 @@ eval-makerspace:
 # the 48-token sets above are saturated. hard_eval.jsonl (colloquial wording, archived
 # versions, questions about the past) has room to move. Needs the full git history.
 # The collection is built from scratch each run, so nothing else is in it.
-PROD_ENV = LITELLM_MODE=PRODUCTION QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_prod
+PROD_ENV = LITELLM_MODE=PRODUCTION $(EVAL_THREADS) QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_prod
 DISTRACTORS_DIR ?= $(or $(TMPDIR),/tmp)/docrag-eval-distractors
 PROD_SETS = handbook makerspace hard
 eval-retrieval-prod:
