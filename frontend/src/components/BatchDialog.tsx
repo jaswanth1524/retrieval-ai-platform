@@ -58,9 +58,10 @@ export default function BatchDialog({
     api
       .startBatch(questions, scoped, workspace)
       .then(({ batch_id, total }) => {
+        // Noted even when the dialog was closed meanwhile: it runs, and reopening shows it.
+        onStarted?.(batch_id, workspace);
         if (!alive.current) return;
         setJob({ batch_id, state: 'queued', total, done: 0, answers: [], created_at: Date.now() / 1000 });
-        onStarted?.(batch_id, workspace);
         follow(batch_id);
       })
       .catch((err) => setError(apiErrorMessage(err, 'Could not start the batch.')))

@@ -4,6 +4,7 @@ import type {
   BackupCheckResponse,
   BackupListResponse,
   DocumentJobAcceptedResponse,
+  ImportResponse,
 } from '../../../api/types';
 import { formatRelativeTime } from '../../../utils/relativeTime';
 import ConfirmInline from '../../ConfirmInline';
@@ -217,6 +218,7 @@ export default function Backups({
                       })
                       .catch((err) => setMessage(apiErrorMessage(err, 'Could not delete it.')));
                   }}
+                  returnTo="backup-delete"
                   confirmTestId="backup-delete-confirm"
                 />
               ) : (
@@ -244,23 +246,14 @@ export default function Backups({
                         }
                         // What didn't come back is said too: a partial restore read
                         // as a whole one.
-                        const left = [
-                          outcome.deferred?.length
-                            ? `${outcome.deferred.length} not queued (the indexing queue was full: restore again later)`
-                            : '',
-                          outcome.rejected?.length ? `${outcome.rejected.length} refused` : '',
-                          outcome.missing_originals?.length
-                            ? `${outcome.missing_originals.length} with no original in the backup`
-                            : '',
-                        ].filter(Boolean);
                         setMessage(
-                          `${outcome.jobs.length} document(s) queued, ${outcome.skipped.length} already here` +
-                            (left.length ? `; ${left.join(', ')}.` : '.'),
+                          `${outcome.jobs.length} document(s) queued, ${outcome.skipped.length} already here${leftOut(outcome)}`,
                         );
                         onRestored?.(outcome.jobs);
                       })
                       .catch((err) => setMessage(apiErrorMessage(err, 'Could not restore it.')));
                   }}
+                  returnTo="backup-restore"
                   confirmTestId="backup-restore-confirm"
                 />
               ) : (
@@ -346,8 +339,7 @@ export default function Backups({
                         .restoreStoredBackup(backup.name, false, { only })
                         .then((outcome) => {
                           setMessage(
-                            `${outcome.jobs.length} of ${only.length} document(s) queued, ${outcome.skipped.length} already here` +
-                              (outcome.rejected.length ? `, ${outcome.rejected.length} refused.` : '.'),
+                            `${outcome.jobs.length} of ${only.length} document(s) queued, ${outcome.skipped.length} already here${leftOut(outcome)}`,
                           );
                           onRestored?.(outcome.jobs);
                         })
@@ -375,6 +367,20 @@ export default function Backups({
       </ul>
     </section>
   );
+}
+
+/** What a restore left out, as the end of its message ("; 2 refused."). */
+function leftOut(outcome: ImportResponse): string {
+  const left = [
+    outcome.deferred?.length
+      ? `${outcome.deferred.length} not queued (the indexing queue was full: restore again later)`
+      : '',
+    outcome.rejected?.length ? `${outcome.rejected.length} refused` : '',
+    outcome.missing_originals?.length
+      ? `${outcome.missing_originals.length} with no original in the backup`
+      : '',
+  ].filter(Boolean);
+  return left.length ? `; ${left.join(', ')}.` : '.';
 }
 
 /** What a check found: damage, then documents a restore would refuse (not damage: the

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 import './ConfirmInline.css';
 
@@ -16,6 +17,9 @@ interface ConfirmInlineProps {
   /** Layout from the caller (the box it fills); colours and buttons come from here. */
   className?: string;
   confirmTestId?: string;
+  /** The button this stood in for (its data-testid, beside it on the page): Cancel gives
+   *  it the focus back, which fell to <body> with this. */
+  returnTo?: string;
 }
 
 /** An "are you sure?" that takes the place of a destructive button.
@@ -33,21 +37,34 @@ function ConfirmInline({
   tone = 'rail',
   className,
   confirmTestId,
+  returnTo,
 }: ConfirmInlineProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const cancel = () => {
+    const beside = rootRef.current?.parentElement;
+    onCancel();
+    if (!returnTo || !beside) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return; // the caller placed it
+      beside.querySelector<HTMLElement>(`[data-testid="${returnTo}"]`)?.focus();
+    });
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
-    onCancel();
+    cancel();
   };
 
   return (
     <div
+      ref={rootRef}
       className={`confirm-inline confirm-inline--${tone}${className ? ` ${className}` : ''}`}
       onKeyDown={handleKeyDown}
     >
       {prompt && <span className="confirm-inline__prompt">{prompt}</span>}
       <span className="confirm-inline__actions">
-        <button type="button" className="confirm-inline__no" autoFocus onClick={onCancel}>
+        <button type="button" className="confirm-inline__no" autoFocus onClick={cancel}>
           Cancel
         </button>
         <button

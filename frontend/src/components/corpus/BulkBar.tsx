@@ -70,6 +70,7 @@ export default function BulkBar({
             })
           }
           busy={busy}
+          returnTo="corpus-bulk-delete"
           confirmTestId="corpus-bulk-delete-confirm"
         />
       ) : (

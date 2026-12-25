@@ -16,6 +16,8 @@ interface WorkspaceOptions {
   /** The active conversation's workspace, or null while it has no questions. */
   conversationWorkspace: string | null;
   activeConversationId: string | null;
+  /** Whether the key may use the default workspace (a named key may be kept to others). */
+  defaultAllowed?: boolean;
   newConversation: () => void;
   /** Lists the corpus of the workspace now in use, retrying a failure (useAppBoot). */
   relistCorpus: () => Promise<void>;
@@ -43,6 +45,7 @@ export function useWorkspaces({
   apiStatus,
   conversationWorkspace,
   activeConversationId,
+  defaultAllowed = true,
   newConversation,
   relistCorpus,
   noteAuthFailure,
@@ -150,11 +153,23 @@ export function useWorkspaces({
   useEffect(() => {
     if (!enabled || !loaded || conversationWorkspace === null) return;
     if (conversationWorkspace === workspace) return;
+    const key = `${activeConversationId}\n${conversationWorkspace}`;
+    if (conversationWorkspace === '' && !defaultAllowed) {
+      // Switched to all the same, every request was refused (403) and the app moved back.
+      if (missingNoted.current === key) return;
+      missingNoted.current = key;
+      notify({
+        id: MISSING_TOAST_ID,
+        tone: 'warn',
+        title: 'Not with this key',
+        body: `This conversation was in the default workspace, which this key can’t use; new questions go to ${workspace}.`,
+      });
+      return;
+    }
     if (conversationWorkspace === '' || workspaces.includes(conversationWorkspace)) {
       switchWorkspace(conversationWorkspace);
       return;
     }
-    const key = `${activeConversationId}\n${conversationWorkspace}`;
     if (recheckedFor !== key) {
       if (recheckingFor.current === key) return;
       recheckingFor.current = key;
@@ -178,6 +193,7 @@ export function useWorkspaces({
     workspace,
     workspaces,
     activeConversationId,
+    defaultAllowed,
     recheckedFor,
     switchWorkspace,
     loadWorkspaces,

@@ -47,6 +47,7 @@ test('an answer is shared by link, opened read-only from it, and deleted', async
   await page.keyboard.press('ControlOrMeta+Comma');
   await expect(page.getByTestId('shared-link')).toHaveCount(1);
   await page.getByTestId('shared-link-delete').click();
+  await page.getByTestId('shared-link-delete-confirm').click();
   await expect(page.getByTestId('shared-link')).toHaveCount(0);
   expect(Object.keys(api.shares)).toEqual([]);
 });

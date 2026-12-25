@@ -374,7 +374,10 @@ a {
   .app-shell {
     display: block;
     height: auto;
+    padding-right: 0;
   }
+  /* Docked, it lay over the conversation on every page. */
+  .document-viewer,
   .icon-rail,
   .context-panel,
   .inspector,

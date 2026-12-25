@@ -74,6 +74,8 @@ export default function ExtractionDialog({
     api
       .startExtraction({ fields, filenames }, workspace)
       .then(({ extraction_id, total }) => {
+        // Noted even when the dialog was closed meanwhile: it runs, and reopening shows it.
+        onStarted?.(extraction_id);
         if (!alive.current) return;
         setJob({
           extraction_id,
@@ -84,7 +86,6 @@ export default function ExtractionDialog({
           rows: [],
           created_at: Date.now() / 1000,
         });
-        onStarted?.(extraction_id);
         follow(extraction_id);
       })
       .catch((err) => setError(apiErrorMessage(err, 'Could not start the extraction.')))

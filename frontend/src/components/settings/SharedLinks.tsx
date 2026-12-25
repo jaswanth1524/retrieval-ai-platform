@@ -4,6 +4,7 @@ import type { ShareSummaryResponse } from '../../api/types';
 import { copyText } from '../../utils/clipboard';
 import { formatRelativeTimeAgo } from '../../utils/relativeTime';
 import { shareLinkUrl } from '../../utils/shares';
+import ConfirmInline from '../ConfirmInline';
 import SkeletonRows from '../SkeletonRows';
 
 /** Settings → Shared links: this workspace's shares made with this key, to copy a link
@@ -29,7 +30,9 @@ export default function SharedLinks() {
     );
     return () => controller.abort();
   }, [attempt]);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const remove = (id: string) => {
+    setDeleting(null);
     api.deleteShare(id).then(
       () => setShares((current) => (current ?? []).filter((share) => share.id !== id)),
       (err: unknown) => setNote(apiErrorMessage(err, 'Could not delete the share.')),
@@ -77,9 +80,21 @@ export default function SharedLinks() {
               <button type="button" onClick={() => copy(share.id)}>
                 Copy link
               </button>{' '}
-              <button type="button" onClick={() => remove(share.id)} data-testid="shared-link-delete">
-                Delete
-              </button>
+              {deleting === share.id ? (
+                <ConfirmInline
+                  tone="main"
+                  prompt="Delete it? Its link stops working for everyone."
+                  confirmLabel="Delete"
+                  returnTo="shared-link-delete"
+                  onCancel={() => setDeleting(null)}
+                  onConfirm={() => remove(share.id)}
+                  confirmTestId="shared-link-delete-confirm"
+                />
+              ) : (
+                <button type="button" onClick={() => setDeleting(share.id)} data-testid="shared-link-delete">
+                  Delete
+                </button>
+              )}
             </li>
           ))}
         </ul>

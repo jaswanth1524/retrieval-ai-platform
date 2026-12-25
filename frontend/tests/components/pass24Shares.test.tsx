@@ -168,6 +168,7 @@ describe('pass 24: shared answers', () => {
     expect((await screen.findByTestId('shared-link')).textContent).toContain('Trip');
     expect(api.listShares).toHaveBeenCalledWith(true, expect.anything());
     await userEvent.click(screen.getByTestId('shared-link-delete'));
+    await userEvent.click(screen.getByTestId('shared-link-delete-confirm'));
     await waitFor(() => expect(screen.queryByTestId('shared-link')).toBeNull());
     expect(remove).toHaveBeenCalledWith('AbC_def-123456');
   });

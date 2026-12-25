@@ -294,6 +294,7 @@ function ConversationList({
                 setRemovingLabel(false);
                 setLabelFilter(null);
               }}
+              returnTo="conversation-label-remove"
               confirmTestId="conversation-label-remove-confirm"
             />
           ) : (
@@ -402,6 +403,7 @@ function ConversationList({
                 onDeleteMany?.(deletable);
                 endSelecting();
               }}
+              returnTo="conversation-bulk-delete"
               confirmTestId="conversation-bulk-delete-confirm"
             />
           ) : bulkLabel !== null ? (

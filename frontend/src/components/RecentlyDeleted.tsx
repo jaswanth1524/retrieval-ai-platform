@@ -72,6 +72,7 @@ function RecentlyDeleted({
                   setPurging(null);
                   setStored(readTrash());
                 }}
+                returnTo="recently-deleted-purge"
                 confirmTestId="recently-deleted-purge-confirm"
               />
             ) : (

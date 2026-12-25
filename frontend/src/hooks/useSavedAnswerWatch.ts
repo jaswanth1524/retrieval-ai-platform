@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiClientError, api } from '../api/client';
 import type { RecheckResponse } from '../api/types';
 import type { DocumentMeta } from '../components/corpus/types';
@@ -7,6 +7,9 @@ import type { SavedAnswer } from './useChat';
 
 // Saved answers rechecked after one change (each recheck takes a question slot).
 export const SAVED_WATCH_MAX = 10;
+// A recheck the server was too busy for is asked again after this, doubling, so often.
+export const SAVED_WATCH_RETRY_MS = 30_000;
+const SAVED_WATCH_RETRIES = 4;
 
 interface Options {
   answers: readonly SavedAnswer[];
@@ -49,6 +52,12 @@ export function useSavedAnswerWatch({
   // Changed documents not yet rechecked for: a second change while a run was going
   // aborted it, and the first change's answers were never looked at again.
   const pendingRef = useRef(new Set<string>());
+  // Waiting for the next listing alone, a busy server's recheck was never repeated: an
+  // unchanged listing is no news. Bumped to look again.
+  const [again, setAgain] = useState(0);
+  const triesRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(retryTimerRef.current), []);
 
   useEffect(() => {
     if (!ready) return;
@@ -58,6 +67,8 @@ export function useSavedAnswerWatch({
     // The first listing (or another workspace's) is what there is, not a change.
     if (seen === null || seen.workspace !== workspace) {
       pendingRef.current.clear();
+      clearTimeout(retryTimerRef.current);
+      triesRef.current = 0;
       unsupportedRef.current = false;
       // The last workspace's run would report into this one.
       runRef.current?.controller.abort();
@@ -117,13 +128,23 @@ export function useSavedAnswerWatch({
           pendingRef.current.clear();
         }
         // A busy or unreachable server: nothing is said of a part of them; these
-        // changes are looked at again with the next listing.
+        // changes are looked at again later, or with the next listing that changed.
+        const status = err instanceof ApiClientError ? (err.statusCode ?? 0) : 0;
+        if ((status === 429 || status >= 500) && triesRef.current < SAVED_WATCH_RETRIES) {
+          clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = setTimeout(
+            () => setAgain((count) => count + 1),
+            SAVED_WATCH_RETRY_MS * 2 ** triesRef.current,
+          );
+          triesRef.current += 1;
+        }
         return;
       } finally {
         if (runRef.current === run) runRef.current = null;
       }
       done();
+      triesRef.current = 0;
       if (broken > 0) notifyRef.current(broken, [...changed].sort(), citing.length - affected.length);
     })();
-  }, [documents, ready, workspace]);
+  }, [documents, ready, workspace, again]);
 }

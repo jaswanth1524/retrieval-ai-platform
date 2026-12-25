@@ -32,6 +32,10 @@ function loadPdfJs(): Promise<PdfJs> {
   return pdfjsPromise;
 }
 
+// The document last shown, while the shared worker closes it: one opened meanwhile was
+// refused, and the pane fell back to the browser's viewer, without the marks.
+let closing: Promise<unknown> = Promise.resolve();
+
 type Found = 'searching' | 'found' | 'missing';
 
 /** The cited page(s) of a PDF original drawn with pdf.js, the passage's quoted
@@ -71,6 +75,7 @@ export default function PdfQuotePane({
     (async () => {
       const pdfjs = await loadPdfJs();
       const data = new Uint8Array(await blob.arrayBuffer());
+      await closing;
       // Each await is a point where a newer run (another page, another document) or
       // closing the viewer may have taken over: this one stops there, touching nothing.
       if (cancelled) return;
@@ -78,7 +83,9 @@ export default function PdfQuotePane({
       // JavaScript instead. Its own console output is off: a file it half-reads is
       // shown as well as it can be, or handed to the browser's viewer.
       const task = pdfjs.getDocument({ data, useWasm: false, verbosity: -1, enableXfa: false });
-      destroy = () => void task.destroy();
+      destroy = () => {
+        closing = Promise.allSettled([closing, task.destroy()]);
+      };
       const pdf = await task.promise;
       if (cancelled) return;
       const first = Math.min(Math.max(page, 1), pdf.numPages);

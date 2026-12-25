@@ -27,7 +27,9 @@ interface VerifyDialogProps {
 function verifySummary(result: VerifyResponse): string {
   const total = result.sentences.length;
   const missing = result.sentences.filter((sentence) => sentence.status === 'unsupported').length;
-  return `${total} ${total === 1 ? 'sentence' : 'sentences'} checked, ${missing} not found.`;
+  const differ = result.sentences.filter((sentence) => sentence.status === 'numbers_differ').length;
+  const numbers = differ > 0 ? `, ${differ} with numbers that differ` : '';
+  return `${total} ${total === 1 ? 'sentence' : 'sentences'} checked, ${missing} not found${numbers}.`;
 }
 
 /** "Check this text against the documents": each sentence of a draft, an email or a

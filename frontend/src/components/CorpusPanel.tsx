@@ -746,6 +746,7 @@ function CorpusPanel({
                 setDeletingCopies('busy');
                 void deleteDuplicates(copies).finally(() => setDeletingCopies(null));
               }}
+              returnTo="delete-copies-start"
               confirmTestId="delete-copies-confirm"
             />
           )}
