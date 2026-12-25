@@ -31,7 +31,36 @@ concurrency:
 # build reads only its release scopes.
 
 jobs:
+  # A merge to main of a branch that was up to date holds the very files its pull request
+  # was tested with (22 of 23 merges in December): the backend, qdrant, frontend and e2e
+  # jobs aren't run on them again. Skipped, failed or unsure, they run. The image jobs and
+  # the secret scan always run on main, and the weekly run runs everything.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.tree.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Was this tree tested on its pull request?
+        id: tree
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: echo "skip=$(.github/ci/tested_tree.sh)" >> "$GITHUB_OUTPUT"
+
   backend:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -170,6 +199,8 @@ jobs:
     # The unit suite runs Qdrant in-process (":memory:"), which never exercises the
     # server's own hybrid query, its IDF modifier, or payload indexes. This runs the
     # server-only tests against the same Qdrant version compose pins, over REST and gRPC.
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     # First run downloads the models (~0.5 GB); later runs restore them from cache.
     timeout-minutes: 30
@@ -349,6 +380,8 @@ jobs:
           retention-days: 14
 
   frontend:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -390,7 +423,8 @@ jobs:
 
   e2e:
     # After the cheaper frontend gates, so a type/lint/unit failure surfaces first.
-    needs: frontend
+    needs: [tested, frontend]
+    if: ${{ !cancelled() && needs.frontend.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
