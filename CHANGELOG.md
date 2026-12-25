@@ -2089,6 +2089,19 @@ small models refused to summarize. The API is unchanged. **Re-index: none.**
 - A summary of one long document, with no focus given, could answer that the document
   doesn't contain enough information: small models (llama3.1:8b, qwen2.5) took up the
   prompt's offer to call a part irrelevant. It is only offered when the summary has a focus.
+- A summary *with* a focus ("the deposit") could say the same of a document that states it:
+  llama3.1:8b, the default model, did for 11 of 16 topics. Each part is now asked about the
+  focus by name, and it did for none.
+- `OLLAMA_NUM_CTX` larger than the model reads (llama3 and gemma2 read 8,192 tokens): Ollama
+  lowers it without a word, and a long prompt lost its beginning, the rules for grounded
+  answers. The server now reads what the model got when it loads it, and fits prompts to
+  that. `docrag doctor` names the number to set.
+- `docrag sync` of a file renamed by letter case only failed on every run where originals are
+  kept (`RAW_DOCUMENT_DIR`), and the file's changes were never indexed. It keeps the name it
+  is indexed under.
+- An HTML table whose cells are merged both ways could grow without end: a page of 1.8 MB
+  became 49 million characters and took 46 seconds. Merged cells now stop at 1,000 columns.
+- `docrag-mcp` told clients an empty version.
 
 ### Development (pass 48)
 - The backend suite with coverage takes about a fifth of the CPU it did, and no longer loads

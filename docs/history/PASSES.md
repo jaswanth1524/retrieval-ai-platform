@@ -757,3 +757,19 @@ later entry says so where it happened).
     | gpt-4o-mini (4) | after | 0 | 0 | 132 of 256 | 1.10 | 0.19 | 18 |
 
     Key facts are the values `extraction_fields.jsonl` expects of the three corpus documents. A refusal takes no time and states nothing wrong, which is most of llama3.1:8b's "before". Worse on one document each: its summary of the 60 findings gives ranges (two sentences with a wrong figure) where it listed the findings before, and its expedition report has 4 key facts, not 6. The recorded summary and compare sets are unchanged: their documents fit in one part, which never sees this prompt.
+  - **A bug hunt after it** (owner: "check if there are any other bugs and fix them end to end"). Tests in `tests/test_pass48.py`, seen failing on the old code but for three that guard what already worked.
+    - *Ollama's silent clamp.* Asked for 40,000 tokens, qwen2.5 got 32,768 and nothing said so; `_note_prompt_cut` only sees a cut past half. `remember_ollama_window` reads `/api/ps` right after the preload and `ollama_window` is what `context_window_tokens` uses. If the preload fails (Ollama still starting), the window isn't known until a restart; doctor still names it.
+    - *Merged cells.* Pass 47's `rowspan` carrying had no limit: `_MAX_COLUMNS`. 46 s to 1.7 s, 48.9 million characters to 1.2.
+    - *Case-only renames.* Pass 47's fix (E8) sends the new spelling first, which a server with a raw store refuses (`refuse_near_duplicate_name`); its test had none. The watcher settles by itself with `WATCH_DELETE_MISSING`; without it the refusal is logged and the old document stays as it was, changes included (not fixed).
+    - *Focused summaries.* `build_notes_messages` asks "what these excerpts say about: FOCUS", says that one sentence or table row is enough, and offers NOTHING RELEVANT "only if no excerpt mentions it at all". Topics are the fields of `extraction_fields.jsonl` (two samples of 8 for the local models, all 54 for gpt-4o-mini) and made-up ones the documents don't cover:
+
+      | model | prompt | covered topics refused | right value given | uncovered topics refused |
+      |---|---|---|---|---|
+      | llama3.1:8b | before | 11 of 16 | 5 of 16 | 8 of 8 |
+      | llama3.1:8b | after | 0 | 15 of 16 | 8 of 8 |
+      | qwen2.5 | before | 0 of 8 | 8 of 8 | 4 of 4 |
+      | qwen2.5 | after | 0 of 8 | 8 of 8 | 4 of 4 |
+      | gpt-4o-mini | before | 0 of 54 | 54 of 54 | 13 of 13 |
+      | gpt-4o-mini | after | 0 of 54 | 54 of 54 | 13 of 13 |
+
+      Two made-up topics are left out: the lease does have car charging points and the report does mention polar bears. Not offering the marker at all did no better and let one uncovered topic through. The focus is free text, so ten requests about style or worry ("five bullet points", "what should I worry about?") were tried too: one refused before, none after.
