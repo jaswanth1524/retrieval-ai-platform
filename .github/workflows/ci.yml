@@ -460,6 +460,9 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          # The runner is thrown away with everything on it.
+          cleanup: false
 
       - name: Day stamp for the apt upgrade layer
         id: day
@@ -477,7 +480,9 @@ jobs:
           # Its own scope: the release build reads `release`, so what CI writes can't
           # reach a published image.
           cache-from: type=gha,scope=ci
-          cache-to: type=gha,scope=ci,mode=max
+          # Written off pull requests only: a PR's copy is read by that PR alone, took
+          # half a minute to export and pushed main's out of the 10 GB limit.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,scope=ci,mode=max' || '' }}
 
       # Booted the way users run it — compose, with the read-only filesystem, dropped
       # capabilities and a real Qdrant — not just `docker run`: a missing runtime
@@ -716,6 +721,9 @@ jobs:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          # The runner is thrown away with everything on it.
+          cleanup: false
 
       - name: Day stamp for the apt upgrade layer
         id: day
@@ -731,7 +739,9 @@ jobs:
           load: true
           tags: docrag:ci-ocr
           cache-from: type=gha,scope=ci-ocr
-          cache-to: type=gha,scope=ci-ocr,mode=max
+          # Written off pull requests only: a PR's copy is read by that PR alone, took
+          # half a minute to export and pushed main's out of the 10 GB limit.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,scope=ci-ocr,mode=max' || '' }}
 
       - name: Import the OCR engine in the image
         # Loads onnxruntime and OpenCV's native libraries the way an OCR'd upload would;
