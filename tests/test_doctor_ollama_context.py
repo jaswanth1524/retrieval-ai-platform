@@ -37,6 +37,11 @@ def test_nothing_is_said_otherwise(loaded: tuple[int, int] | None, num_ctx: int)
     assert _findings(loaded, ollama_num_ctx=num_ctx) == []
 
 
+def test_a_window_smaller_than_the_one_asked_for_is_named() -> None:
+    (message,) = _findings((8_192, 6_000_000_000), ollama_num_ctx=16_384)
+    assert "8,192" in message and "16,384" in message and "OLLAMA_NUM_CTX=8192" in message
+
+
 def test_the_loaded_model_is_read_from_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
     reply: dict[str, Any] = {
         "models": [

@@ -17,6 +17,7 @@ from api.llm import (
     effective_max_tokens,
     logger,
     note_degraded,
+    ollama_window,
     reset_finish_reason,
     stopped_at_token_limit,
 )
@@ -245,17 +246,18 @@ _CONTEXT_WINDOW_MARGIN_TOKENS = 64
 def context_window_tokens(settings: AppSettings) -> int:
     """The generation model's context window, or 0 when unknown (no fitting).
 
-    LLM_CONTEXT_WINDOW when set; for Ollama, OLLAMA_NUM_CTX when set; for a hosted model
-    (OpenAI, Anthropic), what LiteLLM's bundled model table says. Ollama is never asked
-    (its /api/show is a network call per lookup, which once cost 75 s when Ollama was
-    unreachable), and an OpenAI-compatible server's model is unknown to the table.
+    LLM_CONTEXT_WINDOW when set; for Ollama, OLLAMA_NUM_CTX when set, or the less the
+    model was found to read when it was loaded; for a hosted model (OpenAI, Anthropic),
+    what LiteLLM's bundled model table says. Ollama is never asked here (its /api/show is
+    a network call per lookup, which once cost 75 s when Ollama was unreachable), and an
+    OpenAI-compatible server's model is unknown to the table.
     """
 
     if settings.llm_context_window > 0:
         return int(settings.llm_context_window)
     provider = settings.llm_provider.lower().strip()
     if provider == "ollama":
-        return int(settings.ollama_num_ctx) if settings.ollama_num_ctx > 0 else 0
+        return ollama_window(settings)
     if provider in ("openai", "anthropic"):
         try:
             model, _ = completion_model_and_kwargs(settings)

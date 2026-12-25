@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from api.keys import KeyGrant
+from api.llm import is_ollama_model, loaded_ollama_model
 from api.parse_isolation import OCR_PARSE_MEMORY_MB
 from api.parsers.image import ocr_available
 from api.parsers.ocr_text import ocr_install_hint
@@ -95,19 +96,7 @@ _SMALL_CONTEXT = 9_000
 _LARGE_CONTEXT = 32_768
 
 
-def _ollama_loaded(settings: AppSettings) -> tuple[int, int] | None:
-    """The context window and bytes of ``LLM_MODEL`` as Ollama holds it now, or None when
-    it isn't loaded (or Ollama can't be asked)."""
-
-    try:
-        response = httpx.get(f"{settings.ollama_base_url.rstrip('/')}/api/ps", timeout=2.0)
-        response.raise_for_status()
-        for model in response.json().get("models", []):
-            if _is_pulled(settings.llm_model.strip(), [str(model.get("name", ""))]):
-                return int(model["context_length"]), int(model.get("size", 0))
-    except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
-        pass
-    return None
+_ollama_loaded = loaded_ollama_model
 
 
 def _context_finding(context: int, size: int) -> Finding | None:
@@ -133,11 +122,23 @@ def _context_finding(context: int, size: int) -> Finding | None:
     return None
 
 
-def _is_pulled(wanted: str, pulled: list[str]) -> bool:
-    """``wanted`` as Ollama resolves it: a name without a tag means ``:latest``."""
+def _capped_finding(context: int, asked: int) -> Finding | None:
+    """A window smaller than the OLLAMA_NUM_CTX asked for."""
 
-    full = wanted if ":" in wanted else f"{wanted}:latest"
-    return any(name in (wanted, full) for name in pulled)
+    if context >= asked:
+        return None
+    return Finding(
+        "warning",
+        "OLLAMA_NUM_CTX",
+        f"Ollama holds the model with a {context:,}-token context window, not the "
+        f"{asked:,} of OLLAMA_NUM_CTX. If that is the most this model reads, set "
+        f"OLLAMA_NUM_CTX={context} so that every prompt is fitted to it. If another "
+        "program loaded it that way, Ollama loads it again each time they take turns.",
+    )
+
+
+def _is_pulled(wanted: str, pulled: list[str]) -> bool:
+    return any(is_ollama_model(wanted, name) for name in pulled)
 
 
 def _device(path: Path) -> int | None:
@@ -380,12 +381,12 @@ def diagnose(
                     + (f" ({', '.join(sorted(pulled)[:5])})." if pulled else "."),
                 )
             )
-        loaded = (
-            (ollama_loaded or _ollama_loaded)(settings) if not settings.ollama_num_ctx else None
-        )
-        window = _context_finding(*loaded) if loaded is not None else None
-        if window is not None:
-            found.append(window)
+        loaded = (ollama_loaded or _ollama_loaded)(settings)
+        if loaded is not None:
+            asked = int(settings.ollama_num_ctx)
+            window = _capped_finding(loaded[0], asked) if asked else _context_finding(*loaded)
+            if window is not None:
+                found.append(window)
 
     if settings.s3_bucket.strip():
         problem = (check_bucket or _check_bucket)(settings)
