@@ -303,6 +303,28 @@ def test_validate_checks_a_dataset_without_a_database(tmp_path: Path) -> None:
     assert main(["validate", "eval/datasets/retrieval_eval.sample.jsonl"]) == 0
 
 
+def test_validate_checks_several_datasets_each_on_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from eval.harness import main
+
+    good, unlabeled, broken = (tmp_path / f"{n}.jsonl" for n in ("good", "unlabeled", "broken"))
+    good.write_text('{"question": "q", "relevant_filenames": ["a.md"]}\n')
+    unlabeled.write_text('{"question": "q"}\n')
+    broken.write_text("{not json\n")
+
+    assert main(["validate", str(good), str(good)]) == 0
+    # A good set beside a bad one doesn't hide it, wherever it stands.
+    assert main(["validate", str(unlabeled), str(good)]) == 2
+    capsys.readouterr()
+    missing = tmp_path / "missing.jsonl"
+    assert main(["validate", str(missing), str(broken), str(unlabeled), str(good)]) == 2
+    said = capsys.readouterr()
+    assert "broken.jsonl" in said.err and "missing.jsonl" in said.err
+    assert "unlabeled.jsonl: 1 examples, 0 labeled: nothing labeled" in said.out
+    assert "good.jsonl: 1 examples, 1 labeled: OK" in said.out
+
+
 class PassageRepository(FakeRepository):
     """Adds the payload reads passage resolution uses."""
 

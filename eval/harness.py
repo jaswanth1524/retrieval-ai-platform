@@ -937,7 +937,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     validate = sub.add_parser("validate", help="Check a dataset's shape only (no Qdrant).")
-    validate.add_argument("dataset", type=Path, help="Path to .json or .jsonl labeled dataset.")
+    validate.add_argument(
+        "datasets", type=Path, nargs="+", help="Paths to .json or .jsonl labeled datasets."
+    )
 
     answer = sub.add_parser("answer", help="Generate answers for RAGAS scoring.")
     answer.add_argument("dataset", type=Path, help="Path to .json or .jsonl labeled dataset.")
@@ -1121,17 +1123,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "from-queries":
         return dataset_from_queries(args)
 
+    if args.command == "validate":
+        return validate_datasets(args.datasets)
+
     try:
         datasets = args.datasets if args.command == "calibrate" else [args.dataset]
         examples = [e for dataset in datasets for e in load_retrieval_dataset(dataset)]
     except HarnessDataError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    if args.command == "validate":
-        labeled = sum(1 for e in examples if e.labeled)
-        print(f"{len(examples)} examples, {labeled} labeled: OK")
-        return 0 if labeled else 2
 
     if args.command == "retrieval" and args.server:
         return _server_retrieval(args, examples)
@@ -1501,6 +1501,24 @@ def ingestible_files(directory: Path) -> tuple[list[Path], list[Path]]:
         ingestible = not path.name.startswith(".") and path.suffix.lower() in SUPPORTED_EXTENSIONS
         (files if ingestible else skipped).append(path)
     return files, skipped
+
+
+def validate_datasets(datasets: Sequence[Path]) -> int:
+    """Check each dataset's shape on its own; every bad one is named, not only the first."""
+
+    status = 0
+    for dataset in datasets:
+        try:
+            examples = load_retrieval_dataset(dataset)
+        except (HarnessDataError, OSError) as exc:
+            print(f"error: {dataset}: {exc}", file=sys.stderr)
+            status = 2
+            continue
+        labeled = sum(1 for example in examples if example.labeled)
+        verdict = "OK" if labeled else "nothing labeled"
+        print(f"{dataset}: {len(examples)} examples, {labeled} labeled: {verdict}")
+        status = status if labeled else 2
+    return status
 
 
 def ingest_directory(directory: Path, settings: AppSettings) -> int:
