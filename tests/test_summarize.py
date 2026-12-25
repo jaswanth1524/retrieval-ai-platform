@@ -627,9 +627,9 @@ def test_notes_for_several_documents_say_the_others_are_read_separately() -> Non
     assert not any(marker in prompt for prompt in generator.notes_prompts)
 
 
-def test_an_unfocused_compare_or_brief_offers_no_nothing_relevant_reply() -> None:
-    # Every part of a compare/brief with no focus is about its own document, which the
-    # task covers whole: qwen2.5 answered NOTHING RELEVANT for whole documents.
+def test_an_unfocused_task_offers_no_nothing_relevant_reply() -> None:
+    # Every part of a task with no focus is about its own document, which the task covers
+    # whole: qwen2.5 and llama3.1:8b answered NOTHING RELEVANT for whole documents.
     settings = _settings(llm_provider="ollama", summary_batch_chars=3000)
     repository = FakeRepository(
         {name: [_payload(name, n, "w" * 1200) for n in range(1, 7)] for name in ("a.txt", "b.txt")}
@@ -643,11 +643,13 @@ def test_an_unfocused_compare_or_brief_offers_no_nothing_relevant_reply() -> Non
         assert generator.notes_prompts
         assert all((NOTHING_RELEVANT in p) is offered for p in generator.notes_prompts)
 
-    # One document: unchanged, a part may still have nothing on the task.
-    generator = NotesRecorder()
-    request = SummaryRequest(mode="summarize", filenames=("long.txt",))
-    list(_summarizer(_long_document(3), generator, settings).summarize_stream(request))
-    assert all(NOTHING_RELEVANT in p for p in generator.notes_prompts)
+    # One long document too: every part refused, and the summary said it had nothing.
+    for instruction, offered in ((None, False), ("  ", False), ("costs only", True)):
+        generator = NotesRecorder()
+        request = SummaryRequest(mode="summarize", filenames=("long.txt",), instruction=instruction)
+        list(_summarizer(_long_document(3), generator, settings).summarize_stream(request))
+        assert generator.notes_prompts
+        assert all((NOTHING_RELEVANT in p) is offered for p in generator.notes_prompts)
 
 
 def test_the_marker_with_citations_is_still_the_marker() -> None:

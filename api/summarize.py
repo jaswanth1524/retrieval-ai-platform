@@ -351,10 +351,11 @@ def build_notes_messages(
 ) -> list[ChatMessage]:
     """The prompt that turns one part of a document into cited notes.
 
-    A comparison or brief with no focus (``focused`` False) is about all of each
-    document, so a part can't be irrelevant to it: the NOTHING RELEVANT reply isn't
-    offered. With it, qwen2.5 answered it for whole documents (4 of 16 parts of the
-    handbook briefs and comparisons), which the brief then reported as not covered.
+    A task with no focus (``focused`` False) is about all of each document, so a part
+    can't be irrelevant to it: the NOTHING RELEVANT reply isn't offered. With it, small
+    models answered it for whole documents: qwen2.5 for 4 of 16 parts of the handbook
+    briefs and comparisons, llama3.1:8b for every part of 4 of 8 long documents, whose
+    summaries were then refusals.
 
     ``several_documents`` (compare, brief): a part shows one document while the task
     names all of them, and without saying so the model answered NOTHING RELEVANT for a
@@ -381,7 +382,7 @@ def build_notes_messages(
                 + "- Use only the excerpts. Cite every note with its source numbers, such as [3].\n"
                 + (
                     f"- If nothing in them bears on the task, reply exactly: {NOTHING_RELEVANT}"
-                    if focused or not several_documents
+                    if focused
                     else "- The task covers all of this document: note what these excerpts say."
                 )
             ),
