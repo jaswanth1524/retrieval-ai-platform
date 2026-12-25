@@ -65,6 +65,9 @@ jobs:
       - name: Run tests
         # Coverage on one leg only: the numbers are the same on both, and it slows the run.
         # The floor sits 2 points under the measured total (94%), to catch untested additions.
+        # sysmon: Python 3.12's own line events instead of a trace function on every call.
+        env:
+          COVERAGE_CORE: sysmon
         run: >-
           uv run pytest
           ${{ matrix.python-version == '3.12' && '--cov=api --cov=eval --cov=cli --cov-report=term-missing:skip-covered --cov-fail-under=92' || '' }}
