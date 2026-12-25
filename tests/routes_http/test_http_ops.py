@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -292,6 +293,25 @@ def test_lifespan_runs_warmup_when_enabled(monkeypatch: pytest.MonkeyPatch) -> N
     assert reranker.seen_documents == ["warmup"]
     # The chunking tokenizer is warmed too, so the first upload doesn't fetch it.
     assert counted == ["warmup"]
+    clear_dependency_caches()
+
+
+def test_a_warmed_test_app_never_reaches_the_developers_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WARMUP_LLM is on by default: these tests loaded a 23 GB model on every run."""
+
+    posts: list[str] = []
+    monkeypatch.setattr("api.llm.httpx.post", lambda url, **_: posts.append(url))
+    monkeypatch.setattr("api.main.get_app_settings", lambda: make_settings(warmup_models=True))
+    monkeypatch.setattr("api.main.get_embedding_provider", FakeEmbeddingProvider)
+    monkeypatch.setattr("api.main.get_reranker", FakeReranker)
+    monkeypatch.setattr("api.main.get_token_counter", lambda: None)
+    with TestClient(create_app()):
+        for thread in threading.enumerate():
+            if thread.name == "docrag-llm-preload":
+                thread.join(5)
+    assert posts == []
     clear_dependency_caches()
 
 
