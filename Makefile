@@ -60,10 +60,8 @@ validate-evals:
 	# ragas has broken on import alone, which --validate-only never touches.
 	uv run python -c "import ragas"
 	uv run python -m eval.ragas_runner eval/datasets/sample_eval.jsonl --validate-only
-	uv run python -m eval.harness validate eval/datasets/retrieval_eval.sample.jsonl
-	for dataset in $(filter-out eval/datasets/sample_eval.jsonl,$(sort $(wildcard eval/datasets/*_eval.jsonl))); do \
-		uv run python -m eval.harness validate "$$dataset" || exit 1; \
-	done
+	uv run python -m eval.harness validate eval/datasets/retrieval_eval.sample.jsonl \
+		$(filter-out eval/datasets/sample_eval.jsonl,$(sort $(wildcard eval/datasets/*_eval.jsonl)))
 	uv run python -m eval.make_mixed_corpus --check
 	uv run python -m eval.extraction_eval --validate-only
 
