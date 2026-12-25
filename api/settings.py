@@ -186,9 +186,9 @@ class AppSettings(BaseSettings):
     rerank_cache_size: int = Field(default=4096, ge=0)
     # Drop the reranker from memory after this many seconds without a question (it is
     # the largest model: about 0.4-0.9 GB resident with the int8 export); the next
-    # question loads it again from disk first (a few seconds). 0 (default) = keep it
-    # loaded. Doesn't change answers.
-    reranker_idle_unload_seconds: float = Field(default=0.0, ge=0.0)
+    # question loads it again from disk first (about half a second more). The default is
+    # OLLAMA_KEEP_ALIVE's half hour; 0 = keep it loaded. Doesn't change answers.
+    reranker_idle_unload_seconds: float = Field(default=1800.0, ge=0.0)
     # Most passages put into the answering prompt.
     max_context_chunks: PositiveInt = 6
     # Lowest rerank score (0 to 1) a passage needs to be used for an answer.

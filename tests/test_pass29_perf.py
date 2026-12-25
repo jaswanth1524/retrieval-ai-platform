@@ -277,10 +277,12 @@ def test_idle_thread_unloads_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None
         reranker.close()
 
 
-def test_idle_unload_is_off_by_default() -> None:
+def test_idle_unload_matches_the_llms_half_hour_by_default() -> None:
     from api.settings import AppSettings
 
-    assert AppSettings(_env_file=None).reranker_idle_unload_seconds == 0  # type: ignore[call-arg]
+    settings = AppSettings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.reranker_idle_unload_seconds == 1800
+    assert settings.ollama_keep_alive == "30m"
 
 
 def test_release_free_memory_only_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
