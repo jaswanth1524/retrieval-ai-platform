@@ -347,15 +347,19 @@ def build_notes_messages(
     part: Sequence[tuple[int, RerankedChunk]],
     *,
     several_documents: bool = False,
-    focused: bool = True,
+    focus: str = "",
 ) -> list[ChatMessage]:
     """The prompt that turns one part of a document into cited notes.
 
-    A task with no focus (``focused`` False) is about all of each document, so a part
+    A task with no ``focus`` is about all of each document, so a part
     can't be irrelevant to it: the NOTHING RELEVANT reply isn't offered. With it, small
     models answered it for whole documents: qwen2.5 for 4 of 16 parts of the handbook
     briefs and comparisons, llama3.1:8b for every part of 4 of 8 long documents, whose
     summaries were then refusals.
+
+    A ``focus`` is asked about by name, and one mention is said to be enough. Told only
+    to note "what bears on the task", llama3.1:8b answered NOTHING RELEVANT for a lease
+    that states its deposit when asked for a summary about the deposit.
 
     ``several_documents`` (compare, brief): a part shows one document while the task
     names all of them, and without saying so the model answered NOTHING RELEVANT for a
@@ -371,7 +375,14 @@ def build_notes_messages(
                 f"Excerpts from {one_line(filename)} (part {part_index} of {part_count}):\n"
                 f"{_numbered_context(part)}\n\n"
                 "Instructions:\n"
-                "- Write concise notes on what these excerpts say that bears on the task.\n"
+                + (
+                    f"- Write concise notes on what these excerpts say about: {focus}\n"
+                    "- Read every excerpt: one sentence or one table row about it is enough "
+                    "to note.\n"
+                    if focus
+                    else "- Write concise notes on what these excerpts say that bears on the "
+                    "task.\n"
+                )
                 + (
                     "- They come from one of the documents; the others are read separately. "
                     "Note what these say that the task will need, even if they cover only "
@@ -381,8 +392,8 @@ def build_notes_messages(
                 )
                 + "- Use only the excerpts. Cite every note with its source numbers, such as [3].\n"
                 + (
-                    f"- If nothing in them bears on the task, reply exactly: {NOTHING_RELEVANT}"
-                    if focused
+                    f"- Only if no excerpt mentions it at all, reply exactly: {NOTHING_RELEVANT}"
+                    if focus
                     else "- The task covers all of this document: note what these excerpts say."
                 )
             ),
@@ -663,7 +674,7 @@ class DocumentSummarizer:
                     steps,
                     waits,
                     report,
-                    focused=bool(request.instruction and request.instruction.strip()),
+                    focus=one_line(request.instruction or "").strip(),
                 )
             ),
             strict=True,
@@ -699,7 +710,7 @@ class DocumentSummarizer:
         waits: list[float],
         report: PartReport,
         *,
-        focused: bool = True,
+        focus: str = "",
     ) -> Generator[StreamEvent, None, list[str]]:
         """Each part's notes, in part order, yielding a ``summarizing`` stage frame as
         each starts (one at a time) or finishes (several at once).
@@ -735,7 +746,7 @@ class DocumentSummarizer:
                 count,
                 excerpts,
                 several_documents=several_documents,
-                focused=focused,
+                focus=focus,
             )
             failure: GenerationError | None = None
             for attempt in range(_PART_ATTEMPTS):
