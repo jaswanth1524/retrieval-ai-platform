@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime
 import re
 import statistics
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -188,7 +189,8 @@ def _column_names(table: Table) -> list[str]:
 
 
 def _plain(text: str) -> str:
-    return " ".join(text.split())
+    # "é" as one character, whether the file or the question wrote it as one or two.
+    return unicodedata.normalize("NFC", " ".join(text.split()))
 
 
 def _cell(row: Sequence[str], index: int) -> str:

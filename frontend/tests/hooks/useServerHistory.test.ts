@@ -362,6 +362,44 @@ describe('two devices', () => {
     }
   });
 
+  it('keeps both changes made after one from a device whose clock is ahead', async () => {
+    const [laptop, phone] = await twoDevices();
+    const now = Date.now();
+    // Both next edits are then a millisecond after the last one: the same time.
+    vi.setSystemTime(now + 60 * 60 * 1000);
+    await phone.use((page) => page.change(edit('c1', () => ({ title: 'from the fast clock' }))));
+    vi.setSystemTime(now);
+    await laptop.use();
+    server.down = true;
+    await laptop.use((page) => page.change(edit('c1', () => ({ pinned: true }))));
+    server.down = false;
+    vi.setSystemTime(now);
+    await phone.use((page) => page.change(ask('c1', 'more')));
+    await laptop.use();
+    await phone.use();
+    for (const copy of [server.chat('c1'), laptop.get('c1'), phone.get('c1')]) {
+      expect(turnIds(copy)).toEqual(['c1-q1', 'c1-a1', 'more', 'more-a']);
+      expect(copy).toMatchObject({ title: 'from the fast clock', pinned: true });
+    }
+  });
+
+  it('keeps a chat restored here that a device whose clock is ahead deleted since', async () => {
+    const [laptop, phone] = await twoDevices();
+    const now = Date.now();
+    const removed = laptop.get('c1') as Conversation;
+    const restore = (page: Page) => page.change((prev) => withConversationRestored(prev, removed, true));
+    await laptop.use((page) => page.change((prev) => withoutConversation(prev, 'c1', Date.now())));
+    await phone.use(restore);
+    vi.setSystemTime(now + 60 * 60 * 1000);
+    await phone.use((page) => page.change((prev) => withoutConversation(prev, 'c1', Date.now())));
+    vi.setSystemTime(now + 60 * 1000);
+    await laptop.use(restore);
+    await laptop.use();
+    await phone.use();
+    expect(server.chat('c1')?.title).toBe('c1');
+    expect([laptop.get('c1')?.title, phone.get('c1')?.title]).toEqual(['c1', 'c1']);
+  });
+
   it('takes the later of two new names', async () => {
     const [laptop, phone] = await twoDevices();
     server.down = true;

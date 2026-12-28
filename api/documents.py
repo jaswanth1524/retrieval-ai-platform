@@ -247,7 +247,7 @@ def _parse_code(
 def _parse_rtf(
     filename: str, content: bytes, settings: AppSettings | None
 ) -> list[DocumentSection]:
-    return parse_rtf_document(filename, content)
+    return parse_rtf_document(filename, content, hidden=_hidden(settings))
 
 
 def _parse_subtitles(

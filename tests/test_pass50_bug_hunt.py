@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import io
 import json
 import time
+import unicodedata
 import zipfile
 from collections.abc import Iterator, Sequence
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,20 +27,23 @@ from api.calculation import TableFilter, TableQuery
 from api.continuation import continue_text, put_marker_back
 from api.dependencies import clear_dependency_caches, get_generator
 from api.documents import DocumentParseError, chunking_fingerprint, parse_document_bytes
+from api.glossary import clean_entries, expand_terms
 from api.llm import LiteLLMGenerator, redact_url, reset_finish_reason
 from api.migrate import extra_lines, read_manifest
-from api.named_rows import _names
+from api.named_rows import _names, asks_for_column, named_rows
+from api.parsers import attachments
 from api.parsers import pdf as pdf_parser
 from api.parsers.common import collect_parse_warnings
 from api.prompting import ChatMessage
 from api.question_calculations import plan_calculation
+from api.reranking import RerankedChunk
 from api.restore import restore_backup
 from api.schemas import DocumentJobAcceptedResponse
 from api.settings import AppSettings
 from api.table_query import SheetColumns, TableQueryError, calculate
 from api.watch import PathFilter
 from api.whole_text import loads_whole
-from cli.__main__ import main
+from cli.__main__ import cmd_glossary, main
 from cli.client import DocragClient
 from tests.factories import make_test_settings
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
@@ -1045,3 +1051,127 @@ def test_a_thousands_comma_between_semicolons_is_not_a_decimal() -> None:
 def test_a_condition_on_words_needs_no_way_of_writing_numbers(filename: str, content: str) -> None:
     query = TableQuery("sum", "Units", None, (TableFilter("Amount", "not_equals", "n/a"),), None)
     assert calculate(query, filename, content.encode(), make_test_settings()).value == "4"
+
+
+@pytest.mark.parametrize("change", ["moveFrom", "del"])
+def test_a_clause_moved_or_deleted_under_track_changes_takes_no_number(change: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    document = docx.Document()
+    for text in ("Rent is paid monthly.", "Pets are allowed.", "Notice is six months."):
+        document.add_paragraph(text, style="List Number")
+    moved = document.paragraphs[1]
+    mark, removed = OxmlElement("w:rPr"), OxmlElement(f"w:{change}")
+    mark.append(OxmlElement(f"w:{change}"))
+    moved._p.get_or_add_pPr().append(mark)
+    run = moved._p.find(qn("w:r"))
+    moved._p.remove(run)
+    removed.append(run)
+    moved._p.append(removed)
+    content = io.BytesIO()
+    document.save(content)
+    (section,) = parse_document_bytes("a.docx", content.getvalue(), make_test_settings())
+    assert section.text == "1. Rent is paid monthly.\n2. Notice is six months."
+
+
+@pytest.mark.parametrize(
+    ("name", "content_type", "label"),
+    [
+        ("Invoice No. 8841", "vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+        ("invoice", "vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+        ("order", "xml", ".xml"),
+    ],
+)
+def test_an_attachment_without_a_suffix_is_read_by_its_type(
+    monkeypatch: pytest.MonkeyPatch, name: str, content_type: str, label: str
+) -> None:
+    # As in the Docker image, which has no list of file types of the system's.
+    known = attachments.mimetypes.MimeTypes()
+    monkeypatch.setattr(attachments.mimetypes, "guess_extension", known.guess_extension)
+    if label == ".xlsx":
+        book, file = openpyxl.Workbook(), io.BytesIO()
+        for row in (["Item", "Amount"], ["Valve", 412]):
+            book.worksheets[0].append(row)
+        book.save(file)
+        content = file.getvalue()
+    else:
+        content = b"<order><item>Valve</item><amount>412</amount></order>"
+    message = EmailMessage()
+    message["Subject"] = "Boiler"
+    message.set_content("See attached.")
+    message.add_attachment(content, maintype="application", subtype=content_type, filename=name)
+    settings = make_test_settings(index_email_attachments=True)
+    with collect_parse_warnings() as warnings:
+        sections = parse_document_bytes("m.eml", message.as_bytes(), settings)
+    assert not warnings
+    read = [each for each in sections if each.section.startswith(f"{name}{label} › ")]
+    assert read and "412" in read[0].text
+
+
+@pytest.mark.parametrize(("file", "asked"), [("NFD", "NFC"), ("NFC", "NFD")])
+def test_an_accent_written_as_a_character_of_its_own_is_the_same_letter(
+    file: Any, asked: Any
+) -> None:
+    # "é" is one character, or "e" and an accent: they look the same, and matched nothing.
+    def there(text: str) -> str:
+        return unicodedata.normalize(file, text)
+
+    def here(text: str) -> str:
+        return unicodedata.normalize(asked, text)
+
+    rows = there("Catégorie,Montant\nEntrée,10\nEntrée,20\nPlat,5\n").encode()
+    where = (TableFilter(here("Catégorie"), "equals", here("Entrée")),)
+    query = TableQuery("sum", "Montant", None, where)
+    assert calculate(query, "a.csv", rows, make_test_settings()).value == "30"
+    rows_of = ("Entrée", "Tarte", "Glacé")
+    text = "\n".join(there(f"Plat: {name}; Prix: 4") for name in rows_of)
+    chunk = RerankedChunk("p", "a.csv", 1, "Rows", "c", text, 1.0, 1.0)
+    assert [row for _, row in named_rows(here("Prix de Entrée ?"), [chunk])] == [
+        there("Plat: Entrée; Prix: 4")
+    ]
+    plates = "\n".join(there(f"Numéro: P-{n}; Âge: {n}; Prix: 4") for n in (101, 102, 103))
+    chunk = RerankedChunk("p", "a.csv", 1, "Rows", "c", plates, 1.0, 1.0)
+    named = named_rows(here("Quel âge a P-102 ?"), [chunk])
+    assert len(named) == 1 and asks_for_column(here("Quel âge a P-102 ?"), named)
+    entries = clean_entries([(there("Congés"), "annual leave")])
+    question = here("How many congés do I get?")
+    assert expand_terms(question, entries).reworded == "How many annual leave do I get?"
+    # A question that uses no term stays as it was typed.
+    assert expand_terms(here("Où est le café ?"), entries).question == here("Où est le café ?")
+
+
+def test_rtf_leaves_out_what_track_changes_deleted_and_hidden_text() -> None:
+    # "500600 EUR": the old fee, deleted, beside the new one.
+    text = (
+        rb"{\rtf1\ansi The fee is {\deleted\revauthdel1 500}{\revised\revauth1 600} EUR"
+        rb"\deleted , or less\deleted0 .{\v Margin 40%}\v  Draft\v0  Net.\par}"
+    )
+    assert parse_document_bytes("a.rtf", text, make_test_settings())[0].text == (
+        "The fee is 600 EUR. Net."
+    )
+    kept = parse_document_bytes("a.rtf", text, make_test_settings(index_hidden_content=True))
+    assert "Margin 40%" in kept[0].text and "500" not in kept[0].text
+
+
+def test_the_cli_changes_a_term_however_its_accents_are_written(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Added beside the entry it was to change, it was refused as "listed twice".
+    term = unicodedata.normalize("NFC", "Congés")
+    saved: list[Any] = []
+
+    class Client:
+        workspace = None
+
+        def glossary(self, name: str) -> list[dict[str, str]]:
+            return [{"term": term, "meaning": "leave"}]
+
+        def set_glossary(self, name: str, entries: list[dict[str, str]]) -> dict[str, Any]:
+            saved.append(entries)
+            return {"entries": entries, "kept": True}
+
+    pair = f"{unicodedata.normalize('NFD', term)}=annual leave"
+    args = argparse.Namespace(name=None, action="set", values=[pair], replace=False, json=False)
+    assert cmd_glossary(Client(), args, io.StringIO()) == 0  # type: ignore[arg-type]
+    assert [entry["meaning"] for entry in saved[0]] == ["annual leave"]

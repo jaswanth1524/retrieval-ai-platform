@@ -7,17 +7,17 @@
 import type { ChatRecordResponse } from '../../api/types';
 import type { ChatTurn } from '../../components/ChatMessage';
 import { MAX_ANSWER_VERSIONS, asVersion } from '../../utils/answerVersions';
+import { OWN_MARKS, TURN_MARKS, details, firstId, sameChat } from './details';
 import { keepPassageText } from './merge';
 import {
   type ChatStorageV2,
   type Conversation,
   type ServerMark,
   capConversations,
-  isEmptyScope,
   lastEdit,
 } from './model';
 import { emptyStorage } from './persist';
-import { sanitizeConversation, sanitizeScope } from './sanitize';
+import { sanitizeConversation } from './sanitize';
 
 /** Whether ``conversation`` was synced as someone else than ``owner`` (null: where everyone
  *  shares one history). Two people with a key each in one browser: what one's key fetched
@@ -46,38 +46,6 @@ export function markOf(
     last: stored.turns.at(-1)?.id,
     was: Object.fromEntries([...details(stored)].map(([name, value]) => [name, fingerprint(value)])),
   };
-}
-
-// The reader's own words on an answer, and what they said of its text, which goes with it.
-const OWN_MARKS = ['saved', 'note'] as const;
-const TEXT_MARKS = ['reviewedAt', 'feedback', 'irrelevantSources'] as const;
-const TURN_MARKS = [...OWN_MARKS, ...TEXT_MARKS] as const;
-
-/** An answer's first id: one written again has a new one (``mergeRegenerated``), and is
- *  still the same answer to two copies being merged. */
-function firstId(turn: ChatTurn): string {
-  return turn.previousIds?.[0] ?? turn.id;
-}
-
-/** What a reader can change of a conversation without asking anything new, by name: a
- *  turn's mark as "id:mark", and its answer (written again, continued, or an earlier
- *  version made it again) as "id:answer". What isn't set is left out. */
-function details(conversation: Conversation): Map<string, unknown> {
-  const found = new Map<string, unknown>([['title', conversation.title]]);
-  if (conversation.pinned) found.set('pinned', true);
-  if (conversation.labels?.length) found.set('labels', conversation.labels);
-  const scope = sanitizeScope(conversation.scope); // its keys always in the same order
-  if (scope && !isEmptyScope(scope)) found.set('scope', scope);
-  for (const turn of conversation.turns) {
-    for (const mark of TURN_MARKS) {
-      if (turn[mark] !== undefined) found.set(`${firstId(turn)}:${mark}`, turn[mark]);
-    }
-    if (turn.role === 'assistant') {
-      const versions = (turn.versions ?? []).map((version) => version.content);
-      found.set(`${firstId(turn)}:answer`, [turn.id, turn.content, turn.timestamp, versions]);
-    }
-  }
-  return found;
 }
 
 function fingerprint(value: unknown): number {
@@ -228,7 +196,16 @@ export function withServerChanges(
     const mark = mine && markIn(mine, history);
     if (mark && mark.revision >= record.revision) continue;
     if (record.deleted_at != null) {
-      if (!mine) continue;
+      const known = deletedAt.get(record.id);
+      if (!mine) {
+        // Deleted here before, and again elsewhere: taken out of Recently deleted here, it
+        // has to be newer than the last delete, by whichever clock.
+        if (known && known.at < record.deleted_at) {
+          deletedAt.set(record.id, { ...known, at: record.deleted_at });
+          changed = true;
+        }
+        continue;
+      }
       changed = true;
       if (lastEdit(mine) <= record.deleted_at) {
         byId.delete(record.id);
@@ -253,7 +230,7 @@ export function withServerChanges(
       ? theirs
       : mark && lastEdit(mine) <= mark.edit
         ? keepPassageText(theirs, mine)
-        : lastEdit(mine) === lastEdit(theirs)
+        : lastEdit(mine) === lastEdit(theirs) && sameChat(mine, theirs)
           ? mine
           : joinCopies(mine, theirs, mark);
     byId.set(record.id, { ...merged, server });

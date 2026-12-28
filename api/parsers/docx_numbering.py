@@ -217,8 +217,11 @@ class _Numbering:
 
         properties = paragraph.find(f"{_W}pPr")
         mark = properties.find(f"{_W}rPr") if properties is not None else None
-        if mark is not None and (mark.find(f"{_W}del") is not None or _is_on(mark, "vanish")):
-            return ""  # a deleted or hidden paragraph isn't counted
+        if mark is not None and (
+            any(mark.find(f"{_W}{gone}") is not None for gone in ("del", "moveFrom"))
+            or _is_on(mark, "vanish")
+        ):
+            return ""  # a deleted, moved-away or hidden paragraph isn't counted
         place = self._place(properties)
         if place is None:
             return ""

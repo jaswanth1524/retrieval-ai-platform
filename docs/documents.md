@@ -101,7 +101,7 @@ from their stored originals (`RAW_DOCUMENT_DIR`); without originals, upload them
 
 ## Hidden Office content
 
-**Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX hidden text, hidden
+**Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX and RTF hidden text, hidden
 PPTX slides, and their OpenDocument counterparts) is left out of the index, and the parse
 says how much; `INDEX_HIDDEN_CONTENT=true` keeps it. A document indexed before this keeps
 its hidden text until it is re-indexed (`docrag reindex NAME`). Struck-out text (Word,

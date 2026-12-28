@@ -68,24 +68,25 @@ _TOKEN_RE = re.compile(
 _MAX_DEPTH = 256
 
 
-def rtf_to_text(source: str) -> str:
-    """The body text of the RTF document ``source``."""
+def rtf_to_text(source: str, hidden: bool = False) -> str:
+    """The body text of the RTF document ``source``, as it reads: without what Track
+    Changes has as deleted, nor text formatted hidden unless ``hidden``."""
 
     if not source.lstrip().startswith("{\\rtf"):
         raise DocumentParseError("It isn't an RTF document (no {\\rtf header).")
     out: list[str] = []
     # Per open group: whether its content is skipped, and how many characters follow a
     # \uN (\ucN, 1 by default) as its fallback, to be dropped, and whether its text is
-    # struck out.
-    stack: list[tuple[bool, int, bool]] = []
-    skipping = struck = False
+    # struck out, deleted (Track Changes) or hidden.
+    stack: list[tuple[bool, int, bool, bool, bool]] = []
+    skipping = struck = deleted = unseen = False
     uc = 1
     pending_skip = 0
     encoding = "cp1252"
     hex_bytes = bytearray()
 
     def say(text: str) -> None:
-        if not (struck and leaves_out_struck(text)):
+        if not (deleted or unseen or (struck and leaves_out_struck(text))):
             out.append(text)
 
     def flush_hex() -> None:
@@ -105,11 +106,11 @@ def rtf_to_text(source: str) -> str:
         if brace == "{":
             if len(stack) >= _MAX_DEPTH:
                 raise DocumentParseError("The RTF document nests too deeply.")
-            stack.append((skipping, uc, struck))
+            stack.append((skipping, uc, struck, deleted, unseen))
             continue
         if brace == "}":
             if stack:
-                skipping, uc, struck = stack.pop()
+                skipping, uc, struck, deleted, unseen = stack.pop()
             continue
         if pending_skip and (text or hex_pair or symbol):
             # The fallback characters of a \uN, already given as the character itself.
@@ -161,8 +162,12 @@ def rtf_to_text(source: str) -> str:
                 pending_skip = uc
             elif word in ("strike", "striked"):  # single; double is \striked1
                 struck = number != "0"
+            elif word == "deleted":
+                deleted = number != "0"
+            elif word == "v":
+                unseen = not hidden and number != "0"
             elif word == "plain":
-                struck = False
+                struck = deleted = unseen = False
             elif word in ("par", "sect", "page"):
                 out.append("\n\n")
             elif word in ("line", "row"):
@@ -178,13 +183,16 @@ def rtf_to_text(source: str) -> str:
     return "".join(out).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def parse_rtf_document(filename: str, content: bytes) -> list[DocumentSection]:
-    """``filename``'s paragraphs, split and labelled as plain text is."""
+def parse_rtf_document(
+    filename: str, content: bytes, hidden: bool = False
+) -> list[DocumentSection]:
+    """``filename``'s paragraphs, split and labelled as plain text is. Text formatted
+    hidden is left out unless ``hidden`` (INDEX_HIDDEN_CONTENT), as a Word file's is."""
 
     try:
         # RTF is 7-bit; anything else comes through \'hh or \uN.
         source = content.decode("latin-1")
-        text = rtf_to_text(source)
+        text = rtf_to_text(source, hidden)
     except LookupError as exc:  # an \ansicpg Python has no codec for
         raise DocumentParseError(f"'{filename}' names an unknown code page: {exc}") from exc
     text = re.sub(r"[ \t]+\n", "\n", text)

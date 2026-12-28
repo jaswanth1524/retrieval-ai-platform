@@ -2237,6 +2237,20 @@ EPUB, email and XML files; only those are listed as out of date
   `docrag shares show` say that a figure was calculated.
 - The CLI and the MCP server say that a text holds half a character instead of showing a
   codec error.
+- With chat history on the server, a change could be lost between devices whose clocks
+  differ, and a chat taken out of Recently deleted could go again.
+- RTF text deleted with Track Changes is left out: "~~500~~ 600 EUR" was indexed as
+  "500600 EUR". Text formatted hidden is left out too, as in Word files
+  (`INDEX_HIDDEN_CONTENT=true` keeps it).
+- `docrag glossary set` and `import` change an entry whose accents are typed another way,
+  where they were refused with "listed twice".
+- A Word clause moved away under Track Changes is no longer counted, which made the numbers
+  after it one too high.
+- An email attachment whose name has no file extension is read by its type. In the Docker
+  image, Word, Excel and PowerPoint files without one were left out.
+- Accented letters match however they are typed: in the word list, in a sheet's columns and
+  values, and in the row a question names.
+- Saving a chat with a workspace name that can't exist is refused; it was a server error.
 - A server address with an IPv6 host keeps its brackets in error messages.
 
 ## 0.2.0 — 2026-11-17

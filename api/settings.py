@@ -418,7 +418,7 @@ class AppSettings(BaseSettings):
     # indexed (new or changed) without tags of its own.
     front_matter_tags: bool = False
     # Index what an Office file hides from its reader: hidden and very hidden XLSX
-    # sheets, DOCX text formatted hidden, hidden PPTX slides. Off: they are left out,
+    # sheets, DOCX and RTF text formatted hidden, hidden PPTX slides. Off: they are left out,
     # as the HTML parser leaves out hidden elements (a hidden sheet of salaries became
     # citable text). Applies when a document is next indexed.
     # Struck-out text (Word, PowerPoint, HTML, RTF, OpenDocument) is left out the same way.

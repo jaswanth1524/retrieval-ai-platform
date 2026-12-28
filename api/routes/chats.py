@@ -38,6 +38,7 @@ from api.schemas import (
     ChatSaveRequest,
 )
 from api.settings import AppSettings
+from api.whole_text import whole_text
 from api.workspaces import workspace_exists
 
 router = APIRouter()
@@ -131,7 +132,7 @@ def save_chat(
     conversation = request.conversation
     if not is_conversation(conversation) or conversation["id"] != chat_id:
         raise HTTPException(status_code=422, detail="That is not a conversation with this id.")
-    workspace = conversation.get("workspace") or ""
+    workspace = whole_text(conversation.get("workspace") or "")
     check_workspace_access(grant, workspace)
     if workspace and not (
         settings.workspaces_enabled

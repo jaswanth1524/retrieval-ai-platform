@@ -36,6 +36,19 @@ function storage(conversations: Conversation[], extra: Partial<ChatStorageV2> = 
 }
 
 describe('mergeConversations across tabs', () => {
+  it("takes the other tab's word that an edit was sent only for the same edit", () => {
+    // After an edit from a device whose clock is ahead, two tabs' next edits are each a
+    // millisecond later: this tab's was marked as sent, and never was.
+    const before = { in: 'h', revision: 1, edit: 100 };
+    const sent = { in: 'h', revision: 2, edit: 101 };
+    const mine = conversation({ title: 'Mine', editedAt: 101, server: before });
+    const theirs = conversation({ title: 'Theirs', editedAt: 101, server: sent });
+    const [kept] = mergeConversations(storage([mine]), [theirs]).conversations;
+    expect(kept).toMatchObject({ title: 'Mine', server: before });
+    const [same] = mergeConversations(storage([mine]), [{ ...mine, server: sent }]).conversations;
+    expect(same.server).toEqual(sent);
+  });
+
   it("keeps this tab's older turns when another tab's copy was cut to the storage cap", () => {
     // The cut copy was merged as-is, and the next IndexedDB save lost the older turns.
     const all = Array.from({ length: 130 }, (_, index) => turn(`t${index}`));

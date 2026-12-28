@@ -14,6 +14,7 @@ import re
 import secrets
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote
@@ -976,6 +977,13 @@ def _glossary_rows(path: str) -> list[tuple[str, str]]:
     return [(row[0].strip(), ", ".join(c.strip() for c in row[1:] if c.strip())) for row in rows]
 
 
+def _term_key(term: str) -> str:
+    """One key for a term however its letters are written ("é" is one character or two),
+    as the server tells terms apart."""
+
+    return unicodedata.normalize("NFC", term).casefold()
+
+
 def cmd_glossary(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """A workspace's word list: ``list`` it; ``set TERM=MEANING...`` adds or changes
     entries (``TERM=`` removes one); ``import FILE.csv`` adds a file's."""
@@ -1014,10 +1022,10 @@ def cmd_glossary(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
         kept = (
             {}
             if args.replace
-            else {entry["term"].casefold(): dict(entry) for entry in client.glossary(name)}
+            else {_term_key(entry["term"]): dict(entry) for entry in client.glossary(name)}
         )
         for term, meaning in changes:
-            kept[term.casefold()] = {"term": term, "meaning": meaning}
+            kept[_term_key(term)] = {"term": term, "meaning": meaning}
         saved = client.set_glossary(name, [e for e in kept.values() if e["meaning"]])
         entries = list(saved.get("entries", []))
         if entries and saved.get("kept") is False:

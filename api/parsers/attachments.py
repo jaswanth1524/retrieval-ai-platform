@@ -46,6 +46,26 @@ _SILENT_TYPES = frozenset(
     }
 )
 
+# The suffix of a type ``mimetypes`` may not know (it reads the system's list, and the
+# Docker image has none) or names after another kind of file (".xsl" for XML).
+_OPEN_XML = "application/vnd.openxmlformats-officedocument."
+_SUFFIXES = {
+    f"{_OPEN_XML}wordprocessingml.document": ".docx",
+    f"{_OPEN_XML}spreadsheetml.sheet": ".xlsx",
+    f"{_OPEN_XML}presentationml.presentation": ".pptx",
+    "application/vnd.oasis.opendocument.text": ".odt",
+    "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+    "application/vnd.oasis.opendocument.presentation": ".odp",
+    "application/vnd.ms-outlook": ".msg",
+    "application/epub+zip": ".epub",
+    "application/rtf": ".rtf",
+    "text/rtf": ".rtf",
+    "application/xml": ".xml",
+    "text/xml": ".xml",
+}
+# Types that say nothing of what a file is: the sender's program knew none.
+_VAGUE_TYPES = frozenset({"", "application/octet-stream", "text/plain"})
+
 
 @dataclass(frozen=True)
 class Attachment:
@@ -151,6 +171,11 @@ def _read(state: _Reading, filename: str, item: Attachment, position: int) -> li
             read = item.message()
         else:
             parse = state.parsers(PurePosixPath(name).suffix.lower()) if state.parsers else None
+            if parse is None and state.parsers and item.content_type not in _VAGUE_TYPES:
+                # "Invoice No. 8841" ends in no suffix: its type says what it is.
+                suffix = _suffix_of_type(item.content_type)
+                if (parse := state.parsers(suffix)) is not None:
+                    name += suffix
             if parse is None:
                 state.unsupported.setdefault(PurePosixPath(name).suffix.lower() or name)
                 return []
@@ -188,5 +213,9 @@ def _plain_name(item: Attachment) -> str:
     if item.message is not None:
         return name or "Forwarded message"
     if not PurePosixPath(name).suffix:
-        name = (name or "attachment") + (mimetypes.guess_extension(item.content_type) or "")
+        name = (name or "attachment") + _suffix_of_type(item.content_type)
     return name
+
+
+def _suffix_of_type(content_type: str) -> str:
+    return _SUFFIXES.get(content_type) or mimetypes.guess_extension(content_type) or ""

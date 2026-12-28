@@ -152,6 +152,8 @@ _seen_lock = threading.Lock()
 
 
 def workspace_exists(client: QdrantClient, base_collection: str, name: str) -> bool:
+    if name and not _NAME_RE.fullmatch(name):
+        return False  # never asked for: Qdrant fails on "../x" or half an emoji
     collection = collection_for(base_collection, name)
     try:
         exists = bool(client.collection_exists(collection))

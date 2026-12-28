@@ -121,6 +121,11 @@ def test_a_workspace_is_only_for_keys_that_may_use_it(keyed: TestClient) -> None
     assert _put(keyed, _chat(workspace="legal"), headers=BOB).status_code == 403
     assert _put(keyed, _chat(workspace="legal"), headers=ALICE).status_code == 200
     assert _put(keyed, _chat("c2", workspace="nope"), headers=ALICE).status_code == 404
+    for bad in ("../x", "Bad Name", "a" * 600, "\\ud83d"):  # was a 500
+        body = json.dumps({"base_revision": 0, "conversation": _chat("c3", workspace="@")})
+        sent = body.replace('"@"', f'"{bad}"')
+        headers = {**ALICE, "content-type": "application/json"}
+        assert keyed.put("/chats/c3", content=sent, headers=headers).status_code == 404
     # A key without the default workspace, asking without naming one.
     assert _put(keyed, _chat(workspace="legal"), headers=CAROL).status_code == 200
     assert len(keyed.get("/chats", headers=CAROL).json()["chats"]) == 1

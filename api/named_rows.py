@@ -8,6 +8,7 @@ its own cell, and said again at the end of the prompt.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 
 from api.reranking import RerankedChunk
@@ -39,7 +40,7 @@ def _names(value: str, question: str) -> bool:
     """Whether the question has this cell's value, as whole words. A value of one or two
     characters ("5", "No") is in questions that don't mean the cell."""
 
-    wanted = " ".join(value.split()).casefold()
+    wanted = _folded(value)
     if len(wanted) < 3 or not re.search(r"\w", wanted):
         return False
     number = re.fullmatch(r"\d[\d.,]*", wanted) is not None
@@ -57,6 +58,11 @@ def _names(value: str, question: str) -> bool:
     return False
 
 
+def _folded(text: str) -> str:
+    # "é" as one character, however either side wrote it.
+    return unicodedata.normalize("NFC", " ".join(text.split())).casefold()
+
+
 def _joined(character: str) -> bool:
     return character.isalnum() or character in _JOINERS
 
@@ -68,7 +74,7 @@ def named_rows(question: str, chunks: Sequence[RerankedChunk]) -> list[tuple[int
     asked about is there. Rows that also have a column the question names come first:
     asked when a machine was purchased, its row in the service log is no help."""
 
-    asked = " ".join(question.split()).casefold()
+    asked = _folded(question)
     found: dict[str, tuple[frozenset[str], int]] = {}
     for number, chunk in enumerate(chunks, start=1):
         text = chunk.expanded_text if chunk.expanded_text is not None else chunk.text
@@ -76,7 +82,7 @@ def named_rows(question: str, chunks: Sequence[RerankedChunk]) -> list[tuple[int
         if len(rows) < _MIN_ROWS:
             continue
         for line, cells in rows:
-            named = frozenset(value.casefold() for _, value in cells if _names(value, asked))
+            named = frozenset(_folded(value) for _, value in cells if _names(value, asked))
             if named and line not in found:
                 found[line] = (named, number)
     groups: dict[frozenset[str], list[tuple[int, str]]] = {}
@@ -104,9 +110,9 @@ def name_several(question: str, rows: Sequence[tuple[int, str]]) -> bool:
     """Whether ``rows`` (``named_rows``) are about different things the question names
     ("What do M-102 and M-117 cost?"): no one value it names is in them all."""
 
-    asked = " ".join(question.split()).casefold()
+    asked = _folded(question)
     named = [
-        {value.casefold() for _, value in _cells(line) if _names(value, asked)} for _, line in rows
+        {_folded(value) for _, value in _cells(line) if _names(value, asked)} for _, line in rows
     ]
     return len(named) > 1 and not set.intersection(*named)
 
@@ -116,10 +122,10 @@ def asks_for_column(question: str, rows: Sequence[tuple[int, str]]) -> bool:
     any form ("What did M-102 cost?" of "Purchase cost", "located" of "Location"), not one
     it only introduces a value with ("asset M-102")."""
 
-    asked = " ".join(question.split()).casefold()
+    asked = _folded(question)
     words = _stems(asked)
     return any(
-        words & _stems(name.casefold()) and not _names(value, asked)
+        words & _stems(_folded(name)) and not _names(value, asked)
         for _, line in rows
         for name, value in _cells(line)
     )

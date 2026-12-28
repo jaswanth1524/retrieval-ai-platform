@@ -9,6 +9,7 @@ import {
   capConversations,
   lastEdit,
 } from './model';
+import { sameChat } from './details';
 import { emptyStorage } from './persist';
 
 /** ``incoming`` with passage text (and quoted spans) put back from ``mine`` where it
@@ -155,12 +156,14 @@ export function mergeConversations(
       // The newer copy wins (a rename just before the tab closed), but it may be the
       // compact one: the turns and passage text it dropped are in the other.
       let filled = keepOlderTurns(keepPassageText(mine, conversation), conversation);
-      // The same edit, sent to the server by the other tab: not to be sent again.
+      // The same edit, sent to the server by the other tab: not to be sent again. Not one
+      // made in both at once, which can have the same time: this tab's is still to be sent.
       if (
         conversation.server &&
         lastEdit(conversation) === lastEdit(mine) &&
         (mine.server?.in !== conversation.server.in ||
-          mine.server.revision < conversation.server.revision)
+          mine.server.revision < conversation.server.revision) &&
+        sameChat(filled, keepOlderTurns(conversation, mine))
       ) {
         filled = { ...filled, server: conversation.server };
       }

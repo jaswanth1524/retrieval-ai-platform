@@ -17,6 +17,7 @@ import functools
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -106,6 +107,7 @@ def expand_terms(question: str, entries: Iterable[GlossaryEntry]) -> ExpandedQue
     goes before one inside it ("PTO bank" before "PTO"); one whose meaning the question
     spells out already is left out, and still keeps the shorter one out of its words."""
 
+    as_typed, question = question, _composed(question)
     taken: list[tuple[int, int]] = []
     places: list[tuple[int, int, GlossaryEntry]] = []
     spelled_out: list[GlossaryEntry] = []
@@ -124,7 +126,16 @@ def expand_terms(question: str, entries: Iterable[GlossaryEntry]) -> ExpandedQue
             places.extend((start, end, entry) for start, end in spans)
     places.sort(key=lambda each: each[0])  # in the question's order
     matched = tuple(dict.fromkeys(entry for _, _, entry in places))
-    return ExpandedQuestion(question, matched, tuple(places), tuple(spelled_out))
+    return ExpandedQuestion(
+        question if matched else as_typed, matched, tuple(places), tuple(spelled_out)
+    )
+
+
+def _composed(text: str) -> str:
+    """``text`` with "é" as one character: some programs write it as two, "e" and an
+    accent, which looks the same and matched nothing."""
+
+    return unicodedata.normalize("NFC", text)
 
 
 def clean_entries(pairs: Iterable[tuple[str, str]]) -> list[GlossaryEntry]:
@@ -134,7 +145,7 @@ def clean_entries(pairs: Iterable[tuple[str, str]]) -> list[GlossaryEntry]:
     entries: list[GlossaryEntry] = []
     seen: set[str] = set()
     for raw_term, raw_meaning in pairs:
-        term, meaning = " ".join(raw_term.split()), " ".join(raw_meaning.split())
+        term, meaning = (_composed(" ".join(each.split())) for each in (raw_term, raw_meaning))
         if not term and not meaning:
             continue
         if not term or not meaning:
