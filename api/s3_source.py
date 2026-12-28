@@ -260,7 +260,10 @@ class S3Source:
                 present.add(name)
                 if not path_filter.keeps_path(relative):
                     continue
-                size = int(item.findtext(f"{_NS}Size") or 0)
+                try:
+                    size = int(item.findtext(f"{_NS}Size") or 0)
+                except ValueError:
+                    size = 0  # not the service's to say: reading it stops at the limit
                 if size > max_bytes:
                     problems.append(f"{key}: larger than MAX_UPLOAD_BYTES")
                     continue

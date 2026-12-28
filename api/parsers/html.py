@@ -10,8 +10,10 @@ from api.parsers.common import (
     DocumentSection,
     EmptyDocumentError,
     cap_section,
+    leaves_out_struck,
     normalize_text,
     render_row,
+    split_merged_header,
 )
 
 _HTML_STRIP_TAGS = ("script", "style", "noscript", "template")
@@ -147,19 +149,21 @@ _MAX_SPAN = 64
 _MAX_COLUMNS = 1000
 
 
-def _rows_of(table: Any) -> list[list[str]]:
-    """Each row's cells by column. A cell merged down is given to every row it covers,
-    and one merged across keeps its columns (named in all of them in the first row, a
-    header), so the values after it stay under their own headers."""
+def _rows_of(table: Any) -> tuple[list[list[str]], list[list[tuple[int, int]]], int]:
+    """Each row's cells by column, its cells merged across columns, and how many of the
+    first rows are headers (``<th>`` alone). A cell merged down is given to every row it
+    covers, and one merged across keeps its columns, so the values after it stay under
+    their own headers."""
 
     rows: list[list[str]] = []
+    spans: list[list[tuple[int, int]]] = []
+    headers = 0
     down: dict[int, tuple[int, str]] = {}  # column -> rows still covered, text
     for row in table.find_all("tr"):
         if row.find_parent("table") is not table:
             continue  # a nested table's rows belong to it
-        # A header's name counts for every column it is merged across.
-        repeated = not rows and row.find("td", recursive=False) is None
         cells: list[str] = []
+        across: list[tuple[int, int]] = []
         below: dict[int, tuple[int, str]] = {}
         for cell in [*row.find_all(["th", "td"], recursive=False), None]:
             while len(cells) in down:
@@ -170,31 +174,43 @@ def _rows_of(table: Any) -> list[list[str]]:
             if cell is None:
                 break
             text, rowspan = _inline_text(cell), _span(cell, "rowspan")
-            for offset in range(_span(cell, "colspan")):
-                shown = text if offset == 0 or repeated else ""
+            colspan = _span(cell, "colspan")
+            if colspan > 1:
+                across.append((len(cells), len(cells) + colspan))
+            for offset in range(colspan):
+                shown = text if offset == 0 else ""
                 if rowspan > 1 and len(cells) < _MAX_COLUMNS:
                     below[len(cells)] = (rowspan - 1, shown)
                 cells.append(shown)
         down = below
+        marked = headers >= len(rows) and row.find("td", recursive=False) is None
+        if not any(cells):
+            # A blank header row leaves the row under it as the header.
+            headers = max(headers, int(marked and not rows))
+            continue
+        headers += marked and headers == len(rows)
         rows.append(cells)
-    return [row for row in rows if any(row)]
+        spans.append(across)
+    return rows, spans, headers
 
 
 def _render_table(table: Any) -> str:
     """A table as one line per row ("| col: value; ..."), each row self-describing like
     a CSV row; the header is the first row when it is made of <th> cells."""
 
-    rows = _rows_of(table)
+    rows, spans, headers = _rows_of(table)
     if not rows:
         return ""
-    first = table.find("tr")
+    titles: list[str] = []
     header: list[str] = []
-    if first is not None and first.find("td", recursive=False) is None:
-        header, rows = rows[0], rows[1:]
+    if headers:
+        titles, header, rows = split_merged_header(rows, spans, headers)
     lines = [f"| {render_row(header, row)}" for row in rows if render_row(header, row)]
+    if not lines and any(header):
+        lines = ["| " + "; ".join(cell for cell in dict.fromkeys(header) if cell)]
     caption = table.find("caption", recursive=False)
     said = _inline_text(caption) if caption is not None else ""
-    return _BLOCK_BREAK.join(part for part in (said, "\n".join(lines)) if part)
+    return _BLOCK_BREAK.join(part for part in (said, *titles, "\n".join(lines)) if part)
 
 
 # An inline style that hides the element: what a browser never shows the reader.
@@ -217,6 +233,17 @@ def _is_hidden(element: Any) -> bool:
         return True
     style = attrs.get("style")
     return isinstance(style, str) and _HIDING_STYLE.search(style) is not None
+
+
+_STRUCK_TAGS = ("s", "strike", "del")
+_STRIKING_STYLE = re.compile(r"(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*\bline-through\b", re.I)
+
+
+def _is_struck_out(element: Any) -> bool:
+    if element.name in _STRUCK_TAGS:
+        return True
+    style = (getattr(element, "attrs", None) or {}).get("style")
+    return isinstance(style, str) and _STRIKING_STYLE.search(style) is not None
 
 
 def parse_html_document(
@@ -264,13 +291,17 @@ def parsed_markup(text: str) -> Any:
 
 
 def _visible_soup(text: str) -> Any:
-    """``text`` parsed, without scripts/styles (``_HTML_STRIP_TAGS``) or hidden elements."""
+    """``text`` parsed, without scripts/styles (``_HTML_STRIP_TAGS``), hidden elements
+    or struck-out text."""
 
     soup = parsed_markup(text)
     for element in soup(list(_HTML_STRIP_TAGS)):
         element.decompose()
     for element in [tag for tag in soup.find_all(True) if _is_hidden(tag)]:
         element.decompose()
+    for element in [tag for tag in soup.find_all(True) if _is_struck_out(tag)]:
+        if not element.decomposed and leaves_out_struck(element.get_text()):
+            element.decompose()
     return soup
 
 

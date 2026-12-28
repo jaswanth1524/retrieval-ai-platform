@@ -22,6 +22,7 @@ from api.parsers.common import (
     normalize_text,
     note_parse_warning,
     render_row,
+    split_merged_header,
 )
 from api.parsers.ocr_text import ocr_install_hint, ocr_lines, on_background
 from api.settings import AppSettings
@@ -838,6 +839,14 @@ def _longest_run(
     return best
 
 
+def _blank_runs(row: list[str]) -> list[tuple[int, int]]:
+    """Each cell with blanks after it, as (first, one past the last)."""
+
+    filled = [at for at, cell in enumerate(row) if cell]
+    ends = [*filled[1:], len(row)]
+    return [(at, end) for at, end in zip(filled, ends, strict=True) if end - at > 1]
+
+
 def table_block(block: str, *, rows: bool) -> str:
     """A Markdown table as indexed: as it is, or (PDF_TABLE_ROWS) one line per row,
     each naming its columns from the first row. Still opening with "|", where the
@@ -848,7 +857,12 @@ def table_block(block: str, *, rows: bool) -> str:
     cells = _markdown_cells(block)
     if len(cells) < 2:
         return block
-    rendered = [render_row(cells[0], row) for row in cells[1:]]
+    # A PDF doesn't say what is merged: a blank after a heading may be its second column.
+    spans = [_blank_runs(row) for row in cells]
+    titles, header, body = split_merged_header(cells, spans)
+    if len(body) == len(cells) - len(titles) - 1:
+        header = cells[len(titles)]  # one header row: a blank in it is a blank
+    rendered = [*titles, *(render_row(header, row) for row in body)]
     return "\n".join(f"| {line.replace('|', '/')} |" for line in rendered if line) or block
 
 

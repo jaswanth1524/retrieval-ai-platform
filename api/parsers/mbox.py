@@ -30,7 +30,7 @@ _ESCAPED_FROM = re.compile(rb"^>(>*From )", re.MULTILINE)
 def parse_mbox_document(filename: str, content: bytes) -> list[DocumentSection]:
     """Each message's headers and body (``parse_eml_document``), one page per message
     in mailbox order, so a citation names the message by its position. A message that
-    can't be read is skipped; attachments are not indexed."""
+    can't be read is skipped; attachments are read as an .eml's are."""
 
     if not content.startswith(b"From "):
         raise DocumentParseError(f"'{filename}' is not an mbox file (it must start with 'From ').")

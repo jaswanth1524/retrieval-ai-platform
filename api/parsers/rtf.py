@@ -12,7 +12,12 @@ from __future__ import annotations
 import re
 import sys
 
-from api.parsers.common import DocumentParseError, DocumentSection, EmptyDocumentError
+from api.parsers.common import (
+    DocumentParseError,
+    DocumentSection,
+    EmptyDocumentError,
+    leaves_out_struck,
+)
 from api.parsers.text import parse_plain_text_document
 
 # Groups whose content is never body text.
@@ -70,17 +75,22 @@ def rtf_to_text(source: str) -> str:
         raise DocumentParseError("It isn't an RTF document (no {\\rtf header).")
     out: list[str] = []
     # Per open group: whether its content is skipped, and how many characters follow a
-    # \uN (\ucN, 1 by default) as its fallback, to be dropped.
-    stack: list[tuple[bool, int]] = []
-    skipping = False
+    # \uN (\ucN, 1 by default) as its fallback, to be dropped, and whether its text is
+    # struck out.
+    stack: list[tuple[bool, int, bool]] = []
+    skipping = struck = False
     uc = 1
     pending_skip = 0
     encoding = "cp1252"
     hex_bytes = bytearray()
 
+    def say(text: str) -> None:
+        if not (struck and leaves_out_struck(text)):
+            out.append(text)
+
     def flush_hex() -> None:
         if hex_bytes:
-            out.append(hex_bytes.decode(encoding, errors="replace"))
+            say(hex_bytes.decode(encoding, errors="replace"))
             hex_bytes.clear()
 
     binary_until = 0
@@ -95,11 +105,11 @@ def rtf_to_text(source: str) -> str:
         if brace == "{":
             if len(stack) >= _MAX_DEPTH:
                 raise DocumentParseError("The RTF document nests too deeply.")
-            stack.append((skipping, uc))
+            stack.append((skipping, uc, struck))
             continue
         if brace == "}":
             if stack:
-                skipping, uc = stack.pop()
+                skipping, uc, struck = stack.pop()
             continue
         if pending_skip and (text or hex_pair or symbol):
             # The fallback characters of a \uN, already given as the character itself.
@@ -118,11 +128,11 @@ def rtf_to_text(source: str) -> str:
             elif symbol == "*":
                 skipping = True  # an ignorable destination: {\*\name ...}
             elif not skipping and symbol in "\\{}":
-                out.append(symbol)
+                say(symbol)
             elif not skipping and symbol == "~":
-                out.append("\u00a0")
+                say("\u00a0")
             elif not skipping and symbol in "-_":
-                out.append("-" if symbol == "_" else "")
+                say("-" if symbol == "_" else "")
             continue
         if hex_pair is not None:
             if not skipping:
@@ -143,12 +153,16 @@ def rtf_to_text(source: str) -> str:
                 if pending_skip:
                     pending_skip -= 1
                 else:
-                    out.append(_CHARACTER_WORDS[word])
+                    say(_CHARACTER_WORDS[word])
             elif word == "u" and number:
                 code = int(number)
                 code += 65536 if code < 0 else 0
-                out.append(chr(code) if 0 <= code <= sys.maxunicode else "\ufffd")
+                say(chr(code) if 0 <= code <= sys.maxunicode else "\ufffd")
                 pending_skip = uc
+            elif word in ("strike", "striked"):  # single; double is \striked1
+                struck = number != "0"
+            elif word == "plain":
+                struck = False
             elif word in ("par", "sect", "page"):
                 out.append("\n\n")
             elif word in ("line", "row"):
@@ -157,7 +171,7 @@ def rtf_to_text(source: str) -> str:
                 out.append("\t")
             continue
         if text and not skipping:
-            out.append(text)
+            say(text)
     flush_hex()
     # A character past U+FFFF is written as two \\uN (a surrogate pair): joined into
     # the one character here; half a pair alone becomes the replacement character.

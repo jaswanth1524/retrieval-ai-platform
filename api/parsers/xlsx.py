@@ -4,20 +4,33 @@ from __future__ import annotations
 
 import datetime
 import re
+import unicodedata
 from dataclasses import dataclass, field
+from decimal import Decimal
+from functools import lru_cache
 from io import BytesIO
+from typing import Any
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 from api.parsers.common import (
+    MAX_TITLE_ROWS,
     ZIP_MAX_EXPANDED_BYTES,
     DocumentParseError,
     DocumentSection,
     EmptyDocumentError,
+    Table,
     cap_section,
     check_zip_expanded_size,
+    data_under_merges,
+    names_no_column,
+    note_parse_warning,
+    note_table,
     refuse_zip_xml_dtd,
     row_groups,
+    split_title_rows,
+    title_label,
+    title_text,
 )
 from api.parsers.odt import warn_hidden
 from api.settings import AppSettings
@@ -35,9 +48,10 @@ def parse_xlsx_document(
     A sheet is a page (its position in the workbook), so a citation names the sheet by
     page number and by its section label, ``"<sheet> · Rows 4-53"`` — spreadsheet row
     numbers, blank rows included, as with CSV. The first non-blank row of a sheet is its
-    header. Cells hold their last computed values (``data_only``); formulas are not
-    evaluated. Charts and images are skipped, and so are hidden sheets unless
-    INDEX_HIDDEN_CONTENT is on.
+    header, below any title rows (``split_title_rows``). Cells hold their last computed
+    values (``data_only``), with the percent or currency sign their format shows; formulas
+    are not evaluated, and one saved without a value is warned about. Charts and images
+    are skipped, and so are hidden sheets unless INDEX_HIDDEN_CONTENT is on.
     """
 
     limits = settings if settings is not None else AppSettings.model_construct()
@@ -56,7 +70,7 @@ def parse_xlsx_document(
 
     sections: list[DocumentSection] = []
     cells = 0
-    skipped_sheets = skipped_rows = 0
+    skipped_sheets = skipped_rows = unsaved = 0
     # One archive for every sheet's layout: it used to be reopened (its whole directory
     # read again) per sheet.
     try:
@@ -77,33 +91,49 @@ def parse_xlsx_document(
             # from the sheet's XML: the read-only reader reports neither. Row numbers
             # stay the sheet's.
             layout = _sheet_layout(layouts, getattr(sheet, "_worksheet_path", ""))
+            unsaved += layout.unsaved_formulas
             hidden_rows, hidden_columns = (
                 (frozenset(), frozenset()) if hidden else (layout.rows, layout.columns)
             )
             anchors: dict[tuple[int, int], str] = {}
             records: list[tuple[int, list[str]]] = []
-            for number, row in enumerate(sheet.iter_rows(values_only=True), start=1):
+            # The first rows again, their merges across columns filled in: which of them
+            # is the header is known only once any title rows above it are.
+            heads: list[tuple[int, list[str]]] = []
+
+            def shown_values(texts: list[str], hide: frozenset[int] = hidden_columns) -> list[str]:
+                return [text for column, text in enumerate(texts, start=1) if column not in hide]
+
+            for number, row in enumerate(sheet.iter_rows(), start=1):
                 cells += len(row) + 1
                 if cells > max_cells:
                     raise DocumentParseError(
                         f"XLSX '{filename}' has more than {max_cells} cells "
                         "(MAX_SPREADSHEET_CELLS). Split it into smaller files."
                     )
-                texts = [_cell_text(value) for value in row]
+                texts = [_shown(cell) for cell in row]
                 _fill_merged(texts, number, layout, anchors, header=not records)
-                values = [
-                    value
-                    for column, value in enumerate(texts, start=1)
-                    if column not in hidden_columns
-                ]
+                values = shown_values(texts)
                 if not any(value.strip() for value in values):
                     continue
                 if number in hidden_rows:
                     skipped_rows += 1
                     continue
                 records.append((number, values))
-            records = _two_row_header(records, layout, hidden_columns)
-            sections.extend(_sheet_sections(filename, page, sheet.title, records, rows_per_section))
+                if len(records) <= MAX_TITLE_ROWS + 1:
+                    _fill_merged(texts, number, layout, anchors, header=True)
+                    heads.append((number, shown_values(texts)))
+            records = headed(records, heads, layout.merges, hidden_columns)
+            # As positions among the columns kept (hidden ones are gone from the rows).
+            without_value = frozenset(
+                column - 1 - sum(1 for each in hidden_columns if each < column)
+                for column in layout.unsaved_columns - hidden_columns
+            )
+            sections.extend(
+                _sheet_sections(
+                    filename, page, sheet.title, records, rows_per_section, without_value
+                )
+            )
     except DocumentParseError:
         raise
     except Exception as exc:
@@ -114,8 +144,15 @@ def parse_xlsx_document(
             layouts.close()
     warn_hidden(filename, skipped_sheets, "sheet(s)")
     warn_hidden(filename, skipped_rows, "row(s)")
+    if unsaved:
+        # Written by a script: only a spreadsheet program works the values out.
+        note_parse_warning(
+            f"{unsaved} formula(s) in '{filename}' have no saved value and were left out: "
+            "open the file in a spreadsheet program and save it, then upload it again."
+        )
     if not sections:
-        raise EmptyDocumentError(f"XLSX '{filename}' has no cell values.")
+        why = " (its formulas have no saved values)" if unsaved else ""
+        raise EmptyDocumentError(f"XLSX '{filename}' has no cell values{why}.")
     return sections
 
 
@@ -128,15 +165,22 @@ _MAX_COLUMN = 16384
 _MAX_MERGED_CELLS = 200_000
 
 
+# Each merged cell but the top-left one, by row: (its column, the top-left's
+# (row, column)).
+Merges = dict[int, list[tuple[int, tuple[int, int]]]]
+
+
 @dataclass(frozen=True)
 class _SheetLayout:
     rows: frozenset[int] = frozenset()
     columns: frozenset[int] = frozenset()
-    # Each merged cell but the top-left one, by row: (its column, the top-left's
-    # (row, column)).
-    merges: dict[int, list[tuple[int, tuple[int, int]]]] = field(default_factory=dict)
+    merges: Merges = field(default_factory=dict)
     # The top-left cells of those merges.
     anchors: frozenset[tuple[int, int]] = frozenset()
+    # Formulas in shown rows with no saved value: their cells read as empty.
+    unsaved_formulas: int = 0
+    # The columns (1-based) they are in.
+    unsaved_columns: frozenset[int] = frozenset()
 
 
 def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
@@ -149,7 +193,8 @@ def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
     rows: set[int] = set()
     columns: set[int] = set()
     merges: dict[int, list[tuple[int, tuple[int, int]]]] = {}
-    merged = 0
+    merged = unsaved = 0
+    unsaved_columns: set[int] = set()
     try:
         with archive.open(sheet_path.lstrip("/")) as xml:
             # A row may leave out its number ("r"): it is then the one after the last.
@@ -163,6 +208,10 @@ def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
                     last_row = number
                     if element.get("hidden") in ("1", "true"):
                         rows.add(number)
+                    else:
+                        without_value = _unsaved_formulas(element)
+                        unsaved += len(without_value)
+                        unsaved_columns.update(without_value)
                     element.clear()
                 elif tag == "col" and element.get("hidden") in ("1", "true"):
                     low = _int_attribute(element, "min") or 0
@@ -184,7 +233,28 @@ def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
     except (KeyError, OSError, ElementTree.ParseError, BadZipFile):
         return _SheetLayout()
     anchors = frozenset(anchor for row in merges.values() for _, anchor in row)
-    return _SheetLayout(frozenset(rows), frozenset(columns), merges, anchors)
+    return _SheetLayout(
+        frozenset(rows), frozenset(columns), merges, anchors, unsaved, frozenset(unsaved_columns)
+    )
+
+
+def _unsaved_formulas(row: ElementTree.Element) -> list[int]:
+    """The columns of the row's formula cells with no value beside the formula. One that
+    works out to an empty text says so (``t="str"``)."""
+
+    columns: list[int] = []
+    column = 0
+    for cell in row:
+        # A cell may leave out its position: it is then the one after the last.
+        at = _cell_position(cell.get("r") or "")
+        column = at[1] if at is not None else column + 1
+        if cell.get("t") == "str":
+            continue
+        parts = {part.tag.rsplit("}", 1)[-1]: part for part in cell}
+        value = parts.get("v")
+        if "f" in parts and (value is None or not value.text):
+            columns.append(column)
+    return columns
 
 
 _CELL_REF_RE = re.compile(r"^\$?([A-Z]{1,3})\$?(\d{1,7})$")
@@ -250,9 +320,31 @@ def _fill_merged(
             texts[column - 1] = value
 
 
+def headed(
+    records: list[tuple[int, list[str]]],
+    heads: list[tuple[int, list[str]]],
+    merges: Merges,
+    hidden_columns: frozenset[int],
+) -> list[tuple[int, list[str]]]:
+    """``records`` with the header row's merges read (``_two_row_header``), below any
+    title rows. A title merged across the table was taken for the top row of a two-row
+    header: every column became "Sales 2026 Region"; and the merges of a header under a
+    title weren't read at all ("Q1: Plan; col3: Actual")."""
+
+    titles = 0
+    while titles < len(heads) and len({cell.strip() for cell in heads[titles][1]} - {""}) == 1:
+        titles += 1
+    if 0 < titles < len(heads):
+        below = _two_row_header([heads[titles], *records[titles + 1 :]], merges, hidden_columns)
+        titled = [*records[:titles], *below]
+        if split_title_rows(titled)[0]:
+            return titled
+    return _two_row_header(records, merges, hidden_columns)
+
+
 def _two_row_header(
     records: list[tuple[int, list[str]]],
-    layout: _SheetLayout,
+    merges: Merges,
     hidden_columns: frozenset[int],
 ) -> list[tuple[int, list[str]]]:
     """Read a two-row header as one: "Rates" merged over C:D with "Meal" and "Hotel"
@@ -266,7 +358,7 @@ def _two_row_header(
     (first_number, first), (second_number, second) = records[0], records[1]
     if second_number != first_number + 1:
         return records
-    merged_here = layout.merges.get(first_number, ())
+    merged_here = merges.get(first_number, ())
     widest = max([len(first), len(second), *(column for column, _ in merged_here)])
     visible = [c for c in range(1, widest + len(hidden_columns) + 1) if c not in hidden_columns]
     under: set[int] = set()  # positions (in the visible row) under a header merge
@@ -283,24 +375,18 @@ def _two_row_header(
             continue
         above = first[position].strip() if position < len(first) else ""
         if position in under:
-            if _looks_numeric(cell):
+            if names_no_column(second, position, [cells for _, cells in records[2:]]):
                 return records
         elif cell != above:
             return records
+    if data_under_merges(under, [cells for _, cells in records[1:]]):
+        return records
     header = list(first) + [""] * max(0, len(second) - len(first))
     for position in under:
         lower = second[position].strip() if position < len(second) else ""
         if lower and position < len(header):
             header[position] = f"{header[position].strip()} {lower}".strip()
     return [(first_number, header), *records[2:]]
-
-
-def _looks_numeric(text: str) -> bool:
-    try:
-        float(text.replace(",", ""))
-    except ValueError:
-        return False
-    return True
 
 
 def _int_attribute(element: ElementTree.Element, name: str) -> int | None:
@@ -310,15 +396,25 @@ def _int_attribute(element: ElementTree.Element, name: str) -> int | None:
         return None
 
 
+# A sheet's name in its row labels when the table's title is there too: both and the
+# row numbers fit in a label (MAX_SECTION_CHARS).
+_TITLED_SHEET_CHARS = 40
+
+
 def _sheet_sections(
     filename: str,
     page: int,
     title: str,
     records: list[tuple[int, list[str]]],
     rows_per_section: int,
+    unsaved: frozenset[int] = frozenset(),
 ) -> list[DocumentSection]:
     if not records:
         return []
+    sheet = title
+    titles, records = split_title_rows(records)
+    if titles:
+        title = title[:_TITLED_SHEET_CHARS].strip()
     header = [cell.strip() for cell in records[0][1]]
     data_rows = records[1:]
     if not data_rows:
@@ -331,9 +427,21 @@ def _sheet_sections(
                 boundary="isolated",
             )
         ]
+    note_table(Table(sheet, header, data_rows, page, unsaved))
     sections: list[DocumentSection] = []
+    if said := title_text(titles):
+        sections.append(
+            DocumentSection(
+                filename=filename,
+                page=page,
+                section=cap_section(f"{title} · Title"),
+                text=said,
+                boundary="isolated",
+            )
+        )
+    heading = f"{title[:80]} · {title_label(titles)}"
     for first, last, rendered in row_groups(header, data_rows, rows_per_section):
-        label = f"{title} · Row {first}" if first == last else f"{title} · Rows {first}-{last}"
+        label = f"{heading}Row {first}" if first == last else f"{heading}Rows {first}-{last}"
         sections.append(
             DocumentSection(
                 filename=filename,
@@ -343,10 +451,63 @@ def _sheet_sections(
                 boundary="isolated",
                 # Chunks keep rows whole and are labelled with the rows they hold.
                 line_rows=tuple(number for number, _ in rendered),
-                row_label_prefix=f"{title[:80]} · ",
+                row_label_prefix=heading,
             )
         )
     return sections
+
+
+def _shown(cell: Any) -> str:
+    """A cell's text with the percent or currency sign the sheet shows: 25% is stored as
+    0.25 and "$1,200.30" as 1200.3, and indexed so they said something else."""
+
+    value = cell.value
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return _cell_text(value)
+    percent, before, after = _number_signs(getattr(cell, "number_format", None) or "General")
+    if percent:
+        # Never rounded to what the format shows; twelve digits drop the float's noise.
+        shown = format(Decimal(f"{value * 100:.12g}"), "f")
+        return f"{shown.rstrip('0').rstrip('.') if '.' in shown else shown}%"
+    text = _cell_text(value)
+    if not (before or after):
+        return text
+    if re.fullmatch(r"-?\d+\.\d", text):
+        text += "0"  # an amount: 1200.3 is 1200.30
+    sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
+    return f"{sign}{before}{digits}{after}"
+
+
+# A currency in a number format: "[$€-407]" (the part before the dash; none names only a
+# language), a quoted code ('"USD"'), or a currency character on its own.
+_FORMAT_CURRENCY_RE = re.compile(r'\[\$([^\]-]*)[^\]]*\]|"\s*([A-Z]{3}|kr\.?|zł|Kč)\s*"')
+_FORMAT_BRACKET_RE = re.compile(r"\[[^\]]*\]")
+_FORMAT_LITERAL_RE = re.compile(r'"[^"]*"|\\.')
+
+
+@lru_cache(maxsize=1024)
+def _number_signs(number_format: str) -> tuple[bool, str, str]:
+    """What ``number_format`` shows beside a number: whether it is a percentage, and the
+    currency before or after it ("" for none)."""
+
+    shown = number_format.split(";", 1)[0]  # the format of positive numbers
+    if "%" in _FORMAT_LITERAL_RE.sub("", _FORMAT_BRACKET_RE.sub("", shown)):
+        return True, "", ""
+    symbol, at = "", -1
+    match = _FORMAT_CURRENCY_RE.search(shown)
+    if match is not None:
+        symbol, at = (match.group(1) or match.group(2) or "").strip(), match.start()
+    if not symbol:
+        for index, char in enumerate(shown):
+            if unicodedata.category(char) == "Sc" and shown[max(0, index - 1)] != "[":
+                symbol, at = char, index
+                break
+    if not symbol:
+        return False, "", ""
+    digits = re.search(r"[0#?]", _FORMAT_BRACKET_RE.sub(lambda m: " " * len(m.group()), shown))
+    if digits is not None and digits.start() < at:
+        return False, "", f" {symbol}"
+    return False, symbol if len(symbol) == 1 else f"{symbol} ", ""
 
 
 def _cell_text(value: object) -> str:

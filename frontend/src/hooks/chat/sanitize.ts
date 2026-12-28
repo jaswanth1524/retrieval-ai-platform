@@ -7,6 +7,7 @@ import type {
 } from '../../api/types';
 import type { AnswerStyle, ChatTurn } from '../../components/ChatMessage';
 import type { FlaggedSentence } from '../../api/client';
+import { cappedPreviousIds } from '../../utils/answerVersions';
 import { isAnswerFormat, isAnswerLanguage } from '../../utils/overrides';
 import { MAX_QUESTION_CHARS, MAX_SCOPE_FILENAMES, WORKSPACE_NAME_PATTERN } from '../../utils/limits';
 import {
@@ -53,9 +54,27 @@ function isCitation(value: unknown): value is CitationResponse {
     typeof source.text === 'string'
   );
 }
+const MAX_CALCULATION_CHARS = 8000;
+function isCalculation(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { query, rows_used, rows_skipped, text } = value as Record<string, unknown>;
+  return (
+    !!query &&
+    typeof query === 'object' &&
+    typeof (query as { operation?: unknown }).operation === 'string' &&
+    typeof rows_used === 'number' &&
+    typeof rows_skipped === 'number' &&
+    typeof text === 'string' &&
+    text.length <= MAX_CALCULATION_CHARS
+  );
+}
 /** The citation, without its spans when any of them isn't one: the citation still opens
- *  its source, just with nothing marked. */
+ *  its source, just with nothing marked. Its calculation likewise. */
 function withValidSpans(source: CitationResponse): CitationResponse {
+  if (source.calculation != null && !isCalculation(source.calculation)) {
+    const { calculation: _calculation, ...rest } = source;
+    return withValidSpans(rest);
+  }
   // A page range is shown as text: anything but a whole number is dropped.
   if (source.page_end != null && !Number.isInteger(source.page_end)) {
     const { page_end: _pageEnd, ...rest } = source;
@@ -298,7 +317,7 @@ export function sanitizeTurn(value: unknown): ChatTurn | null {
     const ids = turn.previousIds.filter(
       (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100,
     );
-    if (ids.length > 0) sanitized.previousIds = ids.slice(-20);
+    if (ids.length > 0) sanitized.previousIds = cappedPreviousIds(ids);
   }
   if (
     typeof turn.passagesLeftOut === 'number' &&
@@ -412,6 +431,25 @@ export function sanitizeConversation(value: unknown): Conversation | null {
   if (labels.length > 0) conversation.labels = labels;
   if (typeof raw.workspace === 'string' && WORKSPACE_NAME_PATTERN.test(raw.workspace)) {
     conversation.workspace = raw.workspace;
+  }
+  const mark = raw.server;
+  if (
+    mark &&
+    typeof mark === 'object' &&
+    typeof mark.in === 'string' &&
+    typeof mark.revision === 'number' &&
+    typeof mark.edit === 'number'
+  ) {
+    conversation.server = {
+      in: mark.in,
+      ...(typeof mark.of === 'string' ? { of: mark.of } : {}),
+      revision: mark.revision,
+      edit: mark.edit,
+      ...(typeof mark.last === 'string' ? { last: mark.last } : {}),
+      ...(mark.was && typeof mark.was === 'object' && Object.values(mark.was).every(Number.isInteger)
+        ? { was: mark.was }
+        : {}),
+    };
   }
   return conversation;
 }

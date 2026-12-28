@@ -1318,6 +1318,221 @@
     "title": "CachedQuestionResponse",
     "type": "object"
    },
+   "CalculationFilter": {
+    "description": "One condition on a sheet's rows. Numbers compare as numbers and dates\n(YYYY-MM-DD) as dates; text is matched whatever its letter case.",
+    "properties": {
+     "column": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Column",
+      "type": "string"
+     },
+     "test": {
+      "default": "equals",
+      "enum": [
+       "equals",
+       "not_equals",
+       "contains",
+       "greater",
+       "greater_or_equal",
+       "less",
+       "less_or_equal"
+      ],
+      "title": "Test",
+      "type": "string"
+     },
+     "value": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Value",
+      "type": "string"
+     }
+    },
+    "required": [
+     "column",
+     "value"
+    ],
+    "title": "CalculationFilter",
+    "type": "object"
+   },
+   "CalculationGroupResponse": {
+    "properties": {
+     "group": {
+      "title": "Group",
+      "type": "string"
+     },
+     "rows_used": {
+      "title": "Rows Used",
+      "type": "integer"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "required": [
+     "group",
+     "value",
+     "rows_used"
+    ],
+    "title": "CalculationGroupResponse",
+    "type": "object"
+   },
+   "CalculationQuery": {
+    "description": "A calculation over every row of a spreadsheet's sheet.",
+    "properties": {
+     "column": {
+      "anyOf": [
+       {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Column"
+     },
+     "filters": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CalculationFilter"
+      },
+      "maxItems": 5,
+      "title": "Filters",
+      "type": "array"
+     },
+     "group_by": {
+      "anyOf": [
+       {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group By"
+     },
+     "operation": {
+      "enum": [
+       "sum",
+       "average",
+       "min",
+       "max",
+       "count"
+      ],
+      "title": "Operation",
+      "type": "string"
+     },
+     "sheet": {
+      "anyOf": [
+       {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sheet"
+     }
+    },
+    "required": [
+     "operation"
+    ],
+    "title": "CalculationQuery",
+    "type": "object"
+   },
+   "CalculationResponse": {
+    "description": "POST /documents/{filename}/calculate.",
+    "properties": {
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "groups": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CalculationGroupResponse"
+      },
+      "title": "Groups",
+      "type": "array"
+     },
+     "held_by": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Held By",
+      "type": "array"
+     },
+     "notes": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     },
+     "query": {
+      "$ref": "#/components/schemas/CalculationQuery"
+     },
+     "rows": {
+      "title": "Rows",
+      "type": "string"
+     },
+     "rows_matched": {
+      "title": "Rows Matched",
+      "type": "integer"
+     },
+     "rows_skipped": {
+      "title": "Rows Skipped",
+      "type": "integer"
+     },
+     "rows_used": {
+      "title": "Rows Used",
+      "type": "integer"
+     },
+     "total_rows": {
+      "title": "Total Rows",
+      "type": "integer"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "required": [
+     "filename",
+     "query",
+     "value",
+     "rows_matched",
+     "rows_skipped",
+     "rows_used",
+     "total_rows",
+     "rows"
+    ],
+    "title": "CalculationResponse",
+    "type": "object"
+   },
    "CalibrateRequest": {
     "description": "POST /admin/calibrate: the request's workspace's relevance bar, from its traces.",
     "properties": {
@@ -1337,6 +1552,53 @@
      }
     },
     "title": "CalibrateRequest",
+    "type": "object"
+   },
+   "ChatChangesResponse": {
+    "description": "GET /chats: what changed since a revision, oldest change first.",
+    "properties": {
+     "chats": {
+      "items": {
+       "$ref": "#/components/schemas/ChatRecordResponse"
+      },
+      "title": "Chats",
+      "type": "array"
+     },
+     "history": {
+      "title": "History",
+      "type": "string"
+     },
+     "more": {
+      "default": false,
+      "title": "More",
+      "type": "boolean"
+     },
+     "owner": {
+      "title": "Owner",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     },
+     "shared": {
+      "title": "Shared",
+      "type": "boolean"
+     },
+     "tombstone_days": {
+      "title": "Tombstone Days",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "owner",
+     "shared",
+     "history",
+     "revision",
+     "tombstone_days",
+     "chats"
+    ],
+    "title": "ChatChangesResponse",
     "type": "object"
    },
    "ChatCompletionChoice": {
@@ -1661,6 +1923,82 @@
     "title": "ChatModelsResponse",
     "type": "object"
    },
+   "ChatRecordResponse": {
+    "description": "One conversation as the server has it; ``conversation`` is null once deleted.",
+    "properties": {
+     "conversation": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conversation"
+     },
+     "deleted_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Deleted At"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "revision"
+    ],
+    "title": "ChatRecordResponse",
+    "type": "object"
+   },
+   "ChatRevisionResponse": {
+    "properties": {
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "revision"
+    ],
+    "title": "ChatRevisionResponse",
+    "type": "object"
+   },
+   "ChatSaveRequest": {
+    "description": "PUT /chats/{id}: a whole conversation, as the UI keeps it.",
+    "properties": {
+     "base_revision": {
+      "default": 0,
+      "minimum": 0.0,
+      "title": "Base Revision",
+      "type": "integer"
+     },
+     "conversation": {
+      "additionalProperties": true,
+      "title": "Conversation",
+      "type": "object"
+     }
+    },
+    "required": [
+     "conversation"
+    ],
+    "title": "ChatSaveRequest",
+    "type": "object"
+   },
    "ChatStreamOptions": {
     "properties": {
      "include_usage": {
@@ -1675,6 +2013,16 @@
    "CitationResponse": {
     "description": "Citation metadata returned with an answer.",
     "properties": {
+     "calculation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CitedCalculation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "chunk_id": {
       "title": "Chunk Id",
       "type": "string"
@@ -1774,6 +2122,46 @@
      "quote"
     ],
     "title": "CitationSpanResponse",
+    "type": "object"
+   },
+   "CitedCalculation": {
+    "description": "A figure an answer took from a calculation over the cited passage's whole sheet\n(SPREADSHEET_CALCULATIONS).",
+    "properties": {
+     "query": {
+      "$ref": "#/components/schemas/CalculationQuery"
+     },
+     "rows_skipped": {
+      "title": "Rows Skipped",
+      "type": "integer"
+     },
+     "rows_used": {
+      "title": "Rows Used",
+      "type": "integer"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "required": [
+     "query",
+     "value",
+     "rows_used",
+     "rows_skipped",
+     "text"
+    ],
+    "title": "CitedCalculation",
     "type": "object"
    },
    "ConsistencyRepairRequest": {
@@ -3301,6 +3689,73 @@
     "title": "FeedbackResponse",
     "type": "object"
    },
+   "GlossaryItem": {
+    "description": "One word-list entry: people ask with ``term``, the documents say ``meaning``.",
+    "properties": {
+     "meaning": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Meaning",
+      "type": "string"
+     },
+     "term": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Term",
+      "type": "string"
+     }
+    },
+    "required": [
+     "term",
+     "meaning"
+    ],
+    "title": "GlossaryItem",
+    "type": "object"
+   },
+   "GlossaryRequest": {
+    "description": "A workspace's word list (PUT /workspaces/{name}/glossary), replaced whole.",
+    "properties": {
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/GlossaryItem"
+      },
+      "maxItems": 200,
+      "title": "Entries",
+      "type": "array"
+     }
+    },
+    "required": [
+     "entries"
+    ],
+    "title": "GlossaryRequest",
+    "type": "object"
+   },
+   "GlossaryResponse": {
+    "properties": {
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/GlossaryItem"
+      },
+      "title": "Entries",
+      "type": "array"
+     },
+     "kept": {
+      "default": true,
+      "title": "Kept",
+      "type": "boolean"
+     },
+     "workspace": {
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace",
+     "entries"
+    ],
+    "title": "GlossaryResponse",
+    "type": "object"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -3685,6 +4140,11 @@
       "default": "",
       "title": "Anthropic Model",
       "type": "string"
+     },
+     "chat_history_enabled": {
+      "default": false,
+      "title": "Chat History Enabled",
+      "type": "boolean"
      },
      "dense_embedding_model": {
       "title": "Dense Embedding Model",
@@ -4753,6 +5213,16 @@
    },
    "RecheckSource": {
     "properties": {
+     "calculation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CalculationQuery"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "chunk_id": {
       "maxLength": 128,
       "minLength": 1,
@@ -6442,6 +6912,16 @@
    "TraceCandidateResponse": {
     "description": "One fused retrieval candidate's journey through rerank and context selection.",
     "properties": {
+     "calculation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CitedCalculation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "chunk_id": {
       "title": "Chunk Id",
       "type": "string"
@@ -6974,6 +7454,13 @@
        }
       ],
       "title": "Fallback Model"
+     },
+     "glossary_terms": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Glossary Terms",
+      "type": "array"
      },
      "history_message_count": {
       "default": 0,
@@ -8809,6 +9296,18 @@
       }
      },
      {
+      "description": "Also everyone's saved conversations (CHAT_HISTORY_ENABLED).",
+      "in": "query",
+      "name": "include_chats",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also everyone's saved conversations (CHAT_HISTORY_ENABLED).",
+       "title": "Include Chats",
+       "type": "boolean"
+      }
+     },
+     {
       "in": "header",
       "name": "X-API-Key",
       "required": false,
@@ -8874,6 +9373,18 @@
        "default": false,
        "description": "Also the audit log (AUDIT_LOG_PATH).",
        "title": "Include Audit",
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Also everyone's saved conversations (CHAT_HISTORY_ENABLED).",
+      "in": "query",
+      "name": "include_chats",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "Also everyone's saved conversations (CHAT_HISTORY_ENABLED).",
+       "title": "Include Chats",
        "type": "boolean"
       }
      },
@@ -9942,6 +10453,256 @@
      }
     },
     "summary": "Verify Stored Backup"
+   }
+  },
+  "/chats": {
+   "get": {
+    "description": "This key's conversations saved or deleted after revision ``since``, a page at a\ntime (``more``: ask again from ``revision``).",
+    "operationId": "chat_changes_chats_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9007199254740991,
+       "minimum": 0,
+       "title": "Since",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatChangesResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Chat Changes"
+   }
+  },
+  "/chats/{chat_id}": {
+   "delete": {
+    "description": "Delete it as of ``at`` (milliseconds): one edited after that is kept (409).\nRevision 0 when this key has none of that id: it is as gone as was asked for.",
+    "operationId": "delete_chat_chats__chat_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "chat_id",
+      "required": true,
+      "schema": {
+       "title": "Chat Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "at",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "title": "At",
+       "type": "number"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatRevisionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "409": {
+      "description": "It changed on the server since: read it, merge, try again."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Chat"
+   },
+   "get": {
+    "operationId": "read_chat_chats__chat_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "chat_id",
+      "required": true,
+      "schema": {
+       "title": "Chat Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatRecordResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Read Chat"
+   },
+   "put": {
+    "operationId": "save_chat_chats__chat_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "chat_id",
+      "required": true,
+      "schema": {
+       "title": "Chat Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChatSaveRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChatRevisionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "409": {
+      "description": "It changed on the server since: read it, merge, try again."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "507": {
+      "description": "CHAT_HISTORY_MAX_CONVERSATIONS reached."
+     }
+    },
+    "summary": "Save Chat"
    }
   },
   "/config": {
@@ -11557,6 +12318,99 @@
      }
     },
     "summary": "Delete Document"
+   }
+  },
+  "/documents/{filename}/calculate": {
+   "post": {
+    "operationId": "calculate_over_document_documents__filename__calculate_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "filename",
+      "required": true,
+      "schema": {
+       "title": "Filename",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CalculationQuery"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CalculationResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "description": "It can't be worked out as asked; the message says why."
+     },
+     "404": {
+      "description": "No such document."
+     },
+     "409": {
+      "description": "Originals aren't kept (RAW_DOCUMENT_DIR), or the stored one isn't the version indexed now."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     },
+     "429": {
+      "description": "Too many documents are being read; try again in a moment."
+     }
+    },
+    "summary": "Calculate Over Document"
    }
   },
   "/documents/{filename}/content": {
@@ -15288,6 +16142,124 @@
      }
     },
     "summary": "Delete Workspace"
+   }
+  },
+  "/workspaces/{name}/glossary": {
+   "get": {
+    "operationId": "workspace_glossary_workspaces__name__glossary_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GlossaryResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Workspace Glossary"
+   },
+   "put": {
+    "operationId": "put_workspace_glossary_workspaces__name__glossary_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GlossaryRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GlossaryResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Workspace Glossary"
    }
   },
   "/workspaces/{name}/settings": {

@@ -13,6 +13,8 @@ import {
   type ConversationMatch,
   type ConversationScope,
   byRecentUse,
+  lastEdit,
+  nextEdit,
 } from './chat/model';
 import { emptyStorage } from './chat/persist';
 export {
@@ -32,6 +34,7 @@ export {
   TITLE_MAX_CHARS,
   PERSISTED_SOURCE_TEXT_TURNS,
   lastEdit,
+  nextEdit,
   deriveTitle,
   emptyConversation,
   byRecentUse,
@@ -122,7 +125,7 @@ export function updateTurn(
         ? {
             ...conversation,
             turns: conversation.turns.map((turn) => (turn.id === turnId ? change(turn) : turn)),
-            editedAt: now,
+            editedAt: nextEdit(conversation, now),
           }
         : conversation,
     ),
@@ -133,7 +136,11 @@ export function withoutConversation(
   id: string,
   at: number,
 ): ChatStorageV2 {
-  const deleted = [...(storage.deleted ?? []).filter((entry) => entry.id !== id), { id, at }];
+  // Never before its last edit, which another device's clock may have put ahead of this
+  // one's: the delete was refused as older, and the conversation came back.
+  const gone = storage.conversations.find((conversation) => conversation.id === id);
+  const when = gone ? Math.max(at, lastEdit(gone)) : at;
+  const deleted = [...(storage.deleted ?? []).filter((entry) => entry.id !== id), { id, at: when }];
   const remaining = storage.conversations.filter((conversation) => conversation.id !== id);
   if (remaining.length === 0) return { ...emptyStorage(), deleted };
   const activeConversationId =
@@ -154,7 +161,8 @@ export function withConversationRestored(
   const others = storage.conversations.filter((candidate) => candidate.id !== conversation.id);
   // Re-stamped as edited now: a merge with another tab must take it over the
   // tombstone that tab may already have.
-  const now = Date.now();
+  const tombstone = storage.deleted?.find((entry) => entry.id === conversation.id);
+  const now = Math.max(nextEdit(conversation), (tombstone?.at ?? 0) + 1);
   const restored = { ...conversation, editedAt: now, ...(usedNow ? { updatedAt: now } : {}) };
   return {
     ...storage,

@@ -270,7 +270,7 @@ def backfill_citations(answer: str, chunks: Sequence[RerankedChunk]) -> str | No
     if not chunks or cited_numbers(answer, len(chunks)):
         return None
     # Asked twice per answer (will_call_llm_for_citations, then finalize_citations).
-    return _backfill(answer, tuple(chunk.expanded_text or chunk.text for chunk in chunks))
+    return _backfill(answer, tuple(chunk.prompt_text for chunk in chunks))
 
 
 @functools.lru_cache(maxsize=16)

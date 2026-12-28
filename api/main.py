@@ -81,6 +81,7 @@ from api.request_guard import RequestGuardMiddleware
 from api.request_id import RequestIdMiddleware
 from api.restore import DrillReport
 from api.routes import backup as backup_routes
+from api.routes import chats as chats_routes
 from api.routes import documents as documents_routes
 from api.routes import documents_write as documents_write_routes
 from api.routes import extraction as extraction_routes
@@ -1243,6 +1244,7 @@ def register_routes(app: FastAPI) -> None:
     workspaces_routes.register(app)
     watch_routes.register(app)
     shares_routes.register(app)
+    chats_routes.register(app)
     extraction_routes.register(app)
     openai_compat_routes.register(app)
 

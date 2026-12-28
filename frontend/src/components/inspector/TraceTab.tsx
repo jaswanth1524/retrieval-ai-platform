@@ -210,6 +210,13 @@ function TraceTab({ trace }: TraceTabProps) {
         </div>
       )}
 
+      {trace.glossary_terms && trace.glossary_terms.length > 0 && (
+        <div className="trace-tab__note" data-testid="trace-word-list">
+          <p className="trace-tab__note-label mono">word list</p>
+          <p className="mono">{trace.glossary_terms.join('; ')}</p>
+        </div>
+      )}
+
       {trace.condensed_question && (
         <div className="trace-tab__note">
           <p className="trace-tab__note-label mono">condensed query</p>

@@ -5,7 +5,9 @@ imports, migration and setup.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -130,6 +132,15 @@ def cmd_new_key(args: argparse.Namespace, out: TextIO) -> int:
         return 2
     key = "drk_" + secrets.token_urlsafe(32)
     workspaces = args.allow or ["*"]
+    if args.json:
+        entry = {
+            "name": args.name,
+            "sha256": hashlib.sha256(key.encode()).hexdigest(),
+            "level": "read" if args.read else "full",
+            "workspaces": workspaces,
+        }
+        print(json.dumps({"key": key, "entry": entry}), file=out)
+        return 0
     listed = ", ".join(json.dumps(name) for name in workspaces)
     print(f"Key for {args.name} (shown once; give it to them as their X-API-Key):", file=out)
     print(f"  {key}", file=out)
@@ -837,7 +848,7 @@ def cmd_migrate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         client.use_workspace("")
         extras = {
             f"include_{part}": "true"
-            for part in ("shares", "audit")
+            for part in ("shares", "audit", "chats")
             if getattr(args, f"include_{part}")
         }
         written = (
@@ -942,6 +953,85 @@ def cmd_settings(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     for key, value in sorted(result.get("effective", {}).items()):
         mark = "" if own.get(key) is None else "  (this workspace's)"
         print(f"{key} = {json.dumps(value)}{mark}", file=out)
+    return 0
+
+
+# What ends the first cell of a CSV: Excel writes ";" where a comma is a decimal's.
+_FIRST_CELL_RE = re.compile(r'\s*(?:"(?:[^"]|"")*"|[^,;\t\r\n]*)([,;\t])')
+
+
+def _glossary_rows(path: str) -> list[tuple[str, str]]:
+    """``term,meaning`` rows of a CSV file (- for stdin), with commas, semicolons or tabs
+    between them; a "term" heading is skipped."""
+
+    if path == "-":
+        text = sys.stdin.read()
+    else:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    first = _FIRST_CELL_RE.match(text)
+    reader = csv.reader(io.StringIO(text), delimiter=first[1] if first else ",")
+    rows = [row for row in reader if any(cell.strip() for cell in row)]
+    if rows and rows[0][0].strip().casefold() == "term":
+        rows = rows[1:]
+    return [(row[0].strip(), ", ".join(c.strip() for c in row[1:] if c.strip())) for row in rows]
+
+
+def cmd_glossary(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """A workspace's word list: ``list`` it; ``set TERM=MEANING...`` adds or changes
+    entries (``TERM=`` removes one); ``import FILE.csv`` adds a file's."""
+
+    name = args.name or client.workspace or "default"
+    if args.action == "list":
+        entries = client.glossary(name)
+    else:
+        if args.action == "import":
+            if len(args.values) != 1:
+                print("error: import takes one CSV file (term,meaning)", file=sys.stderr)
+                return 2
+            try:
+                changes = _glossary_rows(args.values[0])
+            except (OSError, UnicodeDecodeError, csv.Error) as exc:
+                print(f"error: can't read {args.values[0]}: {exc}", file=sys.stderr)
+                return 2
+            bad = next((term for term, meaning in changes if not term or not meaning), None)
+            if bad is not None:
+                print(f"error: {bad!r} needs both a term and its meaning", file=sys.stderr)
+                return 2
+        else:
+            changes = []
+            for pair in args.values:
+                # At the first " = ", as the list is printed: a term may hold a "=".
+                spaced = re.search(r"(?<=\S)\s+=\s", pair)
+                at = pair.index("=", spaced.start()) if spaced else pair.find("=")
+                term, sep, meaning = pair[: max(at, 0)], at >= 0, pair[at + 1 :]
+                if not sep or not term.strip():
+                    print(f"error: expected TERM=MEANING, got {pair!r}", file=sys.stderr)
+                    return 2
+                changes.append((term.strip(), meaning.strip()))
+        if not changes:
+            print("error: nothing to change", file=sys.stderr)
+            return 2
+        kept = (
+            {}
+            if args.replace
+            else {entry["term"].casefold(): dict(entry) for entry in client.glossary(name)}
+        )
+        for term, meaning in changes:
+            kept[term.casefold()] = {"term": term, "meaning": meaning}
+        saved = client.set_glossary(name, [e for e in kept.values() if e["meaning"]])
+        entries = list(saved.get("entries", []))
+        if entries and saved.get("kept") is False:
+            print(
+                "note: the server keeps it only until it restarts (set GLOSSARY_PATH)",
+                file=sys.stderr,
+            )
+    if args.json:
+        print(json.dumps(entries), file=out)
+        return 0
+    for entry in entries:
+        print(f"{entry['term']} = {entry['meaning']}", file=out)
+    if not entries:
+        print("the word list is empty", file=out)
     return 0
 
 

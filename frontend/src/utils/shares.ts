@@ -29,6 +29,8 @@ function sharedSource(source: CitationResponse): CitationResponse {
     chunk_id: source.chunk_id,
     text: source.text,
     ...(source.spans?.length ? { spans: source.spans } : {}),
+    // Worked out again by the server, which doesn't take this one's word for it.
+    ...(source.calculation ? { calculation: source.calculation } : {}),
     ...(source.rerank_score != null ? { rerank_score: source.rerank_score } : {}),
   };
 }

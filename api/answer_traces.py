@@ -257,6 +257,9 @@ class TraceRecording:
             weak_matches=phase.below_min_score,
             history_message_count=history_message_count,
             query_variants=phase.query_variants,
+            glossary_terms=getattr(self, "_word_list_terms", lambda *_: [])(
+                question, condensed_question
+            ),
             citation_retry_used=citation_retry_used,
             citation_backfilled=citation_backfilled,
             unsupported_claims=unsupported_claims,

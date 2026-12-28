@@ -7,6 +7,7 @@ import functools
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 from fastapi import HTTPException
 
@@ -73,12 +74,23 @@ def original_still_stored(
     return check
 
 
-def staleness(settings: AppSettings, token_counter: object) -> Callable[[DocumentMetadata], bool]:
-    """The one staleness rule the listing, bulk re-index and AUTO_REINDEX_STALE share."""
+def staleness(
+    settings: AppSettings, token_counter: object
+) -> Callable[[str, DocumentMetadata], bool]:
+    """The one staleness rule the listing, bulk re-index and AUTO_REINDEX_STALE share:
+    of a document's name (its type has a revision of its own) and metadata."""
 
-    fingerprint = chunking_fingerprint(settings)
     counter_mode = str(getattr(token_counter, "mode", "unknown"))
-    return lambda meta: meta.is_stale(fingerprint, counter_mode)
+    # One hash per type, not one per document: a listing asks for every one of them.
+    by_type: dict[str, str] = {}
+
+    def is_stale(name: str, meta: DocumentMetadata) -> bool:
+        suffix = PurePosixPath(name).suffix.lower()
+        if suffix not in by_type:
+            by_type[suffix] = chunking_fingerprint(settings, name)
+        return meta.is_stale(by_type[suffix], counter_mode)
+
+    return is_stale
 
 
 def unchanged_since_fetch(
@@ -335,7 +347,7 @@ def reindex_stale(
     no_original: list[str] = []
     for name, meta in sorted(metadata.items()):
         # Incomplete documents too: re-indexing from the original is their repair.
-        if not (is_stale(meta) or meta.incomplete):
+        if not (is_stale(name, meta) or meta.incomplete):
             continue
         if skip is not None and skip(name):
             skipped.append(name)
@@ -478,14 +490,17 @@ def reindex_from_original(
     return accepted
 
 
-def require_raw_store(raw_store: RawDocumentStore | None) -> RawDocumentStore:
-    """The raw store, or a 409: re-indexing reads originals only kept when it's on."""
+def require_raw_store(
+    raw_store: RawDocumentStore | None, what: str = "Re-indexing"
+) -> RawDocumentStore:
+    """The raw store, or a 409: ``what`` was asked for reads originals only kept when
+    it's on."""
 
     if raw_store is None:
         raise HTTPException(
             status_code=409,
             detail=(
-                "Re-indexing needs stored originals: set RAW_DOCUMENT_DIR, then upload "
+                f"{what} needs stored originals: set RAW_DOCUMENT_DIR, then upload "
                 "documents again once so their originals are kept."
             ),
         )

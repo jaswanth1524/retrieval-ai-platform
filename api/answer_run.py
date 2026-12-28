@@ -19,6 +19,7 @@ from api.answer_events import (
     DoneEvent,
     StreamEvent,
 )
+from api.calculation import Calculation
 from api.generation import (
     ChatGenerator,
     ChatMessage,
@@ -397,6 +398,9 @@ class AnswerRun:
     history: list[ChatMessage] = field(default_factory=list)
     condensed_question: str | None = None
     condense_note: str | None = None
+    # A figure worked out for the question (SPREADSHEET_CALCULATIONS), and the passage
+    # of the sheet it is said beside: workspace, filename, page.
+    calculation: tuple[tuple[str | None, str, int], Calculation] | None = None
     # The answer streamed so far (kept on the trace of a stream that broke off).
     parts: list[str] = field(default_factory=list)
     # The answer's prompt once generation starts: kept on the trace of a stream that

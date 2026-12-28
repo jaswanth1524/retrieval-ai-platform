@@ -22,6 +22,7 @@ from typing import Any, Protocol
 from fastembed.common.model_description import ModelSource
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 
+from api.calculation import Calculation
 from api.chunking import sentence_spans
 from api.documents import contextual_text
 from api.model_files import colocate
@@ -57,6 +58,13 @@ class CrossEncoderModel(Protocol):
     ) -> Iterable[float]: ...
 
 
+# Said to the model after a calculation: the passage's rows are a few of those it used.
+CALCULATION_NOTE = (
+    "It answers the question; the rows below are only examples from the sheet, so don't "
+    "count or add them up."
+)
+
+
 @dataclass(frozen=True)
 class RerankedChunk:
     """A retrieval candidate after cross-encoder reranking.
@@ -89,6 +97,19 @@ class RerankedChunk:
     workspace: str | None = None
     # Its document's tags, from the search hit (ARCHIVED_DOCUMENT_PENALTY reads them).
     tags: tuple[str, ...] = ()
+    # A figure worked out over its whole sheet for this question
+    # (SPREADSHEET_CALCULATIONS): the prompt says it above the passage.
+    calculation: Calculation | None = None
+
+    @property
+    def prompt_text(self) -> str:
+        """What the answering prompt says under this passage's header, which is also what
+        an answer's figures are checked against."""
+
+        text = self.expanded_text if self.expanded_text is not None else self.text
+        if self.calculation is None:
+            return text
+        return f"{self.calculation.text} {CALCULATION_NOTE}\n{text}"
 
 
 _custom_model_lock = threading.Lock()

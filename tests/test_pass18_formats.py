@@ -39,7 +39,8 @@ def test_json_lines_are_one_section_per_record_and_a_bad_line_is_named() -> None
 
 
 def test_xml_is_read_for_its_text_and_a_dtd_is_refused() -> None:
-    assert _texts("f.xml", b"<a><b>Hello</b><c>World</c></a>") == ["Hello", "World"]
+    prose = b"<a><p>Book it early.</p><p>Then pay.</p></a>"
+    assert _texts("f.xml", prose) == ["Book it early.", "Then pay."]
     with pytest.raises(DocumentParseError, match="DTD"):
         parse_document_bytes("x.xml", b'<!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>')
 

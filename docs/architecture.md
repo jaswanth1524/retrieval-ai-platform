@@ -93,6 +93,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 - `api/settings.py`, `api/qdrant_schema.py`: backend configuration and Qdrant collection schema/versioning helpers.
 - `api/documents.py`, `api/parsers/`, `api/chunking.py`: the chunk model and a suffix → parser table; one parser module per format (PDF, DOCX, HTML, CSV, text/Markdown, EPUB, email, XLSX, PPTX); token-aware sentence windowing.
 - `api/parse_isolation.py`: parses each upload in a child process with a time limit.
+- `api/named_rows.py`: spreadsheet rows that hold a value the question names, repeated after the passages.
 - `api/summarize.py`: whole-document summaries and comparisons.
 - `api/url_fetch.py`: the SSRF-guarded URL fetcher behind `POST /documents/from-url` and refresh.
 - `api/watch.py`: the watched-folder poller (`WATCH_DIR`), its retries and status.

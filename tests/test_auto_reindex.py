@@ -72,7 +72,9 @@ def _stale(repository: VectorRepository, settings: AppSettings) -> list[str]:
 
     is_stale = staleness(settings, HeuristicTokenCounter())
     return sorted(
-        name for name, meta in repository.filename_metadata(settings).items() if is_stale(meta)
+        name
+        for name, meta in repository.filename_metadata(settings).items()
+        if is_stale(name, meta)
     )
 
 

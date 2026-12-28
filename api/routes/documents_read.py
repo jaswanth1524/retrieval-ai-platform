@@ -7,6 +7,8 @@ import logging
 import mimetypes
 import os
 from collections.abc import Iterator
+from dataclasses import asdict
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Annotated
 
@@ -29,7 +31,7 @@ from api.documents import (
 )
 from api.metrics import corpus_documents
 from api.original_details import record_missing_details
-from api.parse_isolation import parse_with_limit
+from api.parse_isolation import parse_with_limit, read_with_limit
 from api.repository import DocumentMetadata
 from api.routes.deps import (
     RawDocumentStoreDep,
@@ -38,11 +40,13 @@ from api.routes.deps import (
     VectorRepositoryDep,
 )
 from api.routes.documents_common import _preview_slots
-from api.routes.responses import content_chunk
+from api.routes.responses import content_chunk, table_query
 from api.schemas import (
     DOCUMENT_PAGE_MAX,
     REQUEST_FILENAME_MAX_CHARS,
     REQUEST_TAG_MAX_CHARS,
+    CalculationQuery,
+    CalculationResponse,
     DocumentContentResponse,
     DocumentListResponse,
     DocumentOutlineResponse,
@@ -59,6 +63,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.streaming import ClosingStreamingResponse
+from api.table_query import calculate
 from api.url_fetch import (
     loggable_url,
 )
@@ -153,7 +158,7 @@ def list_documents(
     if any(value is not None for value in (limit, cursor, prefix, tag, q)):
         # Over every document, not this page: a client asking for one page (a status
         # line) read len(stale_filenames) and never saw more than the page held.
-        stale_total = sum(1 for meta in metadata.values() if is_stale(meta))
+        stale_total = sum(1 for name, meta in metadata.items() if is_stale(name, meta))
         metadata, total, next_cursor = _page(metadata, limit, cursor, prefix, tag, q)
     listing = DocumentListResponse(
         total=total,
@@ -171,7 +176,7 @@ def list_documents(
             for name, meta in metadata.items()
             if meta.uploaded_at is not None
         },
-        stale_filenames=sorted(name for name, meta in metadata.items() if is_stale(meta)),
+        stale_filenames=sorted(name for name, meta in metadata.items() if is_stale(name, meta)),
         incomplete_filenames=sorted(name for name, meta in metadata.items() if meta.incomplete),
         duplicate_groups=duplicate_groups(metadata),
         reindexable_filenames=sorted(set(metadata) & stored_originals),
@@ -378,6 +383,58 @@ async def document_version_text(
         version=version,
         sections=sections,
         truncated=room <= 0 and sum(len(s.text) for s in parsed) > VERSION_TEXT_MAX_CHARS,
+    )
+
+
+# A figure over a whole sheet (api/table_query.py): no model, no search. A POST only for
+# its body; it changes nothing, so the read key may ask (it can read the original).
+@router.post(
+    "/documents/{filename:path}/calculate",
+    response_model=CalculationResponse,
+    dependencies=[Depends(require_api_key)],
+    responses={
+        400: {"description": "It can't be worked out as asked; the message says why."},
+        404: {"description": "No such document."},
+        409: {
+            "description": "Originals aren't kept (RAW_DOCUMENT_DIR), or the stored one "
+            "isn't the version indexed now."
+        },
+        429: {"description": "Too many documents are being read; try again in a moment."},
+    },
+)
+async def calculate_over_document(
+    filename: str,
+    request: CalculationQuery,
+    raw_store: RawDocumentStoreDep,
+    repository: VectorRepositoryDep,
+    settings: SettingsDep,
+) -> CalculationResponse:
+    store = require_raw_store(raw_store, "A calculation")
+    name = stored_filename(filename)
+    content = await run_in_threadpool(store.read, name)
+    if content is None:
+        raise DocumentNotFoundError(f"No stored original of '{name}'.")
+    indexed = await run_in_threadpool(repository.content_sha256_of, settings, name)
+    if indexed is not None and indexed != hashlib.sha256(content).hexdigest():
+        raise HTTPException(
+            status_code=409,
+            detail=f"The stored original of '{name}' isn't the version indexed now: "
+            "re-index it, or upload it again.",
+        )
+    if not _preview_slots.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many documents are being read. Try again in a moment.",
+            headers={"Retry-After": "5"},
+        )
+    try:
+        result = await run_in_threadpool(
+            read_with_limit, partial(calculate, table_query(request)), name, content, settings
+        )
+    finally:
+        _preview_slots.release()
+    return CalculationResponse(
+        **{**asdict(result), "query": asdict(result.query), "rows_used": result.rows_used}
     )
 
 

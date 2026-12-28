@@ -57,6 +57,7 @@ import { useInspectorTarget } from './hooks/useInspectorTarget';
 import { useRailLists } from './hooks/useRailLists';
 import { useThemePreference } from './hooks/useThemePreference';
 import { useAppBoot } from './hooks/useAppBoot';
+import { useServerHistory } from './hooks/useServerHistory';
 import { useWorkspaces } from './hooks/useWorkspaces';
 import { useBackupActions } from './hooks/useBackupActions';
 import { useConversationFileImport } from './hooks/useConversationFileImport';
@@ -211,6 +212,7 @@ function App() {
     historyReady,
     trashedVersion,
     allConversationsJson,
+    historyPort,
   } = useChat();
   // A deleted conversation's unsent draft goes with it, whichever tab deleted it. After
   // the composer has saved it on the switch away, hence an effect on the list. Not
@@ -325,6 +327,12 @@ function App() {
     onConfig: applyConfig,
     beforeListing: (signal) => dropRememberedIfGone(signal),
   });
+  const serverHistory = useServerHistory(
+    Boolean(config?.chat_history_enabled),
+    historyPort.storage,
+    pending,
+    historyPort,
+  );
   const readOnly = access === 'read';
   const workspacesEnabled = Boolean(config?.workspaces_enabled);
   const {
@@ -845,12 +853,37 @@ function App() {
     if (!persistPartial) dismissToast('persist-partial');
   }, [persistError, persistPartial, pushToast, dismissToast]);
 
+  // Once per browser and key: may the chats already here go to the server?
+  const { question: historyQuestion, choose: chooseHistory } = serverHistory;
+  useEffect(() => {
+    if (!historyQuestion) {
+      dismissToast('server-history');
+      return;
+    }
+    const { count, shared } = historyQuestion;
+    pushToast({
+      id: 'server-history',
+      tone: 'info',
+      title: shared ? 'Keep your chats on this server too?' : `Keep ${count === 1 ? 'the chat' : `the ${count} chats`} in this browser on the server too?`,
+      body: shared
+        ? 'Everyone who uses this server would see them, and you would see theirs. You can change this in Settings.'
+        : 'They then open on any device that uses your key. You can change this in Settings.',
+      sticky: true,
+      action: { label: 'Keep them', run: () => chooseHistory('all') },
+      secondary: shared
+        ? { label: 'This browser only', run: () => chooseHistory('off') }
+        : { label: 'Only new ones', run: () => chooseHistory('new') },
+    });
+  }, [historyQuestion, chooseHistory, pushToast, dismissToast]);
+
   // Now and then, a reminder that the history lives only in this browser (after the
   // full history loaded, once per session at most, and only when there is some to lose).
   const historyReminderCheckedRef = useRef(false);
   useEffect(() => {
-    if (!historyReady || historyReminderCheckedRef.current) return;
+    if (!historyReady || !config || historyReminderCheckedRef.current) return;
     historyReminderCheckedRef.current = true;
+    // Not where the server keeps them too.
+    if (config.chat_history_enabled) return;
     const count = conversations.filter((conversation) => conversation.turnCount > 0).length;
     if (!takeHistoryReminder(count)) return;
     pushToast({
@@ -860,7 +893,7 @@ function App() {
       body: 'Clearing site data or switching devices loses it. Export a copy now and then.',
       action: { label: 'Export all', run: () => exportAllRef.current() },
     });
-  }, [historyReady, conversations, pushToast]);
+  }, [historyReady, config, conversations, pushToast]);
   const exportAllRef = useRef<() => void>(() => undefined);
 
   const {
@@ -1748,6 +1781,7 @@ function App() {
             showAdmin: access === 'full' || access === 'open',
             keyName,
             keyWorkspaces,
+            serverHistory,
             onRestored: followRestoredJobs,
             overrides: advancedOptions,
             onOverridesChange: updateAdvancedOptions,

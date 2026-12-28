@@ -17,12 +17,15 @@ from api import imports
 from api.answer_cache import AnswerCache
 from api.audit import audit
 from api.batch_jobs import batch_job_store
+from api.chat_history import ChatHistoryStore
 from api.corpus import bump_corpus_generation, forget_corpus
 from api.dependencies import (
     clear_workspace_raw_stores,
     get_answer_cache,
     get_app_settings,
+    get_chat_history_store,
     get_feedback_store,
+    get_glossary_store,
     get_ingest_job_store,
     get_query_log_store,
     get_share_store,
@@ -34,6 +37,7 @@ from api.dependencies import (
     require_full_key,
 )
 from api.feedback import FeedbackStore
+from api.glossary import GlossaryStore, clean_entries
 from api.ingestion import ingest_sequencer
 from api.jobs import JobStore
 from api.keys import KeyGrant
@@ -45,6 +49,9 @@ from api.repository import forget_metadata
 from api.routes.deps import QdrantClientDep, VectorRepositoryDep
 from api.routes.extraction import extraction_store
 from api.schemas import (
+    GlossaryItem,
+    GlossaryRequest,
+    GlossaryResponse,
     WorkspaceCreateRequest,
     WorkspaceListResponse,
     WorkspaceResponse,
@@ -89,6 +96,7 @@ def _name(raw: str, *, new: bool = False) -> str:
 
 
 WorkspaceSettingsStoreDep = Annotated[WorkspaceSettingsStore, Depends(get_workspace_settings_store)]
+GlossaryStoreDep = Annotated[GlossaryStore, Depends(get_glossary_store)]
 GrantDep = Annotated[KeyGrant, Depends(request_grant)]
 
 
@@ -124,6 +132,15 @@ def _settings_response(
         effective=WorkspaceSettingsRequest(
             **{field: own.get(field, getattr(target, field)) for field in WORKSPACE_SETTING_FIELDS}
         ),
+    )
+
+
+def _glossary_response(target: AppSettings, store: GlossaryStore) -> GlossaryResponse:
+    workspace = workspace_of(target)
+    return GlossaryResponse(
+        workspace=workspace or "default",
+        entries=[GlossaryItem(term=e.term, meaning=e.meaning) for e in store.get(workspace)],
+        kept=bool(target.glossary_path),
     )
 
 
@@ -182,6 +199,8 @@ def _forget_rows(
     jobs: JobStore,
     workspace_settings: WorkspaceSettingsStore | None = None,
     shares: ShareStore | None = None,
+    word_lists: GlossaryStore | None = None,
+    chats: ChatHistoryStore | None = None,
 ) -> dict[str, int]:
     """Remove a deleted workspace's rows from every store keyed by workspace, so one
     created again under its name starts empty (its ratings, asked questions, traces and
@@ -198,6 +217,8 @@ def _forget_rows(
             "settings",
             workspace_settings.delete_workspace if workspace_settings is not None else None,
         ),
+        ("chats", chats.delete_workspace if chats is not None else None),
+        ("glossary", word_lists.delete_workspace if word_lists is not None else None),
         # A legacy workspace named "default" files its shares under the default
         # workspace's label: deleting "its" shares deleted the default workspace's.
         (
@@ -312,6 +333,48 @@ def put_workspace_settings(
     return _settings_response(target, store)
 
 
+# The workspace's word list ("PTO" means "annual leave"): read with any key, changed with
+# the full key. No cache is emptied: the entries a question uses are part of its key.
+@router.get(
+    "/workspaces/{name}/glossary",
+    response_model=GlossaryResponse,
+    dependencies=[Depends(require_api_key)],
+)
+def workspace_glossary(
+    name: str,
+    settings: BaseSettingsDep,
+    client: QdrantClientDep,
+    store: GlossaryStoreDep,
+    grant: GrantDep,
+) -> GlossaryResponse:
+    _check_grant(grant, name)
+    return _glossary_response(_settings_target(settings, client, name), store)
+
+
+@router.put(
+    "/workspaces/{name}/glossary",
+    response_model=GlossaryResponse,
+    dependencies=[Depends(require_full_key)],
+)
+def put_workspace_glossary(
+    name: str,
+    request: GlossaryRequest,
+    settings: BaseSettingsDep,
+    client: QdrantClientDep,
+    store: GlossaryStoreDep,
+    grant: GrantDep,
+) -> GlossaryResponse:
+    _check_grant(grant, name)
+    target = _settings_target(settings, client, name)
+    try:
+        entries = clean_entries((item.term, item.meaning) for item in request.entries)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    store.put(workspace_of(target), entries)
+    audit("workspace.glossary", workspace=workspace_of(target), entries=len(entries))
+    return _glossary_response(target, store)
+
+
 @router.delete(
     "/workspaces/{name}",
     response_model=WorkspaceResponse,
@@ -333,8 +396,10 @@ def delete_workspace(
     traces: Annotated[TraceStore, Depends(get_trace_store)],
     jobs: Annotated[JobStore, Depends(get_ingest_job_store)],
     workspace_settings: WorkspaceSettingsStoreDep,
+    word_lists: GlossaryStoreDep,
     grant: GrantDep,
     shares: Annotated[ShareStore | None, Depends(get_share_store)],
+    chats: Annotated[ChatHistoryStore | None, Depends(get_chat_history_store)],
 ) -> WorkspaceResponse:
     _require_enabled(settings)
     _check_grant(grant, name)
@@ -396,7 +461,17 @@ def delete_workspace(
     backup = getattr(http_request.app.state, "backup", None)
     if backup is not None:
         backup.forget_workspace(name)
-    removed = _forget_rows(name, feedback, query_log, traces, jobs, workspace_settings, shares)
+    removed = _forget_rows(
+        name,
+        feedback,
+        query_log,
+        traces,
+        jobs,
+        workspace_settings,
+        shares,
+        word_lists,
+        chats,
+    )
     audit("workspace.delete", workspace=name, **{f"{k}_removed": v for k, v in removed.items()})
     return WorkspaceResponse(name=name)
 

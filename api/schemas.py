@@ -6,8 +6,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
+from api.calculation import MAX_FILTERS, NAME_MAX_CHARS, FilterTest, Operation
 from api.citations import ANSWER_STATUSES
 from api.documents import MAX_TAGS_PER_DOCUMENT
+from api.glossary import MAX_ENTRIES as GLOSSARY_MAX_ENTRIES
+from api.glossary import MAX_MEANING_CHARS as GLOSSARY_MEANING_MAX_CHARS
+from api.glossary import MAX_TERM_CHARS as GLOSSARY_TERM_MAX_CHARS
 from api.settings import SUMMARY_DOCUMENTS_LIMIT, AnswerFormat, normalize_answer_language
 from api.tracing import TRACE_DROP_REASONS
 
@@ -68,6 +72,10 @@ RequestTag = Annotated[str, StringConstraints(max_length=REQUEST_TAG_MAX_CHARS)]
 RequestChunkId = Annotated[
     str, StringConstraints(min_length=1, max_length=REQUEST_CHUNK_ID_MAX_CHARS)
 ]
+
+
+# A sheet's or column's name, or a value, in a calculation's request.
+CALCULATION_NAME_MAX_CHARS = NAME_MAX_CHARS
 
 
 class PassageNarrowing(BaseModel):
@@ -211,6 +219,8 @@ class PublicConfigResponse(BaseModel):
     workspaces_enabled: bool = False
     # SHARES_ENABLED: answers can be shared by link (POST /shares).
     shares_enabled: bool = False
+    # CHAT_HISTORY_ENABLED: conversations can be kept on the server (/chats).
+    chat_history_enabled: bool = False
     # URL_INGEST_ENABLED: POST /documents/from-url is available.
     url_ingest_enabled: bool = False
     # ANTHROPIC_API_KEY is set (the key itself is never checked here).
@@ -670,6 +680,8 @@ class TraceCandidateResponse(BaseModel):
     sparse_rank: int | None = None
     # On an answer across workspaces: the workspace it was found in ("" the default).
     workspace: str | None = None
+    # What was worked out over its whole sheet for the prompt.
+    calculation: CitedCalculation | None = None
 
 
 class TraceSummaryResponse(BaseModel):
@@ -926,6 +938,8 @@ class TraceDetailResponse(BaseModel):
     history_message_count: int = 0
     # Alternative query phrasings used for multi-query retrieval (empty when disabled).
     query_variants: list[str] = Field(default_factory=list)
+    # The workspace's word-list entries the question used ("PTO: annual leave").
+    glossary_terms: list[str] = Field(default_factory=list)
     # True when a zero-citation answer was retried and the retry supplied citations.
     citation_retry_used: bool = False
     # True when a zero-citation answer had citations added by matching its sentences to
@@ -1105,6 +1119,71 @@ class CitationSpanResponse(BaseModel):
     quote: str
 
 
+class CalculationFilter(BaseModel):
+    """One condition on a sheet's rows. Numbers compare as numbers and dates
+    (YYYY-MM-DD) as dates; text is matched whatever its letter case."""
+
+    column: str = Field(min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
+    test: FilterTest = "equals"
+    value: str = Field(min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
+
+
+class CalculationQuery(BaseModel):
+    """A calculation over every row of a spreadsheet's sheet."""
+
+    operation: Operation
+    # The column to take it of; may be left out only for "count" (the rows themselves).
+    column: str | None = Field(default=None, min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
+    # May be left out when only one sheet has the columns named.
+    sheet: str | None = Field(default=None, min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
+    filters: list[CalculationFilter] = Field(default=[], max_length=MAX_FILTERS)
+    # A column to give one result for each value of.
+    group_by: str | None = Field(default=None, min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
+
+
+class CalculationGroupResponse(BaseModel):
+    group: str
+    # null: no row of the group has a number in the column.
+    value: str | None
+    rows_used: int
+
+
+class CalculationResponse(BaseModel):
+    """POST /documents/{filename}/calculate."""
+
+    filename: str
+    # What was worked out, with the sheet and the columns as the file names them.
+    query: CalculationQuery
+    # As the sheet writes it ("$1,200.30", "25%"); null when no row had a number.
+    value: str | None
+    # Rows the filters let through, and those of them with no number in the column.
+    rows_matched: int
+    rows_skipped: int
+    rows_used: int
+    # Rows that are totals themselves, left out of the calculation.
+    total_rows: int
+    # The rows it was worked out from, by their number in the sheet: "4-9, 12".
+    rows: str
+    # With `group_by`: one result per value, the largest first.
+    groups: list[CalculationGroupResponse] = []
+    # "min" and "max": the first rows holding the value.
+    held_by: list[str] = []
+    # What reading the file left out (hidden rows).
+    notes: list[str] = []
+
+
+class CitedCalculation(BaseModel):
+    """A figure an answer took from a calculation over the cited passage's whole sheet
+    (SPREADSHEET_CALCULATIONS)."""
+
+    query: CalculationQuery
+    value: str | None
+    rows_used: int
+    rows_skipped: int
+    # The calculation in words, as the model read it.
+    text: str
+
+
 class CitationResponse(BaseModel):
     """Citation metadata returned with an answer."""
 
@@ -1125,6 +1204,8 @@ class CitationResponse(BaseModel):
     # On an answer across workspaces (`workspaces`): the workspace the passage is in
     # ("" the default); open it there.
     workspace: str | None = None
+    # The figure was worked out over the passage's whole sheet, not read in it.
+    calculation: CitedCalculation | None = None
 
 
 class ChatCompletionResponseMessage(BaseModel):
@@ -1406,6 +1487,26 @@ class WorkspaceSettingsResponse(BaseModel):
     workspace: str
     settings: WorkspaceSettingsRequest
     effective: WorkspaceSettingsRequest
+
+
+class GlossaryItem(BaseModel):
+    """One word-list entry: people ask with ``term``, the documents say ``meaning``."""
+
+    term: str = Field(min_length=1, max_length=GLOSSARY_TERM_MAX_CHARS)
+    meaning: str = Field(min_length=1, max_length=GLOSSARY_MEANING_MAX_CHARS)
+
+
+class GlossaryRequest(BaseModel):
+    """A workspace's word list (PUT /workspaces/{name}/glossary), replaced whole."""
+
+    entries: list[GlossaryItem] = Field(max_length=GLOSSARY_MAX_ENTRIES)
+
+
+class GlossaryResponse(BaseModel):
+    workspace: str
+    entries: list[GlossaryItem]
+    # False: only in the server's memory (no GLOSSARY_PATH), so a restart loses it.
+    kept: bool = True
 
 
 class WorkspaceListResponse(BaseModel):
@@ -1775,6 +1876,8 @@ class RecheckSource(BaseModel):
     source_number: int = Field(ge=1)
     filename: RequestFilename
     chunk_id: str = Field(min_length=1, max_length=128)
+    # The source's calculation (its `query`), done again over the document as it is now.
+    calculation: CalculationQuery | None = None
 
 
 class RecheckRequest(BaseModel):
@@ -2181,6 +2284,47 @@ class ShareSummaryResponse(BaseModel):
     # The name of the key that shared it (API_KEYS_FILE), "full"/"read", or "open".
     created_by: str
     turns: int
+
+
+class ChatSaveRequest(BaseModel):
+    """PUT /chats/{id}: a whole conversation, as the UI keeps it."""
+
+    # The revision this copy was made from; 0 when the server had none.
+    base_revision: int = Field(default=0, ge=0)
+    conversation: dict[str, Any]
+
+
+class ChatRevisionResponse(BaseModel):
+    revision: int
+
+
+class ChatRecordResponse(BaseModel):
+    """One conversation as the server has it; ``conversation`` is null once deleted."""
+
+    id: str
+    revision: int
+    # When it was deleted, in the client's milliseconds.
+    deleted_at: float | None = None
+    conversation: dict[str, Any] | None = None
+
+
+class ChatChangesResponse(BaseModel):
+    """GET /chats: what changed since a revision, oldest change first."""
+
+    # Whose history this is (the key's name), and whether everyone who uses this server
+    # shares it (one key for all, or none).
+    owner: str
+    shared: bool
+    # Names this history. Another one than last time (another key, or the server's file
+    # was lost), or a ``revision`` below the one asked from: start over from 0.
+    history: str
+    # Ask again from here; ``more``: at once, this was one page of it.
+    revision: int
+    more: bool = False
+    # How long a delete is remembered. A client away for longer can't tell a deleted
+    # conversation from one the server never had.
+    tombstone_days: int
+    chats: list[ChatRecordResponse]
 
 
 class ShareListResponse(BaseModel):

@@ -36,6 +36,7 @@ from api.answer_run import (
     usage_dict,
 )
 from api.audit import actor_name
+from api.calculation import Calculation
 from api.citations import (
     answer_status,
     normalize_citation_markers,
@@ -240,6 +241,11 @@ class StreamingAnswers(PipelineCore):
                     rerank_score=candidate.rerank_score or 0.0,
                     page_end=_int_or_none(found.get("page_end")),
                     chunk_ordinal=_int_or_none(found.get("chunk_ordinal")),
+                    calculation=(
+                        Calculation.from_dict(candidate.calculation)
+                        if candidate.calculation
+                        else None
+                    ),
                 )
             )
         return ContinuePlan(trace, _with_neighbour_text(chunks, trace, self._repository, settings))
@@ -630,6 +636,7 @@ class StreamingAnswers(PipelineCore):
             expansion=expansion,
             parts=decomposition,
         )
+        yield from self._with_calculation(run, effective_settings, phase, should_stop)
         prompt_question, fitted = self._fit_prompt(run, effective_settings, phase)
         return effective_settings, phase, condense_ms, prompt_question, fitted
 

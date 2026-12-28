@@ -24,11 +24,13 @@ from starlette.types import Receive, Scope, Send
 
 from api.audit import audit
 from api.audit_log import AuditLog
+from api.chat_history import ChatHistoryStore
 from api.chunking import TokenCounter
 from api.corpus import bump_corpus_generation
 from api.dependencies import (
     get_app_settings,
     get_audit_log,
+    get_chat_history_store,
     get_embedding_provider,
     get_share_store,
     get_workspace_settings_store,
@@ -37,12 +39,14 @@ from api.dependencies import (
     require_full_key,
 )
 from api.embeddings import LocalEmbeddingProvider
+from api.glossary import clean_entries, glossary_store
 from api.imports import BackgroundImport, adopt_upload, spool_directory, spool_upload
 from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
 from api.ingestion import ingest_sequencer
 from api.migrate import (
     AUDIT_MEMBER,
+    CHATS_MEMBER,
     SHARES_MEMBER,
     MigrateError,
     PackCancelled,
@@ -101,11 +105,18 @@ AuditLogDep = Annotated[AuditLog | None, Depends(get_audit_log)]
 IncludeShares = Annotated[
     bool, Query(description="Also every shared answer (SHARES_ENABLED), links and all.")
 ]
+ChatHistoryStoreDep = Annotated[ChatHistoryStore | None, Depends(get_chat_history_store)]
+IncludeChats = Annotated[
+    bool, Query(description="Also everyone's saved conversations (CHAT_HISTORY_ENABLED).")
+]
 IncludeAudit = Annotated[bool, Query(description="Also the audit log (AUDIT_LOG_PATH).")]
 
 
 def _extras(
-    shares: ShareStore | None, audit_log: AuditLog | None, wanted: tuple[bool, bool]
+    shares: ShareStore | None,
+    audit_log: AuditLog | None,
+    chats: ChatHistoryStore | None,
+    wanted: tuple[bool, bool, bool],
 ) -> dict[str, Iterator[str]]:
     """The opt-in members asked for; a 400 for one whose store is off here."""
 
@@ -118,6 +129,13 @@ def _extras(
         if audit_log is None:
             raise HTTPException(status_code=400, detail="The audit log is off (AUDIT_LOG_PATH).")
         extras[AUDIT_MEMBER] = audit_log.export_lines()
+    if wanted[2]:
+        if chats is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Chat history on the server is off (CHAT_HISTORY_ENABLED).",
+            )
+        extras[CHATS_MEMBER] = chats.export_lines()
     return extras
 
 
@@ -126,6 +144,7 @@ def _import_extras(
     server: _Server,
     shares: ShareStore | None,
     audit_log: AuditLog | None,
+    chats: ChatHistoryStore | None,
     status: BackgroundImport,
 ) -> None:
     """The bundle's shares and audit events, into the stores this server has on."""
@@ -144,6 +163,17 @@ def _import_extras(
                 if row.get("workspace") in here
             )
             status.note(f"shared answers: {taken} added")
+    if CHATS_MEMBER in members:
+        if chats is None:
+            status.note("chat history left out: it is off here (CHAT_HISTORY_ENABLED)")
+        else:
+            here = {workspace_of(target.settings) for target in server.targets()}
+            taken = sum(
+                chats.import_row(row)
+                for row in extra_lines(bundle, CHATS_MEMBER)
+                if row.get("workspace") in here
+            )
+            status.note(f"chat history: {taken} conversations added")
     if AUDIT_MEMBER in members:
         if audit_log is None:
             status.note("audit log left out: it is off here (AUDIT_LOG_PATH)")
@@ -233,11 +263,13 @@ def migrate_export(
     own_settings: WorkspaceSettingsStoreDep,
     shares: ShareStoreDep,
     audit_log: AuditLogDep,
+    chats: ChatHistoryStoreDep,
     include_shares: IncludeShares = False,
     include_audit: IncludeAudit = False,
+    include_chats: IncludeChats = False,
 ) -> FileResponse:
     settings = server.settings
-    extras = _extras(shares, audit_log, (include_shares, include_audit))
+    extras = _extras(shares, audit_log, chats, (include_shares, include_audit, include_chats))
     directory = _scratch(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     if not backup_routes._export_running.acquire(blocking=False):
@@ -261,6 +293,7 @@ def migrate_export(
             server.snapshots(),
             path,
             extras,
+            glossary=glossary_store(settings).get,
         )
     except MigrateError as exc:
         path.unlink(missing_ok=True)
@@ -393,11 +426,13 @@ def migrate_export_in_background(
     own_settings: WorkspaceSettingsStoreDep,
     shares: ShareStoreDep,
     audit_log: AuditLogDep,
+    chats: ChatHistoryStoreDep,
     include_shares: IncludeShares = False,
     include_audit: IncludeAudit = False,
+    include_chats: IncludeChats = False,
 ) -> MigrateExportStartedResponse:
     settings = server.settings
-    extras = _extras(shares, audit_log, (include_shares, include_audit))
+    extras = _extras(shares, audit_log, chats, (include_shares, include_audit, include_chats))
     directory = _scratch(settings)
     require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
@@ -424,6 +459,7 @@ def migrate_export_in_background(
                 path,
                 extras,
                 cancel=status.cancel,
+                glossary=glossary_store(settings).get,
             )
         except PackCancelled:
             path.unlink(missing_ok=True)
@@ -555,6 +591,7 @@ def migrate_import(
     own_settings: WorkspaceSettingsStoreDep,
     shares: ShareStoreDep,
     audit_log: AuditLogDep,
+    chats: ChatHistoryStoreDep,
 ) -> MigrateImportResponse:
     settings = server.settings
     # Before anything is copied or its directory read into memory: a bundle holds a
@@ -602,7 +639,7 @@ def migrate_import(
                         bundle, manifest, entry, server, feedback_store, own_settings, status
                     )
             if not status.cancel.is_set():
-                _import_extras(bundle, server, shares, audit_log, status)
+                _import_extras(bundle, server, shares, audit_log, chats, status)
 
     started = start_import(
         "migrate",
@@ -656,6 +693,28 @@ def _recover_closed(
         ingest_sequencer.reopen(name)
 
 
+def _unpack_glossary(
+    entry: dict[str, object],
+    settings: AppSettings,
+    name: str,
+    label: str,
+    status: BackgroundImport,
+) -> None:
+    """The workspace's word list, unless it has one here already."""
+
+    listed = entry.get("glossary")
+    if not isinstance(listed, list) or not listed:
+        return
+    store = glossary_store(settings)
+    if store.get(name):
+        status.note(f"{label}: kept the word list it already has here")
+        return
+    try:
+        store.put(name, clean_entries((str(term), str(meaning)) for term, meaning in listed))
+    except (TypeError, ValueError):
+        status.note(f"{label}: its word list was not valid here; left out")
+
+
 def _unpack_workspace(
     bundle: zipfile.ZipFile,
     manifest: dict[str, object],
@@ -705,6 +764,7 @@ def _unpack_workspace(
                 status.note(f"{label}: kept the settings it already has here")
             elif checked:
                 own_settings.put(name, checked)
+        _unpack_glossary(entry, base, name, label, status)
         collection = str(target.settings.qdrant_collection)
         points = server.client.count(collection_name=collection, exact=True).count
         backup = backup_of(bundle, entry, _scratch(base))

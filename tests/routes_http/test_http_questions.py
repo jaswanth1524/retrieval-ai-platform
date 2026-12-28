@@ -95,6 +95,7 @@ def test_question_endpoint_runs_grounded_pipeline(api_context: ApiTestContext) -
             # The fake reranker's logit 1.0, normalized.
             "rerank_score": pytest.approx(0.7310585786300049),
             "workspace": None,
+            "calculation": None,
         }
     ]
     assert api_context.reranker.seen_documents == ["guide.txt › Intro\nIntro alpha beta"]

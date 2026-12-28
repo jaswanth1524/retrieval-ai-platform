@@ -64,6 +64,7 @@ export default function AnswerSources({
           {turn.sources.map((source) => (
             <CitationCard
               key={`${turn.id}-${source.source_number}`}
+              calculation={source.calculation}
               sourceNumber={source.source_number}
               filename={source.filename}
               page={source.page}

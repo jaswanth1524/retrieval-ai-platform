@@ -156,10 +156,10 @@ def _drop_repeated_tail(before: str, after: str) -> tuple[str, bool]:
 
 # Markdown emphasis or code markers at a cut. One that closes ("**" then a line break,
 # space, punctuation or the end) belongs to the text before it; one that opens (at the
-# start or after a space) belongs to the word after it. A space between either and its
-# text breaks the markup ("**Security Policy: **" shows the asterisks).
+# start or after a space) belongs to the word after it, as a straight quote does. A
+# space between either and its text breaks the markup ("**Security Policy: **" shows the asterisks).
 _CLOSING_MARKER_RE = re.compile(r"[*_`]+(?:$|[\s.,;:!?)\]}'\"])")
-_OPENING_MARKER_RE = re.compile(r"(?:^|\s)[*_`]+$")
+_OPENING_MARKER_RE = re.compile(r"(?:^|\s)[*_`\"']+$")
 
 
 # A list item's start: "3. ", "3)", "3、" or "- " (not the figure "3.5").
@@ -242,8 +242,8 @@ def continue_text(
 
 _MARKER_AT_CUT_RE = re.compile(r"\s*\[\d+\]\s*$")
 # What follows a sentence that was whole where the answer was cut: its full stop, a new
-# line, or nothing.
-_SENTENCE_OVER_RE = re.compile(r"[ \t]*(?:\n|$|[.!?。！？])")
+# line, or nothing. Not the dot of "sales.csv" or "12.50".
+_SENTENCE_OVER_RE = re.compile(r"[ \t]*(?:\n|$|[.!?](?!\w)|[。！？])")
 
 
 def split_marker_at_cut(answer: str) -> tuple[str, str]:

@@ -81,6 +81,7 @@ def public_config(settings: AppSettings, *, ollama_available: bool) -> PublicCon
         url_ingest_enabled=settings.url_ingest_enabled,
         workspaces_enabled=settings.workspaces_enabled,
         shares_enabled=settings.shares_enabled,
+        chat_history_enabled=settings.chat_history_enabled,
         anthropic_model=settings.anthropic_model,
         allowed_request_providers=allowed_request_providers(settings),
         supported_extensions=sorted(SUPPORTED_EXTENSIONS),

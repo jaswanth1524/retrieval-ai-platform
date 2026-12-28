@@ -42,20 +42,6 @@ def test_an_email_with_no_headers_and_no_text_is_empty() -> None:
         parse_eml_document("a.eml", _email("   ", headers=""))
 
 
-def test_attachments_are_counted_in_the_log_not_indexed(caplog: pytest.LogCaptureFixture) -> None:
-    raw = (
-        b"From: ada@example.com\nSubject: Report\nMIME-Version: 1.0\n"
-        b'Content-Type: multipart/mixed; boundary="b"\n\n'
-        b"--b\nContent-Type: text/plain\n\nSee attached.\n"
-        b"--b\nContent-Type: application/pdf\nContent-Disposition: attachment; "
-        b'filename="r.pdf"\nContent-Transfer-Encoding: base64\n\nJVBERi0=\n--b--\n'
-    )
-    with caplog.at_level(logging.INFO, logger="api.parsers.eml"):
-        sections = parse_eml_document("a.eml", raw)
-    assert "See attached." in sections[-1].text
-    assert "1 attachment(s) not indexed" in caplog.text
-
-
 def test_a_parser_crash_is_a_parse_error(monkeypatch: pytest.MonkeyPatch) -> None:
     import api.parsers.eml as eml
 

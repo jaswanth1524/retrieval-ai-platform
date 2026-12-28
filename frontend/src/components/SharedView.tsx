@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { SharedConversationResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
+import { calculationNote } from '../utils/calculation';
 import { pageLabel } from '../utils/pages';
 import { MARKDOWN_COMPONENTS } from './chat/markdownComponents';
 import { useMarkdownRenderer } from './markdownLoader';
@@ -114,6 +115,15 @@ export default function SharedView({ shareId, onClose, onImport }: SharedViewPro
                               {source.filename} · {pageLabel(source.page, source.page_end)} ·{' '}
                               {source.section}
                             </span>
+                            {source.calculation && (
+                              <p
+                                className="shared-view__flag"
+                                title={source.calculation.text}
+                                data-testid="shared-calculation"
+                              >
+                                {calculationNote(source.calculation)}
+                              </p>
+                            )}
                             {source.text && <blockquote>{source.text}</blockquote>}
                           </li>
                         ))}

@@ -355,6 +355,7 @@ export function MoveServer() {
   const [message, setMessage] = useState<string | null>(pendingBundle ? WRITING : null);
   const [includeShares, setIncludeShares] = useState(false);
   const [includeAudit, setIncludeAudit] = useState(false);
+  const [includeChats, setIncludeChats] = useState(false);
   // The bundle picked to unpack, waiting for its confirm: unpacking replaces what a
   // workspace holds when its snapshot fits.
   const [pending, setPending] = useState<File | null>(null);
@@ -430,7 +431,7 @@ export function MoveServer() {
     setBusy('pack');
     setMessage(null);
     api
-      .migrateExportStart({ includeShares, includeAudit })
+      .migrateExportStart({ includeShares, includeAudit, includeChats })
       .then(({ import_id }) => {
         pendingBundle = import_id;
         say(WRITING);
@@ -480,6 +481,15 @@ export function MoveServer() {
             data-testid="migrate-include-audit"
           />{' '}
           Audit log
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={includeChats}
+            onChange={(change) => setIncludeChats(change.target.checked)}
+            data-testid="migrate-include-chats"
+          />{' '}
+          Everyone’s chats
         </label>
       </div>
       <div className="settings__row">

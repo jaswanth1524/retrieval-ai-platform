@@ -10,7 +10,9 @@ import type {
 } from '../api/types';
 import type { ChatTurn } from '../components/ChatMessage';
 import { newId } from '../utils/id';
+import { chatStoreAvailable } from './chatStore';
 import { useChatPersistence } from './useChatPersistence';
+import type { HistoryPort } from './useServerHistory';
 import { liveText } from './chat/liveText';
 import { useConversationActions } from './useConversationActions';
 import { GENERATING_LABEL, answerStreamHandlers, createDeltaBuffer } from './streamHandlers';
@@ -43,6 +45,7 @@ import {
   coverageWorthShowing,
   deriveTitle,
   loadStorage,
+  nextEdit,
   searchConversations as searchStoredConversations,
   withConversationRestored,
   withoutConversation,
@@ -67,9 +70,10 @@ export type {
 // History sent with a question lives in utils/history; re-exported for the components
 // and tests that import it from here.
 import { buildHistory, historyForQuestion } from '../utils/history';
-import { addToTrash } from '../utils/trash';
+import { addManyToTrash, addToTrash } from '../utils/trash';
 import { busyStageLabel } from '../utils/stages';
 import { withCurrentScope } from './useAskActions';
+import { sliceWhole } from '../utils/text';
 export { buildHistory, historyForQuestion };
 
 // Server stage labels mapped to what the reader sees. Anything the server sends that
@@ -80,6 +84,7 @@ const STAGE_LABELS: Record<string, string> = {
   searching: 'searching documents…',
   waiting_for_model: 'waiting for the model — another question is using it…',
   joining_identical_question: 'the same question is being answered — waiting for it…',
+  calculating: 'calculating over the spreadsheet…',
   reading: 'reading the passages…',
   verifying_citations: 'checking citations…',
   continuing: 'continuing the answer…',
@@ -104,6 +109,8 @@ export function stageLabel(stage: string, progress?: { step: number; steps: numb
 }
 
 export interface UseChatResult {
+  /** For useServerHistory: the stored history and how to change it. */
+  historyPort: HistoryPort & { storage: ChatStorageV2 };
   turns: ChatTurn[];
   /** False until the full history has loaded from IndexedDB (true where there is none). */
   historyReady: boolean;
@@ -391,6 +398,7 @@ export function useChat(): UseChatResult {
   // import the user confirmed) and is the deleter's to trash. Watched only once the
   // full history has loaded: the first-paint copy is a subset of it.
   const [trashedVersion, setTrashedVersion] = useState(0);
+  const onTrashed = useCallback(() => setTrashedVersion((version) => version + 1), []);
   const watchedConversationsRef = useRef<Conversation[] | null>(null);
   useEffect(() => {
     if (!historyLoaded) {
@@ -407,7 +415,9 @@ export function useChat(): UseChatResult {
         !live.has(conversation.id) && !tombstoned.has(conversation.id) && conversation.turns.length > 0,
     );
     if (dropped.length === 0) return;
-    for (const conversation of dropped) addToTrash(conversation);
+    // Several at once (another device's chats came in) never push out earlier deletes.
+    if (dropped.length === 1) addToTrash(dropped[0]);
+    else addManyToTrash(dropped);
     setTrashedVersion((version) => version + 1);
   }, [conversations, historyLoaded, storage.deleted]);
   const {
@@ -463,7 +473,7 @@ export function useChat(): UseChatResult {
             turns: nextTurns,
             title:
               conversation.title === 'New chat' ? deriveTitle(nextTurns) : conversation.title,
-            updatedAt: touch ? Date.now() : conversation.updatedAt,
+            updatedAt: touch ? nextEdit(conversation) : conversation.updatedAt,
           };
         }),
       };
@@ -898,7 +908,7 @@ export function useChat(): UseChatResult {
       const fork: Conversation = {
         id: newId(),
         title: prior.some((turn) => turn.role === 'user')
-          ? `${source.title} (edited)`.slice(0, TITLE_MAX_CHARS)
+          ? sliceWhole(`${source.title} (edited)`, TITLE_MAX_CHARS)
           : 'New chat',
         createdAt: now,
         updatedAt: now,
@@ -954,7 +964,13 @@ export function useChat(): UseChatResult {
         conversation.id === prev.activeConversationId
           ? // The title came from the first question, which is gone now. An edit (not
             // just activity), so the empty version wins over other tabs' copies.
-            { ...conversation, turns: [], title: 'New chat', updatedAt: Date.now(), editedAt: Date.now() }
+            {
+              ...conversation,
+              turns: [],
+              title: 'New chat',
+              updatedAt: nextEdit(conversation),
+              editedAt: nextEdit(conversation),
+            }
           : conversation,
       ),
     }));
@@ -1045,5 +1061,14 @@ export function useChat(): UseChatResult {
     restoreAnswerVersion,
     setTurnReviewed,
     allConversationsJson,
+    historyPort: {
+      storage,
+      storageRef,
+      setStorage,
+      streamingConversationIdRef,
+      // Without IndexedDB this browser holds only the shortened copy: never sent.
+      ready: historyReady && chatStoreAvailable(),
+      onTrashed,
+    },
   };
 }

@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 from api.parsers.common import (
+    MAX_TITLE_ROWS,
     ZIP_MAX_EXPANDED_BYTES,
     DocumentParseError,
     DocumentSection,
@@ -18,12 +19,13 @@ from api.parsers.odt import (
     _TABLE,
     HiddenStyles,
     _count,
+    merged_across,
     merges_of,
     read_odf,
     row_cells,
     warn_hidden,
 )
-from api.parsers.xlsx import _sheet_sections
+from api.parsers.xlsx import Merges, _sheet_sections, headed
 from api.settings import AppSettings
 
 _OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
@@ -87,6 +89,9 @@ def parse_ods_document(
         records: list[tuple[int, list[str]]] = []
         number = 0
         above = merges_of(table)
+        # The first rows' merges across columns, as XLSX's (``headed``).
+        heads: list[tuple[int, list[str]]] = []
+        across: Merges = {}
         for row in table.iter(f"{_TABLE}table-row"):
             if styles is not None and row.get(f"{_TABLE}visibility") in ("collapse", "filter"):
                 repeat = _count(row, f"{_TABLE}number-rows-repeated", 1 << 30)
@@ -97,6 +102,12 @@ def parse_ods_document(
                 number += repeat
                 continue
             values = row_cells(row, styles, above, unseen)
+            spans = merged_across(row) if len(heads) <= MAX_TITLE_ROWS else []
+            wide = list(values)
+            for start, end in spans:
+                if start < len(values) and values[start].strip():
+                    wide.extend([""] * (end - len(wide)))
+                    wide[start:end] = [cell or values[start] for cell in wide[start:end]]
             if unseen:
                 left_out.update(i for i in unseen if i < len(values) and values[i].strip())
                 values = [value for i, value in enumerate(values) if i not in unseen]
@@ -114,8 +125,18 @@ def parse_ods_document(
                         "(MAX_SPREADSHEET_CELLS). Split it into smaller files."
                     )
                 records.append((number, list(values)))
+                if len(heads) <= MAX_TITLE_ROWS:
+                    heads.append((number, [v for i, v in enumerate(wide) if i not in unseen]))
+                    across[number] = [
+                        (column + 1, (number, start + 1))
+                        for start, end in spans
+                        for column in range(start + 1, end)
+                    ]
             number += max(repeat - _MAX_REPEATED_ROWS, 0)
         hidden_cells += len(left_out)
+        if records:
+            hidden_numbers = frozenset(i + 1 for i in unseen)
+            records = headed([heads[0], *records[1:]], heads, across, hidden_numbers)
         sections.extend(_sheet_sections(filename, page, title, records, rows_per_section))
     warn_hidden(filename, hidden_sheets, "sheet(s)")
     warn_hidden(filename, hidden_rows, "row(s)")

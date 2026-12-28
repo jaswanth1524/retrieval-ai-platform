@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from api.calculation import Calculation
 from api.citation_checks import (
     _LEADING_MARKERS_RE,
     claim_figures,
@@ -280,10 +281,12 @@ def self_check(
     if not sources:
         return []
     by_number = {source.source_number: source for source in sources}
-    passages = {
-        source.source_number: _as_chunk(source, (whole or {}).get(source.chunk_id))
-        for source in sources
-    }
+    passages: dict[int, list[RerankedChunk]] = {}
+    for source in sources:
+        passage = _as_chunk(source, (whole or {}).get(source.chunk_id))
+        passages[source.source_number] = [passage]
+        if source.calculation is not None:
+            passages[source.source_number].append(_calculated(passage, source.calculation))
     checks: list[SentenceCheck] = []
     prose = _CITATION_RE.sub(" ", answer)
     for sentence in sentences_of(answer)[:MAX_VERIFY_SENTENCES]:
@@ -298,7 +301,7 @@ def self_check(
             # backs it, where it used to be checked against every passage as uncited.
             checks.append(SentenceCheck(sentence, "unsupported"))
             continue
-        chosen = [passages[number] for number in cited] or list(passages.values())
+        chosen = [chunk for number in cited or passages for chunk in passages[number]]
         check = check_sentence(
             sentence,
             lambda _, c=chosen: c,  # type: ignore[misc]
@@ -370,13 +373,14 @@ def recheck(
             wanted: list[int] = wanted or numbers,
             found: list[RerankedChunk] = against,
         ) -> list[RerankedChunk]:
-            seen: set[str] = set()
+            seen: set[tuple[str, str]] = set()
             for number in wanted:
                 source = cited[number]
                 for chunk in source(plain) if callable(source) else source:
                     # Two sources in one changed document share its search's passages.
-                    if chunk.chunk_id not in seen:
-                        seen.add(chunk.chunk_id)
+                    # (A calculation is under its passage's id, with a text of its own.)
+                    if (chunk.chunk_id, chunk.text) not in seen:
+                        seen.add((chunk.chunk_id, chunk.text))
                         found.append(chunk)
             return found
 
@@ -394,6 +398,35 @@ def recheck(
 # Passages one sentence of a recheck is held against (its cited ones, or a changed
 # document's closest few).
 MAX_RECHECK_PASSAGES = 20
+
+
+def _calculated(passage: RerankedChunk, calculation: Calculation) -> RerankedChunk:
+    """What was worked out over ``passage``'s sheet, as a passage of its own to hold a
+    sentence against."""
+
+    return replace(passage, text=calculation.text, expanded_text=None, calculation=None)
+
+
+def with_calculation(
+    source: Sequence[RerankedChunk] | Callable[[str], Sequence[RerankedChunk]],
+    calculation: Calculation,
+    filename: str,
+    chunk_id: str,
+) -> Callable[[str], Sequence[RerankedChunk]]:
+    """A recheck's source (see ``recheck``) with its calculation, done again, beside it:
+    first, so a figure is held against the sheet before the rows a search finds."""
+
+    worked_out = RerankedChunk(
+        point_id=chunk_id,
+        filename=filename,
+        page=1,
+        section=calculation.query.sheet or "",
+        chunk_id=chunk_id,
+        text=calculation.text,
+        retrieval_score=0.0,
+        rerank_score=0.0,
+    )
+    return lambda plain: [worked_out, *(source(plain) if callable(source) else source)]
 
 
 def _as_chunk(source: SourceCitation, stored: RerankedChunk | None = None) -> RerankedChunk:
@@ -420,4 +453,5 @@ __all__ = [
     "self_check",
     "sentences_of",
     "verify_text",
+    "with_calculation",
 ]

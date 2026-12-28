@@ -11,6 +11,7 @@ import {
   Rebuild,
   SettingsCheck,
 } from './admin/Maintenance';
+import WordList from './admin/WordList';
 import WorkspaceSettings from './admin/WorkspaceSettings';
 
 /** The full key's tools for this workspace: its own relevance settings, its cached
@@ -28,6 +29,7 @@ export default function AdminTools({
   return (
     <div className="settings__admin" data-testid="settings-admin">
       <WorkspaceSettings workspace={workspace} onSaved={() => setCacheVersion((n) => n + 1)} />
+      <WordList key={workspace} workspace={workspace} />
       <AnswerCache version={cacheVersion} />
       <Backups onRestored={onRestored} />
       <CheckUploadedBackup />

@@ -21,6 +21,7 @@ from api.llm import (
     reset_finish_reason,
     stopped_at_token_limit,
 )
+from api.named_rows import asks_for_column, columns_of, name_several, named_rows
 from api.reranking import RerankedChunk
 from api.settings import AppSettings
 
@@ -174,6 +175,60 @@ WEAK_MATCH_INSTRUCTION = (
 )
 
 
+def _calculation_note(chunks: Sequence[RerankedChunk]) -> str:
+    """A calculation said again at the end, apart from the instructions. Only at the top
+    of its passage, thousands of tokens before, or as one more instruction, llama3.1:8b
+    kept answering that the context didn't say."""
+
+    return "".join(
+        "\n\nWorked out for this question over the whole sheet, in source "
+        f"[{number}]: {chunk.calculation.text}\n"
+        f"Answer from this, citing [{number}], unless the question asks for something else."
+        for number, chunk in enumerate(chunks, start=1)
+        if chunk.calculation is not None
+    )
+
+
+def _named_rows_note(query: str, chunks: Sequence[RerankedChunk]) -> str:
+    """The table rows the question names, said again at the end. Asked for one row's
+    value among six passages of rows, llama3.1:8b answered that the documents don't say
+    for 24 of 24 questions; with this, it answers. Not beside a calculation, which is
+    over more rows."""
+
+    if any(chunk.calculation is not None for chunk in chunks):
+        return ""
+    rows = named_rows(query, chunks)
+    if not rows:
+        return ""
+    listed = "\n".join(f"[{number}] {_escape_source_headers(row)}" for number, row in rows)
+    several = name_several(query, rows)
+    if asks_for_column(query, rows):
+        # Told of "the row" where two machines were asked about, llama3.1:8b gave one's cost.
+        use = (
+            "The question names more than one of these: answer for each of them from its own "
+            "row, citing the number before that row"
+            if several
+            else "Answer from the row that has it, citing the number before that row"
+        )
+        use += (
+            ", unless the question asks for something else. If the rows and the rest of the "
+            "context do not state it, say so; do not infer it from another column."
+        )
+    elif several:
+        # Maybe nothing the rows hold: whatever the wording, "What do M-104 and M-110
+        # weigh?" got their prices. Without the rows it is refused.
+        return ""
+    else:
+        # The same doubt about one row. Said where a column is named, this makes it refuse.
+        use = (
+            "Answer from the row that has it, citing the number before that row.\n"
+            f"The rows state only: {_escape_source_headers(', '.join(columns_of(rows)))}. "
+            "When the question asks for anything else, do not give one of these values for it: "
+            "answer from the rest of the context, or say that the documents do not state it."
+        )
+    return f"\n\nFound for this question in the tables above, row by row:\n{listed}\n{use}"
+
+
 def build_grounded_messages(
     query: str,
     context_chunks: Sequence[RerankedChunk],
@@ -226,6 +281,8 @@ def build_grounded_messages(
                 "- If the context is insufficient, say so directly."
                 + (f"\n{PARAPHRASE_INSTRUCTION}" if paraphrases else "")
                 + (f"\n{WEAK_MATCH_INSTRUCTION}" if weak_matches else "")
+                + _calculation_note(context_chunks)
+                + _named_rows_note(query, context_chunks)
             ),
         }
     )
@@ -405,7 +462,12 @@ def fit_prompt_to_context_window(
             chunks[index] = replace(chunks[index], expanded_text=None)
     while size() > budget:
         if len(chunks) > 1:
-            dropped.append(chunks.pop().point_id)
+            # The lowest-ranked one; a passage carrying a calculation goes last.
+            last = max(
+                (at for at, chunk in enumerate(chunks) if chunk.calculation is None),
+                default=len(chunks) - 1,
+            )
+            dropped.append(chunks.pop(last).point_id)
         elif kept_history:
             # The oldest exchange as a whole: an answer left first, its question
             # gone, reads as an answer to nothing (and Anthropic refuses it).
@@ -579,7 +641,7 @@ def format_context_chunk(index: int, chunk: RerankedChunk) -> str:
     the original ``text`` (see ``source_citations``), independent of expansion.
     """
 
-    text = chunk.expanded_text if chunk.expanded_text is not None else chunk.text
+    text = chunk.prompt_text
     # No chunk_id here: the response's structured sources already carry it, the model
     # has no use for a 20-hex id, and seeing one invited it to copy every source's
     # metadata into a trailing references list — pure decode time on a local model.
@@ -977,7 +1039,12 @@ def build_followup_messages(
     context = "\n\n".join(
         format_context_chunk(
             index,
-            replace(chunk, text=clip_text(chunk.text, _FOLLOWUP_SOURCE_CHARS), expanded_text=None),
+            replace(
+                chunk,
+                text=clip_text(chunk.text, _FOLLOWUP_SOURCE_CHARS),
+                expanded_text=None,
+                calculation=None,
+            ),
         )
         for index, chunk in enumerate(sources, start=1)
     )

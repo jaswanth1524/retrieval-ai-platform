@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -26,6 +27,7 @@ from api.chunking import (
     window_label,
     window_pages,
 )
+from api.parsers.attachments import MAIL_EXTENSIONS, reading_attachments
 from api.parsers.common import (
     DEFAULT_SECTION,
     DocumentError,
@@ -36,6 +38,7 @@ from api.parsers.common import (
     cap_section,
     clean_text,
     infer_section,
+    keeping_struck_out,
     normalize_text,
 )
 from api.parsers.csv import parse_csv_document
@@ -360,14 +363,32 @@ CORE_EXTENSIONS = SUPPORTED_EXTENSIONS - IMAGE_EXTENSIONS
 # carry an older version is listed as stale, and re-indexing it applies this one.
 CHUNKER_VERSION = 11
 
+# Raised when what one format's files are read as changes and the others' isn't: those
+# files alone are listed as stale, where a new CHUNKER_VERSION re-embeds the whole corpus.
+# A type not named here has revision 0, and the fingerprint it always had.
+# 1 (pass 49): titles above a spreadsheet's header, percent and currency signs, Word's
+# automatic numbers, struck-out text left out (in HTML, so in mail and EPUB too), the
+# field names of data XML, titles and two-row headers merged across a table.
+PARSER_REVISIONS: dict[str, int] = dict.fromkeys(
+    (
+        ".xlsx", ".xlsm", ".csv", ".tsv", ".ods",
+        ".docx", ".docm", ".odt", ".odp", ".rtf", ".pptx", ".pptm",
+        ".html", ".htm", ".epub", ".eml", ".msg", ".mbox",
+        ".xml",
+    ),
+    1,
+)  # fmt: skip
+
+
 # The smallest share of CHUNK_SIZE_TOKENS a window keeps for text, whatever the
 # filename › section prefix costs. Without a floor a long name left one token per
 # window: each chunk was a single word, embedded under a prefix many times its size.
 _MIN_BUDGET_SHARE = 4
 
 
-def chunking_fingerprint(settings: AppSettings) -> str:
-    """A short hash of everything that decides a document's chunks.
+def chunking_fingerprint(settings: AppSettings, filename: str = "") -> str:
+    """A short hash of everything that decides the chunks of a document named
+    ``filename`` (its type can have a revision of its own: ``PARSER_REVISIONS``).
 
     Stamped on every point at ingest, so a document chunked under other settings —
     ``CHUNK_SIZE_TOKENS``, overlap, the dense model's tokenizer, a ``CHUNKER_VERSION``
@@ -385,12 +406,19 @@ def chunking_fingerprint(settings: AppSettings) -> str:
     }
     # Options that change the text itself, named only while on: off, the fingerprint is
     # what it was before they existed, so nothing is listed as stale.
-    optional = {
+    optional: dict[str, bool | float] = {
         "pdf_table_rows": bool(settings.pdf_table_rows),
         "ocr_min_confidence": float(settings.ocr_min_confidence),
         "ocr_reading_order": bool(settings.ocr_reading_order),
         "ocr_images_on_text_pages": bool(settings.ocr_images_on_text_pages),
     }
+    suffix = PurePosixPath(filename).suffix.lower()
+    optional["parser_revision"] = PARSER_REVISIONS.get(suffix, 0)
+    if suffix in MAIL_EXTENSIONS:
+        optional["index_email_attachments"] = bool(settings.index_email_attachments)
+    if suffix == ".pdf" or optional.get("index_email_attachments"):
+        # Titles and two-row headers in tables read as rows: only files that can hold a PDF.
+        optional["pdf_table_headers"] = bool(settings.pdf_table_rows)
     decided_by.update({name: value for name, value in optional.items() if value})
     return sha256(json.dumps(decided_by, sort_keys=True).encode()).hexdigest()[:12]
 
@@ -550,6 +578,30 @@ class DocumentChunk:
         return payload
 
 
+def _attachments(settings: AppSettings | None) -> contextlib.AbstractContextManager[None]:
+    """How the parse under way reads an email's attachments (INDEX_EMAIL_ATTACHMENTS)."""
+
+    if settings is None or not settings.index_email_attachments:
+        return reading_attachments(None, 0, 0)
+
+    def parser_of(suffix: str) -> Callable[[str, bytes], list[DocumentSection]] | None:
+        parse = PARSERS.get(suffix)
+        return None if parse is None else lambda name, content: parse(name, content, settings)
+
+    return reading_attachments(
+        parser_of, int(settings.max_upload_bytes), float(settings.parse_timeout_seconds)
+    )
+
+
+def damaged_file_message(filename: str) -> str:
+    """What is said of a file whose content a parser broke on."""
+
+    return (
+        f"Could not read '{filename}': its content isn't something the parser can "
+        "handle (it may be damaged)."
+    )
+
+
 def parse_document_bytes(
     filename: str, content: bytes, settings: AppSettings | None = None
 ) -> list[DocumentSection]:
@@ -566,7 +618,8 @@ def parse_document_bytes(
         safe_filename = validate_upload_filename(filename)
     suffix = PurePosixPath(safe_filename).suffix.lower()
     try:
-        parsed = PARSERS[suffix](safe_filename, content, settings)
+        with keeping_struck_out(_hidden(settings)), _attachments(settings):
+            parsed = PARSERS[suffix](safe_filename, content, settings)
     except DocumentError:
         raise
     except (
@@ -583,6 +636,14 @@ def parse_document_bytes(
         # rather than an "unexpected" one it retries forever.
         logger.warning("Could not parse %s: %r", safe_filename, exc)
         raise DocumentParseError(f"Could not parse '{safe_filename}'.") from exc
+    except (OSError, ImportError, RuntimeError):
+        raise  # the server's trouble (a full disk, an OCR engine that broke), not the file's
+    except Exception as exc:
+        # The same, from a library that met something it didn't expect (a Word file whose
+        # body is another element). The parser process said so already; without one
+        # (PARSE_TIMEOUT_SECONDS=0) it was an "unexpected" error.
+        logger.warning("Could not parse %s: %r", safe_filename, exc)
+        raise DocumentParseError(damaged_file_message(safe_filename)) from exc
     sections = [
         replace(section, text=clean_text(section.text), section=clean_text(section.section))
         for section in parsed

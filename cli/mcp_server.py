@@ -41,6 +41,7 @@ import argparse
 import asyncio
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -65,7 +66,9 @@ from cli.client import (
     DocragClient,
     DocragError,
     StreamResult,
+    calculated_text,
     grounding_notes,
+    is_half_character,
     trim_history,
     upload_bound,
 )
@@ -154,6 +157,16 @@ _STATUS_MESSAGES = {
 }
 
 
+def _calculation_query(calculation: Any) -> dict[str, Any]:
+    """A calculation's request, from the whole calculation of an answer's source or the
+    request alone (as ``format_answer`` shows it), without what is unset."""
+
+    if not isinstance(calculation, dict):
+        return {}
+    query = calculation.get("query", calculation)
+    return {key: value for key, value in query.items() if value} if isinstance(query, dict) else {}
+
+
 def format_answer(result: StreamResult) -> str:
     """An answer with its numbered sources, as text a model can quote from."""
 
@@ -167,6 +180,14 @@ def format_answer(result: StreamResult) -> str:
                 f"[{source.get('source_number')}] {source.get('filename')} {_pages(source)}, "
                 f"section: {source.get('section') or '-'} (chunk {source.get('chunk_id')})"
             )
+            # A figure worked out over the whole sheet is in none of the rows quoted.
+            calculation = source.get("calculation")
+            if isinstance(calculation, dict) and calculation.get("text"):
+                lines.append(f"    Calculated: {calculation['text']}")
+                query = _calculation_query(calculation)
+                if query:
+                    # What recheck_answer needs to work the figure out again.
+                    lines.append(f"    calculation: {json.dumps(query, ensure_ascii=False)}")
             # The exact sentences the answer drew on, for quoting verbatim.
             for span in source.get("spans") or []:
                 quote = " ".join(str(span.get("quote", "")).split())
@@ -403,6 +424,10 @@ def _make_call(client_factory: Callable[[], DocragClient]) -> ToolCall:
                 # the model to react to (a 404 names the document, a 429 says to retry).
                 code = f" ({exc.status_code})" if exc.status_code else ""
                 raise ToolError(f"DocRAG error{code}: {exc}") from exc
+            except UnicodeEncodeError as exc:
+                if not is_half_character(exc):
+                    raise
+                raise ToolError("The text holds half a character; send it whole.") from exc
 
         try:
             return await asyncio.to_thread(run)
@@ -1018,7 +1043,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
                 lines.append(f"\nQ: {turn.get('question')}\nA: {turn.get('answer')}")
                 lines.extend(
                     f"  [{source.get('source_number')}] {source.get('filename')} "
-                    f"p.{source.get('page')} ({source.get('section')})"
+                    f"p.{source.get('page')} ({source.get('section')}){calculated_text(source)}"
                     for source in turn.get("sources") or []
                 )
             return "\n".join(lines)
@@ -1058,15 +1083,17 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
     ) -> str:
         """Whether an earlier answer still holds against the documents as they are now.
         ``sources``: its cited sources, each with source_number, filename and chunk_id
-        (as ask lists them). Says which cited documents changed or are gone, and which
-        sentences are no longer supported."""
+        (as ask lists them), and its calculation when ask shows one. Says which cited
+        documents changed or are gone, and which sentences are no longer supported."""
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             from cli.question_commands import format_checks
 
             cited = [
                 {key: source[key] for key in ("source_number", "filename", "chunk_id")}
+                | ({"calculation": query} if query else {})
                 for source in sources
+                for query in [_calculation_query(source.get("calculation"))]
                 if all(key in source for key in ("source_number", "filename", "chunk_id"))
             ]
             if not cited:
@@ -1377,6 +1404,8 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
                     "chunk_id": str(candidate.get("chunk_id") or ""),
                     "text": "",
                     "workspace": candidate.get("workspace"),
+                    # A figure worked out over the sheet stands in no row of the passage.
+                    "calculation": candidate.get("calculation"),
                 }
                 for candidate in trace.get("candidates") or []
                 if candidate.get("cited") and candidate.get("source_number") is not None

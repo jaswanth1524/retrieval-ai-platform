@@ -44,6 +44,10 @@ docrag feedback                          # answer ratings (FEEDBACK_ENABLED)
 docrag feedback rate TRACE_ID down       # rate an answer (ask --json prints its trace_id)
 docrag original handbook.pdf -o copy.pdf # the stored original (RAW_DOCUMENT_DIR)
 docrag workspaces list|create NAME|delete NAME
+docrag glossary [list]                   # the workspace's word list
+docrag glossary set "PTO=annual leave" ["WFH=working from home" ...]
+docrag glossary import words.csv [--replace] [--name WORKSPACE]
+docrag calculate sales.xlsx sum Q1 --where "Region=North" [--by Month] [--sheet 2026]  # over every row
 docrag watch [--scan]                    # the watched folder's state
 docrag versions handbook.pdf [--restore VERSION]   # needs RAW_DOCUMENT_VERSIONS
 docrag shares [show ID | delete ID] [--mine]       # shared answers (SHARES_ENABLED)
@@ -127,7 +131,8 @@ The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
 limit), `explain_answer` (how an answer was found; both take the trace id `ask`
 prints), `access` (what the key unlocks: whether write tools would work), `list_shares`
 and `read_share` (shared answers), `list_traces` (recent questions and their trace ids)
-`recheck_answer` (whether an earlier answer still holds) and `find_duplicates`
+`recheck_answer` (whether an earlier answer still holds; pass the `calculation` `ask`
+printed under a source, and the figure is worked out again) and `find_duplicates`
 (documents holding identical bytes) to an
 MCP client, all read-only (the read-only key is
 enough). Answers keep their citations and list the exact sentences each one rests on, so

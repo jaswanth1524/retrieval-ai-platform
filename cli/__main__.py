@@ -47,6 +47,7 @@ from cli.admin_commands import cmd_check as cmd_check
 from cli.admin_commands import cmd_doctor as cmd_doctor
 from cli.admin_commands import cmd_export as cmd_export
 from cli.admin_commands import cmd_feedback as cmd_feedback
+from cli.admin_commands import cmd_glossary as cmd_glossary
 from cli.admin_commands import cmd_import as cmd_import
 from cli.admin_commands import cmd_imports as cmd_imports
 from cli.admin_commands import cmd_init as cmd_init
@@ -64,6 +65,7 @@ from cli.admin_commands import provider_model as provider_model
 from cli.client import (
     DocragClient,
     DocragError,
+    is_half_character,
     upload_bound,
 )
 from cli.common import _NOT_GIVEN as _NOT_GIVEN
@@ -91,6 +93,7 @@ from cli.document_commands import _sha256 as _sha256
 from cli.document_commands import _unchanged_on_server as _unchanged_on_server
 from cli.document_commands import cmd_access as cmd_access
 from cli.document_commands import cmd_add_url as cmd_add_url
+from cli.document_commands import cmd_calculate as cmd_calculate
 from cli.document_commands import cmd_dedupe as cmd_dedupe
 from cli.document_commands import cmd_delete as cmd_delete
 from cli.document_commands import cmd_documents as cmd_documents
@@ -730,7 +733,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="pack: have the server write the bundle in the background, then download it "
         "(for a large server, past a proxy's request timeout).",
     )
-    for part, what in (("shares", "shared answers"), ("audit", "the audit log")):
+    for part, what in (
+        ("shares", "shared answers"),
+        ("audit", "the audit log"),
+        ("chats", "everyone's saved conversations"),
+    ):
         migrate.add_argument(f"--include-{part}", action="store_true", help=f"pack: also {what}.")
     wait_flag(migrate)
     command("notify-test", "Send a test notification through the server's NOTIFY_URL (full key).")
@@ -762,6 +769,19 @@ def build_parser() -> argparse.ArgumentParser:
     settings_parser.add_argument(
         "--name", help="The workspace (default: --workspace, else the default one)."
     )
+    glossary = command(
+        "glossary",
+        'The workspace\'s word list ("PTO" means "annual leave"): list, set TERM=MEANING, or '
+        "import FILE.csv (full key to change).",
+    )
+    glossary.add_argument("action", nargs="?", choices=("list", "set", "import"), default="list")
+    glossary.add_argument("values", nargs="*", metavar="TERM=MEANING or FILE")
+    glossary.add_argument(
+        "--name", help="The workspace (default: --workspace, else the default one)."
+    )
+    glossary.add_argument(
+        "--replace", action="store_true", help="Replace the whole list, not add to it."
+    )
     cache = command("cache", "This workspace's cached answers (full key).")
     cache.add_argument("--clear", action="store_true", help="Empty them.")
     shares = command(
@@ -788,6 +808,21 @@ def build_parser() -> argparse.ArgumentParser:
     recheck.add_argument("path")
     outline = command("outline", "A document's sections and the page each starts on.")
     outline.add_argument("filename")
+    calculate = command(
+        "calculate", "A figure over every row of a spreadsheet: a sum, average, min, max or count."
+    )
+    calculate.add_argument("filename")
+    calculate.add_argument("operation", choices=("sum", "average", "min", "max", "count"))
+    calculate.add_argument("column", nargs="?", help="The column (count works without one).")
+    calculate.add_argument(
+        "--where",
+        action="append",
+        metavar="TEST",
+        help='Only rows where: "Region=North", "Status!=Paid", "Q1>=100", "Name~inc" '
+        "(contains). Up to 5, all of which must hold.",
+    )
+    calculate.add_argument("--by", metavar="COLUMN", help="One result per value of this column.")
+    calculate.add_argument("--sheet", help="The sheet, when the file has several.")
     cont = command("continue", "The rest of an answer cut off at the output limit.")
     cont.add_argument("trace_id")
     restore = command("import", "Restore a backup zip and wait for it.")
@@ -810,8 +845,10 @@ COMMANDS = {
     "notify-test": cmd_notify_test,
     "imports": cmd_imports,
     "settings": cmd_settings,
+    "glossary": cmd_glossary,
     "cache": cmd_cache,
     "outline": cmd_outline,
+    "calculate": cmd_calculate,
     "shares": cmd_shares,
     "access": cmd_access,
     "metrics": cmd_metrics,
@@ -937,7 +974,15 @@ def main(
         print(f"error{status}: {exc}", file=sys.stderr)
         return 1
     except (OSError, UnicodeError) as exc:  # a local file nothing explained yet
-        print(f"error: {exc}", file=sys.stderr)
+        if isinstance(exc, UnicodeEncodeError) and is_half_character(exc):
+            # An argument, or a saved answer's text, that no request can carry.
+            print(
+                "error: the text holds half a character (an emoji cut in two, or a name that "
+                "isn't UTF-8)",
+                file=sys.stderr,
+            )
+        else:
+            print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print(file=sys.stderr)

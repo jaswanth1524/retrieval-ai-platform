@@ -28,7 +28,7 @@ from api.routes.questions import (
     passage_narrowing,
     question_slot,
 )
-from api.routes.responses import history_messages
+from api.routes.responses import history_messages, table_query
 from api.schemas import (
     CitationSpanResponse,
     RecheckRequest,
@@ -51,6 +51,7 @@ from api.verify import (
     recheck,
     sentences_of,
     verify_text,
+    with_calculation,
 )
 
 # Changed documents a recheck searches one by one; past this many, one search over all
@@ -301,6 +302,13 @@ def register(app: FastAPI) -> None:
                     cited[source.source_number] = within(source.filename)
                 else:
                     cited[source.source_number] = []
+                # A figure worked out over the sheet is in no passage: worked out again.
+                if source.calculation is not None and indexed:
+                    again = pipeline.recalculated(source.filename, table_query(source.calculation))
+                    if again is not None:
+                        cited[source.source_number] = with_calculation(
+                            cited[source.source_number], again, source.filename, source.chunk_id
+                        )
             checks, more = recheck(
                 clean_text(request.answer),
                 cited,

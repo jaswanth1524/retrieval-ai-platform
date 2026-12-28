@@ -8,17 +8,22 @@ exist. Deleting one takes the key that made it, or a full key.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import asdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 
 from api.audit import audit
+from api.calculation import Calculation, TableQuery
 from api.citations import indexed_citation
 from api.dependencies import get_share_store, request_grant, require_api_key
 from api.keys import KeyGrant
 from api.repository import VectorRepository
-from api.routes.deps import SettingsDep, VectorRepositoryDep
+from api.routes.deps import RagPipelineDep, SettingsDep, VectorRepositoryDep
+from api.routes.responses import table_query
 from api.schemas import (
+    CitationResponse,
     ShareCreateRequest,
     SharedConversationResponse,
     SharedTurn,
@@ -53,12 +58,33 @@ def _summary(share: Share) -> ShareSummaryResponse:
     )
 
 
+# Calculations worked out again for one share: each reads a whole spreadsheet.
+MAX_SHARED_CALCULATIONS = 10
+
+
 def _checked_turns(
-    turns: list[SharedTurn], repository: VectorRepository, settings: AppSettings
+    turns: list[SharedTurn],
+    repository: VectorRepository,
+    settings: AppSettings,
+    recalculated: Callable[[str, TableQuery], Calculation | None],
 ) -> list[dict[str, Any]]:
     """The turns to store: each cited passage as the index holds it now, and none it
     doesn't hold, so a share can't show made-up passages as the documents'. The
-    question and answer are the sharer's own: the server keeps no record of them."""
+    question and answer are the sharer's own: the server keeps no record of them. A
+    calculation is worked out again over the sheet, never taken as sent."""
+
+    again: dict[tuple[str, TableQuery], dict[str, Any] | None] = {}
+
+    def calculation_of(source: CitationResponse) -> dict[str, Any] | None:
+        if source.calculation is None:
+            return None
+        key = (source.filename, table_query(source.calculation.query))
+        if key not in again:
+            if len(again) >= MAX_SHARED_CALCULATIONS:
+                return None
+            found = recalculated(*key)
+            again[key] = None if found is None else asdict(found)
+        return again[key]
 
     indexed = repository.passages_by_chunk_id(
         settings, [source.chunk_id for turn in turns for source in turn.sources]
@@ -67,8 +93,8 @@ def _checked_turns(
     for turn in turns:
         data = turn.model_dump()
         sources = [
-            indexed_citation(source, indexed[key])
-            for source in data["sources"]
+            {**indexed_citation(source, indexed[key]), "calculation": calculation_of(sent)}
+            for source, sent in zip(data["sources"], turn.sources, strict=True)
             if (key := (source["filename"], source["chunk_id"])) in indexed
         ]
         data.update(
@@ -102,9 +128,10 @@ def create_share(
     store: ShareStoreDep,
     grant: GrantDep,
     repository: VectorRepositoryDep,
+    pipeline: RagPipelineDep,
 ) -> ShareSummaryResponse:
     shares = _store(store)
-    turns = _checked_turns(request.turns, repository, settings)
+    turns = _checked_turns(request.turns, repository, settings, pipeline.recalculated)
     try:
         share = shares.add(
             workspace=workspace_of(settings),

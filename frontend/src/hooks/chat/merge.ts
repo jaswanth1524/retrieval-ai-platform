@@ -72,11 +72,13 @@ function mergeTombstones(
   theirs: DeletedConversation[] | undefined,
   now: number,
 ): DeletedConversation[] {
-  const byId = new Map<string, number>();
-  for (const { id, at } of [...(mine ?? []), ...(theirs ?? [])]) {
-    if (now - at <= TOMBSTONE_MAX_AGE_MS) byId.set(id, Math.max(at, byId.get(id) ?? 0));
+  const byId = new Map<string, DeletedConversation>();
+  for (const entry of [...(mine ?? []), ...(theirs ?? [])]) {
+    if (now - entry.at > TOMBSTONE_MAX_AGE_MS) continue;
+    const held = byId.get(entry.id);
+    if (!held || entry.at > held.at) byId.set(entry.id, entry);
   }
-  return [...byId].map(([id, at]) => ({ id, at }));
+  return [...byId.values()];
 }
 /** Fold another tab's saved conversations into this tab's, newest copy of each winning.
  *
@@ -152,7 +154,16 @@ export function mergeConversations(
     } else if (conversation.id !== streamingId) {
       // The newer copy wins (a rename just before the tab closed), but it may be the
       // compact one: the turns and passage text it dropped are in the other.
-      const filled = keepOlderTurns(keepPassageText(mine, conversation), conversation);
+      let filled = keepOlderTurns(keepPassageText(mine, conversation), conversation);
+      // The same edit, sent to the server by the other tab: not to be sent again.
+      if (
+        conversation.server &&
+        lastEdit(conversation) === lastEdit(mine) &&
+        (mine.server?.in !== conversation.server.in ||
+          mine.server.revision < conversation.server.revision)
+      ) {
+        filled = { ...filled, server: conversation.server };
+      }
       if (filled !== mine) {
         byId.set(conversation.id, filled);
         changed = true;

@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import time
 import unicodedata
@@ -23,6 +24,7 @@ from cli.client import (
     DocragClient,
     DocragError,
     _sendable,
+    calculated_text,
 )
 from cli.common import _NOT_GIVEN, _follow_import, _job_error, _wait_limit
 
@@ -1122,6 +1124,65 @@ def cmd_outline(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     return 0
 
 
+# In the order they are looked for: ">=" before ">", "!=" before "=".
+_WHERE_TESTS = {
+    ">=": "greater_or_equal",
+    "<=": "less_or_equal",
+    "!=": "not_equals",
+    ">": "greater",
+    "<": "less",
+    "=": "equals",
+    "~": "contains",
+}
+_WHERE_RE = re.compile(r"(?P<column>.+?)\s*(?P<test>>=|<=|!=|>|<|=|~)\s*(?P<value>.+)", re.DOTALL)
+
+
+def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    filters = []
+    for condition in args.where or []:
+        read = _WHERE_RE.fullmatch(condition.strip())
+        if read is None:
+            print(
+                f"error: expected COLUMN=VALUE (or !=, <, <=, >, >=, ~), got {condition!r}",
+                file=sys.stderr,
+            )
+            return 2
+        test = _WHERE_TESTS[read["test"]]
+        filters.append({"column": read["column"], "test": test, "value": read["value"]})
+    if args.column is None and args.operation != "count":
+        print(f"error: name the column to take the {args.operation} of", file=sys.stderr)
+        return 2
+    query = {
+        "operation": args.operation,
+        "column": args.column,
+        "sheet": args.sheet,
+        "filters": filters,
+        "group_by": args.by,
+    }
+    result = client.calculate(args.filename, {k: v for k, v in query.items() if v is not None})
+    if args.json:
+        print(json.dumps(result), file=out)
+        return 0
+    for group in result.get("groups", []):
+        print(f"{group.get('group')}: {group.get('value') or 'no numbers'}", file=out)
+    value = result.get("value") or "no numbers"
+    print(f"All together: {value}" if result.get("groups") else value, file=out)
+    used, skipped = result.get("rows_used", 0), result.get("rows_skipped", 0)
+    said = f"from {used} row(s)"
+    if result.get("rows"):
+        said += f" ({result['rows']})"
+    if skipped:
+        said += f"; {skipped} without a number skipped"
+    if result.get("total_rows"):
+        said += f"; {result['total_rows']} total row(s) left out"
+    print(said, file=out)
+    for row in result.get("held_by", []):
+        print(f"  {row}", file=out)
+    for note in result.get("notes", []):
+        print(f"note: {note}", file=out)
+    return 0
+
+
 def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """Shared answers: list them, print one, or delete one."""
 
@@ -1147,7 +1208,7 @@ def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             for source in turn.get("sources") or []:
                 print(
                     f"  [{source.get('source_number')}] {source.get('filename')} "
-                    f"p.{source.get('page')}",
+                    f"p.{source.get('page')}{calculated_text(source)}",
                     file=out,
                 )
         return 0

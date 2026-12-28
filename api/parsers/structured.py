@@ -142,9 +142,124 @@ def parse_jsonl_document(filename: str, text: str) -> list[DocumentSection]:
     return sections
 
 
+# Element names of running text: a file with one is a document, not data.
+_PROSE_ELEMENTS = frozenset(("p", "para", "paragraph", "simpara", "body", "text", "abstract"))
+# A field's value is a few words; a document's sentences are longer or end in a stop.
+_VALUE_MAX_WORDS = 12
+_VALUE_SHARE = 0.8
+
+
+def _local_name(name: str) -> str:
+    return name.rsplit("}", 1)[-1]
+
+
+def _xml_attributes(element: ElementTree.Element) -> dict[str, str]:
+    """An element's attributes that say something (not where its schema is)."""
+
+    return {
+        _local_name(name): " ".join(value.split())
+        for name, value in element.attrib.items()
+        if value.strip() and not name.startswith("{http://www.w3.org/2001/XMLSchema-instance}")
+    }
+
+
+def _is_data(root: ElementTree.Element) -> bool:
+    """Whether an XML file is records and fields (an invoice, an export) rather than a
+    document: no text beside markup, no paragraphs, and nearly every value a few words."""
+
+    values: list[str] = []
+    pending = [(root, 0)]
+    while pending:
+        element, depth = pending.pop()
+        said = (element.text or "").strip()
+        if (
+            depth >= _MAX_JSON_DEPTH
+            or _local_name(element.tag).lower() in _PROSE_ELEMENTS
+            or (len(element) and said)
+            or any((child.tail or "").strip() for child in element)
+        ):
+            return False
+        if said:
+            values.append(said)
+        values.extend(_xml_attributes(element).values())
+        pending.extend((child, depth + 1) for child in element)
+    short = sum(
+        len(value.split()) <= _VALUE_MAX_WORDS
+        and not (value.endswith((".", "!", "?")) and " " in value)
+        for value in values
+    )
+    return len(values) >= 2 and short >= _VALUE_SHARE * len(values)
+
+
+def _xml_value(element: ElementTree.Element) -> Any:
+    """An element as JSON would hold it: its text, or its attributes and children by
+    name (a list where a name repeats)."""
+
+    attributes = _xml_attributes(element)
+    text = " ".join((element.text or "").split())
+    if not len(element):
+        if not attributes:
+            return text
+        if text:
+            named = "; ".join(f"{name}: {value}" for name, value in attributes.items())
+            return f"{text} ({named})"
+    value: dict[str, Any] = dict(attributes)
+    for child in element:
+        name, item = _local_name(child.tag), _xml_value(child)
+        if item in ("", {}):
+            continue
+        if name not in value:
+            value[name] = item
+        elif isinstance(value[name], list):
+            value[name].append(item)
+        else:
+            value[name] = [value[name], item]
+    return value
+
+
+def _data_sections(filename: str, root: ElementTree.Element) -> list[DocumentSection]:
+    """A data file's facts as JSON's are written ("invoice › total: 310.50 (currency:
+    EUR)"): a section for the plain fields at the top, and one per record under them."""
+
+    path = _local_name(root.tag)
+    value = _xml_value(root)
+    # A wrapper around the records ("rss › channel") is part of their path.
+    while isinstance(value, dict) and len(value) == 1:
+        name, inner = next(iter(value.items()))
+        if not isinstance(inner, dict):
+            break
+        path, value = f"{path} › {name}", inner
+    fields: list[str] = []
+    records: list[tuple[str, Any]] = []
+    for name, item in value.items() if isinstance(value, dict) else ():
+        if isinstance(item, list) and any(isinstance(entry, dict) for entry in item):
+            records.extend(
+                (f"{path} › {name} [{number}]", entry) for number, entry in enumerate(item, start=1)
+            )
+        elif isinstance(item, dict):
+            records.append((f"{path} › {name}", item))
+        else:
+            fields.extend(_lines(item, f"{path} › {name}", 0))
+    parts = [(path, fields), *((label, _lines(item, label, 0)) for label, item in records)]
+    return [
+        DocumentSection(
+            filename=filename,
+            page=1,
+            section=cap_section(label),
+            text="\n".join(lines),
+            boundary="semantic",
+            line_units=True,
+        )
+        for label, lines in parts
+        if lines
+    ]
+
+
 def parse_xml_document(filename: str, content: bytes, text: str) -> list[DocumentSection]:
-    """XML read for its text: every element's text on its own line, the markup gone.
-    A DTD or entity declaration is refused (billion laughs, external entities)."""
+    """XML read for its text: every element's text on its own line, the markup gone. A
+    file of records and fields (``_is_data``) keeps the names, as JSON does: "310.50"
+    alone didn't say it was the total. A DTD or entity declaration is refused (billion
+    laughs, external entities)."""
 
     from bs4.element import CData, NavigableString, Script, Stylesheet, TemplateString
 
@@ -154,7 +269,11 @@ def parse_xml_document(filename: str, content: bytes, text: str) -> list[Documen
     if declares_dtd(content):
         raise DocumentParseError(f"'{filename}' declares a DTD or entities; it is not read.")
     try:
-        read = "\n".join(ElementTree.fromstring(text).itertext())  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        root = ElementTree.fromstring(text)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        # One element alone has no field to name: read as its text.
+        if _is_data(root) and (sections := _data_sections(filename, root)):
+            return sections
+        read = "\n".join(root.itertext())
     except (ElementTree.ParseError, ValueError):
         # Not well-formed: read leniently. As HTML, whose <style>, <script> and <template>
         # aren't text; here they are elements like any other.

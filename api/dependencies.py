@@ -19,10 +19,12 @@ from qdrant_client import QdrantClient
 from api.admission import QuestionSlots
 from api.answer_cache import AnswerCache
 from api.audit_log import AuditLog
+from api.chat_history import ChatHistoryStore
 from api.chunking import TokenCounter, make_token_counter
 from api.embeddings import EmbeddingError, LocalEmbeddingProvider
 from api.feedback import FeedbackStore
 from api.generation import LiteLLMGenerator
+from api.glossary import GlossaryStore, forget_glossary_stores, glossary_store
 from api.jobs import IngestBacklog, IngestJobStore, JobStore, SqliteIngestJobStore
 from api.keys import KeyGrant, clear_key_file_cache, key_ring, shared_key_hashes
 from api.metrics import auth_failures_total
@@ -438,6 +440,14 @@ def get_workspace_settings_store() -> WorkspaceSettingsStore:
     return WorkspaceSettingsStore(get_app_settings().workspace_settings_path)
 
 
+def get_glossary_store(
+    settings: Annotated[AppSettings, Depends(get_app_settings)],
+) -> GlossaryStore:
+    """Each workspace's word list (api/glossary.py)."""
+
+    return glossary_store(settings)
+
+
 def with_workspace_settings(settings: AppSettings, store: WorkspaceSettingsStore) -> AppSettings:
     """``settings`` with its workspace's own relevance settings, when it has any."""
 
@@ -520,8 +530,13 @@ def get_rag_pipeline(
     trace_store: Annotated[TraceStore, Depends(get_trace_store)],
     answer_cache: Annotated[AnswerCache | None, Depends(get_answer_cache)],
     query_log: Annotated[QueryLogStore | None, Depends(get_query_log_store)],
+    raw_store: Annotated[RawDocumentStore | None, Depends(get_request_raw_store)],
 ) -> RagPipeline:
     """Return the query orchestration seam: retrieve -> rerank -> generate."""
+
+    def raw_stores(of: AppSettings) -> RawDocumentStore | None:
+        # Another workspace's, on an answer across several.
+        return raw_store if workspace_of(of) == workspace_of(settings) else raw_store_for(of)
 
     return RagPipeline(
         repository=repository,
@@ -533,6 +548,7 @@ def get_rag_pipeline(
         # call) so a test overriding get_app_settings controls trace_enabled too.
         trace_store=_trace_sink(settings, trace_store, query_log),
         answer_cache=answer_cache,
+        raw_stores=raw_stores,
     )
 
 
@@ -723,6 +739,23 @@ def get_share_store(
     )
 
 
+@_BuiltOncePerKey
+def _chat_history_store(path: str, max_conversations: int) -> ChatHistoryStore:
+    return ChatHistoryStore(path, max_conversations=max_conversations)
+
+
+def get_chat_history_store(
+    settings: Annotated[AppSettings, Depends(get_app_settings)],
+) -> ChatHistoryStore | None:
+    """The chat history store (CHAT_HISTORY_ENABLED), or None when it is off."""
+
+    if not settings.chat_history_enabled:
+        return None
+    return _chat_history_store(
+        settings.chat_history_path, int(settings.chat_history_max_conversations)
+    )
+
+
 @_BuiltOnce
 def get_audit_log() -> AuditLog | None:
     """The optional audit store (AUDIT_LOG_PATH), or None when it is off."""
@@ -844,6 +877,7 @@ def clear_dependency_caches() -> None:
     _answer_cache_for.cache_clear()
     _question_slots_for.cache_clear()
     get_workspace_settings_store.cache_clear()
+    forget_glossary_stores()
     clear_readiness_cache()
     clear_ollama_reachability_cache()
     clear_hybrid_fallback_cache()

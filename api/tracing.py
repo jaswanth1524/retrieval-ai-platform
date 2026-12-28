@@ -72,6 +72,8 @@ class TraceCandidate:
     sparse_rank: int | None = None
     # An answer across workspaces: the workspace it was found in ("" the default).
     workspace: str | None = None
+    # What was worked out over its whole sheet for the prompt, as ``Calculation``'s dict.
+    calculation: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +148,8 @@ class QueryTrace:
     # Alternative query phrasings used for multi-query retrieval (empty when expansion
     # is disabled — the default).
     query_variants: list[str] = field(default_factory=list)
+    # The workspace's word-list entries the question used ("PTO: annual leave").
+    glossary_terms: list[str] = field(default_factory=list)
     # True when the answer initially lacked citations and a stricter retry supplied them.
     citation_retry_used: bool = False
     # The answer's citations were added by matching it to the sources, not by the model.
@@ -507,6 +511,12 @@ def build_trace_candidates(
         )
     }
 
+    worked_out = {
+        chunk.point_id: dataclasses.asdict(chunk.calculation)
+        for chunk in selected_chunks
+        if chunk.calculation is not None
+    }
+
     result: list[TraceCandidate] = []
     for candidate in fused_candidates:
         scored = scored_by_id.get(candidate.point_id)
@@ -547,6 +557,7 @@ def build_trace_candidates(
                 cited=numbers.get(candidate.point_id) in cited_source_numbers,
                 dense_rank=(leg_ranks or {}).get(candidate.point_id, (None, None))[0],
                 sparse_rank=(leg_ranks or {}).get(candidate.point_id, (None, None))[1],
+                calculation=worked_out.get(candidate.point_id),
             )
         )
     return result

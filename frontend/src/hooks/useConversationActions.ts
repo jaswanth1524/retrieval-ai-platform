@@ -15,10 +15,13 @@ import {
   cleanLabels,
   deriveTitle,
   emptyConversation,
+  lastEdit,
+  nextEdit,
   sanitizeTurn,
   validTime,
 } from './chatPersistence';
 import type { ChatStorageV2, Conversation } from './chatPersistence';
+import { sliceWhole } from '../utils/text';
 
 /** One conversation of an "Export all conversations" file. */
 export interface ImportItem {
@@ -56,7 +59,7 @@ function importedConversation(
     : now;
   const conversation: Conversation = {
     id: newId(),
-    title: (title ?? '').trim().slice(0, TITLE_MAX_CHARS) || deriveTitle(turns),
+    title: sliceWhole((title ?? '').trim(), TITLE_MAX_CHARS) || deriveTitle(turns),
     createdAt,
     updatedAt,
     turns,
@@ -142,7 +145,7 @@ export function useConversationActions(
             ...prev.conversations.filter((conversation) => !gone.has(conversation.id)),
           ].sort(byRecentUse),
           // Tombstoned, so another tab's copy doesn't bring them back.
-          deleted: [...(prev.deleted ?? []), ...removable.map((c) => ({ id: c.id, at: now }))],
+          deleted: [...(prev.deleted ?? []), ...removable.map((c) => ({ id: c.id, at: Math.max(now, lastEdit(c)), room: true }))],
         }));
       }
       return {
@@ -166,7 +169,7 @@ export function useConversationActions(
         return {
           ...prev,
           conversations: prev.conversations.map((c) =>
-            c.id === active.id ? { ...c, scope: EMPTY_SCOPE, editedAt: Date.now() } : c,
+            c.id === active.id ? { ...c, scope: EMPTY_SCOPE, editedAt: nextEdit(c) } : c,
           ),
         };
       }
@@ -187,12 +190,12 @@ export function useConversationActions(
   }, [setStorage]);
 
   const renameConversation = useCallback((id: string, title: string) => {
-    const trimmed = title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX_CHARS);
+    const trimmed = sliceWhole(title.replace(/\s+/g, ' ').trim(), TITLE_MAX_CHARS);
     if (!trimmed) return;
     setStorage((prev) => ({
       ...prev,
       conversations: prev.conversations.map((conversation) =>
-        conversation.id === id ? { ...conversation, title: trimmed, editedAt: Date.now() } : conversation,
+        conversation.id === id ? { ...conversation, title: trimmed, editedAt: nextEdit(conversation) } : conversation,
       ),
     }));
   }, [setStorage]);
@@ -212,7 +215,7 @@ export function useConversationActions(
         ...prev,
         conversations: prev.conversations.map((conversation) =>
           conversation.id === id
-            ? { ...conversation, pinned: pinned || undefined, editedAt: Date.now() }
+            ? { ...conversation, pinned: pinned || undefined, editedAt: nextEdit(conversation) }
             : conversation,
         ),
       };
@@ -230,7 +233,7 @@ export function useConversationActions(
         return {
           ...rest,
           ...(cleaned.length > 0 ? { labels: cleaned } : {}),
-          editedAt: Date.now(),
+          editedAt: nextEdit(conversation),
         };
       }),
     }));
@@ -254,7 +257,7 @@ export function useConversationActions(
         return {
           ...rest,
           ...(cleaned.length > 0 ? { labels: cleaned } : {}),
-          editedAt: Date.now(),
+          editedAt: nextEdit(conversation),
         };
       }),
     }));
