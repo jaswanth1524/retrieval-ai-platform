@@ -498,7 +498,7 @@ class AppSettings(BaseSettings):
     # upgrade that changes chunking, or a chunk-setting change, every document with a
     # stored original (RAW_DOCUMENT_DIR) is brought up to date without anyone clicking
     # "re-index all". At most AUTO_REINDEX_BATCH of its jobs run at once, so uploads
-    # still get through. Off by default.
+    # still get through; the next are queued as those finish. Off by default.
     auto_reindex_stale: bool = False
     # Most of the background re-index's jobs running at once.
     auto_reindex_batch: PositiveInt = 4

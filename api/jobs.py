@@ -172,6 +172,13 @@ class IngestBacklog:
         ingest_backlog_jobs.set(self._jobs)
 
     @property
+    def jobs(self) -> int:
+        """Documents accepted and not yet finished."""
+
+        with self._lock:
+            return self._jobs
+
+    @property
     def pending_bytes(self) -> int:
         with self._lock:
             return self._pending
