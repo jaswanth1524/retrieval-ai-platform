@@ -39,9 +39,12 @@ fmt:
 	uv run ruff format .
 	uv run ruff check --fix .
 
-# sysmon: coverage by Python 3.12's own line events, not a trace function on every call.
+# On four processes: 161 -> 45 s, for 8% more CPU (one file's tests stay together).
+# Coverage's core (sysmon) is set in pyproject.toml.
+TEST_WORKERS ?= 4
 test:
-	COVERAGE_CORE=sysmon uv run pytest --cov=api --cov=eval --cov=cli --cov-report=term-missing:skip-covered --cov-fail-under=92
+	uv run pytest -n $(TEST_WORKERS) --dist loadfile --cov=api --cov=eval --cov=cli \
+		--cov-report=term-missing:skip-covered --cov-fail-under=92
 
 # cli/ is its own distribution: build the wheel, install it in a throwaway venv and
 # load the commands it declares, from outside the checkout (`python -I`), so the

@@ -43,7 +43,9 @@ import fastapi.dependencies.models  # noqa: E402
 import pytest  # noqa: E402
 
 from api.dependencies import get_app_settings  # noqa: E402
+from api.ingestion import ingest_sequencer  # noqa: E402
 from api.settings import AppSettings  # noqa: E402
+from tests.factories import let_indexing_finish  # noqa: E402
 
 _SETTINGS_ENV_VARS = tuple(name.upper() for name in AppSettings.model_fields)
 
@@ -125,6 +127,16 @@ def _background_imports_open() -> None:
 
     reopen()
     reopen_imports()
+
+
+@pytest.fixture(autouse=True)
+def _no_ingest_left_running() -> None:
+    """What is being indexed is process-wide, by name: an "a.txt" that the test before
+    left on a worker thread made this test's own count as busy. What a stand-in executor
+    never ran is forgotten: waiting for that would be in vain."""
+
+    let_indexing_finish()
+    ingest_sequencer._in_flight.clear()  # noqa: SLF001
 
 
 @pytest.fixture(autouse=True)
@@ -217,6 +229,7 @@ def _drop_log_handlers_added_by_the_test() -> Generator[None]:
                 handler.close()
 
 
-from tests import dependant_memo  # noqa: E402
+from tests import dependant_memo, local_qdrant_lock  # noqa: E402
 
 dependant_memo.install()
+local_qdrant_lock.install()

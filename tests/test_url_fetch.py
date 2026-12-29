@@ -838,7 +838,7 @@ def test_a_failed_url_job_is_fetched_again_on_retry(monkeypatch: pytest.MonkeyPa
     from qdrant_client import QdrantClient
 
     from api.dependencies import clear_dependency_caches
-    from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
+    from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_for_job
 
     clear_dependency_caches()
     app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
@@ -852,24 +852,18 @@ def test_a_failed_url_job_is_fetched_again_on_retry(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
     monkeypatch.setattr("api.routes.documents_jobs.fetch_document", fake)
 
-    def finished(client: TestClient, job_id: str) -> dict[str, Any]:
-        wait_until(
-            lambda: client.get(f"/documents/jobs/{job_id}").json()["state"] in ("done", "failed")
-        )
-        return dict(client.get(f"/documents/jobs/{job_id}").json())
-
     with TestClient(app) as client:
         accepted = client.post(
             "/documents/from-url", json={"url": "https://example.com/page.txt", "tags": ["hr"]}
         ).json()
-        failed = finished(client, accepted["job_id"])
+        failed = wait_for_job(client, accepted["job_id"])
         assert failed["state"] == "failed"
         assert failed["kind"] == "url" and failed["retryable"] is True
 
         serving["body"] = b"Intro\nFixed at the source."
         retried = client.post(f"/documents/jobs/{accepted['job_id']}/retry")
         assert retried.status_code == 202, retried.text
-        assert finished(client, retried.json()["job_id"])["state"] == "done"
+        assert wait_for_job(client, retried.json()["job_id"])["state"] == "done"
         listing = client.get("/documents").json()
         assert listing["tags"]["page.txt"] == ["hr"]
         assert listing["source_urls"]["page.txt"] == "https://example.com/page.txt"
