@@ -180,17 +180,61 @@ _SENTENCE_SPLIT_RE = re.compile(
 # carried the boilerplate before the heading with it. A line break ends a sentence too:
 # chunk text only keeps one between table rows (join_units), so a quote is one row, and
 # a bulleted answer is backfilled bullet by bullet.
-_SPAN_SPLIT_RE = re.compile(_SENTENCE_SPLIT_RE.pattern + r"|\s+(?=#{1,6}\s)|\n+")
+# The chunker's rule knows a sentence only by the A to Z it starts with, so three Russian
+# ones were one quote: here any other letter that isn't a small one starts one too
+# (``maybe``: ``_ends_no_sentence`` has the last word), and Hindi's danda, Urdu's full
+# stop and Arabic's question mark end one.
+_SPAN_SPLIT_RE = re.compile(
+    _SENTENCE_SPLIT_RE.pattern
+    + r"|\s+(?=#{1,6}\s)|\n+"
+    + r"|(?<=[\u0964\u0965\u06d4\u061f])(?:\s+|(?=[^\W\d_]))"
+    + r"|(?P<maybe>(?<=[.!?])[^\S\n]+)"
+    + r"(?=(?P<opening>[\"'(\[\u00ab\u201e\u201c\u00bf\u00a1][^\S\n]?)?(?P<next>[^\W\d_]))"
+)
+# Before these an A to Z starts a sentence too, which the chunker's rule doesn't see.
+_FOREIGN_OPENINGS = "¿¡«„"
+
+# Words cut short before a name or a number, in the languages whose names may start with
+# a letter outside A to Z ("Dr. Öztürk", "ул. Ленина"). Initials ("И. И.") need no list.
+_SHORT_WORDS = frozenset(
+    "dr dra prof hr fr sr sra sn mr mrs ms mme mgr ing lic st ste sv św nr no art abs al av "
+    "avda cad sok str tel ul im os pl np např tzv tzw ca bzw inkl exkl evtl ggf vgl zzgl "
+    "pkt in "
+    "ул им пр пл см гл ст стр рис табл проф акад доц тов обл оз пос дер бул пер "
+    "тел вул див δρ καθ αρ τηλ βλ".split()
+)
+_LAST_WORD_RE = re.compile(r"(\w+)\.$")
+
+
+_SHORT_WORD_CHARS = 12
+
+
+def _ends_no_sentence(boundary: re.Match[str]) -> bool:
+    """Whether a possible sentence end (``maybe``) is none: a small letter follows, or the
+    stop is an abbreviation's, an initial's or an ordinal's ("2. Änderung")."""
+
+    following = boundary["next"]
+    opened = (boundary["opening"] or " ")[0] in _FOREIGN_OPENINGS
+    if following.islower() or (following.isascii() and not opened):
+        return True
+    start = boundary.start()
+    last = _LAST_WORD_RE.search(boundary.string[max(start - _SHORT_WORD_CHARS, 0) : start])
+    if last is None:
+        return False
+    word = last[1].casefold()
+    return len(word) == 1 or word in _SHORT_WORDS or (word.isdecimal() and len(word) < 3)
 
 
 def sentence_spans(text: str) -> list[tuple[int, int]]:
     """``(start, end)`` of each sentence in ``text``, surrounding whitespace excluded —
     positions in ``text`` itself, which the sentence units above (whitespace collapsed)
-    don't keep. The chunker's boundaries, plus one before a Markdown heading marker."""
+    don't keep. The chunker's boundaries, plus ``_SPAN_SPLIT_RE``'s own."""
 
     spans: list[tuple[int, int]] = []
     position = 0
     for boundary in _SPAN_SPLIT_RE.finditer(text):
+        if boundary["maybe"] and _ends_no_sentence(boundary):
+            continue
         spans.append((position, boundary.start()))
         position = boundary.end()
     spans.append((position, len(text)))
