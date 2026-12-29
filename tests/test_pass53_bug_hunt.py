@@ -347,3 +347,22 @@ def test_none_with_its_source_is_a_value() -> None:
 def test_the_comma_between_two_citations_is_no_part_of_the_value() -> None:
     assert _extracted("Total: 40 euros [1], [2]")[1] == ("found", "40 euros")
     assert _extracted("Total: 40, or 50 [1]")[1] == ("found", "40, or 50")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "| Supplier | Total | Start date |\n|---|---|---|\n"
+        "| Acme Ltd [1] | 40 euros [1] | 1 May 2026 [2] |",
+        "| Document | Supplier | Total | Start date |\n|---|---|---|---|\n"
+        "| a.md | Acme Ltd [1] | 40 euros [1] | 1 May 2026 [2] |",
+        "| Field | Value | Source |\n|---|---|---|\n| Supplier | Acme Ltd | 1 |\n"
+        "| Total | 40 euros | 1 |\n| Start date | 1 May 2026 | Source 2 |",
+        "| Supplier | Acme Ltd [1] |\n|---|---|\n| Total | 40 euros [1] |\n"
+        "| Start date | 1 May 2026 [2] |",
+    ],
+)
+def test_a_table_is_read_whichever_way_it_lies(reply: str) -> None:
+    """With the fields as columns, Supplier was "Total Start date"."""
+
+    assert _extracted(reply) == ALL_FOUND

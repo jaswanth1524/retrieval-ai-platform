@@ -151,6 +151,14 @@ def fold_name(name: str) -> str:
 _SOURCE_KEYS = ("sources", "source", "citations", "citation")
 
 
+def _markers(cited: object) -> str:
+    """1, "1", "[1]" and "Source 1" as markers; nothing for "Section 4.2"."""
+
+    said = "" if cited is None else str(cited)
+    numbers = re.sub(r"\bsources?\b|[\[\],;]", " ", said, flags=re.IGNORECASE).split()
+    return " ".join(f"[{n}]" for n in numbers) if all(map(str.isdecimal, numbers)) else ""
+
+
 def _json_value(value: object) -> str | None:
     """A JSON reply's value as the line form's text: None for null; an object's
     ``value`` with its ``source``/``sources`` as markers; a list joined."""
@@ -162,10 +170,7 @@ def _json_value(value: object) -> str | None:
         if inner is None:
             return None
         cited = next((value[key] for key in _SOURCE_KEYS if value.get(key) is not None), None)
-        # 1, "1", "[1]" and "Source 1" alike, alone or in a list; not "Section 4.2".
-        said = " ".join(map(str, cited if isinstance(cited, list) else [cited]))
-        numbers = re.sub(r"\bsources?\b|[\[\],;]", " ", said, flags=re.IGNORECASE).split()
-        markers = " ".join(f"[{n}]" for n in numbers) if all(map(str.isdecimal, numbers)) else ""
+        markers = " ".join(map(_markers, cited if isinstance(cited, list) else [cited]))
         return f"{inner} {markers}".strip()
     if isinstance(value, list):
         parts = [part for part in map(_json_value, value) if part]
@@ -202,6 +207,45 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     return _line_replies(text, wanted)
 
 
+_TABLE_RULE_RE = re.compile(r":?-+:?")
+
+
+def _table_fields(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
+    """A Markdown table's fields: a row each ("| Supplier | Acme [1] |"), or a column
+    each over the document's row."""
+
+    rows = [
+        [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        for line in text.splitlines()
+        if line.lstrip().startswith("|")
+    ]
+    rows = [row for row in rows if len(row) > 1]
+    names = [[fold_name(cell.strip("*`_")) for cell in row] for row in rows]
+    rules = [at for at, row in enumerate(rows) if all(map(_TABLE_RULE_RE.fullmatch, row))]
+    under = rules[0] + 1 if rules else len(rows)
+    header = names[0] if rules and rules[0] == 1 else []
+
+    def said(row: Sequence[str], at: int) -> str:
+        # A source column's "1" is a marker.
+        cited = [
+            _markers(cell)
+            for name, cell in zip(header, row, strict=False)
+            if name in _SOURCE_KEYS and name not in wanted
+        ]
+        return " ".join(filter(None, [row[at], *cited]))
+
+    replies: dict[str, str | None] = {}
+    if under < len(rows) and not any(row[0] in wanted for row in names[under:]):
+        for at, name in enumerate(header):
+            if name in wanted and name not in replies and at < len(rows[under]):
+                replies[name] = said(rows[under], at)
+        return replies
+    for row, folded in zip(rows, names, strict=True):
+        if folded[0] in wanted and folded[0] not in replies:
+            replies[folded[0]] = said(row, 1)
+    return replies
+
+
 _JSON_LIST_RE = re.compile(r"\[\s*\{.*\}\s*\]", re.DOTALL)
 
 
@@ -210,15 +254,7 @@ def _listed_fields(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
     cell or the next) or of a JSON list ({"field": …, "value": …, "source": …}); empty
     when the reply is neither."""
 
-    replies: dict[str, str | None] = {}
-    for line in text.splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not line.lstrip().startswith("|") or len(cells) < 2:
-            continue
-        name = fold_name(cells[0].strip("*`_"))
-        if name in wanted and name not in replies:
-            replies[name] = " ".join(cell for cell in cells[1:] if cell)
-    if replies:
+    if replies := _table_fields(text, wanted):
         return replies
     found = _JSON_LIST_RE.search(text)
     try:
