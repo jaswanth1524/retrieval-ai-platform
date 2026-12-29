@@ -2282,7 +2282,7 @@ and two upload fixes. No change to stored data. **Re-index: none.**
 
 ### Changed (pass 51)
 - Search scores the same passages in the same order every time, so asking again agrees more
-  often. The scores on every search-quality set are unchanged.
+  often. Search quality is the same.
 - `SUMMARY_MAX_TOKENS` is 2048 by default (was 1024): a summary of a long list is no longer cut
   off (90 of 90 entries of a log, where 56 to 73 were kept). With a model window under 8,192
   tokens the default is lowered to a quarter of it, not under 1024. A `.env` with the old
