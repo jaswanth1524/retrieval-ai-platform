@@ -28,6 +28,7 @@ _CELL_RE = re.compile(r"(?:^|; )([^:;]{1,80}): ")
 
 
 def _cells(line: str) -> list[tuple[str, str]]:
+    line = line.removeprefix("| ")  # a document's table, among its paragraphs
     starts = list(_CELL_RE.finditer(line))
     if len(starts) < 2 or starts[0].start() != 0:
         return []

@@ -204,7 +204,7 @@ def test_pptx_charts_are_read_and_merged_table_cells_filled() -> None:
     sections = parse_pptx_document("t.pptx", _chart_pptx())
     assert "Region: Europe; City: Berlin; Meal: 55" in sections[0].text
     assert sections[1].text == (
-        "Chart: Meal allowance by city\nParis: 2025 60; 2026 65\nBerlin: 2025 55; 2026 58"
+        "Chart: Meal allowance by city\n\nParis: 2025 60; 2026 65\n\nBerlin: 2025 55; 2026 58"
     )
 
 

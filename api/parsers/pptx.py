@@ -12,6 +12,7 @@ from api.parsers.common import (
     DocumentParseError,
     DocumentSection,
     EmptyDocumentError,
+    as_paragraphs,
     cap_section,
     check_zip_expanded_size,
     leaves_out_struck,
@@ -19,6 +20,7 @@ from api.parsers.common import (
     refuse_zip_xml_dtd,
     render_row,
     split_merged_header,
+    table_text,
 )
 
 # python-pptx parses each slide's XML in memory; see ZIP_MAX_EXPANDED_BYTES.
@@ -74,10 +76,10 @@ def parse_pptx_document(
             frame = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
             if frame is not None:
                 _drop_struck_out(frame._txBody)  # noqa: SLF001
-                notes = normalize_text(frame.text or "")
+                notes = as_paragraphs(normalize_text(frame.text or ""))
                 if notes:
                     parts.append(f"Notes: {notes}")
-            text = normalize_text("\n".join(parts))
+            text = normalize_text("\n\n".join(parts))
             if not text and not title:
                 continue
             sections.append(
@@ -89,6 +91,7 @@ def parse_pptx_document(
                     text=text or title,
                     # Never merged into the next slide: short slides are the norm.
                     boundary="isolated",
+                    whole_rows=True,
                 )
             )
     except DocumentParseError:
@@ -147,7 +150,7 @@ def _chart_text(chart: Any) -> str:
         return ""
     if not lines[0].startswith("Chart:"):
         lines.insert(0, "Chart:")
-    return "\n".join(lines)
+    return "\n\n".join(lines)
 
 
 def _table_rows(table: Any) -> list[list[str]]:
@@ -193,10 +196,9 @@ def _shape_text(shape: Any) -> str:
         titles, header, body = split_merged_header(rows, spans)
         rendered = [render_row(header, row) for row in body]
         named = dict.fromkeys(cell for cell in header if cell)
-        lines = [line for line in rendered if line] or ["; ".join(named)]
-        return "\n".join([*titles, *lines])
+        return table_text(titles, [line for line in rendered if line] or ["; ".join(named)])
     if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
-        return normalize_text(shape.text_frame.text)
+        return as_paragraphs(normalize_text(shape.text_frame.text))
     try:
         return _diagram_text(shape)
     except Exception:  # noqa: BLE001 - enrichment, never a parse gate
@@ -250,4 +252,4 @@ def _diagram_text(shape: Any) -> str:
         "".join(run.text or "" for run in paragraph.iter(f"{_A}t")).strip()
         for paragraph in root.iter(f"{_A}p")
     )
-    return normalize_text("\n".join(line for line in lines if line))
+    return normalize_text("\n\n".join(line for line in lines if line))

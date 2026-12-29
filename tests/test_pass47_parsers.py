@@ -389,7 +389,7 @@ def test_a_slide_s_equation_box_and_diagram_are_read() -> None:
             )
         )
 
-    assert _text("d.pptx", _saved(deck)).splitlines() == ["Plain", "With a formula", "Plan", "Do"]
+    assert _text("d.pptx", _saved(deck)).split("\n\n") == ["Plain", "With a formula", "Plan", "Do"]
 
 
 # ---- B9: pictures written into Markdown -----------------------------------------------------

@@ -56,7 +56,7 @@ def test_slides_are_pages_titled_by_their_title_frame() -> None:
     sections = _parse("deck.odp", content)
 
     assert [(s.page, s.section, s.text) for s in sections] == [
-        (1, "Plan", "Plan\nShip it."),
+        (1, "Plan", "Plan\n\nShip it."),
         (3, "Slide 3", "Q&A"),
     ]
     with pytest.raises(EmptyDocumentError):

@@ -260,7 +260,8 @@ class _Unit:
     # The spreadsheet row this unit is (part of), for table sections; else None.
     row: int | None = None
     row_label_prefix: str = ""
-    # A line of its own in the chunk text (DocumentSection.line_units).
+    # A line of its own in the chunk text (DocumentSection.line_units, and what follows a
+    # table row under DocumentSection.whole_rows).
     own_line: bool = False
 
 
@@ -276,6 +277,30 @@ def join_units(window: list[_Unit]) -> str:
             parts.append("\n" if own_line else " ")
         parts.append(unit.text)
     return "".join(parts)
+
+
+# A list's number standing alone before its item ("1.", "4.2.", "b.", "Article IV.").
+_ITEM_NUMBER_RE = re.compile(
+    r"(?:[^\W\d_]{2,12} )?(?:\d{1,3}(?:\.\d{1,3})*|[a-z]|[ivxlc]{1,6})\.", re.IGNORECASE
+)
+_ROW_START = "| "
+
+
+def _whole_row_sentences(text: str, budget: int, token_counter: TokenCounter) -> list[str]:
+    """The sentences of a ``whole_rows`` section: a table row is one, unless it alone is
+    more than a passage holds, and a list's number belongs to the item after it."""
+
+    sentences: list[str] = []
+    for block in re.split(r"\n{2,}|\n(?=\|)", text):
+        parts = _SENTENCE_SPLIT_RE.split(block)
+        if block.startswith(_ROW_START):
+            row = " ".join(block.split())
+            sentences.extend([row] if token_counter.count(row) <= budget else parts)
+            continue
+        if len(parts) > 1 and _ITEM_NUMBER_RE.fullmatch(parts[0].strip()):
+            parts[:2] = [f"{parts[0]} {parts[1]}"]
+        sentences.extend(parts)
+    return sentences
 
 
 def _sentence_units(
@@ -306,8 +331,13 @@ def _sentence_units(
             sentences = section.text.split("\n")
             rows = [None] * len(sentences)
         else:
-            sentences = _SENTENCE_SPLIT_RE.split(section.text)
+            sentences = (
+                _whole_row_sentences(section.text, budget, token_counter)
+                if section.whole_rows
+                else _SENTENCE_SPLIT_RE.split(section.text)
+            )
             rows = [None] * len(sentences)
+        after_row = False
         for raw_sentence, row in zip(sentences, rows, strict=True):
             # Collapse intra-sentence whitespace (newlines, runs of spaces) to single
             # spaces so chunk text is clean and stable regardless of source formatting.
@@ -323,9 +353,11 @@ def _sentence_units(
                         section=section.section,
                         row=row,
                         row_label_prefix=section.row_label_prefix,
-                        own_line=section.line_units,
+                        own_line=section.line_units or after_row,
                     )
                 )
+                after_row = False
+            after_row = section.whole_rows and sentence.startswith(_ROW_START)
     return units
 
 

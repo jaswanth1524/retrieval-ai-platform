@@ -11,6 +11,7 @@ from api.parsers.common import (
     DocumentParseError,
     DocumentSection,
     EmptyDocumentError,
+    as_one_item,
     cap_section,
     check_zip_expanded_size,
     normalize_text,
@@ -21,7 +22,7 @@ from api.parsers.odt import (
     _TEXT,
     HiddenStyles,
     _inline_text,
-    _table_rows,
+    _table_text,
     _visible_paragraphs,
     read_odf,
     warn_hidden,
@@ -73,14 +74,14 @@ def parse_odp_document(
             lines.append(text)
         notes = slide.find(f"{_PRESENTATION}notes")
         if notes is not None:
-            spoken = "\n".join(
+            spoken = "\n\n".join(
                 text
                 for text in (_frame_text(frame, styles) for frame in notes.iter(f"{_DRAW}frame"))
                 if text
             )
             if spoken:
                 lines.append(f"Notes: {spoken}")
-        text = "\n".join(lines).strip()
+        text = "\n\n".join(lines).strip()
         if text:
             sections.append(
                 DocumentSection(
@@ -90,6 +91,7 @@ def parse_odp_document(
                     text=text,
                     # Never merged into the next slide: short slides are the norm.
                     boundary="isolated",
+                    whole_rows=True,
                 )
             )
     warn_hidden(filename, skipped, "slide(s)")
@@ -129,9 +131,9 @@ def _frame_text(frame: ElementTree.Element, styles: HiddenStyles | None = None) 
                 parts.append(text)
         elif element.tag in (f"{_TEXT}list", f"{_DRAW}text-box"):
             for paragraph in _visible_paragraphs(element, styles):
-                text = normalize_text(_inline_text(paragraph, styles=styles))
+                text = as_one_item(normalize_text(_inline_text(paragraph, styles=styles)))
                 if text:
                     parts.append(text)
         elif element.tag == f"{_TABLE}table":
-            parts.extend(_table_rows(element, styles))
-    return "\n".join(parts)
+            parts.append(_table_text(element, styles))
+    return "\n\n".join(part for part in parts if part)

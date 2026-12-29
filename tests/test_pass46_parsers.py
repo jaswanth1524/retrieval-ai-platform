@@ -370,7 +370,7 @@ MERGED_TABLE = "<table:table>{}{}{}</table:table>".format(
 
 
 def test_odt_and_odp_tables_carry_a_merged_cell_down_too() -> None:
-    merged = "Region: North; City: Oslo\nRegion: North; City: Bergen"
+    merged = "| Region: North; City: Oslo\n| Region: North; City: Bergen"
     (document,) = parse_document_bytes("t.odt", odt_bytes(MERGED_TABLE))
     assert document.text.replace("\n\n", "\n") == merged
     slide = f"<draw:page><draw:frame>{MERGED_TABLE}</draw:frame></draw:page>"

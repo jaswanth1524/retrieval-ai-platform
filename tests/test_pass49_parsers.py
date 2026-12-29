@@ -230,7 +230,7 @@ def test_a_list_style_numbers_its_paragraphs_and_bullets_have_none() -> None:
         document.add_paragraph("A point", style="List Bullet")
 
     # Word counts the empty paragraph too: it shows "2." on a line of its own.
-    assert _read("l.docx", _docx(fill))[0][1] == "1. Pay first\n3. Then sign\nA point"
+    assert _read("l.docx", _docx(fill))[0][1] == "1. Pay first\n\n3. Then sign\n\nA point"
 
 
 def test_numbers_follow_starts_restarts_and_formats() -> None:
@@ -255,7 +255,7 @@ def test_numbers_follow_starts_restarts_and_formats() -> None:
         _numbered(document.add_paragraph("Later"), 0, 91)
         _numbered(document.add_paragraph("Last"), 0, 91)
 
-    assert _read("a.docx", _docx(fill))[0][1].splitlines() == [
+    assert _read("a.docx", _docx(fill))[0][1].split("\n\n") == [
         "Article IV Scope",
         "4.1 Detail",
         "Article IX Later",
@@ -271,7 +271,7 @@ def test_a_number_that_cannot_be_worked_out_is_left_out() -> None:
         _numbered(document.add_paragraph("No such list"), 0, 555)
         document.add_paragraph("Plain")
 
-    assert _read("a.docx", _docx(fill))[0][1] == "Scope\nDetail\nNo such list\nPlain"
+    assert _read("a.docx", _docx(fill))[0][1] == "Scope\n\nDetail\n\nNo such list\n\nPlain"
 
 
 def test_a_numbered_table_column_keeps_its_numbers() -> None:
@@ -283,7 +283,7 @@ def test_a_numbered_table_column_keeps_its_numbers() -> None:
             if at:
                 _numbered(table.cell(at, 0).paragraphs[0])
 
-    assert "No: 1.; Task: Sweep\nNo: 2.; Task: Mop" in _all_text("t.docx", _docx(fill))
+    assert "| No: 1.; Task: Sweep\n| No: 2.; Task: Mop" in _all_text("t.docx", _docx(fill))
 
 
 # --- struck-out text --------------------------------------------------------------------

@@ -183,9 +183,9 @@ def test_pptx_slides_are_pages_titled_by_their_slide() -> None:
         (4, "Section break"),
     ]
     # The title is the section label, not repeated as body text.
-    assert sections[0].text == "Ship hybrid search.\nAdd spans."
-    assert sections[1].text == "Quarter: Q1; Users: 40\nQuarter: Q2"
-    assert sections[2].text == "A slide without a title.\nNotes: Say the date."
+    assert sections[0].text == "Ship hybrid search.\n\nAdd spans."
+    assert sections[1].text == "| Quarter: Q1; Users: 40\n| Quarter: Q2"
+    assert sections[2].text == "A slide without a title.\n\nNotes: Say the date."
     assert sections[3].text == "Section break"
 
 

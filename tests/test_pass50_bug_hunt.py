@@ -1072,7 +1072,7 @@ def test_a_clause_moved_or_deleted_under_track_changes_takes_no_number(change: s
     content = io.BytesIO()
     document.save(content)
     (section,) = parse_document_bytes("a.docx", content.getvalue(), make_test_settings())
-    assert section.text == "1. Rent is paid monthly.\n2. Notice is six months."
+    assert section.text == "1. Rent is paid monthly.\n\n2. Notice is six months."
 
 
 @pytest.mark.parametrize(

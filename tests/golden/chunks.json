@@ -629,10 +629,16 @@
  ],
  "policy.docx": [
   {
-   "chunk_id": "7cef3a2037ec39480d33",
+   "chunk_id": "9b2b85c992cd11421070",
    "page": 1,
    "section": "Leave policy",
-   "text_sha1": "4baf184a7a2c96ad"
+   "text_sha1": "ef1b66c64f7d71ff"
+  },
+  {
+   "chunk_id": "573cff7d43c5fd2fedb9",
+   "page": 1,
+   "section": "Leave policy",
+   "text_sha1": "96aab5a3c0fd6896"
   }
  ],
  "book.epub": [
@@ -693,10 +699,10 @@
    "text_sha1": "f57c6f070e0694d8"
   },
   {
-   "chunk_id": "e7a66399adeb9ad29a37",
+   "chunk_id": "03b795c62b31089d0563",
    "page": 2,
    "section": "Numbers",
-   "text_sha1": "1a6cb3e2186c0dc4"
+   "text_sha1": "3d62594e776c3c49"
   },
   {
    "chunk_id": "a1295391f2d11ee2f529",

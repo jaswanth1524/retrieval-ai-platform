@@ -13,6 +13,7 @@ from api.parsers.common import (
     DocumentParseError,
     DocumentSection,
     EmptyDocumentError,
+    as_one_item,
     cap_section,
     check_zip_expanded_size,
     leaves_out_struck,
@@ -20,6 +21,7 @@ from api.parsers.common import (
     refuse_zip_xml_dtd,
     render_row,
     split_merged_header,
+    table_text,
 )
 from api.parsers.docx_numbering import paragraph_numbers
 
@@ -74,7 +76,7 @@ def parse_docx_document(
     DOCX has no fixed pagination, so ``page`` is always 1 and the section label
     carries the location meaning. Word's automatic numbers ("4.2" before a clause) are
     written out (``docx_numbering``), and struck-out text is left out. Tables are rendered
-    in place, a row per line (see ``_table_text``). Text formatted hidden (``w:vanish``)
+    in place, a row per line (see ``_table_lines``). Text formatted hidden (``w:vanish``)
     is left out unless ``hidden`` (INDEX_HIDDEN_CONTENT). Footnotes and endnotes follow
     the paragraph that refers to them, and the headers' and footers' text is a last
     section of its own.
@@ -104,7 +106,8 @@ def parse_docx_document(
     buffer: list[str] = []
 
     def flush() -> None:
-        text = normalize_text("\n".join(buffer))
+        # A blank line between blocks: the chunker breaks there, not inside an item.
+        text = normalize_text("\n\n".join(buffer))
         if text:
             sections.append(
                 DocumentSection(
@@ -113,6 +116,7 @@ def parse_docx_document(
                     section=current_section,
                     text=text,
                     boundary="semantic",
+                    whole_rows=True,
                 )
             )
 
@@ -125,6 +129,8 @@ def parse_docx_document(
             text = "\n".join([label, *_note_lines(referenced, notes)]).strip()
             if not text:
                 continue
+            if _is_list_item(block, numbers):
+                text = as_one_item(text)
             paragraph = Paragraph(block, document)
             style_name = (paragraph.style.name if paragraph.style is not None else "") or ""
             if style_name.startswith("Heading"):
@@ -134,9 +140,9 @@ def parse_docx_document(
             else:
                 buffer.append(text)
         else:
-            table_text = _table_text(block, hidden, numbers)
-            if table_text:
-                buffer.append(table_text)
+            table = table_text(*_table_lines(block, hidden, numbers))
+            if table:
+                buffer.append(table)
 
     flush()
     try:
@@ -328,8 +334,12 @@ def _header_footer_text(document: Any, hidden: bool) -> str:
             if part.is_linked_to_previous:
                 continue
             for block in _iter_blocks(part._element):
-                read = _paragraph_text if block.tag == _W_P else _table_text
-                for raw in read(block, hidden).splitlines():
+                if block.tag == _W_P:
+                    lines = _paragraph_text(block, hidden).splitlines()
+                else:
+                    titles, rows = _table_lines(block, hidden)
+                    lines = [*titles, *rows]
+                for raw in lines:
                     line = " ".join(raw.split())
                     if line and not line.isdigit():
                         seen.setdefault(line, None)
@@ -347,11 +357,24 @@ def _cell_text(cell: Any, hidden: bool = False, numbers: Mapping[Any, str] | Non
     return " ".join(text for text in texts if text)
 
 
-def _table_text(table: Any, hidden: bool = False, numbers: Mapping[Any, str] | None = None) -> str:
-    """A table as text, a row per line. Each cell is read once: python-docx repeats a
-    merged cell in every column it spans ("Merged | Merged"). A table with a header row
-    and at least two rows under it reads like a spreadsheet's ("Days: 20; Grade: B"),
-    so a chunk holding part of it still says what each value is."""
+def _is_list_item(paragraph: Any, numbers: Mapping[Any, str]) -> bool:
+    """A numbered paragraph, or a bulleted one (its list named by itself or its style)."""
+
+    properties = paragraph.find(f"{_W}pPr")
+    if properties is None or paragraph in numbers:
+        return paragraph in numbers
+    style = properties.find(f"{_W}pStyle")
+    named = "" if style is None else style.get(f"{_W}val") or ""
+    return properties.find(f"{_W}numPr") is not None or named.startswith("List")
+
+
+def _table_lines(
+    table: Any, hidden: bool = False, numbers: Mapping[Any, str] | None = None
+) -> tuple[list[str], list[str]]:
+    """A table's titles, and its rows as text, a line each. Each cell is read once:
+    python-docx repeats a merged cell in every column it spans ("Merged | Merged"). A
+    table with a header row and at least two rows under it reads like a spreadsheet's
+    ("Days: 20; Grade: B"), so a chunk holding part of it still says what each value is."""
 
     rows = _grid_rows(table, hidden, numbers)
     rows = [row for row in rows if any(row)]
@@ -364,14 +387,11 @@ def _table_text(table: Any, hidden: bool = False, numbers: Mapping[Any, str] | N
     named = [cell for cell in rows[at] if cell is not None] if at < len(rows) else []
     if len(rows) - at >= 3 and len(named) >= 2 and all(named):
         joined = len(body) < len(rows) - at - 1  # a header of two rows
-        lines = [
-            *titles,
+        return titles, [
             " | ".join(dict.fromkeys(header) if joined else named),
             *(render_row(header, row) for row in body),
         ]
-    else:
-        lines = [" | ".join(cell for cell in row if cell is not None) for row in rows]
-    return "\n".join(line for line in lines if line.strip())
+    return [], [" | ".join(cell for cell in row if cell is not None) for row in rows]
 
 
 def _merged_across(row: Sequence[str | None]) -> list[tuple[int, int]]:
