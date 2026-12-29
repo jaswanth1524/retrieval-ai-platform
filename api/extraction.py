@@ -176,6 +176,8 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     A field whose line gives no value takes the list under it ("parties:", "- Acme
     [1]", "- Beta [1]"), joined with commas, or the cited line right after it."""
 
+    if wanted and (listed := _listed_fields(text, wanted)):
+        return listed
     found = _JSON_OBJECT_RE.search(text)
     loaded = None
     if found is not None:
@@ -191,6 +193,37 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     if isinstance(loaded, dict):
         return {fold_name(str(key)): _json_value(value) for key, value in loaded.items()}
     return _line_replies(text, wanted)
+
+
+_JSON_LIST_RE = re.compile(r"\[\s*\{.*\}\s*\]", re.DOTALL)
+
+
+def _listed_fields(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
+    """The fields of a Markdown table ("| Supplier | Acme [1] |", its source in the same
+    cell or the next) or of a JSON list ({"field": …, "value": …, "source": …}); empty
+    when the reply is neither."""
+
+    replies: dict[str, str | None] = {}
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.lstrip().startswith("|") or len(cells) < 2:
+            continue
+        name = fold_name(cells[0].strip("*`_"))
+        if name in wanted and name not in replies:
+            replies[name] = " ".join(cell for cell in cells[1:] if cell)
+    if replies:
+        return replies
+    found = _JSON_LIST_RE.search(text)
+    try:
+        items = loads_whole(found.group(0)) if found is not None else None
+    except ValueError:
+        return {}
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and "value" in item:
+            name = fold_name(str(item.get("field", item.get("name", ""))))
+            if name in wanted and name not in replies:
+                replies[name] = _json_value(item)
+    return replies
 
 
 def _line_replies(text: str, wanted: frozenset[str]) -> dict[str, str | None]:

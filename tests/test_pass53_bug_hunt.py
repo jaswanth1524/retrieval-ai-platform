@@ -308,3 +308,22 @@ def test_a_json_reply_may_name_its_source_in_any_way(key: str, cited: str) -> No
 def test_a_section_number_in_a_json_reply_is_no_source() -> None:
     reply = {"Supplier": {"value": "Acme Ltd", "source": "Section 1, page 2"}}
     assert _extracted(json.dumps(reply))[0] == ("unsupported", "Acme Ltd")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "| Field | Value |\n|---|---|\n| Supplier | Acme Ltd [1] |\n| **Total** | 40 euros [1] |\n"
+        "| Start date | 1 May 2026 [2] |",
+        "| Field | Value | Source |\n|:--|:--|--|\n| Supplier | Acme Ltd | [1] |\n"
+        "| Total | 40 euros | [1] |\n| Start date | 1 May 2026 | [2] |",
+        '[{"field": "Supplier", "value": "Acme Ltd", "source": 1}, {"field": "Total", "value": '
+        '"40 euros", "source": 1}, {"name": "start_date", "value": "1 May 2026", "source": 2}]',
+        '{"fields": [{"field": "Supplier", "value": "Acme Ltd", "source": 1}, {"field": "Total", '
+        '"value": "40 euros", "source": 1}, {"field": "Start date", "value": "1 May 2026 [2]"}]}',
+    ],
+)
+def test_a_table_or_a_list_of_fields_is_read(reply: str) -> None:
+    """Every field read as "not found"."""
+
+    assert _extracted(reply) == ALL_FOUND
