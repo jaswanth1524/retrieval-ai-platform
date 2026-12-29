@@ -140,12 +140,23 @@ class _LastTrace:
 
 def states_fact(answer: str, facts: Sequence[str]) -> bool | None:
     """Whether ``answer`` states one of ``facts`` (case/space-insensitive, citation
-    markers ignored); None when there are no facts to check."""
+    markers ignored, figures whole); None when there are no facts to check."""
 
     if not facts:
         return None
     text = _normalized(strip_citation_markers(answer))
-    return any(_normalized(fact) in text for fact in facts)
+    return any(_holds(text, _normalized(fact)) for fact in facts)
+
+
+def _holds(text: str, fact: str) -> bool:
+    """``fact`` in ``text``, a figure it starts or ends with whole: "60 euros" isn't in
+    "160 euros" or "1.60 euros", nor "12" in "120" or "12.5"."""
+
+    if not fact:
+        return False
+    before = r"(?<!\d)(?<!\d[.,])" if fact[0].isdigit() else ""
+    after = r"(?!\d|[.,]\d)" if fact[-1].isdigit() else ""
+    return re.search(f"{before}{re.escape(fact)}{after}", text) is not None
 
 
 def states_excluded(answer: str, excludes: Sequence[str]) -> bool | None:
