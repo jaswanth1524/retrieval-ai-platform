@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 from types import SimpleNamespace
 
+import openpyxl
 import pytest
 
 from api.calculation import TableFilter, TableQuery
 from api.document_ops import held_by_another_source
+from api.documents import chunking_fingerprint, parse_document_bytes
 from api.named_rows import named_rows
 from api.reranking import RerankedChunk
 from api.sitemap import SitemapPages, read_sitemap
@@ -173,3 +176,42 @@ def test_a_feed_item_with_only_a_permalink_is_listed() -> None:
         )
     )
     assert found.urls == ["https://example.com/a", "https://example.com/b"]
+
+
+def _sheet(value: object, number_format: str) -> str:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["Item", "Shown"])
+    sheet.append(["Bolt", value])
+    sheet["B2"].number_format = number_format
+    out = io.BytesIO()
+    book.save(out)
+    return parse_document_bytes("s.xlsx", out.getvalue())[0].text.split("Shown: ")[1]
+
+
+@pytest.mark.parametrize(
+    ("value", "number_format", "shown"),
+    [
+        (7, "00000", "00007"),
+        (1234, "000000", "001234"),
+        (123456, "0000", "123456"),
+        (7, "0", "7"),
+        (-7, "000", "-007"),
+        (7.5, "000", "7.5"),
+        (7, "General", "7"),
+    ],
+)
+def test_a_code_keeps_the_zeros_its_format_shows(
+    value: float, number_format: str, shown: str
+) -> None:
+    """Part 00007 and postal code 01234 were indexed as 7 and 1234."""
+
+    assert _sheet(value, number_format) == shown
+
+
+def test_only_excel_files_are_read_again_for_it() -> None:
+    settings = make_test_settings()
+    changed = {chunking_fingerprint(settings, name) for name in ("a.xlsx", "a.XLSM")}
+    assert len(changed) == 1
+    assert chunking_fingerprint(settings, "a.csv") not in changed
