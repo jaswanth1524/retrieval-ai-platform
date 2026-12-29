@@ -55,7 +55,7 @@ _RATE_RE = re.compile(
 
 def asks_for_calculation(question: str) -> bool:
     asked = _RATE_RE.sub(" ", question)
-    return any(asks.search(asked) for asks in (_ASKS_RE, _PERIOD_RE, _WHICH_DATE_RE))
+    return bool(_ASKS_RE.search(asked) or _PERIOD_RE.search(asked)) or _asks_which_date(asked)
 
 
 SYSTEM_PROMPT = """\
@@ -249,7 +249,7 @@ _PERIOD_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
 # The latest or the earliest date of a column. "How long does the course last?" is a length
 # of time, and "the last page" no date.
 _WHICH_DATE_RE = re.compile(
-    r"\b(?:when|what\s+(?:date|day)|which\s+(?:date|day)|how\s+recently|how\s+long\s+ago)\b"
+    r"\b(?:when|(?:what|which)\s+(?:date|day)|dates?\s+of|how\s+recently|how\s+long\s+ago)\b"
     r"[^?!;]*\b(?:last|latest|first|earliest|(?:most|least)\s+recent(?:ly)?|newest|oldest)\b"
     r"|\b(?:latest|earliest|newest|oldest|(?:most|least)\s+recent(?:ly)?|longest\s+ago)\b"
     r"|\bwann\b[^?!;]*\b(?:zuletzt|zuerst|letzte\w*|erste\w*)\b"
@@ -257,10 +257,13 @@ _WHICH_DATE_RE = re.compile(
     r"|\bcu[áa]ndo\b[^?!;]*\b(?:[úu]ltim\w*|primer\w*)\b",
     re.IGNORECASE,
 )
+# When something is due or allowed is a rule: the columns hold what happened. Lower case
+# only, for the month of May; "the latest due date" can be a column's.
+_WHEN_BY_RULE_RE = re.compile(r"\b(?:due(?!\s+dates?\b)|should|must|may|can|allowed)\b")
 _WHICH_DATE_RULE = """\
 The last (latest, most recent) date is "max" of the column of dates, the first (earliest, \
-oldest) is "min". How long something lasts, or the date of one row the question names by \
-its number, is no calculation."""
+oldest) is "min". How long something lasts, or when something is due or allowed, is no \
+calculation."""
 _WHICH_DATE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     (
         "When was the last pump shipped?",
@@ -275,6 +278,11 @@ _WHICH_DATE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
     ("When is the first payment for an order due?", {"calculate": False}),
 )
+
+
+def _asks_which_date(question: str) -> bool:
+    return bool(_WHICH_DATE_RE.search(question)) and not _WHEN_BY_RULE_RE.search(question)
+
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -315,7 +323,7 @@ def plan_calculation(
     says there is none, or its reply isn't one."""
 
     by_period = _PERIOD_RE.search(question) is not None
-    by_date = _WHICH_DATE_RE.search(question) is not None
+    by_date = _asks_which_date(question)
     rules = [SYSTEM_PROMPT]
     if _MEDIAN_RE.search(question):
         rules.append(_MEDIAN_RULE)
