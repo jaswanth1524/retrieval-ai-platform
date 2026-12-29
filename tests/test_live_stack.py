@@ -25,11 +25,14 @@ esac""",
 echo "cwd $PWD" >> "$CALLS"
 [ -n "${BROKEN-}" ] && { echo "chunk_size_tokens: not a number"; exit 1; }
 trap 'exit 0' TERM
+: > started
 while :; do sleep 0.05; done""",
+    # Qdrant always answers; the server from when it runs (both work in the stack's folder).
     "curl": """
 case "$*" in *readyz*) exit 0 ;; esac
-[ -n "${BROKEN-}" ] && exit 7
-case "$*" in *health/ready*) echo "{\\"status\\":\\"${STATUS-ok}\\"}" ;; esac""",
+[ -e started ] || exit 7
+echo "{\\"status\\":\\"${STATUS-ok}\\"}"
+""",
 }
 
 
