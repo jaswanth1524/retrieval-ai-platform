@@ -526,7 +526,8 @@ def _header_numbers(chunk: RerankedChunk) -> set[str]:
 
     header = f"{chunk.filename} {chunk.section or ''}"
     # Underscores and dots join words: "policy_2019_archived" has no number on its own.
-    return _numbers(re.sub(r"[_\W]+", " ", header))
+    found = _numbers(re.sub(r"[_\W]+", " ", header))
+    return found | _percentages(header, found)
 
 
 # A year: "Under the 2021 remote work policy, …" names which document, as the question did.

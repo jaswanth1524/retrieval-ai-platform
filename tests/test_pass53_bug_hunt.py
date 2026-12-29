@@ -15,6 +15,7 @@ import openpyxl
 import pytest
 
 from api.calculation import TableFilter, TableQuery
+from api.citation_checks import unsupported_numbers
 from api.document_ops import held_by_another_source
 from api.documents import chunking_fingerprint, parse_document_bytes
 from api.extraction import ExtractionField, parse_extraction
@@ -366,3 +367,13 @@ def test_a_table_is_read_whichever_way_it_lies(reply: str) -> None:
     """With the fields as columns, Supplier was "Total Start date"."""
 
     assert _extracted(reply) == ALL_FOUND
+
+
+def test_a_percentage_in_a_heading_backs_the_claim() -> None:
+    passage = dataclasses.replace(
+        _passage("New members pay less for the first order of the season."), section="20% discount"
+    )
+    for said, status in (("20%", "supported"), ("30%", "numbers_differ")):
+        claim = f"New members pay {said} less for the first order of the season [1]."
+        assert check_sentence(claim, lambda _: [passage]).status == status
+        assert unsupported_numbers(claim, [passage]) == (status == "numbers_differ")
