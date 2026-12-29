@@ -405,3 +405,7 @@ def test_two_and_a_half_percent_is_not_five() -> None:
     passage = said.format("two and a half percent")
     assert _status(passage, said.format("5%")) == "numbers_differ"
     assert _status(passage, said.format("2.5%")) == "supported"
+
+
+def test_a_duration_keeps_its_fraction_of_a_second() -> None:
+    assert _sheet(datetime.timedelta(seconds=83.45), "[mm]:ss.00") == "0:01:23.45"

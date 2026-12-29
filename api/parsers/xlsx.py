@@ -541,5 +541,6 @@ def _cell_text(value: object) -> str:
         return value.isoformat()
     if isinstance(value, datetime.timedelta) and value >= datetime.timedelta(0):
         minutes, seconds = divmod(int(value.total_seconds()), 60)
-        return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}"
+        fraction = f".{value.microseconds:06}".rstrip("0").rstrip(".")
+        return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}{fraction}"
     return str(value)
