@@ -24,6 +24,8 @@ make check                     # the backend and frontend gates CI runs, coverag
 make check-fast                # the same and the browser tests, side by side in about a minute; each check's output goes to its own file
 make golden                    # regenerate the chunking and OpenAPI snapshots, then review the diff
 make settings-docs             # regenerate docs/settings.md after changing a setting or its comment
+make live-stack                # a throwaway server with its own Qdrant, ports and data (LLM_MODEL=... make live-stack)
+make live-stack-down           # stop and delete it (DIR=<folder> when several run)
 ```
 
 Frontend (`frontend/`, npm-managed):
