@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import io
 from types import SimpleNamespace
 
@@ -215,3 +216,12 @@ def test_only_excel_files_are_read_again_for_it() -> None:
     changed = {chunking_fingerprint(settings, name) for name in ("a.xlsx", "a.XLSM")}
     assert len(changed) == 1
     assert chunking_fingerprint(settings, "a.csv") not in changed
+
+
+@pytest.mark.parametrize(
+    ("hours", "shown"), [(30, "30:00:00"), (1.5, "1:30:00"), (100.25, "100:15:00")]
+)
+def test_a_duration_over_a_day_reads_in_hours(hours: float, shown: str) -> None:
+    """30 hours under [h]:mm:ss was indexed as "1 day, 6:00:00"."""
+
+    assert _sheet(datetime.timedelta(hours=hours), "[h]:mm:ss") == shown

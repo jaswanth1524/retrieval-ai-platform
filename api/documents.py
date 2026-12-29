@@ -378,7 +378,7 @@ PARSER_REVISIONS: dict[str, int] = dict.fromkeys(
     ),
     1,
 )  # fmt: skip
-# Excel: codes with their zeros ("00007").
+# Excel: codes with their zeros ("00007"), durations in hours ("30:00:00").
 PARSER_REVISIONS |= {".xlsx": 2, ".xlsm": 2}
 
 
