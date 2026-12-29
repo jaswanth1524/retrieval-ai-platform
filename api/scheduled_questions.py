@@ -404,6 +404,11 @@ class ScheduledQuestions(BackgroundLoop):
             except QuestionAbandoned:
                 break
             except Exception as exc:  # noqa: BLE001 - one question's failure is its own
+                if self._stop.is_set():
+                    # The server is closing under the run (a recheck given up, a client
+                    # closed): no failure of the question's, which is still due.
+                    logger.info("Scheduled question %s was stopped: %r", schedule.id, exc)
+                    break
                 self._failed(schedule, exc)
         total = sum(changed.values())
         if total:

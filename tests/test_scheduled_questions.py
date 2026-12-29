@@ -34,6 +34,7 @@ from api.scheduled_questions import (
     ScheduleStore,
 )
 from api.storage import enabled_store_directories
+from api.verify import VerifyAbandoned
 from cli.__main__ import main
 from cli.client import DocragClient
 from tests.factories import make_test_settings
@@ -468,6 +469,26 @@ def test_stopping_ends_a_wait_for_a_slot_and_blames_no_question(world: World) ->
             world.loop.stop()
             assert not thread.is_alive()
     assert (world.asked, world.only().error) == (0, None)
+
+
+@pytest.mark.parametrize("error", [VerifyAbandoned(), RuntimeError("the client is closed")])
+def test_a_run_the_server_closes_under_is_no_failure(world: World, error: Exception) -> None:
+    """Stopped in the middle of a run, the question read "unexpected server error" and
+    waited fifteen minutes after the restart."""
+
+    def closing(question: str, **_: Any) -> GroundedAnswer:
+        world.loop.stop()
+        raise error
+
+    world.add()
+    world.add(question="Who signs?")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(world, "answer", closing)
+        assert world.loop.run_once() == 0
+    assert [(s.error, s.failures) for s in world.store.of_workspace("")] == [(None, 0)] * 2
+    world.loop = world.restarted()
+    world.loop.run_once()
+    assert world.asked == 2
 
 
 def test_a_workspace_that_went_away(world: World) -> None:
