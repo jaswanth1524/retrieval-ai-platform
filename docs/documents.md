@@ -51,8 +51,10 @@ be allowed as above). `GET /watch` and the corpus panel show
 the bucket as `s3://bucket/prefix`. Use `S3_ADDRESSING=virtual` for a service that wants
 `https://bucket.endpoint/key`. Hidden objects and `~$` lock files are skipped, and a key
 no document can be named after (a leading space; with `S3_KEEP_PATHS`, `a//b.pdf`) is
-listed in `GET /watch`'s problems and left alone. `docrag doctor` lists the bucket once
-and says what is wrong when it can't (a wrong secret, region or bucket name).
+listed in `GET /watch`'s problems and left alone, without holding up the rest. When the
+service refuses the listing, `GET /watch` shows its own error (`AccessDenied`,
+`RequestTimeTooSkewed`: this server's clock is wrong) and what to do about it, as
+`docrag doctor` does when it lists the bucket once.
 
 ## Multilingual documents
 
