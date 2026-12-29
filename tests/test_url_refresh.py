@@ -436,6 +436,7 @@ def test_a_page_that_changes_into_something_unreadable_backs_off(
 
     assert refresher.run_once()["queued"] == 1
     wait_until(lambda: refresher._running() == 0)  # noqa: SLF001
+    wait_until(nothing_indexing)
     assert state.get_all(settings.qdrant_collection)["a.txt"].failures == 1
     assert state.get_all(settings.qdrant_collection)["a.txt"].last_outcome == "failed"
     # Not fetched (and parsed, and failed) again an hour later: twice the interval.
@@ -463,6 +464,7 @@ def test_a_page_that_never_indexes_is_asked_for_less_and_less_and_told_about_onc
         clock.now += 60 * 60.0
         refresher.run_once()
         wait_until(lambda: refresher._running() == 0)  # noqa: SLF001
+        wait_until(nothing_indexing)
 
     assert len([asked for asked, _ in remote.asked if asked == url]) == 4  # hours 1, 3, 7, 15
     assert len(told) == 1 and "3 times in a row" in told[0]

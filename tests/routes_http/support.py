@@ -31,7 +31,12 @@ from api.generation import ChatMessage, GenerationError, LiteLLMGenerator
 from api.main import create_app
 from api.reranking import RerankingError
 from api.settings import AppSettings
-from tests.factories import in_memory_qdrant, make_test_settings, wait_until
+from tests.factories import (
+    in_memory_qdrant,
+    let_indexing_finish,
+    make_test_settings,
+    wait_until,
+)
 
 
 class FakeEmbeddingProvider:
@@ -329,7 +334,9 @@ def wait_for_job(
         status: dict[str, Any] = client.get(f"/documents/jobs/{job_id}", headers=headers).json()
         return status if status["state"] in ("done", "failed") else None
 
-    return wait_until(finished, message=f"job {job_id} never finished")
+    status = wait_until(finished, message=f"job {job_id} never finished")
+    let_indexing_finish()
+    return status
 
 
 def count_generations(generator: FakeGenerator) -> list[int]:
