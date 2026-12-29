@@ -257,9 +257,9 @@ _WHICH_DATE_RE = re.compile(
     r"|\bcu[áa]ndo\b[^?!;]*\b(?:[úu]ltim\w*|primer\w*)\b",
     re.IGNORECASE,
 )
-# When something is due or allowed is a rule: the columns hold what happened. Lower case
-# only, for the month of May; "the latest due date" can be a column's.
-_WHEN_BY_RULE_RE = re.compile(r"\b(?:due(?!\s+dates?\b)|should|must|may|can|allowed)\b")
+# When something is due or allowed is a rule: the columns hold what happened. "In May" is
+# the month, and "the latest due date" can be a column's.
+_WHEN_BY_RULE_RE = re.compile(r"\b(?:due(?!\s+dates?\b)|should|must|(?<!in )may|can|allowed)\b")
 _WHICH_DATE_RULE = """\
 The last (latest, most recent) date is "max" of the column of dates, the first (earliest, \
 oldest) is "min". How long something lasts, or when something is due or allowed, is no \
@@ -281,7 +281,9 @@ _WHICH_DATE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
 
 
 def _asks_which_date(question: str) -> bool:
-    return bool(_WHICH_DATE_RE.search(question)) and not _WHEN_BY_RULE_RE.search(question)
+    found = _WHICH_DATE_RE.search(question)
+    # From there on: "can you tell me when the last inspection was?" asks for the date.
+    return found is not None and not _WHEN_BY_RULE_RE.search(question, found.start())
 
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
