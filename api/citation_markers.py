@@ -32,13 +32,13 @@ _WIDE_CHARS = str.maketrans("０１２３４５６７８９，、－～", "01234
 
 def normalize_citation_markers(text: str) -> str:
     """``text`` with each full-width citation marker written as ``[n]``, so everything
-    that reads citations (here and in the UI, whose digits are ASCII only) reads it. A
-    plain ``[n]`` is left exactly as written."""
+    that reads citations (here and in the UI, whose digits are ASCII only) reads it, and
+    "[ 1 ]" without its spaces. A plain ``[n]`` is left exactly as written."""
 
     def plain(match: re.Match[str]) -> str:
         inner = next(group for group in match.groups() if group is not None)
         converted = inner.translate(_WIDE_CHARS)
-        if match.group(3) is not None and converted == inner:
+        if match.group(3) is not None and converted.strip() == inner:
             return match.group(0)
         return f"[{converted.strip()}]"
 
