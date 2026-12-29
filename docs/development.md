@@ -21,6 +21,7 @@ uv run ruff check .            # lint
 uv run ruff format .           # format (CI checks it)
 uv run mypy api eval cli         # typecheck (strict mode)
 make check                     # the backend and frontend gates CI runs, coverage floor and audits included (not e2e)
+make check-fast                # the same and the browser tests, side by side in about a minute; each check's output goes to its own file
 make golden                    # regenerate the chunking and OpenAPI snapshots, then review the diff
 make settings-docs             # regenerate docs/settings.md after changing a setting or its comment
 ```
