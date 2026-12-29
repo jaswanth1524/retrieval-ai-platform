@@ -317,8 +317,10 @@ def _sections(
             continue
         table.replace_with(NavigableString(f"{_BLOCK_BREAK}{_render_table(table)}{_BLOCK_BREAK}"))
     for block in body.find_all(list(_BLOCK_TAGS)):
-        block.insert_before(NavigableString(_BLOCK_BREAK))
-        block.insert_after(NavigableString(_BLOCK_BREAK))
+        # Inside it, not beside it: that has to find the block among its siblings, which
+        # took minutes on a page of tens of thousands of paragraphs.
+        block.insert(0, NavigableString(_BLOCK_BREAK))
+        block.append(NavigableString(_BLOCK_BREAK))
 
     sections: list[DocumentSection] = []
     current_section = cap_section(default_section if default_section else title_tag)
