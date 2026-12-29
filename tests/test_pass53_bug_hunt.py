@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import datetime
 import io
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,6 +17,7 @@ import pytest
 from api.calculation import TableFilter, TableQuery
 from api.document_ops import held_by_another_source
 from api.documents import chunking_fingerprint, parse_document_bytes
+from api.extraction import ExtractionField, parse_extraction
 from api.named_rows import named_rows
 from api.passage_selection import asks_about_the_past
 from api.reranking import RerankedChunk
@@ -276,3 +279,32 @@ def test_an_age_or_an_original_receipt_is_no_question_about_the_past(
     """Such a question lost what keeps archived documents behind the current ones."""
 
     assert asks_about_the_past(question) is past
+
+
+def _extracted(reply: str) -> list[tuple[str, str | None]]:
+    passages = [
+        _passage("The supplier is Acme Ltd. The total is 40 euros."),
+        dataclasses.replace(_passage("The start date is 1 May 2026."), chunk_id="c2"),
+    ]
+    fields = [ExtractionField(name) for name in ("Supplier", "Total", "Start date")]
+    return [(each.status, each.value) for each in parse_extraction(reply, fields, passages)]
+
+
+ALL_FOUND = [("found", "Acme Ltd"), ("found", "40 euros"), ("found", "1 May 2026")]
+
+
+@pytest.mark.parametrize("cited", ['"[1]"', '"1"', '["1"]', '"Source 1"', "1", "[1]"])
+@pytest.mark.parametrize("key", ["source", "sources", "citation", "citations"])
+def test_a_json_reply_may_name_its_source_in_any_way(key: str, cited: str) -> None:
+    """Only a bare number counted: the value was marked as backed by nothing."""
+
+    reply = {
+        name: {"value": said, key: json.loads(cited)}
+        for name, said in (("Supplier", "Acme Ltd"), ("Total", "40 euros"))
+    }
+    assert _extracted(json.dumps(reply))[:2] == ALL_FOUND[:2]
+
+
+def test_a_section_number_in_a_json_reply_is_no_source() -> None:
+    reply = {"Supplier": {"value": "Acme Ltd", "source": "Section 1, page 2"}}
+    assert _extracted(json.dumps(reply))[0] == ("unsupported", "Acme Ltd")

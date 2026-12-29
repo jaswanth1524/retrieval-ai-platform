@@ -141,6 +141,9 @@ def fold_name(name: str) -> str:
     return re.sub(r"[\s_-]+", " ", name).strip().casefold()
 
 
+_SOURCE_KEYS = ("sources", "source", "citations", "citation")
+
+
 def _json_value(value: object) -> str | None:
     """A JSON reply's value as the line form's text: None for null; an object's
     ``value`` with its ``source``/``sources`` as markers; a list joined."""
@@ -151,9 +154,11 @@ def _json_value(value: object) -> str | None:
         inner = _json_value(value.get("value"))
         if inner is None:
             return None
-        cited = value.get("sources", value.get("source"))
-        numbers = cited if isinstance(cited, list) else [cited]
-        markers = " ".join(f"[{n}]" for n in numbers if isinstance(n, int))
+        cited = next((value[key] for key in _SOURCE_KEYS if value.get(key) is not None), None)
+        # 1, "1", "[1]" and "Source 1" alike, alone or in a list; not "Section 4.2".
+        said = " ".join(map(str, cited if isinstance(cited, list) else [cited]))
+        numbers = re.sub(r"\bsources?\b|[\[\],;]", " ", said, flags=re.IGNORECASE).split()
+        markers = " ".join(f"[{n}]" for n in numbers) if all(map(str.isdecimal, numbers)) else ""
         return f"{inner} {markers}".strip()
     if isinstance(value, list):
         parts = [part for part in map(_json_value, value) if part]
