@@ -226,13 +226,13 @@ def test_a_code_is_not_matched_by_its_number_alone() -> None:
     assert parse_amount("INV-100") is None and parse_amount("EUR-5") is not None
 
 
-def test_a_day_includes_its_times_and_other_date_forms_are_refused() -> None:
+def test_a_day_includes_its_times_and_other_date_forms_are_read() -> None:
     log = "When,Day,Qty\n2026-03-31 18:30,31/03/2026,1\n2026-04-01,01/04/2026,2\n"
     for test, total in (("less_or_equal", "1"), ("equals", "1"), ("greater", "2")):
         found = _run(log, operation="sum", column="Qty", filters=_where("When", test, "2026-03-31"))
         assert found.value == total, test
-    with pytest.raises(TableQueryError, match="no dates written YYYY-MM-DD"):
-        _run(log, operation="sum", column="Qty", filters=_where("Day", "less", "2026-04-01"))
+    found = _run(log, operation="sum", column="Qty", filters=_where("Day", "less", "2026-04-01"))
+    assert found.value == "1"
 
 
 def test_a_note_under_the_table_is_not_a_row() -> None:
@@ -314,10 +314,11 @@ def test_amounts_compare_within_their_currency(test: FilterTest, value: str, row
     assert _figure("A,P\na,USD 120\nb,EUR 150\nc,USD 90\n", query).rows_used == rows
 
 
-def test_a_day_asked_of_dates_written_otherwise_is_refused() -> None:
+def test_a_day_asked_of_dates_written_otherwise() -> None:
     query = TableQuery("count", filters=(TableFilter("D", "equals", "2026-03-31"),))
+    assert _figure("D,V\n31/03/2026,1\n01/04/2026,2\n", query).value == "1"
     with pytest.raises(TableQueryError, match="YYYY-MM-DD"):
-        _figure("D,V\n31/03/2026,1\n01/04/2026,2\n", query)
+        _figure("D,V\nMarch,1\nApril,2\n", query)
 
 
 def test_a_long_list_of_groups_still_says_the_smallest() -> None:

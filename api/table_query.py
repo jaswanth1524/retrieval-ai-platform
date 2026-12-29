@@ -105,6 +105,8 @@ class TableResult:
     groups: tuple[GroupResult, ...] = ()
     # "min" and "max": the first rows that hold the value, whole.
     held_by: tuple[str, ...] = ()
+    # "min" and "max" of a column of dates: the earliest and the latest.
+    dates: bool = False
     # Cells with a digit in their words ("see note 3"), left out: the figure isn't exact.
     unclear: tuple[str, ...] = ()
     # What the reader left out (hidden rows), as an upload's result says it.
@@ -534,6 +536,11 @@ def _unit_of(amounts: Sequence[Amount], column: str) -> str:
 def _written(value: Decimal, unit: str) -> str:
     """``value`` with thousands separated and its unit where the sheet puts it."""
 
+    if unit == _DATE_UNIT:
+        at = datetime.datetime.min + int(value) * _SECOND
+        if at.time() == datetime.time():
+            return at.date().isoformat()
+        return at.isoformat(" ").removesuffix(":00")
     text = f"{value:,f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
@@ -719,24 +726,20 @@ def _statistic_rows(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
     above = [row for _, row in rows[:start]]
     ending = rows[start:]
     totals = [row for _, row in ending if not _statistic_label(row)]
-    if len(above) < 2:
+    labels = [label for _, row in ending if (label := _statistic_label(row))]
+    # A table is summed up by one "Max". Two are people: the first was left out of the
+    # list when its figure was the largest so far.
+    if len(above) < 2 or len(set(labels)) < len(labels):
         return set()
 
     def totalled(values: Sequence[Sequence[str]]) -> bool:
         return any(_adds_up(values, total, at) for total in totals for at in range(len(total)))
 
     without = totalled(above)
-    # A table is summed up by one "Max": of several, 36 and 30, the first was left out
-    # of a list of people as the largest figure above it.
-    times = Counter(_statistic_label(row) for _, row in ending)
     found: set[int] = set()
     for number, row in ending:
         label = _statistic_label(row)
-        if (
-            not label
-            or times[label] > 1
-            or not _says(above, row, _STATISTICS[_STATISTIC_LABELS[label]])
-        ):
+        if not label or not _says(above, row, _STATISTICS[_STATISTIC_LABELS[label]]):
             continue
         if not without:
             alone = len(ending) - len(totals) == 1
@@ -894,31 +897,38 @@ def calculate(
     if asks_for_one and not rows:
         rows, left_out = left_out, []  # "Region is Grand Total": the total row itself
 
+    read_moment: DateReader | None = None
     if column is not None and query.operation != "count":
-        cells = [_cell(row, column) for _, row in rows]
-        unread = [cell for cell in cells if parse_amount(cell) is None]
-        _refuse_unread(unread, names[column], "numbers")
+        held = [_cell(row, column) for row in own_rows]
+        if query.operation in ("min", "max") and _holds_dates(held):
+            read_moment = _date_reader(held, names[column])
+        read: Callable[[str], object] = read_moment or parse_amount
+        unread = [cell for _, row in rows if read(cell := _cell(row, column)) is None]
+        _refuse_unread(unread, names[column], "dates" if read_moment else "numbers")
         unclear += _with_a_digit(unread)
-    counted = _values(query, rows, column, names, table)
+    if read_moment is not None and column is not None:
+        counted = _moments(rows, column, read_moment)
+    else:
+        counted = _values(query, rows, column, names, table)
     used = [(number, row, value) for (number, row), value in counted if value is not None]
-    unit = ""
-    if query.operation != "count" and column is not None:
+    unit = "" if read_moment is None else _DATE_UNIT
+    if query.operation != "count" and column is not None and read_moment is None:
         amounts = [a for _, row in rows if (a := parse_amount(_cell(row, column))) is not None]
         unit = _unit_of(amounts, names[column])
     groups: tuple[GroupResult, ...] = ()
     if group is not None:
-        if query.group_by_period is not None and not any(
-            _date(_cell(row, group)) for _, row in table_rows
-        ):
-            raise TableQueryError(
-                f"'{names[group]}' has no dates written YYYY-MM-DD to group by "
-                f"{query.group_by_period}."
-            )
+        read_date: DateReader = _date
         if query.group_by_period is not None:
-            undated = [cell for _, row in rows if _date(cell := _cell(row, group)) is None]
+            dates = [_cell(row, group) for row in own_rows]
+            read_date = _date_reader(dates, names[group])
+            if not any(read_date(cell) for cell in dates):
+                raise TableQueryError(
+                    f"'{names[group]}' has {_NO_DATES} to group by {query.group_by_period}."
+                )
+            undated = [cell for _, row in rows if read_date(cell := _cell(row, group)) is None]
             _refuse_unread(undated, names[group], "dates")
             unclear += _with_a_digit(undated)
-        groups = _grouped(query, counted, group, unit, names[group], max_groups)
+        groups = _grouped(query, counted, group, unit, names[group], max_groups, read_date)
     left_unread = tuple(dict.fromkeys(cell[:_SAMPLE_CHARS] for cell in unclear))
     if left_unread:
         shown = ", ".join(f"'{cell}'" for cell in left_unread[:_HELD_BY])
@@ -946,6 +956,7 @@ def calculate(
         groups=groups,
         held_by=_held_by(query, used, names),
         notes=tuple(notes),
+        dates=read_moment is not None,
         unclear=left_unread,
     )
 
@@ -974,6 +985,29 @@ def _values(
         (row, None if amount is None else _value(amount, comma))
         for row, amount in zip(rows, amounts, strict=True)
     ]
+
+
+# Dates are compared as their seconds, and written as dates again (``_written``).
+_DATE_UNIT = "date"
+_SECOND = datetime.timedelta(seconds=1)
+
+
+def _holds_dates(cells: Sequence[str]) -> bool:
+    return any(looks_like_a_date(cell) for cell in cells) and not any(
+        parse_amount(cell) for cell in cells
+    )
+
+
+def _moments(
+    rows: Sequence[tuple[int, Sequence[str]]], column: int, read_date: DateReader
+) -> Counted:
+    counted: Counted = []
+    for row in rows:
+        at = read_date(_cell(row[1], column))
+        counted.append(
+            (row, None if at is None else Decimal((at - datetime.datetime.min) // _SECOND))
+        )
+    return counted
 
 
 def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str | None:
@@ -1007,6 +1041,7 @@ def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
 
 
 NO_DATE = "(no date)"
+_NO_DATES = "no dates written YYYY-MM-DD, 31/12/2026 or 31.12.2026"
 
 
 def in_period(at: datetime.date, period: Period) -> str:
@@ -1020,7 +1055,13 @@ def in_period(at: datetime.date, period: Period) -> str:
 
 
 def _grouped(
-    query: TableQuery, counted: Counted, group: int, unit: str, name: str, max_groups: int
+    query: TableQuery,
+    counted: Counted,
+    group: int,
+    unit: str,
+    name: str,
+    max_groups: int,
+    read_date: DateReader,
 ) -> tuple[GroupResult, ...]:
     shown: dict[str, str] = {}
     members: dict[str, list[Decimal]] = {}
@@ -1028,7 +1069,7 @@ def _grouped(
         label = _cell(row, group)
         if query.group_by_period is not None:
             # A row without a date is still a row of the sheet, and is shown as such.
-            at = _date(label)
+            at = read_date(label)
             label = in_period(at, query.group_by_period) if at is not None else NO_DATE
         key = label.casefold()
         shown.setdefault(key, label or "(empty)")
@@ -1161,15 +1202,25 @@ def _test_for(each: TableFilter, index: int, table: Table) -> _Test:
             return None
         return _value(amount, comma)
 
-    day = _date(wanted)
+    as_written = any(folded == cell.casefold() for cell in cells)
+    day: datetime.datetime | None = None
+    read_date: DateReader = _date
+    if looks_like_a_date(wanted):
+        try:
+            read_date = _date_reader(cells, each.column)
+            # Asked the column's way, with the year first, or in one that needs no guess.
+            day = read_date(wanted) or _date(wanted) or _date_reader([wanted], "")(wanted)
+        except TableQueryError:
+            # A cell written just so is found as text.
+            if each.test not in ("equals", "not_equals") or not as_written:
+                raise
 
     def as_asked(at: datetime.datetime) -> datetime.datetime:
         # Asked for a day, a cell with a time counts by its day.
-        return at if len(wanted) > 10 else at.replace(hour=0, minute=0, second=0, microsecond=0)
+        return at if ":" in wanted else at.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    no_dates = day is not None and not any(_date(cell) for cell in cells)
-    if no_dates and not any(folded == cell.casefold() for cell in cells):
-        raise TableQueryError(f"'{each.column}' has no dates written YYYY-MM-DD to compare.")
+    if day is not None and not as_written and not any(read_date(cell) for cell in cells):
+        raise TableQueryError(f"'{each.column}' has {_NO_DATES} to compare.")
 
     if each.test in ("equals", "not_equals"):
         same = each.test == "equals"
@@ -1177,7 +1228,7 @@ def _test_for(each: TableFilter, index: int, table: Table) -> _Test:
         def equal(cell: str) -> bool:
             if cell.casefold() == folded:
                 return same
-            if day is not None and (at := _date(cell)) is not None:
+            if day is not None and (at := read_date(cell)) is not None:
                 return (as_asked(at) == day) == same
             amount = parse_amount(cell)
             if amount is None or given is None or limit is None:
@@ -1197,12 +1248,13 @@ def _test_for(each: TableFilter, index: int, table: Table) -> _Test:
     if day is not None:
 
         def undated(cells: Sequence[str]) -> list[str]:
-            left = [cell for cell in cells if _date(cell) is None]
+            left = [cell for cell in cells if read_date(cell) is None]
             _refuse_unread(left, each.column, "dates")
             return _with_a_digit(left)
 
         return _Test(
-            lambda cell: (at := _date(cell)) is not None and compare(as_asked(at), day), undated
+            lambda cell: (at := read_date(cell)) is not None and compare(as_asked(at), day),
+            undated,
         )
     if limit is None or given is None:
         raise TableQueryError(f"'{each.value}' is neither a number nor a date (YYYY-MM-DD).")
@@ -1224,13 +1276,81 @@ def _test_for(each: TableFilter, index: int, table: Table) -> _Test:
     )
 
 
+_TIME = r"(?:(?:,\s*|[T\s]\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap])\.?m\.?)?)?"
+_YEAR_FIRST_RE = re.compile(rf"(\d{{4}})([-/.])(\d{{1,2}})\2(\d{{1,2}}){_TIME}", re.IGNORECASE)
+_YEAR_LAST_RE = re.compile(rf"(\d{{1,2}})([-/.])(\d{{1,2}})\2(\d{{4}}){_TIME}", re.IGNORECASE)
+
+_MIDNIGHT = (None, None, None, None)
+DateReader = Callable[[str], "datetime.datetime | None"]
+
+
+def looks_like_a_date(text: str) -> bool:
+    return _date(text) is not None or _YEAR_LAST_RE.fullmatch(text) is not None
+
+
 def _date(text: str) -> datetime.datetime | None:
-    if not re.match(r"\d{4}-\d{2}-\d{2}", text):
+    """A date written with its year first, the one way that needs no guess."""
+
+    if re.match(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            return datetime.datetime.fromisoformat(text).replace(tzinfo=None)
+        except ValueError:
+            pass
+    found = _YEAR_FIRST_RE.fullmatch(text)
+    return _moment(found[1], found[3], found[4], found.groups()[4:]) if found else None
+
+
+def _moment(
+    year: str, month: str, day: str, time: Sequence[str | None]
+) -> datetime.datetime | None:
+    hour, minute, second = (int(part or 0) for part in time[:3])
+    half = (time[3] or "").lower()
+    if half and not 1 <= hour <= 12:
         return None
+    if half:
+        hour = hour % 12 + 12 * (half == "p")
     try:
-        return datetime.datetime.fromisoformat(text).replace(tzinfo=None)
+        return datetime.datetime(int(year), int(month), int(day), hour, minute, second)
     except ValueError:
         return None
+
+
+def _date_reader(cells: Sequence[str], column: str) -> DateReader:
+    """How a column writes its dates: 31/12/2026 says the day comes first, 12/31/2026 the
+    month. Refused when no date says, or they are written in two ways."""
+
+    split = [found for cell in cells if (found := _YEAR_LAST_RE.fullmatch(cell))]
+    if not split:
+        return _date
+    # 31/02/2026 is no day, and says nothing about the others.
+    pairs = {
+        (int(found[1]), int(found[3]))
+        for found in split
+        if _moment(found[4], found[3], found[1], _MIDNIGHT)
+        or _moment(found[4], found[1], found[3], _MIDNIGHT)
+    }
+    day_first = any(one > 12 for one, _ in pairs)
+    month_first = any(two > 12 for _, two in pairs)
+    if (
+        (day_first and month_first)
+        or len({found[2] for found in split}) > 1
+        or any(_date(cell) for cell in cells)
+    ):
+        raise TableQueryError(f"The dates in '{column}' are written in two ways.")
+    if not day_first and not month_first and any(one != two for one, two in pairs):
+        raise TableQueryError(
+            f"'{column}' has dates like {split[0][0]}, and none says whether the day or the "
+            "month comes first."
+        )
+
+    def read(cell: str) -> datetime.datetime | None:
+        found = _YEAR_LAST_RE.fullmatch(cell)
+        if found is None:
+            return None
+        day, month = (found[3], found[1]) if month_first else (found[1], found[3])
+        return _moment(found[4], month, day, found.groups()[4:])
+
+    return read
 
 
 _MAX_RANGES = 20
@@ -1274,6 +1394,9 @@ def describe_result(result: TableResult) -> str:
     sum of ... = ...", llama3.1:8b set it aside and added up the rows it was shown."""
 
     what, value = describe_query(result.query), result.value
+    if result.dates:
+        date = "latest date" if result.query.operation == "max" else "earliest date"
+        what = what.replace(_OPERATION_WORDS[result.query.operation], date, 1)
     said = [f"The {what} is {value}." if value else f"The {what} has no numbers."]
     if result.groups and result.query.group_by_period:
         said = _described_periods(what, result.groups)
@@ -1287,7 +1410,8 @@ def describe_result(result: TableResult) -> str:
                 f"and {len(result.groups) - len(shown)} more, the smallest being "
                 f"{last.group}: {last.value or 'no numbers'}"
             )
-        said = [f"The {what}, largest first: {'; '.join(listed)}."]
+        order = "latest" if result.dates else "largest"
+        said = [f"The {what}, {order} first: {'; '.join(listed)}."]
     if result.groups and value and result.query.operation in ("sum", "count"):
         # No average of all rows beside each product's: as "All together: 54.17",
         # llama3.1:8b, and once gpt-4o-mini, gave it for "the average price per product".

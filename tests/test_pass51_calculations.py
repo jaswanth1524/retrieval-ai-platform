@@ -28,6 +28,7 @@ def _where(column: str, test: str, value: str) -> tuple[TableFilter, ...]:
         # Two people called Max, the first with the largest figure so far: it was 82.
         ("Anna,36\nBen,16\nMax,36\nMax,30\n", "118", 0),
         ("Anna,2\nBen,5\nCount,2\nCount,9\n", "18", 0),
+        ("Anna,18\nEast,24\nMin,18\nMax,14\nMax,1\n", "75", 0),
         # One Max among the people and the sheet's own under them.
         ("Anna,36\nBen,16\nMax,40\nTotal,92\nAverage,30.67\nMax,40\nMin,16\n", "92", 4),
         ("Anna,36\nBen,16\nMax,40\nMax,40\nMin,16\n", "92", 2),
@@ -136,3 +137,94 @@ def test_a_house_number_is_only_itself() -> None:
     flats = "Flat,V\n1A,10\n1B,20\n1,40\n"
     assert _run(flats, filters=_where("Flat", "equals", "1")).value == "40"
     assert _run(flats, filters=_where("Flat", "equals", "1a")).value == "10"
+
+
+@pytest.mark.parametrize(
+    ("dates", "march"),
+    [
+        (("31/12/2025", "05/03/2026", "7/3/2026"), 2),  # the 31 says the day is first
+        (("12/31/2025", "03/05/2026", "3/7/2026"), 2),
+        (("31.12.2025", "05.03.2026", "7.3.2026"), 2),
+        (("2025/12/31", "2026/03/05", "2026-3-7"), 2),
+        (("31/12/2025 18:30", "05/03/2026 9:05", "tbc"), 1),
+        (("12/31/2025 6:30 PM", "03/05/2026 12:01 am", ""), 1),
+        (("03/03/2026", "04/04/2026"), 1),  # the same either way
+    ],
+)
+def test_dates_are_read_as_their_column_writes_them(dates: tuple[str, ...], march: int) -> None:
+    rows = "".join(f"r{n},{date},1\n" for n, date in enumerate(dates))
+    text = "Name,D,V\n" + rows
+    within = (*_where("D", "greater_or_equal", "2026-03-01"), *_where("D", "less", "2026-04-01"))
+    assert _run(text, "count", None, filters=within).value == str(march)
+    grouped = _run(text, group_by="D", group_by_period="month")
+    assert {group.group: group.rows_used for group in grouped.groups}["2026-03"] == march
+
+
+@pytest.mark.parametrize(
+    ("dates", "why"),
+    [
+        (("01/02/2026", "03/04/2026"), "none says whether the day or the month comes first"),
+        (("2026-01-05", "05/02/2026", "2026-03-01"), "written in two ways"),
+        (("31/12/2025", "12/31/2025"), "written in two ways"),
+        (("31/12/2025", "30.12.2025"), "written in two ways"),
+        (("31/12/2025", "05/02/26"), "can't be read as dates: '05/02/26'"),
+        (("31/12/2025", "31/02/2026"), "'31/02/2026'"),
+        (("2026-01-05", "12 March 2026"), "'12 March 2026'"),
+    ],
+)
+def test_dates_that_need_a_guess_are_refused(dates: tuple[str, ...], why: str) -> None:
+    """Of 2026-01-05, 05/02/2026 and 2026-03-01, two were since January, "exact"."""
+
+    text = "Name,D,V\n" + "".join(f"r{n},{date},1\n" for n, date in enumerate(dates))
+    since = _where("D", "greater_or_equal", "2020-01-01")
+    with pytest.raises(TableQueryError, match=re.escape(why)):
+        _run(text, "count", None, filters=since)
+    with pytest.raises(TableQueryError, match=re.escape(why)):
+        _run(text, group_by="D", group_by_period="month")
+
+
+def test_a_date_is_asked_for_in_any_plain_way() -> None:
+    text = "Name,D,V\na,31/12/2025,1\nb,05/03/2026,2\n"
+    for asked in ("2026-03-05", "05/03/2026", "5/3/2026"):
+        assert _run(text, filters=_where("D", "equals", asked)).value == "2", asked
+        assert _run(text, filters=_where("D", "not_equals", asked)).value == "1", asked
+    iso = "Name,D,V\na,2025-12-31,1\nb,2026-03-05,2\n"
+    assert _run(iso, filters=_where("D", "less", "31/01/2026")).value == "1"
+    with pytest.raises(TableQueryError, match="none says"):
+        _run(iso, filters=_where("D", "less", "05/03/2026"))
+    # Nobody can say which day it is, but the cell reads just so.
+    unclear = "Name,D,V\na,01/02/2026,1\nb,05/03/2026,2\n"
+    assert _run(unclear, filters=_where("D", "equals", "05/03/2026")).value == "2"
+
+
+def test_a_row_with_words_for_its_date_is_named() -> None:
+    found = _run(
+        "Name,D,V\na,2026-01-05,1\nb,see row 9,2\n",
+        filters=_where("D", "greater", "2026-01-01"),
+    )
+    assert found.value == "1" and found.unclear == ("see row 9",)
+
+
+def test_the_latest_and_the_earliest_date() -> None:
+    text = "Site,Inspected,V\nHull,31/12/2025,1\nLeith,05/03/2026,2\nHull,07/02/2026,3\nBath,,4\n"
+    latest = _run(text, "max", "Inspected")
+    assert (latest.value, latest.rows_used, latest.rows_skipped) == ("2026-03-05", 3, 1)
+    assert latest.held_by == ("Site: Leith; Inspected: 05/03/2026; V: 2",)
+    assert describe_result(latest).startswith('The latest date of "Inspected" is 2026-03-05.')
+    hull = _run(text, "max", "Inspected", filters=_where("Site", "equals", "Hull"))
+    assert hull.value == "2026-02-07"
+    earliest = _run(text, "min", "Inspected")
+    assert earliest.value == "2025-12-31"
+    assert "earliest date" in describe_result(earliest)
+    each = _run(text, "max", "Inspected", group_by="Site")
+    assert [(group.group, group.value) for group in each.groups] == [
+        ("Leith", "2026-03-05"),
+        ("Hull", "2026-02-07"),
+        ("Bath", None),
+    ]
+    assert "latest first: Leith: 2026-03-05" in describe_result(each)
+    timed = _run("A,At\nx,2026-03-05 18:30\ny,2026-03-05 09:00\n", "max", "At")
+    assert timed.value == "2026-03-05 18:30"
+    # A sum of dates is none.
+    with pytest.raises(TableQueryError, match="can't be read as numbers"):
+        _run(text, "sum", "Inspected")
