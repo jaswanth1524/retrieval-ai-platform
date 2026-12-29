@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import pytest
 
+from api.calculation import TableFilter, TableQuery
+from api.named_rows import named_rows
 from api.reranking import RerankedChunk
+from api.table_query import calculate
 from api.verify import check_sentence
+from tests.factories import make_test_settings
 
 
 def _passage(text: str, filename: str = "a.md") -> RerankedChunk:
@@ -104,3 +108,17 @@ def test_a_wrong_percentage_is_named_once() -> None:
     assert check.missing_numbers == ("7",)
     check = check_sentence(said.format("5%"), lambda _: [_passage(said.format("0.5%"))])
     assert check.missing_numbers == ("5%",)
+
+
+def test_a_non_breaking_hyphen_names_the_same_row() -> None:
+    """gpt-5-mini writes "M\u2011102", and so does Word."""
+
+    rows = "\n".join(f"Asset: M-10{n}; Site: Porto; Cost: {n}00" for n in range(1, 5))
+    found = named_rows("What did M\u2011102 cost?", [_passage(rows)])
+    assert [row for _, row in found] == ["Asset: M-102; Site: Porto; Cost: 200"]
+
+
+def test_a_non_breaking_hyphen_meets_the_same_condition() -> None:
+    query = TableQuery("sum", "V", filters=(TableFilter("Asset", "equals", "M\u2011102"),))
+    sheet = b"Asset,V\nM-101,1\nM-102,2\nM-102,3\n"
+    assert calculate(query, "t.csv", sheet, make_test_settings()).value == "5"

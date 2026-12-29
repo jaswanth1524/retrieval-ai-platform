@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from api.reranking import RerankedChunk
 
 _JOINERS = ("-", "_", "/")
+HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-"})
 
 # More rows than this are a list to read, not a row to look up.
 MAX_NAMED_ROWS = 6
@@ -60,7 +61,8 @@ def _names(value: str, question: str) -> bool:
 
 def _folded(text: str) -> str:
     # "é" as one character, however either side wrote it.
-    return unicodedata.normalize("NFC", " ".join(text.split())).casefold()
+    # Every hyphen as "-": "M\u2011102" is M-102.
+    return unicodedata.normalize("NFC", " ".join(text.split())).translate(HYPHENS).casefold()
 
 
 def _joined(character: str) -> bool:

@@ -36,6 +36,7 @@ from api.calculation import (
     TableQuery,
 )
 from api.documents import DocumentError, parse_document_bytes
+from api.named_rows import HYPHENS
 from api.parsers.common import (
     StoredCell,
     Table,
@@ -213,7 +214,8 @@ def _column_names(table: Table) -> list[str]:
 
 def _plain(text: str) -> str:
     # "é" as one character, whether the file or the question wrote it as one or two.
-    return unicodedata.normalize("NFC", " ".join(text.split()))
+    # Every hyphen as "-": a model asks for "M\u2011102" of a sheet that has M-102.
+    return unicodedata.normalize("NFC", " ".join(text.split())).translate(HYPHENS)
 
 
 def _cell(row: Sequence[str], index: int) -> str:
