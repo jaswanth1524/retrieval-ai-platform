@@ -22,6 +22,7 @@ from api.dependencies import clear_dependency_caches, get_schedule_store
 from api.generation import GroundedAnswer
 from api.keys import key_table
 from api.llm import begin_usage, note_degraded
+from api.prompting import estimate_prompt_tokens
 from api.repository import DocumentMetadata
 from api.request_guard import is_guarded_path, needs_full_key
 from api.reranking import RerankedChunk
@@ -595,7 +596,7 @@ def test_what_counts_as_another_answer(
     parts: dict[str, Any] = {
         "still_holds": lambda: True,
         "reread": lambda: {},
-        "still_right": lambda answer, text: same,
+        "still_right": lambda answer, text, altered: same,
     }
     assert compare(said, says, {"a.md"}, **parts) == expected
     # Nothing the answers rest on changed: never a change.
@@ -611,7 +612,7 @@ def test_a_figure_that_was_there_all_along_is_no_change() -> None:
 
     asked: list[tuple[str, str]] = []
 
-    def right(answer: str, text: str) -> bool:
+    def right(answer: str, text: str, altered: object) -> bool:
         asked.append((answer, text))
         return "30 days" in answer and "30 days" in text
 
@@ -631,9 +632,9 @@ def test_a_figure_that_was_there_all_along_is_no_change() -> None:
 def test_a_change_needs_both_answers_wrong_by_the_other_text() -> None:
     asked = []
 
-    def model(*right: bool) -> Callable[[str, str], bool]:
+    def model(*right: bool) -> Callable[[str, str, object], bool]:
         asked.clear()
-        return lambda answer, text: (asked.append((answer, text)), right[len(asked) - 1])[1]
+        return lambda answer, text, _: (asked.append((answer, text)), right[len(asked) - 1])[1]
 
     before, now = _kept("Ann signs [1].", "ann signs"), _kept("Bob signs [1].", "bob signs")
     for right, expected in (
@@ -671,6 +672,37 @@ def test_the_models_word_on_an_answer_and_a_text(reply: str, right: bool) -> Non
 
     model: Any = Model()
     assert ask_whether_right("Q", "a", "b", model, make_test_settings()) is right
+
+
+@pytest.mark.parametrize("window", [2048, 16384])
+def test_a_long_text_is_cut_to_what_the_answer_is_about(window: int) -> None:
+    """Past its window llama3.1:8b called every answer wrong, and at 13,000 tokens inside
+    it, one that named somebody else right."""
+
+    class Model:
+        def complete(self, messages: Any, settings: Any) -> str:
+            self.text = messages[1]["content"].split("Text: ")[1]
+            assert estimate_prompt_tokens(messages) + settings.llm_max_tokens < window
+            return "VERDICT: RIGHT"
+
+    model: Any = Model()
+    settings = make_test_settings(llm_provider="ollama", ollama_num_ctx=window)
+    other = [f"The yard {n} is swept by the porter on weekdays, and locked." for n in range(1200)]
+    keys = ["When moving out:", "Tenants hand their keys to Ms Okafor.", "That is at noon."]
+    text = "\n".join([*other[:600], *keys, *other[600:]])
+    asked = "Who gets the keys?", "The keys go to Ms Okafor."
+    assert ask_whether_right(*asked, text, model, settings)
+    lines = model.text.split("\n")
+    at = lines.index(keys[0])
+    assert lines[at : at + 3] == keys and len(lines) < 400
+    # Of two that say as much, the one an edit made.
+    pair = ["The keys are blue.", "The keys are red."]
+    long = "\n".join([*(f"The keys are number {n}." for n in range(3000)), *pair])
+    ask_whether_right("Which keys?", "The keys.", long, model, settings, marks(pair[1:]))
+    assert pair[1] in model.text
+    # One that fits goes as it is.
+    ask_whether_right(*asked, "a\n\n b.  c", model, settings)
+    assert model.text == "a\n\n b.  c"
 
 
 def test_a_stored_answer_reads_back_as_it_was(world: World) -> None:

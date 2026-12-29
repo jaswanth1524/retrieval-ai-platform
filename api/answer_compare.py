@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -30,10 +31,12 @@ from typing import Any, Literal
 from api.citation_checks import (
     apart,
     claim_figures,
+    claim_words,
     figures_missing,
 )
 from api.citations import _CITATION_RE, _source_numbers
 from api.llm import ChatGenerator, ChatMessage
+from api.prompting import effective_prompt_budget, estimate_prompt_tokens, estimate_text_tokens
 from api.settings import AppSettings
 
 logger = logging.getLogger(__name__)
@@ -120,14 +123,14 @@ def compare(
     *,
     still_holds: Callable[[], bool],
     reread: Callable[[], Mapping[str, str]],
-    still_right: Callable[[str, str], bool],
+    still_right: Callable[[str, str, Set[str]], bool],
 ) -> ChangeReason | None:
     """Why ``now`` is another answer than ``before``; None when it isn't. ``changed``:
     the documents added, edited or deleted since ``before``. ``still_holds``: whether
     its passages, as they are now, still say what ``before`` said. ``reread``: those
     passages, by document: the answer now may cite others of a long document, and what
     ``before`` rested on would look gone. ``still_right``: the model's word on an answer
-    and a text (``ask_whether_right``)."""
+    and a text, given the sentences only that text has (``ask_whether_right``)."""
 
     if before.refused and now.refused:
         return None
@@ -160,7 +163,8 @@ def compare(
     # way ("the fourth day", "day 4"): the model is asked.
     if news and _figures(said) & _figures(then) - _figures(today):
         return "other_figures"
-    if still_right(said, today) or still_right(says, then):
+    new, old = marks([today]), marks([then])
+    if still_right(said, today, new - old) or still_right(says, then, old - new):
         return None
     return "other_figures" if news else "other_facts"
 
@@ -178,18 +182,22 @@ _SENTENCE_END_RE = re.compile(r"\n+|(?<=[.!?;])\s+|(?<=[。！？])")
 def marks(texts: Iterable[str]) -> set[str]:
     """A short fingerprint of each sentence of ``texts``."""
 
-    parts = (part for text in texts for part in _SENTENCE_END_RE.split(text.casefold()))
-    sentences = {" ".join(part.split()) for part in parts}
-    return {
-        hashlib.blake2b(sentence.encode("utf-8", "replace"), digest_size=6).hexdigest()
-        for sentence in sentences
-        if sentence
-    }
+    sentences = {_mark(part) for text in texts for part in _SENTENCE_END_RE.split(text)}
+    return sentences - {_mark("")}
+
+
+def _mark(sentence: str) -> str:
+    plain = " ".join(sentence.casefold().split())
+    return hashlib.blake2b(plain.encode("utf-8", "replace"), digest_size=6).hexdigest()
 
 
 _VERDICT_RE = re.compile(r"\bverdict\W*(right|wrong)\b", re.IGNORECASE)
 # What the answer and the text say, in a few words each, and the verdict.
 _VERDICT_MAX_TOKENS = 300
+# The most text one verdict is asked over, by the estimate a prompt is fitted with. Past
+# the model's window every answer was "wrong" (the prompt lost its end), and well inside
+# it, at 13,000 tokens, llama3.1:8b called an answer right that named somebody else.
+_TEXT_MAX_TOKENS = 4000
 
 
 def ask_whether_right(
@@ -198,17 +206,58 @@ def ask_whether_right(
     text: str,
     generator: ChatGenerator,
     settings: AppSettings,
+    altered: Set[str] = frozenset(),
 ) -> bool:
-    """The model's word on whether ``answer`` is right by ``text``. A reply without a
-    verdict is a no: a document behind the answers did change, and their reader can judge."""
+    """The model's word on whether ``answer`` is right by ``text``, of which a long one is
+    cut to the sentences that matter (``altered``: the ``marks`` of those an edit made).
+    A reply without a verdict is a no: a document behind the answers did change, and
+    their reader can judge."""
 
     settings = settings.model_copy(
         update={"llm_temperature": 0.0, "llm_max_tokens": _VERDICT_MAX_TOKENS}
     )
-    asked = f"Question: {question}\n\nEarlier answer: {answer}\n\nText: {text}"
-    messages: list[ChatMessage] = [
-        {"role": "system", "content": STILL_RIGHT_PROMPT},
-        {"role": "user", "content": asked},
-    ]
-    verdicts = _VERDICT_RE.findall(generator.complete(messages, settings))
+
+    def prompt(shown: str) -> list[ChatMessage]:
+        asked = f"Question: {question}\n\nEarlier answer: {answer}\n\nText: {shown}"
+        return [
+            {"role": "system", "content": STILL_RIGHT_PROMPT},
+            {"role": "user", "content": asked},
+        ]
+
+    budget = effective_prompt_budget(settings)
+    room = _TEXT_MAX_TOKENS
+    if budget is not None:
+        room = min(room, budget - estimate_prompt_tokens(prompt("")))
+    shown = _telling(text, f"{question} {answer}", altered, room)
+    verdicts = _VERDICT_RE.findall(generator.complete(prompt(shown), settings))
     return bool(verdicts) and verdicts[-1].lower() == "right"
+
+
+def _telling(text: str, about: str, altered: Set[str], room: int) -> str:
+    """``text``, or when it takes more than ``room`` tokens the sentences of it that share
+    the rarest words with ``about``, those an edit made before others, each with the ones
+    beside it, in their order."""
+
+    if estimate_text_tokens(text) <= room:
+        return text
+    sentences = [part.strip() for part in _SENTENCE_END_RE.split(text) if part.strip()]
+    wanted = claim_words(about)
+    shared = [claim_words(sentence) & wanted for sentence in sentences]
+    times = Counter(word for words in shared for word in words)
+    ranks = [
+        (sum(1 / times[word] for word in words)) * (2 if _mark(sentence) in altered else 1)
+        for sentence, words in zip(sentences, shared, strict=True)
+    ]
+    kept: set[int] = set()
+    for best in sorted(range(len(sentences)), key=lambda at: -ranks[at]):
+        for at in (best, best - 1, best + 1):
+            if at in kept or not 0 <= at < len(sentences):
+                continue
+            size = estimate_text_tokens(sentences[at]) + 1
+            if size > room and kept:
+                continue
+            kept.add(at)
+            room -= size
+        if room <= 0:
+            break
+    return "\n".join(sentences[at] for at in sorted(kept))

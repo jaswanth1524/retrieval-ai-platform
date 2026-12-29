@@ -23,7 +23,7 @@ import logging
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -469,8 +469,8 @@ class ScheduledQuestions(BackgroundLoop):
                 changed,
                 still_holds=lambda: self._still_holds(schedule, kept, pipeline, settings),
                 reread=lambda: self._reread(kept, pipeline),
-                still_right=lambda answer, text: self._still_right(
-                    schedule.question, answer, text, settings
+                still_right=lambda answer, text, altered: self._still_right(
+                    schedule.question, answer, text, settings, altered
                 ),
             )
             # The same again from an edited document: compared from here on, or that edit
@@ -570,12 +570,19 @@ class ScheduledQuestions(BackgroundLoop):
             texts[name] = "\n".join(whole)
         return texts
 
-    def _still_right(self, question: str, answer: str, text: str, settings: AppSettings) -> bool:
+    def _still_right(
+        self,
+        question: str,
+        answer: str,
+        text: str,
+        settings: AppSettings,
+        altered: Set[str] = frozenset(),
+    ) -> bool:
         release = self._slot()
         try:
             slot = drain(wait_for_model(settings, self._stop.is_set))
             try:
-                return ask_whether_right(question, answer, text, self._generator, settings)
+                return ask_whether_right(question, answer, text, self._generator, settings, altered)
             finally:
                 slot.release()
         finally:
