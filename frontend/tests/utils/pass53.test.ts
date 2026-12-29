@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { csvCell } from '../../src/utils/csv';
+import { endOfDayFromDateInput, fromDateInput } from '../../src/utils/dates';
 import { safeFilename } from '../../src/utils/exportChat';
 import { formatRelativeTime } from '../../src/utils/relativeTime';
 
@@ -30,5 +31,20 @@ describe('pass 53: dates', () => {
     const now = new Date(2026, 0, 20).getTime();
     expect(formatRelativeTime(new Date(2025, 2, 5).getTime(), now)).toContain('2025');
     expect(formatRelativeTime(new Date(2026, 0, 5).getTime(), now)).not.toContain('2026');
+  });
+});
+
+describe('pass 53: the last day of a date filter', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('ends at midnight on a day of 23, 24 or 25 hours', () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    for (const [day, next] of [
+      ['2026-11-01', '2026-11-02'],
+      ['2026-03-08', '2026-03-09'],
+      ['2026-06-30', '2026-07-01'],
+    ]) {
+      expect(endOfDayFromDateInput(day)).toBe((fromDateInput(next) ?? 0) - 1);
+    }
   });
 });
