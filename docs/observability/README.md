@@ -8,7 +8,7 @@ locked out for wrong keys (the full key works too).
   Prometheus data source. Questions, answer time by stage, grounding, caches, indexing,
   free disk, backups, the watched folder, tokens, failed jobs by kind, overdue URL
   refreshes.
-- `alerts.yml`: Prometheus alert rules — failing or stale backups, low disk, indexing
+- `alerts.yml`: Prometheus alert rules — a server that is down, failing or stale backups, low disk, indexing
   failures that aren't a bad document, files the watcher gave up on, prompts cut by a
   small context window, questions erroring, URL refreshes falling behind, background
   (URL, watcher, re-index) jobs that keep failing, an index emptied under the server,

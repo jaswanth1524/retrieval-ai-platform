@@ -46,3 +46,12 @@ def test_every_metric_the_dashboard_and_alerts_name_is_exported() -> None:
     assert named, "no metric found in the dashboard or alerts"
     missing = sorted(name for name in named if name not in known and _base(name) not in known)
     assert missing == []
+
+
+def test_a_server_that_is_down_raises_an_alert() -> None:
+    """Every other rule reads DocRAG's own metrics, which stop when it does."""
+
+    rules = (ROOT / "alerts.yml").read_text(encoding="utf-8")
+    down = rules.split("alert: DocragDown", 1)[1].split("- alert:", 1)[0]
+    assert 'up{job="docrag"} == 0' in down and 'absent(up{job="docrag"})' in down
+    assert "job_name: docrag\n" in (ROOT.parent / "operations.md").read_text(encoding="utf-8")
