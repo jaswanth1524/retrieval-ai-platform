@@ -377,3 +377,10 @@ def test_a_percentage_in_a_heading_backs_the_claim() -> None:
         claim = f"New members pay {said} less for the first order of the season [1]."
         assert check_sentence(claim, lambda _: [passage]).status == status
         assert unsupported_numbers(claim, [passage]) == (status == "numbers_differ")
+
+
+def test_a_number_of_thousands_of_digits_is_no_error() -> None:
+    said = "The total budget of the building project is {}."
+    endless = "1" * 5000 + "k"
+    assert _status(said.format(endless), said.format("5 euros")) == "numbers_differ"
+    assert _status(said.format("5 euros"), said.format(endless)) in ("supported", "numbers_differ")

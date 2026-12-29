@@ -390,8 +390,9 @@ _SCALES = {
     "bn": 10**9,
     "billion": 10**9,
 }
+# At most so many digits: Python refuses to write out a number of 4,300.
 _SCALED_RE = re.compile(
-    rf"(?<![\w.,])(\d[\d,]*(?:\.\d+)?|{'|'.join([*_NUMBER_UNITS, *_NUMBER_TENS])})\s*"
+    rf"(?<![\w.,])(\d[\d,]{{0,20}}(?:\.\d{{1,9}})?|{'|'.join([*_NUMBER_UNITS, *_NUMBER_TENS])})\s*"
     rf"({'|'.join(sorted(_SCALES, key=len, reverse=True))})\b",
     re.IGNORECASE,
 )
