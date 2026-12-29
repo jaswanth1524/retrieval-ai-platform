@@ -518,6 +518,9 @@ class ScheduledQuestions(BackgroundLoop):
                 filenames=list(schedule.filenames) or None,
                 tags=list(schedule.tags) or None,
                 should_stop=self._stop.is_set,
+                # A cached answer comes without what its prompt was shown, and all of it
+                # would look new at the next run.
+                use_cache=False,
             )
             if was_degraded():
                 raise RunFailed("The model answered only in part; it is asked again later.")

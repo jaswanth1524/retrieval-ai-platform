@@ -117,8 +117,10 @@ class World:
         text = self.documents[name]
         return RerankedChunk(text, name, 1, "Terms", f"{name}:{text}", text, 1.0, 1.0)
 
-    def answer(self, question: str, **_: Any) -> GroundedAnswer:
+    def answer(self, question: str, *, use_cache: bool = True, **_: Any) -> GroundedAnswer:
         begin_usage()
+        # A cached one comes without the passages its prompt had.
+        assert not use_cache
         assert self.slots == 0, "asked without a slot"
         self.asked += 1
         if self.degraded:
