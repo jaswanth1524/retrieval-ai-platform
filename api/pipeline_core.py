@@ -150,6 +150,7 @@ from api.run_coordination import (
 )
 from api.settings import AppSettings
 from api.table_query import (
+    MAX_GROUPS_ASKED,
     as_calculation,
     calculate,
     describe_tables,
@@ -1995,7 +1996,8 @@ class PipelineCore(TraceRecording):
                 slot.release()
             if query is None:
                 return
-            result = read_with_limit(partial(calculate, query), chunk.filename, content, settings)
+            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
+            result = read_with_limit(work_out, chunk.filename, content, settings)
         except QuestionAbandoned:
             raise
         except GenerationError:
@@ -2035,7 +2037,8 @@ class PipelineCore(TraceRecording):
             content = self._original_now(None, filename)
             if content is None:
                 return None
-            result = read_with_limit(partial(calculate, query), filename, content, self._settings)
+            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
+            result = read_with_limit(work_out, filename, content, self._settings)
         except (DocumentError, OSError) as exc:
             logger.info("The calculation can't be repeated: %s", exc)
             return None

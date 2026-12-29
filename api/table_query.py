@@ -44,7 +44,10 @@ from api.parsers.common import (
 from api.settings import AppSettings
 
 SPREADSHEET_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".ods", ".csv", ".tsv"})
+# Groups a result lists; an answer's text names fifty of them, and the smallest, so a
+# question ("which customer spent the most?") may have many more.
 MAX_GROUPS = 200
+MAX_GROUPS_ASKED = 20_000
 
 _TEST_WORDS: dict[str, str] = {
     "equals": "is",
@@ -671,6 +674,8 @@ def calculate(
     filename: str,
     content: bytes,
     settings: AppSettings,
+    *,
+    max_groups: int = MAX_GROUPS,
 ) -> TableResult:
     """Work ``query`` out over ``filename`` (runs in the parse process)."""
 
@@ -725,7 +730,7 @@ def calculate(
                 f"'{names[group]}' has no dates written YYYY-MM-DD to group by "
                 f"{query.group_by_period}."
             )
-        groups = _grouped(query, counted, group, unit, names[group])
+        groups = _grouped(query, counted, group, unit, names[group], max_groups)
     return TableResult(
         filename=filename,
         sheet=table.name,
@@ -822,7 +827,7 @@ def in_period(at: datetime.date, period: Period) -> str:
 
 
 def _grouped(
-    query: TableQuery, counted: Counted, group: int, unit: str, name: str
+    query: TableQuery, counted: Counted, group: int, unit: str, name: str, max_groups: int
 ) -> tuple[GroupResult, ...]:
     shown: dict[str, str] = {}
     members: dict[str, list[Decimal]] = {}
@@ -837,9 +842,9 @@ def _grouped(
         members.setdefault(key, [])
         if value is not None:
             members[key].append(value)
-    if len(members) > MAX_GROUPS:
+    if len(members) > max_groups:
         raise TableQueryError(
-            f"'{name}' has {len(members)} different values; at most {MAX_GROUPS} groups."
+            f"'{name}' has {len(members)} different values; at most {max_groups} groups."
         )
     # The largest first, whatever they are worked out as: "which region sold most".
     ranked = sorted(

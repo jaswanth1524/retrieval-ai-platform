@@ -23,6 +23,7 @@ from api.question_calculations import (
     query_from_reply,
 )
 from api.table_query import (
+    MAX_GROUPS_ASKED,
     SheetColumns,
     TableQueryError,
     TableResult,
@@ -307,6 +308,24 @@ def test_groups_listed_as_conditions_are_dropped() -> None:
     assert query is not None and query.filters == ()
     named = _plan("Total for North, by region?", filters=listed[:1], group_by="Region")
     assert named is not None and len(named.filters) == 1
+
+
+def _sheet(header: str, *rows: str) -> str:
+    return "\n".join([header, *rows])
+
+
+def test_a_question_may_have_more_groups_than_a_result_lists() -> None:
+    """\"Which customer spent the most?" over 300 customers had no figure at all."""
+
+    content = _sheet("Customer,Spend", *(f"C{n},{n}" for n in range(300) for _ in (1, 2)))
+    query = TableQuery("sum", "Spend", group_by="Customer")
+    settings = make_test_settings()
+    with pytest.raises(TableQueryError, match="300 different values; at most 200"):
+        calculate(query, "s.csv", content.encode(), settings)
+    result = calculate(query, "s.csv", content.encode(), settings, max_groups=MAX_GROUPS_ASKED)
+    said = describe_result(result)
+    assert "largest first: C299: 598;" in said and "the smallest being C0: 0" in said
+    assert len(said) < 1500
 
 
 # --- Through the API and the command line ----------------------------------------------
