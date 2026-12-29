@@ -2301,6 +2301,19 @@ and two upload fixes. No change to stored data. **Re-index: none.**
 - `[ 1 ]` in an answer is a citation, like `[1]`.
 - `make check-fast` removes its folder of logs when everything passed.
 
+Pass 52: fixes from another bug hunt. **Re-index: recommended** only for text files in another
+alphabet that aren't UTF-8 (the first entry).
+
+### Fixed (pass 52)
+- Text files in Cyrillic, Greek, Hebrew, Arabic, Thai, Chinese, Japanese or Korean saved in an
+  encoding older than UTF-8 are read. They were indexed as "Ïðèâåò", without a word, and never
+  found. Western text is read as before. Documents already indexed that way aren't listed as
+  out of date: re-index them, or without stored originals delete them and upload them again (the
+  same file sent again is skipped as unchanged).
+- A spreadsheet calculation leaves out a "Total" row above the rows it adds up, as exported
+  reports have it: 1 and 2 under a "Total" of 3 summed to 6.
+- The latest or earliest of a column of years is 2024, not "2,024".
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
