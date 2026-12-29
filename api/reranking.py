@@ -287,8 +287,12 @@ class LocalCrossEncoderReranker:
         # batch mixing a short tail chunk with full ones paid for the full length on
         # every row (about 22% of rerank time over 50 candidates). Sorting groups similar
         # lengths; the scores go back in input order. The int8 export's scores shift
-        # slightly with batch composition either way, so low scorers can trade places.
-        order = sorted(range(len(documents)), key=lambda index: len(documents[index]))
+        # slightly with batch composition either way, so low scorers can trade places. Equal
+        # lengths go by their text: in the order the search returned them, the same
+        # passages made other batches, and other scores, from one run to the next.
+        order = sorted(
+            range(len(documents)), key=lambda index: (len(documents[index]), documents[index])
+        )
         wait_start = time.monotonic()
         try:
             # The model is constructed with lazy_load=True, so the actual model
