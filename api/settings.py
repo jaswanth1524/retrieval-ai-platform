@@ -1023,7 +1023,10 @@ class AppSettings(BaseSettings):
     # Most parts read per summary request (see above).
     summary_max_batches: int = Field(default=8, ge=1, le=64)
     # Output budget of a summary's final answer, and of the notes on each part (see above).
-    summary_max_tokens: PositiveInt = 1024
+    # The default is lowered to a quarter of LLM_CONTEXT_WINDOW / OLLAMA_NUM_CTX when that
+    # is less, but not under 1024: a longer reply leaves the document less room. Any other
+    # value is used as it is.
+    summary_max_tokens: PositiveInt = 2048
     # Parts of a long document turned into notes at once, with a hosted provider (OpenAI,
     # Anthropic, an OpenAI-compatible server). Ollama always takes them one at a time:
     # it runs one generation at a time anyway, and parallel requests only queue there.

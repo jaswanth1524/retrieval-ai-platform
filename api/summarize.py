@@ -267,6 +267,19 @@ def fit_notes(texts: Sequence[str], budget: int) -> list[str]:
     return fitted
 
 
+def summary_token_limit(settings: AppSettings) -> int:
+    """SUMMARY_MAX_TOKENS. The default takes at most a quarter of the model's window (and
+    never under 1024): in a 4,096-token one, 2048 left the document too little room and
+    kept fewer of its facts. By its value, not whether it is set: a copied .env.example
+    sets every default. Any other value is used as it is."""
+
+    limit = int(settings.summary_max_tokens)
+    window = context_window_tokens(settings)
+    if window <= 0 or limit != type(settings).model_fields["summary_max_tokens"].default:
+        return limit
+    return min(limit, max(window // 4, 1024))
+
+
 def _window_room_chars(settings: AppSettings) -> int | None:
     """The text the model's window holds besides the instructions and the answer; None
     when the window isn't known."""
@@ -275,7 +288,7 @@ def _window_room_chars(settings: AppSettings) -> int | None:
     if window <= 0:
         return None
     model, _ = completion_model_and_kwargs(settings)
-    longest = max(int(settings.llm_max_tokens), int(settings.summary_max_tokens))
+    longest = max(int(settings.llm_max_tokens), summary_token_limit(settings))
     # With a reasoning model's hidden tokens, which are on top of the longest reply's.
     answer_tokens = effective_max_tokens(
         settings.model_copy(update={"llm_max_tokens": longest}), model
@@ -632,7 +645,7 @@ def summary_cache_key(request: SummaryRequest, settings: AppSettings) -> CacheKe
         settings.answer_format,
         # Pages 3-5 is another summary than the whole document.
         request.narrow,
-        int(settings.summary_max_tokens),
+        summary_token_limit(settings),
         int(settings.summary_batch_chars),
         int(settings.summary_max_batches),
         # Only these documents are read: an upload of another keeps the summary.
@@ -872,9 +885,7 @@ class DocumentSummarizer:
         # many short sections, and its last ones were missing from the summary.
         settings = settings.model_copy(
             update={
-                "llm_max_tokens": max(
-                    int(settings.llm_max_tokens), int(settings.summary_max_tokens)
-                )
+                "llm_max_tokens": max(int(settings.llm_max_tokens), summary_token_limit(settings))
             }
         )
 
@@ -1294,7 +1305,7 @@ class DocumentSummarizer:
             )
 
         final_settings = settings.model_copy(
-            update={"llm_max_tokens": int(settings.summary_max_tokens)}
+            update={"llm_max_tokens": summary_token_limit(settings)}
         )
         # Held through the final call and its citation retry, like an answer's.
         run.slot = yield from _timed_wait(final_settings, should_stop, waits)
