@@ -188,10 +188,19 @@ def listed_entries(xml: bytes, base_url: str) -> tuple[list[tuple[str, float | N
         elif kind == "sitemapindex" and name == "sitemap" and len(open_elements) == 1:
             children.extend((loc.text or "").strip() for loc in entry if _local(loc.tag) == "loc")
         elif kind == "rss" and name == "item":
-            for link in entry:
-                if _local(link.tag) == "link":
-                    pages.append((link.text or "").strip())
-                    changed.append(_parse_lastmod(text_of(entry, "pubDate")))
+            addresses = [(link.text or "").strip() for link in entry if _local(link.tag) == "link"]
+            if not any(addresses):
+                # RSS 2.0: a guid is the item's address unless it says it isn't.
+                addresses = [
+                    address
+                    for guid in entry
+                    if _local(guid.tag) == "guid"
+                    and guid.get("isPermaLink", "true").strip().lower() != "false"
+                    and (address := (guid.text or "").strip()).startswith(("http://", "https://"))
+                ]
+            for address in addresses:
+                pages.append(address)
+                changed.append(_parse_lastmod(text_of(entry, "pubDate")))
         elif kind == "feed" and name == "entry" and len(open_elements) == 1:
             links = [link for link in entry if _local(link.tag) == "link"]
             chosen = next((link for link in links if link.get("rel") in (None, "alternate")), None)

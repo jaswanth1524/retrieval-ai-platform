@@ -161,3 +161,15 @@ def test_a_page_stored_under_a_link_to_its_part_is_still_its_own() -> None:
     settings = make_test_settings()
     for url, another in (("https://example.com/a", False), ("https://example.com/b", True)):
         assert held_by_another_source(identity, settings, "a.html", url) is another  # type: ignore[arg-type]
+
+
+def test_a_feed_item_with_only_a_permalink_is_listed() -> None:
+    found = _read_feed(
+        _feed(
+            "<item><guid>https://example.com/a</guid></item>"
+            '<item><guid isPermaLink="false">https://example.com/no</guid></item>'
+            "<item><link>/b</link><guid>https://example.com/b?id=1</guid></item>"
+            "<item><guid>tag-7</guid></item>"
+        )
+    )
+    assert found.urls == ["https://example.com/a", "https://example.com/b"]
