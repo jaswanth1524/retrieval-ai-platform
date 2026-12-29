@@ -347,8 +347,28 @@ _ONE_WORD_RE = re.compile(r"\b(?:no one|one of|one another)\b", re.IGNORECASE)
 _BARE_HOUR_RE = re.compile(r"\b\d{1,2}\s*(?:[ap]\.?m\b|o['\u2019]clock\b|uhr\b)", re.IGNORECASE)
 
 
+# "5%" as a figure of its own beside the "5": the "5" alone is also in "0.5%".
+_PERCENT_RE = re.compile(r"(?<![\d.,])(\d{1,3})\s*(?:%|per ?cent\b)", re.IGNORECASE)
+_DECIMAL_RE = re.compile(r"(?<![\d.,])(\d+)(?:\.(\d+)|,(\d{1,2}))(?![\d]|[.,]\d)(\s*%)?")
+
+
 def _claim_numbers(claim: str) -> set[str]:
-    return _numbers(_ONE_WORD_RE.sub(" ", _SOURCE_COUNT_RE.sub(" ", claim)))
+    percentages = {f"{int(number)}%" for number in _PERCENT_RE.findall(claim)}
+    return _numbers(_ONE_WORD_RE.sub(" ", _SOURCE_COUNT_RE.sub(" ", claim))) | percentages
+
+
+def _percentages(text: str, found: set[str]) -> set[str]:
+    """What ``text`` may be cited for as whole percentages: each number that isn't only
+    the decimals of another (``found`` has those too), and a decimal without its own."""
+
+    decimals: set[str] = set()
+
+    def whole(match: re.Match[str]) -> str:
+        decimals.update(_numbers(match[2] or match[3]))
+        return f"{match[1]} "
+
+    kept = _numbers(_DECIMAL_RE.sub(whole, text))
+    return {f"{number}%" for number in (found - decimals) | kept}
 
 
 # "9am", "10GB": a figure written against its unit, which an answer writes apart ("9 am").
@@ -431,7 +451,18 @@ def _source_numbers(text: str) -> set[str]:
     for words, figures in _FIGURES_IN_WORDS:
         if words.search(text):
             found.update(figures)
-    return found | _months_named(text)
+    # "0.05" is 5%, whose "5" isn't in "05".
+    shares = {
+        str(int(value))
+        for match in _DECIMAL_RE.finditer(text)
+        if match[1] == "0"
+        and not match[4]
+        and (value := Decimal(f"0.{match[2] or match[3]}") * 100) == int(value)
+    }
+    found |= shares
+    return (
+        found | _percentages(text, found) | {f"{share}%" for share in shares} | _months_named(text)
+    )
 
 
 # "1.200" and "48 000": thousands as German, Spanish and French write them. Never the only
@@ -464,7 +495,9 @@ def claim_figures(claim: str) -> tuple[set[str], ...]:
 def figures_missing(figures: Sequence[set[str]], available: set[str]) -> set[str]:
     """What the claim's likeliest reading states and ``available`` doesn't."""
 
-    return min((reading - available for reading in figures), key=len, default=set())
+    missing = min((reading - available for reading in figures), key=len, default=set())
+    # "7" says it for "7%" too.
+    return {each for each in missing if each.removesuffix("%") not in missing - {each}}
 
 
 # A figure up to twelve is often written as a word, which only English ones are read from.
@@ -479,7 +512,9 @@ def figures_missing_across_languages(missing: set[str]) -> set[str]:
     return {
         number
         for number in missing
-        if not number.isdecimal() or len(number) > 2 or int(number) > _SPELLED_OUT_MAX
+        if not (plain := number.removesuffix("%")).isdecimal()
+        or len(plain) > 2
+        or int(plain) > _SPELLED_OUT_MAX
     }
 
 

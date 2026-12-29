@@ -73,3 +73,34 @@ def test_the_first_half_of_a_year_is_no_fifty_percent() -> None:
     assert _status(passage, "Sales in the first half of the year grew 50% in every region.") == (
         "numbers_differ"
     )
+
+
+@pytest.mark.parametrize(
+    ("passage", "claim", "status"),
+    [
+        # Its "5" was found in "0.5": ten times the fee passed as backed.
+        ("0.5%", "5%", "numbers_differ"),
+        ("2.5 %", "5 percent", "numbers_differ"),
+        ("0,5 %", "5%", "numbers_differ"),
+        ("5%", "5%", "supported"),
+        ("five percent", "5%", "supported"),
+        ("5 to 10.5%", "5%", "supported"),
+        ("12.4%", "12%", "supported"),
+        # As a sheet stores it.
+        ("0.05", "5%", "supported"),
+        ("0.15", "15%", "supported"),
+    ],
+)
+def test_a_percentage_is_not_found_in_another_ones_decimals(
+    passage: str, claim: str, status: str
+) -> None:
+    said = "The fee for a late payment is {} of the invoice total."
+    assert _status(said.format(passage), said.format(claim)) == status
+
+
+def test_a_wrong_percentage_is_named_once() -> None:
+    said = "The fee for a late payment is {} of the invoice total."
+    check = check_sentence(said.format("7%"), lambda _: [_passage(said.format("5%"))])
+    assert check.missing_numbers == ("7",)
+    check = check_sentence(said.format("5%"), lambda _: [_passage(said.format("0.5%"))])
+    assert check.missing_numbers == ("5%",)
