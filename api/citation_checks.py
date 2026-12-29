@@ -7,6 +7,7 @@ import functools
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from decimal import Decimal
 
 from api.chunking import sentence_spans
 from api.citation_markers import (
@@ -356,8 +357,55 @@ _UNIT_NUMBER_RE = re.compile(r"\b(\d+)(?!(?:st|nd|rd|th)\b)[^\W\d_]{1,3}\b", re.
 _THOUSANDS_BEFORE_UNIT_RE = re.compile(r"(?<=\d)[,\u202f\u00a0'](?=\d{3}[^\W\d_])")
 
 
+# "2.5 million", "10k", "1,5 Mio.": what the digits written out say.
+_SCALES = {
+    "k": 10**3,
+    "thousand": 10**3,
+    "tsd": 10**3,
+    "m": 10**6,
+    "mn": 10**6,
+    "mio": 10**6,
+    "million": 10**6,
+    "millions": 10**6,
+    "bn": 10**9,
+    "billion": 10**9,
+}
+_SCALED_RE = re.compile(
+    rf"(?<![\w.,])(\d[\d,]*(?:\.\d+)?|{'|'.join([*_NUMBER_UNITS, *_NUMBER_TENS])})\s*"
+    rf"({'|'.join(sorted(_SCALES, key=len, reverse=True))})\b",
+    re.IGNORECASE,
+)
+_CLOCK_RE = re.compile(
+    r"(?<![\d.,:])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\b\.?", re.IGNORECASE
+)
+
+
+def _written_out(text: str) -> str:
+    """``text`` with "2.5 million" as 2500000 and "2:30 pm" as 14:30."""
+
+    def amount(found: re.Match[str]) -> str:
+        said = found[1].lower()
+        spelled = _NUMBER_UNITS.get(said, _NUMBER_TENS.get(said))
+        if spelled is None:
+            decimal_comma = re.fullmatch(r"\d+,\d{1,2}", said) is not None
+            value = Decimal(said.replace(",", "." if decimal_comma else ""))
+        else:
+            value = Decimal(spelled)
+        value *= _SCALES[found[2].lower()]
+        return str(int(value)) if value == int(value) else found[0]
+
+    def time(found: re.Match[str]) -> str:
+        hour = int(found[1]) % 12 + (12 if found[3].lower() == "p" else 0)
+        return f"{hour}:{found[2] or '00'}"
+
+    return _SCALED_RE.sub(amount, _CLOCK_RE.sub(time, text))
+
+
 def _source_numbers(text: str) -> set[str]:
     found = _numbers(text)
+    written_out = _written_out(text)
+    if written_out != text:
+        found |= _numbers(written_out)
     ungrouped = _ungrouped(text)
     if ungrouped != text:
         found |= _numbers(ungrouped)
@@ -383,6 +431,9 @@ def claim_figures(claim: str) -> tuple[set[str], ...]:
     ungrouped = _ungrouped(claim)
     if ungrouped != claim:
         texts.append(ungrouped)
+    written_out = _written_out(claim)
+    if written_out != claim:
+        texts.append(written_out)
     readings = [_claim_numbers(text) for text in texts]
     # "2026-03-01" is also the "1 March 2026" a passage may write.
     months = {f"month {int(found[2] or found[3])}" for found in _ISO_DATE_RE.finditer(claim)}
