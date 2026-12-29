@@ -398,3 +398,10 @@ def test_not_available_with_its_source_is_a_value() -> None:
 def test_older_than_a_year_is_a_question_about_the_past() -> None:
     assert asks_about_the_past("Which policies are older than 2019?")
     assert not asks_about_the_past("Is anyone older than 65 exempt?")
+
+
+def test_two_and_a_half_percent_is_not_five() -> None:
+    said = "The fee for a late payment is {} of the invoice total."
+    passage = said.format("two and a half percent")
+    assert _status(passage, said.format("5%")) == "numbers_differ"
+    assert _status(passage, said.format("2.5%")) == "supported"

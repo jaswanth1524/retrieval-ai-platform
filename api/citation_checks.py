@@ -422,13 +422,13 @@ def _written_out(text: str) -> str:
     return _SCALED_RE.sub(amount, _CLOCK_RE.sub(time, text))
 
 
+_AND_A_HALF_RE = re.compile(r"\band a half\b", re.IGNORECASE)
 # A source's words for a figure an answer may give in digits.
 _FIGURES_IN_WORDS = tuple(
     (re.compile(pattern, re.IGNORECASE), figures)
     for pattern, figures in (
         (r"\btwice\b", ("2",)),
         (r"\ba dozen\b", ("12",)),
-        (r"\band a half\b", ("5",)),
         (r"\bhalf (?:an|the) hour\b|\bhalf-hour\b", ("30",)),
         # Not "the first half of the year".
         (r"(?<!first )(?<!second )(?<!other )\bhalf (?:of|the|a|an)\b", ("50",)),
@@ -461,9 +461,10 @@ def _source_numbers(text: str) -> set[str]:
         and (value := Decimal(f"0.{match[2] or match[3]}") * 100) == int(value)
     }
     found |= shares
-    return (
-        found | _percentages(text, found) | {f"{share}%" for share in shares} | _months_named(text)
-    )
+    found |= _percentages(text, found) | {f"{share}%" for share in shares}
+    if _AND_A_HALF_RE.search(text):
+        found.add("5")  # The "5" of 2.5, never 5%.
+    return found | _months_named(text)
 
 
 # "1.200" and "48 000": thousands as German, Spanish and French write them. Never the only
