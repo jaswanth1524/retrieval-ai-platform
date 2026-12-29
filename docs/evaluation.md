@@ -114,8 +114,13 @@ uv run python -m eval.ragas_runner answers.json
 make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS=--resume
 make eval-retrieval      # handbook corpus vs its baseline, as CI runs it
 make eval-retrieval-prod # default chunk size, ~675 passages with distractors, 3 sets; then multi-hop, multilingual
+make eval-gates EVAL_JOBS=3 # the nine sets a pull request has to pass, three at a time
 make eval-ragas LLM=ollama_chat/qwen2.5
 ```
+
+Targets that run several sets run all of them, whichever fail: each set says `ok` or
+`FAILED` with its regressions, and its scores go to `eval-results/`. `EVAL_JOBS=3` runs three
+at a time, for the same scores (about 12 cores and 4 GB; the default is one).
 
 The Makefile targets index the handbook corpus into its own `eval_handbook` collection
 with the settings its baseline was measured with (`EVAL_QDRANT_URL`, default

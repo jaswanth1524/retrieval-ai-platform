@@ -109,7 +109,21 @@ EVAL_ARGS ?=
 LLM ?= ollama_chat/qwen2.5
 # Four threads per model: on every core of a 15-core machine the reranker took the same
 # time and up to twice the CPU, for the same scores.
-EVAL_THREADS = RERANKER_THREADS=4 EMBEDDING_THREADS=4
+EVAL_THREADS = RERANKER_THREADS=4 EMBEDDING_THREADS=4 FASTEMBED_CACHE_PATH="$(FASTEMBED_CACHE_PATH)"
+# Not fastembed's default, a temporary folder: macOS empties that, and every model is
+# downloaded again.
+FASTEMBED_CACHE_PATH ?= $(HOME)/.cache/fastembed
+# How many sets the targets below run at a time (EVAL_JOBS=3: about 12 cores, 4 GB). One
+# failing set doesn't stop the others: each says ok or FAILED, and any failure fails make.
+EVAL_JOBS ?= 1
+EVAL_SETS = $(MAKE) --no-print-directory -k -j $(EVAL_JOBS)
+# Where they leave each set's scores, question by question.
+EVAL_RESULTS ?= eval-results
+# $(call eval_set,NAME,COMMAND): the command's output in one piece, under its result.
+define eval_set
+	@mkdir -p $(EVAL_RESULTS); out=$$($(2) 2>&1); code=$$?; said=ok; [ $$code -eq 0 ] || said=FAILED; \
+		printf '%-6s  %s\n%s\n' "$$said" "$(1)" "$$out"; exit $$code
+endef
 EVAL_ENV = LITELLM_MODE=PRODUCTION $(EVAL_THREADS) QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_handbook \
 	CHUNK_SIZE_TOKENS=48 CHUNK_OVERLAP_TOKENS=8 MIN_SECTION_WORDS=0
 
@@ -117,24 +131,25 @@ eval-ingest:
 	$(EVAL_ENV) uv run python -m eval.harness ingest eval/corpus_handbook
 
 eval-retrieval: eval-ingest
-	$(EVAL_ENV) uv run python -m eval.harness retrieval eval/datasets/handbook_eval.jsonl \
-		--baseline eval/baselines/handbook_reranked.json --max-regression 0.06
+	$(call eval_set,$@,$(EVAL_ENV) uv run python -m eval.harness retrieval \
+		eval/datasets/handbook_eval.jsonl --output $(EVAL_RESULTS)/$@.json \
+		--baseline eval/baselines/handbook_reranked.json --max-regression 0.06)
 
 # The same questions over the handbook rendered as PDF, DOCX, HTML, ODT, PPTX and XLSX
 # (eval/make_mixed_corpus.py): what the parsers lose shows up against the Markdown run.
 eval-mixed:
 	$(EVAL_ENV:eval_handbook=eval_mixed) uv run python -m eval.harness ingest eval/corpus_mixed
-	$(EVAL_ENV:eval_handbook=eval_mixed) uv run python -m eval.harness retrieval \
+	$(call eval_set,$@,$(EVAL_ENV:eval_handbook=eval_mixed) uv run python -m eval.harness retrieval \
 		eval/datasets/mixed_eval.jsonl --baseline eval/baselines/mixed_reranked.json \
-		--max-regression 0.06
+		--max-regression 0.06 --output $(EVAL_RESULTS)/$@.json)
 
 # A second corpus in another domain (a community workshop), 50 questions: enough that
 # one question is 0.02, where the handbook's 19 make it 0.05.
 eval-makerspace:
 	$(EVAL_ENV:eval_handbook=eval_makerspace) uv run python -m eval.harness ingest eval/corpus_makerspace
-	$(EVAL_ENV:eval_handbook=eval_makerspace) uv run python -m eval.harness retrieval \
+	$(call eval_set,$@,$(EVAL_ENV:eval_handbook=eval_makerspace) uv run python -m eval.harness retrieval \
 		eval/datasets/makerspace_eval.jsonl --baseline eval/baselines/makerspace_reranked.json \
-		--max-regression 0.041
+		--max-regression 0.041 --output $(EVAL_RESULTS)/$@.json)
 
 # Production chunking (448 tokens, the defaults) with the handbook, the makerspace and
 # the pinned distractors (eval/distractors.py) in one collection: ~675 passages, where
@@ -144,40 +159,44 @@ eval-makerspace:
 PROD_ENV = LITELLM_MODE=PRODUCTION $(EVAL_THREADS) QDRANT_URL=$(EVAL_QDRANT_URL) QDRANT_COLLECTION=eval_prod
 DISTRACTORS_DIR ?= $(or $(TMPDIR),/tmp)/docrag-eval-distractors
 PROD_SETS = handbook makerspace hard
+.PHONY: eval-distractors eval-prod-ingest $(PROD_SETS:%=eval-prod-%)
 eval-retrieval-prod:
+	$(EVAL_SETS) $(PROD_SETS:%=eval-prod-%) eval-multihop-prod eval-multilingual-prod
+
+eval-distractors:
 	uv run python -m eval.distractors $(DISTRACTORS_DIR)
+
+eval-prod-ingest: eval-distractors
 	uv run python -c "from qdrant_client import QdrantClient; \
 		QdrantClient(url='$(EVAL_QDRANT_URL)').delete_collection('eval_prod')"
 	$(PROD_ENV) uv run python -m eval.harness ingest eval/corpus_handbook eval/corpus_makerspace \
 		$(DISTRACTORS_DIR)
-	for set in $(PROD_SETS); do \
-		$(PROD_ENV) uv run python -m eval.harness retrieval eval/datasets/$${set}_eval.jsonl \
-			--baseline eval/baselines/$${set}_reranked_448.json --max-regression 0.06 || exit 1; \
-	done
-	$(MAKE) eval-multihop-prod eval-multilingual-prod
+
+$(PROD_SETS:%=eval-prod-%): eval-prod-%: eval-prod-ingest
+	$(call eval_set,$@,$(PROD_ENV) uv run python -m eval.harness retrieval eval/datasets/$*_eval.jsonl \
+		--baseline eval/baselines/$*_reranked_448.json --max-regression 0.06 --output $(EVAL_RESULTS)/$@.json)
 
 # The multi-hop set (its four documents with the distractors) and the multilingual set
 # (es, de, fr, pt, it on their own) at production chunking, each in its own collection
 # so the sets above keep theirs. CI runs all of this weekly (the eval-prod job). One
 # multi-hop question is 0.067 of its 15, so that set allows one.
-eval-multihop-prod:
-	uv run python -m eval.distractors $(DISTRACTORS_DIR)
+eval-multihop-prod: eval-distractors
 	uv run python -c "from qdrant_client import QdrantClient; \
 		QdrantClient(url='$(EVAL_QDRANT_URL)').delete_collection('eval_prod_multihop')"
 	$(PROD_ENV:eval_prod=eval_prod_multihop) uv run python -m eval.harness ingest \
 		eval/corpus_multihop $(DISTRACTORS_DIR)
-	$(PROD_ENV:eval_prod=eval_prod_multihop) uv run python -m eval.harness retrieval \
-		eval/datasets/multihop_eval.jsonl --k 1 --k 3 --k 6 \
-		--baseline eval/baselines/multihop_reranked_448.json --max-regression 0.07
+	$(call eval_set,$@,$(PROD_ENV:eval_prod=eval_prod_multihop) uv run python -m eval.harness retrieval \
+		eval/datasets/multihop_eval.jsonl --k 1 --k 3 --k 6 --output $(EVAL_RESULTS)/$@.json \
+		--baseline eval/baselines/multihop_reranked_448.json --max-regression 0.07)
 
 eval-multilingual-prod:
 	uv run python -c "from qdrant_client import QdrantClient; \
 		QdrantClient(url='$(EVAL_QDRANT_URL)').delete_collection('eval_prod_multilingual')"
 	$(PROD_ENV:eval_prod=eval_prod_multilingual) uv run python -m eval.harness ingest \
 		eval/corpus_multilingual
-	$(PROD_ENV:eval_prod=eval_prod_multilingual) uv run python -m eval.harness retrieval \
-		eval/datasets/multilingual_eval.jsonl \
-		--baseline eval/baselines/multilingual_reranked_448.json --max-regression 0.06
+	$(call eval_set,$@,$(PROD_ENV:eval_prod=eval_prod_multilingual) uv run python -m eval.harness retrieval \
+		eval/datasets/multilingual_eval.jsonl --output $(EVAL_RESULTS)/$@.json \
+		--baseline eval/baselines/multilingual_reranked_448.json --max-regression 0.06)
 
 # Structured extraction over long documents with known values, against a running server
 # (EXTRACTION_ENABLED=true and a model). Not in CI: it needs the model.
@@ -205,18 +224,25 @@ eval-record: eval-ingest
 			eval/baselines/answers_$$set.json || exit 1; \
 	done
 
-eval-replay: eval-ingest
-	for set in $(ANSWER_SETS); do \
-		case $$set in \
-			handbook|unanswerable) allowed=0.06 ;; \
-			chain) allowed=0.12 ;; \
-			*) allowed=0.1 ;; \
-		esac; \
-		LLM_PROVIDER=ollama LLM_MODEL=qwen2.5 $(EVAL_ENV) \
-			uv run python -m eval.harness answer eval/datasets/$${set}_eval.jsonl \
-			--replay eval/baselines/replies/$$set.jsonl --max-regression $$allowed \
-			--baseline eval/baselines/answers_$$set.json --output answers-$$set.json || exit 1; \
-	done
+.PHONY: $(ANSWER_SETS:%=eval-replay-%)
+eval-replay:
+	$(EVAL_SETS) $(ANSWER_SETS:%=eval-replay-%)
+
+# How far each set may fall below its baseline: one question of it.
+REPLAY_ALLOWED = 0.1
+eval-replay-handbook eval-replay-unanswerable: REPLAY_ALLOWED = 0.06
+eval-replay-chain: REPLAY_ALLOWED = 0.12
+$(ANSWER_SETS:%=eval-replay-%): eval-replay-%: eval-ingest
+	$(call eval_set,$@,LLM_PROVIDER=ollama LLM_MODEL=qwen2.5 $(EVAL_ENV) \
+		uv run python -m eval.harness answer eval/datasets/$*_eval.jsonl \
+		--replay eval/baselines/replies/$*.jsonl --max-regression $(REPLAY_ALLOWED) \
+		--baseline eval/baselines/answers_$*.json --output answers-$*.json)
+
+# Every eval a pull request has to pass (CI's qdrant job): three retrieval sets and the six
+# replayed ones.
+.PHONY: eval-gates
+eval-gates:
+	$(EVAL_SETS) eval-retrieval eval-mixed eval-makerspace $(ANSWER_SETS:%=eval-replay-%)
 
 # Scores eval-answer's output with a local judge by default (needs the eval extra).
 eval-ragas:
