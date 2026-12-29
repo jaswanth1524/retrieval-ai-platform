@@ -318,9 +318,31 @@ def test_a_chance_refusal_that_is_answered_later_is_no_change(world: World) -> N
     world.says, world.status, world.cites = "The documents don't say.", "insufficient_context", []
     world.add()
     world.loop.run_once()
+    world.documents["contract.md"] += " Letters go to the office."
+    world.says, world.status, world.cites = NOTICE, "answered", ["contract.md"]
+    # What it was shown then says so already, in the model's word: "answered now" was wrong
+    # of llama3.1:8b, which named the place and went on that it couldn't tell.
+    assert (world.a_day_later(), world.judged) == (0, 1)
+    assert world.shown == "Either side may leave with a notice period of 30 days."
+    world.says, world.status, world.cites = "The documents don't say.", "insufficient_context", []
+    world.add(question="Who signs?")
+    world.loop.run_once()
     world.documents["other.md"] = "The canteen opens at 12."
     world.says, world.status, world.cites = NOTICE, "answered", ["contract.md"]
     assert world.a_day_later() == 0
+
+
+def test_a_refusal_of_what_was_not_there_is_answered_now(world: World) -> None:
+    world.documents["contract.md"] = "Letters go to the office."
+    world.prompted = ["contract.md"]
+    world.says, world.status, world.cites = "The documents don't say.", "insufficient_context", []
+    world.add()
+    world.loop.run_once()
+    world.documents["contract.md"] += " Either side may leave with a notice period of 30 days."
+    world.says, world.status, world.cites = NOTICE, "answered", ["contract.md"]
+    world.verdict = "WRONG"
+    assert (world.a_day_later(), world.judged) == (1, 1)
+    assert world.only().changes[0].why == "answered_now"
 
 
 def test_another_passage_of_an_edited_document_is_no_change(world: World) -> None:

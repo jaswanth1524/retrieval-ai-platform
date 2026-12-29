@@ -96,6 +96,8 @@ class KeptAnswer:
     passages: dict[str, str] = field(default_factory=dict)
     # Every sentence its prompt had, cited or not (``marks``).
     shown: list[str] = field(default_factory=list)
+    # That text whole, of a refusal: it cites nothing.
+    declined: str = ""
 
     @property
     def refused(self) -> bool:
@@ -109,6 +111,7 @@ class KeptAnswer:
             list(data.get("sources") or []),
             dict(data.get("passages") or {}),
             list(data.get("shown") or []),
+            str(data.get("declined") or ""),
         )
 
 
@@ -139,8 +142,11 @@ def compare(
     fresh = marks(now.passages.values()) - set(before.shown)
     said, says = _plain(before.answer), _plain(now.answer)
     if before.refused:
-        # A small model refuses by chance, too, what it was shown and answers now.
-        return "answered_now" if fresh else None
+        # A small model refuses by chance, too, what it was shown and answers now, be it
+        # in other words by then.
+        if not fresh or (before.declined and still_right(says, before.declined, frozenset())):
+            return None
+        return "answered_now"
     if said == says:
         return None
     again = reread()

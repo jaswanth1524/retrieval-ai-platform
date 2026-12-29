@@ -25,7 +25,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence, Set
 from contextlib import AbstractContextManager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -622,10 +622,11 @@ def _kept(grounded: GroundedAnswer, pipeline: RagPipeline) -> KeptAnswer:
             passages[source.filename].append(source.calculation.text)
     rested_on = {name: "\n".join(dict.fromkeys(texts)) for name, texts in passages.items()}
     prompted = [chunk.prompt_text for chunk in pipeline.prompt_passages()]
-    return KeptAnswer(
+    kept = KeptAnswer(
         answer=grounded.answer,
         answer_status=grounded.answer_status,
         sources=[asdict(source) for source in grounded.sources],
         passages=rested_on,
         shown=sorted(marks([*prompted, *rested_on.values()])),
     )
+    return replace(kept, declined="\n".join(prompted)) if kept.refused else kept
