@@ -607,10 +607,13 @@ def _total_rows(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
     """The numbers of the rows that are totals of others: one named after a value above it
     in the same column ("North Total" under North; "Total Energies" is a company), one
     labelled "Total" that ends the table or adds up rows above it (elsewhere the word can
-    be a value: "Partial", "Total"), and a last row with only sums. Where most rows with
+    be a value: "Partial", "Total"), a first row "Total" that adds up the rows under it
+    (exported reports), and a last row with only sums. Where most rows with
     the word add nothing up, one that does is chance, unless it is the last. The rows
     that say an average or the like are theirs too (``_statistic_rows``)."""
 
+    if _opens_with_total(rows):
+        return {rows[0][0]} | _total_rows(rows[1:])
     found = _statistic_rows(rows)
     if found:
         return found | _total_rows([each for each in rows if each[0] not in found])
@@ -802,6 +805,18 @@ def _ending_totals(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
         ):
             return {len(rows) - 1}
     return ending
+
+
+def _opens_with_total(rows: Sequence[tuple[int, Sequence[str]]]) -> bool:
+    """Whether the first row is the total of those under it, less any the table ends with."""
+
+    if len(rows) < 3 or not _TOTAL_ROW_RE.fullmatch(_row_label(rows[0][1])):
+        return False
+    under = [row for _, row in rows[1:]]
+    while len(under) > 2 and sums_up(_row_label(under[-1])):
+        under.pop()
+    total = rows[0][1]
+    return any(_adds_up(under, total, at) for at in range(len(total)))
 
 
 def _sums_group(

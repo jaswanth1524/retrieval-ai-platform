@@ -278,6 +278,22 @@ Hull,07/02/2026,3
 """
 
 
+@pytest.mark.parametrize(
+    ("content", "value"),
+    [
+        ("Site,V\nTotal,3\na,1\nb,2\n", "3"),
+        ("Site,V\nTotal,3\na,1\nb,2\nTotal,3\n", "3"),
+        ("Site,V\nGrand total,6\na,1\nb,2\nc,3\nAverage,2\n", "6"),
+        # Not the sum of the rows under it: a value of its own.
+        ("Refund,V\nTotal,9\nPartial,1\nPartial,2\n", "12"),
+    ],
+)
+def test_a_total_above_its_rows_is_left_out(content: str, value: str) -> None:
+    """Exported reports put it first: it was added in, and 3 became 6."""
+
+    assert _run(content, operation="sum", column="V").value == value
+
+
 class _Replies:
     def __init__(self, **plan: Any) -> None:
         self.plan = {"calculate": True, "sheet": None, "filters": [], "group_by": None, **plan}
