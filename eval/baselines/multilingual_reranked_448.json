@@ -83,6 +83,10 @@
     6,
     8
   ],
+  "labelled": {
+    "chunk": 36,
+    "filename": 36
+  },
   "latency_ms": {
     "mean": 429.0,
     "p50": 442.3,

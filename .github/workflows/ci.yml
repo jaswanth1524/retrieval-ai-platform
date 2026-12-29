@@ -273,9 +273,8 @@ jobs:
       # The retrieval eval (eval/harness.py) against real models and a real Qdrant: the
       # handbook corpus, split small so each section is its own chunk, scored at file
       # and chunk level and compared with the committed baseline. Same settings the
-      # baseline was made with (see its fingerprint). The baseline is from linux/amd64:
-      # int8 ONNX scores differ slightly by CPU, enough to reorder one borderline
-      # question (macOS arm64 scores it 0.947 hit@1, Linux 0.895). 0.06 allows that one
+      # baseline was made with (see its fingerprint). The baseline is from arm64: int8 ONNX
+      # scores differ slightly by CPU, enough to reorder one borderline question. 0.06 allows that one
       # question (1/19 = 0.053) and fails on two.
       - name: Retrieval eval vs baseline
         if: matrix.part == 'answers'
@@ -293,6 +292,14 @@ jobs:
           uv run python -m eval.harness retrieval eval/datasets/handbook_eval.jsonl \
             --baseline eval/baselines/handbook_reranked.json --max-regression 0.06 \
             --output eval-results.json
+          # In other words than the documents' (8), and in two or three parts (12): one
+          # question of each may slip.
+          uv run python -m eval.harness retrieval eval/datasets/paraphrase_eval.jsonl \
+            --baseline eval/baselines/paraphrase_reranked.json --max-regression 0.13 \
+            --output eval-paraphrase-results.json
+          uv run python -m eval.harness retrieval eval/datasets/compound_eval.jsonl \
+            --baseline eval/baselines/compound_reranked.json --max-regression 0.09 \
+            --output eval-compound-results.json
 
       # Answer-level evals with no LLM: every model call is answered from replies
       # recorded with qwen2.5 (eval/baselines/replies/), so condense, prompt fitting,
@@ -380,6 +387,8 @@ jobs:
           name: eval-results-${{ matrix.part }}
           path: |
             eval-results.json
+            eval-paraphrase-results.json
+            eval-compound-results.json
             eval-mixed-results.json
             eval-makerspace-results.json
             answers-*.json

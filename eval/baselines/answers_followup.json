@@ -62,7 +62,8 @@
     "unsupported_numbers_mean": 0.0,
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0,
-    "cited_chunk_precision": 0.85
+    "cited_chunk_precision": 0.85,
+    "fact_in_context_rate": 1.0
   },
   "examples": [
     {

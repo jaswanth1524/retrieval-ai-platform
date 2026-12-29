@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-mixed eval-makerspace eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-extraction eval-calculation eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-paraphrase eval-compound eval-mixed eval-makerspace eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-extraction eval-calculation eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -153,6 +153,15 @@ eval-retrieval: eval-ingest
 		eval/datasets/handbook_eval.jsonl --output $(EVAL_RESULTS)/$@.json \
 		--baseline eval/baselines/handbook_reranked.json --max-regression 0.06)
 
+# Two more sets on the handbook: questions in other words than the documents' (8), and
+# questions with two or three parts (12). One question of each may slip.
+eval-paraphrase: MAY_FALL = 0.13
+eval-compound: MAY_FALL = 0.09
+eval-paraphrase eval-compound: eval-%: eval-ingest
+	$(call eval_set,$@,$(EVAL_ENV) uv run python -m eval.harness retrieval \
+		eval/datasets/$*_eval.jsonl --output $(EVAL_RESULTS)/$@.json \
+		--baseline eval/baselines/$*_reranked.json --max-regression $(MAY_FALL))
+
 # The same questions over the handbook rendered as PDF, DOCX, HTML, ODT, PPTX and XLSX
 # (eval/make_mixed_corpus.py): what the parsers lose shows up against the Markdown run.
 eval-mixed:
@@ -256,11 +265,11 @@ $(ANSWER_SETS:%=eval-replay-%): eval-replay-%: eval-ingest
 		--replay eval/baselines/replies/$*.jsonl --max-regression $(REPLAY_ALLOWED) \
 		--baseline eval/baselines/answers_$*.json --output answers-$*.json)
 
-# Every eval a pull request has to pass (CI's qdrant job): three retrieval sets and the six
+# Every eval a pull request has to pass (CI's qdrant job): five retrieval sets and the six
 # replayed ones.
 .PHONY: eval-gates
 eval-gates:
-	$(EVAL_SETS) eval-retrieval eval-mixed eval-makerspace $(ANSWER_SETS:%=eval-replay-%)
+	$(EVAL_SETS) eval-retrieval eval-paraphrase eval-compound eval-mixed eval-makerspace $(ANSWER_SETS:%=eval-replay-%)
 
 # Scores eval-answer's output with a local judge by default (needs the eval extra).
 eval-ragas:
