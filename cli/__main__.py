@@ -809,10 +809,11 @@ def build_parser() -> argparse.ArgumentParser:
     outline = command("outline", "A document's sections and the page each starts on.")
     outline.add_argument("filename")
     calculate = command(
-        "calculate", "A figure over every row of a spreadsheet: a sum, average, min, max or count."
+        "calculate",
+        "A figure over every row of a spreadsheet: sum, average, median, min, max or count.",
     )
     calculate.add_argument("filename")
-    calculate.add_argument("operation", choices=("sum", "average", "min", "max", "count"))
+    calculate.add_argument("operation", choices=("sum", "average", "median", "min", "max", "count"))
     calculate.add_argument("column", nargs="?", help="The column (count works without one).")
     calculate.add_argument(
         "--where",
@@ -822,6 +823,11 @@ def build_parser() -> argparse.ArgumentParser:
         "(contains). Up to 5, all of which must hold.",
     )
     calculate.add_argument("--by", metavar="COLUMN", help="One result per value of this column.")
+    calculate.add_argument(
+        "--per",
+        choices=("month", "quarter", "year"),
+        help="With --by a column of dates: one result per month, quarter or year.",
+    )
     calculate.add_argument("--sheet", help="The sheet, when the file has several.")
     cont = command("continue", "The rest of an answer cut off at the output limit.")
     cont.add_argument("trace_id")

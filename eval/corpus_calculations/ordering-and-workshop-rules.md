@@ -9,6 +9,9 @@ A customer may cancel an order free of charge within 14 days. After that, a fee 
 ## Payment
 Invoices are due 30 days after delivery. A reminder is sent after 10 more days, and the second reminder costs $12.
 
+## Storing an order
+A finished order is stored free of charge for one month. After that, the monthly storage fee is $18 for each order.
+
 # Workshop rules
 
 ## Servicing machines

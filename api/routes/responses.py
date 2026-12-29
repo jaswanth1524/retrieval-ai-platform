@@ -155,4 +155,5 @@ def table_query(request: CalculationQuery) -> TableQuery:
         sheet=request.sheet,
         filters=tuple(TableFilter(each.column, each.test, each.value) for each in request.filters),
         group_by=request.group_by,
+        group_by_period=request.group_by_period,
     )

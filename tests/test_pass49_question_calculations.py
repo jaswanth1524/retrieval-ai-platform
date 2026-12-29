@@ -229,7 +229,7 @@ def test_the_route_works_a_figure_out(tmp_path: Path) -> None:
         assert client.post(url, json=body).status_code == 401
         bad = client.post(url, json={"operation": "sum", "column": "Q9"}, headers=read)
         assert bad.status_code == 400 and "no column 'Q9'" in bad.json()["detail"]
-        assert client.post(url, json={"operation": "median"}, headers=read).status_code == 422
+        assert client.post(url, json={"operation": "mode"}, headers=read).status_code == 422
         gone = client.post("/documents/b.csv/calculate", json=body, headers=read)
         assert gone.status_code == 404
 

@@ -26,7 +26,14 @@ from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, l
 from pathlib import PurePosixPath
 from typing import Any
 
-from api.calculation import MAX_FILTERS, Calculation, Operation, TableFilter, TableQuery
+from api.calculation import (
+    MAX_FILTERS,
+    Calculation,
+    Operation,
+    Period,
+    TableFilter,
+    TableQuery,
+)
 from api.documents import DocumentError, parse_document_bytes
 from api.parsers.common import (
     StoredCell,
@@ -51,6 +58,7 @@ _TEST_WORDS: dict[str, str] = {
 _OPERATION_WORDS: dict[str, str] = {
     "sum": "sum",
     "average": "average",
+    "median": "median",
     "min": "lowest value",
     "max": "highest value",
     "count": "number of rows",
@@ -659,7 +667,10 @@ def _adds_up(rows: Sequence[Sequence[str]], total: Sequence[str], at: int) -> bo
 
 
 def calculate(
-    query: TableQuery, filename: str, content: bytes, settings: AppSettings
+    query: TableQuery,
+    filename: str,
+    content: bytes,
+    settings: AppSettings,
 ) -> TableResult:
     """Work ``query`` out over ``filename`` (runs in the parse process)."""
 
@@ -667,6 +678,8 @@ def calculate(
         raise TableQueryError(f"At most {MAX_FILTERS} filters.")
     if query.column is None and query.operation != "count":
         raise TableQueryError(f"Name the column to take the {query.operation} of.")
+    if query.group_by_period is not None and query.group_by is None:
+        raise TableQueryError(f"Name the column of dates to group by {query.group_by_period}.")
     tables, notes = read_tables(filename, content, settings)
     table = _table_for(query, tables, filename)
     names = _column_names(table)
@@ -705,6 +718,13 @@ def calculate(
         unit = _unit_of(amounts, names[column])
     groups: tuple[GroupResult, ...] = ()
     if group is not None:
+        if query.group_by_period is not None and not any(
+            _date(_cell(row, group)) for _, row in table_rows
+        ):
+            raise TableQueryError(
+                f"'{names[group]}' has no dates written YYYY-MM-DD to group by "
+                f"{query.group_by_period}."
+            )
         groups = _grouped(query, counted, group, unit, names[group])
     return TableResult(
         filename=filename,
@@ -718,6 +738,7 @@ def calculate(
                 TableFilter(names[index], each.test, each.value) for index, each in tests
             ),
             group_by=None if group is None else names[group],
+            group_by_period=query.group_by_period,
         ),
         value=_work_out(query.operation, [value for _, _, value in used], unit),
         rows_matched=len(rows),
@@ -768,16 +789,36 @@ def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str
             return _written(min(values), unit)
         if operation == "max":
             return _written(max(values), unit)
-        total = sum(values, Decimal(0))
         if operation == "sum":
-            return _written(total, unit)
-        average = total / len(values)
+            return _written(sum(values, Decimal(0)), unit)
+        average = _middle(operation, values)
         # No more decimals than are worth reading, and never fewer than the sheet has.
         places = max(2, *(-int(value.as_tuple().exponent) for value in values))
         if average:
             # One fault in 1,000 rows is 0.001, not an "exact" 0.
             places = max(places, 1 - average.adjusted())
         return _written(round(average, min(places, 10)), unit)
+
+
+def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
+    """The average or the median of ``values``."""
+
+    if operation == "median":
+        return statistics.median(values)
+    return sum(values, Decimal(0)) / len(values)
+
+
+NO_DATE = "(no date)"
+
+
+def in_period(at: datetime.date, period: Period) -> str:
+    """The month, quarter or year of a date: "2026-03", "2026-Q1", "2026"."""
+
+    if period == "month":
+        return f"{at.year:04d}-{at.month:02d}"
+    if period == "quarter":
+        return f"{at.year:04d}-Q{(at.month + 2) // 3}"
+    return f"{at.year:04d}"
 
 
 def _grouped(
@@ -787,6 +828,10 @@ def _grouped(
     members: dict[str, list[Decimal]] = {}
     for (_, row), value in counted:
         label = _cell(row, group)
+        if query.group_by_period is not None:
+            # A row without a date is still a row of the sheet, and is shown as such.
+            at = _date(label)
+            label = in_period(at, query.group_by_period) if at is not None else NO_DATE
         key = label.casefold()
         shown.setdefault(key, label or "(empty)")
         members.setdefault(key, [])
@@ -813,8 +858,9 @@ def _ranking(operation: Operation, values: Sequence[Decimal]) -> tuple[bool, Dec
         return operation == "count", Decimal(0)
     if operation in ("min", "max"):
         return True, min(values) if operation == "min" else max(values)
-    total = sum(values, Decimal(0))
-    return True, total / len(values) if operation == "average" else total
+    if operation in ("average", "median"):
+        return True, _middle(operation, values)
+    return True, sum(values, Decimal(0))
 
 
 _HELD_BY = 3
@@ -986,7 +1032,10 @@ def describe_query(query: TableQuery) -> str:
         said += " where " + " and ".join(
             f'"{each.column}" {_TEST_WORDS[each.test]} "{each.value}"' for each in query.filters
         )
-    return said + (f', for each "{query.group_by}"' if query.group_by else "")
+    if query.group_by is None:
+        return said
+    period = f"{query.group_by_period} of " if query.group_by_period else ""
+    return f'{said}, for each {period}"{query.group_by}"'
 
 
 _DESCRIBED_GROUPS = 50
@@ -998,7 +1047,9 @@ def describe_result(result: TableResult) -> str:
 
     what, value = describe_query(result.query), result.value
     said = [f"The {what} is {value}." if value else f"The {what} has no numbers."]
-    if result.groups:
+    if result.groups and result.query.group_by_period:
+        said = [*_described_periods(what, result.groups), f"All together: {value or 'no numbers'}."]
+    elif result.groups:
         shown = result.groups[:_DESCRIBED_GROUPS]
         listed = [f"{group.group}: {group.value or 'no numbers'}" for group in shown]
         if len(result.groups) > len(shown):
@@ -1025,6 +1076,25 @@ def describe_result(result: TableResult) -> str:
         f'This is exact: calculated from every row of the sheet "{result.sheet}" ({counted}).'
     )
     return " ".join(said)
+
+
+def _described_periods(what: str, groups: Sequence[GroupResult]) -> list[str]:
+    """Months, quarters or years in their own order, and which was the largest: "revenue
+    per month" is read as a course of time, "the best month" as one of them."""
+
+    def shown(group: GroupResult) -> str:
+        return f"{group.group}: {group.value or 'no numbers'}"
+
+    ordered = sorted(groups, key=lambda group: (group.group == NO_DATE, group.group))
+    listed = [shown(group) for group in ordered[-_DESCRIBED_GROUPS:]]
+    if len(ordered) > len(listed):
+        listed.insert(0, f"{len(ordered) - len(listed)} earlier ones left out")
+    said = [f"The {what}, in order: {'; '.join(listed)}."]
+    # ``groups`` is largest first.
+    ranked = [group for group in groups if group.value and group.group != NO_DATE]
+    if len(ranked) > 1:
+        said.append(f"The largest is {shown(ranked[0])}. The smallest is {shown(ranked[-1])}.")
+    return said
 
 
 def as_calculation(result: TableResult) -> Calculation:

@@ -47,7 +47,8 @@ docrag workspaces list|create NAME|delete NAME
 docrag glossary [list]                   # the workspace's word list
 docrag glossary set "PTO=annual leave" ["WFH=working from home" ...]
 docrag glossary import words.csv [--replace] [--name WORKSPACE]
-docrag calculate sales.xlsx sum Q1 --where "Region=North" [--by Month] [--sheet 2026]  # over every row
+docrag calculate sales.xlsx sum Q1 --where "Region=North" [--by Region] [--sheet 2026]  # over every row
+docrag calculate orders.csv sum Amount --by "Order date" --per month  # or quarter, year
 docrag watch [--scan]                    # the watched folder's state
 docrag versions handbook.pdf [--restore VERSION]   # needs RAW_DOCUMENT_VERSIONS
 docrag shares [show ID | delete ID] [--mine]       # shared answers (SHARES_ENABLED)

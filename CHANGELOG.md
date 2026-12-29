@@ -2133,6 +2133,9 @@ EPUB, email and XML files; only those are listed as out of date
   412 rows; 3 skipped", and a recheck works it out again, as sharing the answer does. Needs
   `RAW_DOCUMENT_DIR`.
 - `POST /documents/{name}/calculate` and `docrag calculate`: the same without a model.
+- Spreadsheet calculations know the median, and group a column of dates by month, quarter or
+  year: "How much did we order per month?", "Which quarter had the most trips?"
+  (`group_by_period`; `docrag calculate ... --by "Order date" --per month`).
 
 ### Changed (pass 49)
 - Struck-out text is no longer indexed (Word, PowerPoint, HTML, RTF, OpenDocument): a
@@ -2252,6 +2255,9 @@ EPUB, email and XML files; only those are listed as out of date
   values, and in the row a question names.
 - Saving a chat with a workspace name that can't exist is refused; it was a server error.
 - A server address with an IPv6 host keeps its brackets in error messages.
+- Asked for a median, a spreadsheet calculation could give the average as if it were one.
+- `make eval-calculation`'s documented `--parallel 5` lost a question to "too many at once":
+  the default limit is 4.
 
 ## 0.2.0 — 2026-11-17
 

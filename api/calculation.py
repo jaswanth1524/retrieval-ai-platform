@@ -16,7 +16,9 @@ MAX_FILTERS = 5
 # What a sheet, a column or a condition's value may be called in one.
 NAME_MAX_CHARS = 500
 
-Operation = Literal["sum", "average", "min", "max", "count"]
+Operation = Literal["sum", "average", "median", "min", "max", "count"]
+# What the dates of a grouping column are put together by.
+Period = Literal["month", "quarter", "year"]
 FilterTest = Literal[
     "equals", "not_equals", "contains", "greater", "greater_or_equal", "less", "less_or_equal"
 ]
@@ -38,6 +40,8 @@ class TableQuery:
     sheet: str | None = None
     filters: tuple[TableFilter, ...] = ()
     group_by: str | None = None
+    # With ``group_by`` naming a column of dates: one result per month, quarter or year.
+    group_by_period: Period | None = None
 
 
 @dataclass(frozen=True)

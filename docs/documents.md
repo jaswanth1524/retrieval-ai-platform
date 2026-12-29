@@ -121,7 +121,10 @@ curl -X POST localhost:8000/documents/sales.xlsx/calculate -H 'Content-Type: app
 
 Or `docrag calculate sales.xlsx sum Q1 --by Region --where "Status=Paid"`.
 
-- `operation`: `sum`, `average`, `min`, `max` or `count` (which needs no `column`).
+- `operation`: `sum`, `average`, `median`, `min`, `max` or `count` (which needs no `column`).
+- `group_by`: one result for each value of that column, the largest first. With
+  `group_by_period` (`month`, `quarter` or `year`; `--per` in the CLI) a column of dates is
+  grouped by "2026-03", "2026-Q1" or "2026"; rows without a date are the group "(no date)".
 - `filters` (at most 5, all must hold): `equals`, `not_equals`, `contains`, `greater`,
   `greater_or_equal`, `less`, `less_or_equal`. Dates are written `2026-03-01`, in the
   request and in the sheet; a day includes its times.

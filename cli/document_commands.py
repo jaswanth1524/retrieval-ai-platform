@@ -1152,18 +1152,26 @@ def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -
     if args.column is None and args.operation != "count":
         print(f"error: name the column to take the {args.operation} of", file=sys.stderr)
         return 2
+    if args.per is not None and args.by is None:
+        print(f"error: --per {args.per} needs --by and a column of dates", file=sys.stderr)
+        return 2
     query = {
         "operation": args.operation,
         "column": args.column,
         "sheet": args.sheet,
         "filters": filters,
         "group_by": args.by,
+        "group_by_period": args.per,
     }
     result = client.calculate(args.filename, {k: v for k, v in query.items() if v is not None})
     if args.json:
         print(json.dumps(result), file=out)
         return 0
-    for group in result.get("groups", []):
+    groups = result.get("groups", [])
+    if args.per is not None:
+        # "2026-03", "2026-Q1": in the order of time, not the largest first.
+        groups = sorted(groups, key=lambda group: str(group.get("group")).replace("(", "~"))
+    for group in groups:
         print(f"{group.get('group')}: {group.get('value') or 'no numbers'}", file=out)
     value = result.get("value") or "no numbers"
     print(f"All together: {value}" if result.get("groups") else value, file=out)

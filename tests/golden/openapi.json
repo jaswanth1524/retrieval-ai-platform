@@ -1423,10 +1423,27 @@
       ],
       "title": "Group By"
      },
+     "group_by_period": {
+      "anyOf": [
+       {
+        "enum": [
+         "month",
+         "quarter",
+         "year"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group By Period"
+     },
      "operation": {
       "enum": [
        "sum",
        "average",
+       "median",
        "min",
        "max",
        "count"

@@ -10,7 +10,7 @@ DocRAG is a self-hosted, open-source document Q&A system: upload documents in a 
 - **Documents in** by upload, zip, URL, sitemap, watched folder or S3-compatible bucket.
 - **Summaries**, comparisons, and fields extracted from many documents into a cited table.
 - **Checks**: every answer is compared with the passages it cites, and wrong numbers are flagged.
-- **Spreadsheet totals** worked out over every row, not the few an answer reads.
+- **Spreadsheet totals** worked out over every row, also per month or quarter.
 - **Workspaces**, each with its own word list ("PTO" means "annual leave"), named API keys, tags, shared answers, and chat history across devices.
 - **Operations**: backups with restore drills, metrics, traces, an audit log.
 - **Clients**: web UI, command line, MCP server, REST API and an [OpenAI-compatible endpoint](docs/cli.md#chat-clients-that-speak-the-openai-format).

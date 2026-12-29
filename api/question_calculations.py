@@ -9,6 +9,7 @@ reply, a column that isn't there or rows that don't exist mean the normal answer
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -20,29 +21,39 @@ from api.calculation import (
     NAME_MAX_CHARS,
     FilterTest,
     Operation,
+    Period,
     TableFilter,
     TableQuery,
 )
 from api.llm import ChatGenerator, ChatMessage
 from api.settings import AppSettings
-from api.table_query import SheetColumns
+from api.table_query import SheetColumns, in_period
 from api.whole_text import loads_whole
 
 # Words a question asking for a calculation has: worth reading the file and asking the
 # model, which still says whether it is one.
 _ASKS_RE = re.compile(
     r"\b(?:totals?|sum(?:med|s)?|add(?:ed|s)?\s+up|together|altogether"
-    r"|in\s+all|combined|overall|averages?|mean"
+    r"|in\s+all|combined|overall|averages?|mean|median"
     r"|how\s+(?:many|much|often|frequently)|number\s+of|count|highest|lowest|largest|smallest|biggest|most|least"
     r"|max(?:imum)?|min(?:imum)?|cheapest|top|per|each|by"
     r"|summe|gesamt\w*|insgesamt|durchschnitt\w*|wie\s+viele?|h[öo]chste\w*|niedrigste\w*"
-    r"|total\w*|somme|moyenne|combien|promedio|media|cu[áa]nt[oa]s?|suma)\b",
+    r"|total\w*|somme|moyenne|m[ée]diane|combien|promedio|media|mediana|cu[áa]nt[oa]s?|suma)\b",
+    re.IGNORECASE,
+)
+
+
+# "The monthly storage fee" is what a rule says, not a figure per month.
+_RATE_RE = re.compile(
+    r"\b(?:monthly|quarterly|yearly|annual)\s+(?:[\w-]+\s+){0,3}?"
+    r"(?:fee|charge|price|cost|rent|rate|limit|allowance|subscription|salary|wage|premium)\b",
     re.IGNORECASE,
 )
 
 
 def asks_for_calculation(question: str) -> bool:
-    return _ASKS_RE.search(question) is not None
+    asked = _RATE_RE.sub(" ", question)
+    return _ASKS_RE.search(asked) is not None or _PERIOD_RE.search(asked) is not None
 
 
 SYSTEM_PROMPT = """\
@@ -184,6 +195,55 @@ _LIST_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
 )
 
+# Told only to a question with the word: in the prompt of every question, these few lines
+# had llama3.1:8b add "Status is Paid" to two questions it had answered right.
+_MEDIAN_RE = re.compile(r"\bm[eé]dian\w*", re.IGNORECASE)
+_MEDIAN_RULE = 'operation may also be "median", when the question asks for the median.'
+# A result per period, not a length of time: with the lines for "How many quarters does the
+# programme last?", llama3.1:8b took the highest value of a column for the answer.
+_PERIOD_RE = re.compile(
+    r"\b(?:(?:which|what|per|each|every|by|all|across|between)\s+(?:the\s+|calendar\s+)?"
+    r"(?:month|quarter|year)s?|monthly|quarterly|yearly|annual(?:ly)?"
+    r"|(?:pro|je|jede[mnrs]?|welche[mnrs]?|nach)\s+(?:monat|quartal|jahr)\w*"
+    r"|(?:monat|quartals|viertelj[äa]hr|j[äa]hr)lich\w*"
+    r"|(?:par|chaque|quel(?:le)?)\s+(?:mois|trimestre|an(?:n[ée]e)?)|mensuel\w*|annuel\w*"
+    r"|(?:por|cada|qu[ée]|qual|per|ogni|quale)\s+(?:mes|m[êe]s|mese|trimestre|a[ñn]o|anno)"
+    r"|mensual\w*|mensal\w*|mensile|mensili)\b",
+    re.IGNORECASE,
+)
+_PERIOD_RULE = """\
+When the question asks for one result per month, quarter or year ("per month", "which \
+quarter"), group_by is the column of dates and one more field, "group_by_period", is \
+"month", "quarter" or "year"; filters stays [] unless the question names a date. A \
+question about one month or one year is two conditions, without it."""
+_PERIOD_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("What does the yearly service contract for a pump cost?", {"calculate": False}),
+    (
+        "In which month did we sell the most?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "sum",
+            "column": "Amount",
+            "filters": [],
+            "group_by": "Shipped",
+            "group_by_period": "month",
+        },
+    ),
+    (
+        "How many orders shipped each year?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "count",
+            "column": None,
+            "filters": [],
+            "group_by": "Shipped",
+            "group_by_period": "year",
+        },
+    ),
+)
+
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # What the prompt shows of a large workbook.
@@ -222,9 +282,15 @@ def plan_calculation(
     """The calculation ``question`` asks for, as the model filled it in; None when it
     says there is none, or its reply isn't one."""
 
-    messages: list[ChatMessage] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    by_period = _PERIOD_RE.search(question) is not None
+    rules = [SYSTEM_PROMPT]
+    if _MEDIAN_RE.search(question):
+        rules.append(_MEDIAN_RULE)
+    if by_period:
+        rules.append(_PERIOD_RULE)
+    messages: list[ChatMessage] = [{"role": "system", "content": "\n".join(rules)}]
     for name, shown, examples in (
-        ("orders-2025.xlsx", _EXAMPLE_SHEETS, _EXAMPLES),
+        ("orders-2025.xlsx", _EXAMPLE_SHEETS, _EXAMPLES + _PERIOD_EXAMPLES * by_period),
         ("depot-vans.xlsx", _LIST_SHEETS, _LIST_EXAMPLES),
     ):
         for example, reply in examples:
@@ -243,9 +309,13 @@ def plan_calculation(
     query = query_from_reply(raw)
     if query is not None and any(_made_up(each.value, question) for each in query.filters):
         return None
-    if query is not None and _largest_total(query, question):
-        return replace(query, operation="sum")
-    return query
+    if query is None or (query.operation == "median" and not _MEDIAN_RE.search(question)):
+        return None
+    if _largest_total(query, question):
+        query = replace(query, operation="sum")
+    if query.group_by_period is not None:
+        query = replace(query, group_by_period=_asked_period(question) or query.group_by_period)
+    return _within_the_year(_over_every_group(query, question), question)
 
 
 _LARGEST_RE = r"(?:highest|largest|biggest|greatest|most|top|lowest|smallest|least)"
@@ -268,6 +338,116 @@ def _largest_total(query: TableQuery, question: str) -> bool:
         and not re.search(rf"\b{_TOTAL_RE}\b", query.column or "", re.IGNORECASE)
         and _LARGEST_TOTAL_RE.search(question) is not None
     )
+
+
+def _over_every_group(query: TableQuery, question: str) -> TableQuery:
+    """Without the groups listed as conditions. "How much did each charity receive?":
+    qwen2.5 asked for each charity where the charity is A, and is B, and is C: no row."""
+
+    if query.group_by is None:
+        return query
+    asked = question.casefold()
+    return replace(
+        query,
+        filters=tuple(
+            each
+            for each in query.filters
+            if each.column != query.group_by
+            or query.group_by_period is not None
+            or each.test != "equals"
+            or each.value.casefold() in asked
+        ),
+    )
+
+
+_ASKED_PERIOD_RE = re.compile(
+    r"\b(?:which|what|per|each|every|by)\s+(?:calendar\s+)?(month|quarter|year)\b"
+    r"|\b(month|quarter|year)ly\b",
+    re.IGNORECASE,
+)
+
+
+def _asked_period(question: str) -> Period | None:
+    """The period a question names, when it names one. "In which month of 2024 were the most
+    loans made?" came back from llama3.1:8b as one result per year."""
+
+    named = {(a or b).lower() for a, b in _ASKED_PERIOD_RE.findall(question)}
+    return cast(Period, named.pop()) if len(named) == 1 else None
+
+
+_YEAR_RE = re.compile(r"(?<![\w.,-])(?:19|20)\d{2}(?![\w-]|[.,]\d)")
+_OPEN_RANGE_RE = re.compile(
+    r"\b(?:since|before|after|until|till|from|between|to|seit|vor|nach|bis|ab"
+    r"|depuis|avant|apr[èe]s|desde|hasta|antes)\b",
+    re.IGNORECASE,
+)
+
+
+_NAMES_A_DATE_RE = re.compile(
+    r"\d|\b(?:jan|feb|mar|m[äa]r|apr|avr|may|mai|jun|jul|jui|aug|ao[uû]|sep|oct|okt|nov|dec|dez|d[ée]c"
+    r"|ene|abr|ago|dic|set|out|gen|mag|giu|lug|ott)\w*"
+    r"|\b(?:this|last|current|past|previous|recent|today|yesterday|now|so\s+far|spring|summer"
+    r"|autumn|fall|winter|first|second|third|fourth|half)\b",
+    re.IGNORECASE,
+)
+
+
+def _within_the_year(query: TableQuery, question: str) -> TableQuery | None:
+    """A result per month or quarter, over the year the question names. "In which month of
+    2024 were the most loans made?": gpt-4o-mini looked at January alone, and llama3.1:8b
+    at every year. None when it can't be told what to look at."""
+
+    if query.group_by is None or query.group_by_period is None:
+        return query
+    dated = [each for each in query.filters if each.column == query.group_by]
+    if dated and not _NAMES_A_DATE_RE.search(question):
+        # "How many books were borrowed each year?": qwen2.5 looked at 2023 alone.
+        return replace(query, filters=tuple(f for f in query.filters if f not in dated))
+    if query.group_by_period == "year":
+        return query
+    years = set(_YEAR_RE.findall(question))
+    if not dated:
+        if not years:
+            return query
+        if len(years) > 1 or _OPEN_RANGE_RE.search(question):
+            return None
+    elif not _in_one_period(dated, query.group_by_period):
+        return query
+    elif len(years) != 1:
+        # One month of its own is no "which month", and no year says what was meant.
+        return None
+    year = next(iter(years))
+    return replace(
+        query,
+        filters=(
+            *(each for each in query.filters if each not in dated),
+            TableFilter(query.group_by, "greater_or_equal", f"{year}-01-01"),
+            TableFilter(query.group_by, "less", f"{int(year) + 1}-01-01"),
+        ),
+    )
+
+
+def _in_one_period(dated: Sequence[TableFilter], period: Period) -> bool:
+    """Whether conditions on dates leave a single month or quarter to look at."""
+
+    first: datetime.date | None = None
+    last: datetime.date | None = None
+    for each in dated:
+        try:
+            day = datetime.date.fromisoformat(each.value[:10])
+        except ValueError:
+            return False
+        if each.test == "equals":
+            return True
+        if each.test in ("greater", "greater_or_equal"):
+            first = day
+        elif each.test == "less":
+            last = day - datetime.timedelta(days=1)
+        elif each.test == "less_or_equal":
+            last = day
+    if first is None or last is None:
+        return False
+    return in_period(first, period) == in_period(last, period)
 
 
 def _made_up(value: str, question: str) -> bool:
@@ -306,6 +486,9 @@ def query_from_reply(raw: str) -> TableQuery | None:
     if any(each is None for each in read):
         # One condition misread would answer another question.
         return None
+    period = data.get("group_by_period") or None
+    if period is not None and period not in get_args(Period):
+        return None
     column = _name(data.get("column"))
     if column is None and operation != "count":
         return None
@@ -315,6 +498,7 @@ def query_from_reply(raw: str) -> TableQuery | None:
         sheet=_name(data.get("sheet")),
         filters=tuple(each for each in read if each is not None),
         group_by=_name(data.get("group_by")),
+        group_by_period=cast("Period | None", period),
     )
 
 

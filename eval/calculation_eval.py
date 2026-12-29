@@ -1,8 +1,8 @@
 """Score SPREADSHEET_CALCULATIONS: questions over spreadsheets whose answers are known.
 
 ``eval/corpus_calculations`` holds an invented order list (CSV), a workbook of machines
-and a page of rules; ``eval/datasets/calculation_questions.jsonl`` asks 25 questions of
-them. Seventeen need a figure from every row of a sheet; eight must not lead to a
+and a page of rules; ``eval/datasets/calculation_questions.jsonl`` asks 34 questions of
+them. Twenty-three need a figure from every row of a sheet; eleven must not lead to a
 calculation (a rule in the text, or one row's own value). Asked of a running server
 through the public API::
 
@@ -121,6 +121,9 @@ def score(item: CalculationQuestion, answer: str, sources: Sequence[dict[str, An
     if not same_figure(done["value"], item.value):
         return "wrong"
     if item.largest_group is not None and not done["query"].get("group_by"):
+        return "wrong"
+    if done["query"].get("group_by_period") != item.query.group_by_period:
+        # Every order date on its own has the months' total too.
         return "wrong"
     return "calculated"
 

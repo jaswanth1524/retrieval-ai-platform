@@ -507,11 +507,12 @@ export interface CalculationFilter {
 }
 
 export interface CalculationQuery {
-  operation: 'sum' | 'average' | 'min' | 'max' | 'count';
+  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count';
   column?: string | null;
   sheet?: string | null;
   filters?: CalculationFilter[];
   group_by?: string | null;
+  group_by_period?: 'month' | 'quarter' | 'year' | null;
 }
 
 export interface CitedCalculation {

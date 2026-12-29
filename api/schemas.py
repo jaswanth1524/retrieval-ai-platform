@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
-from api.calculation import MAX_FILTERS, NAME_MAX_CHARS, FilterTest, Operation
+from api.calculation import MAX_FILTERS, NAME_MAX_CHARS, FilterTest, Operation, Period
 from api.citations import ANSWER_STATUSES
 from api.documents import MAX_TAGS_PER_DOCUMENT
 from api.glossary import MAX_ENTRIES as GLOSSARY_MAX_ENTRIES
@@ -1139,6 +1139,9 @@ class CalculationQuery(BaseModel):
     filters: list[CalculationFilter] = Field(default=[], max_length=MAX_FILTERS)
     # A column to give one result for each value of.
     group_by: str | None = Field(default=None, min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
+    # With `group_by` naming a column of dates: one result for each month ("2026-03"),
+    # quarter ("2026-Q1") or year.
+    group_by_period: Period | None = None
 
 
 class CalculationGroupResponse(BaseModel):
@@ -1164,7 +1167,7 @@ class CalculationResponse(BaseModel):
     total_rows: int
     # The rows it was worked out from, by their number in the sheet: "4-9, 12".
     rows: str
-    # With `group_by`: one result per value, the largest first.
+    # With `group_by`: one result per value (or per month, quarter or year), the largest first.
     groups: list[CalculationGroupResponse] = []
     # "min" and "max": the first rows holding the value.
     held_by: list[str] = []
