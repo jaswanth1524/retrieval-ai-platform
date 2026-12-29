@@ -15,6 +15,11 @@ on:
   # By hand from the Actions tab: re-run the audits, the image scan or the eval without
   # pushing anything.
   workflow_dispatch:
+    inputs:
+      eval_prod_only:
+        description: Run only the weekly retrieval evals (eval-prod)
+        type: boolean
+        default: false
 
 # Read-only token: no job here writes to the repository.
 permissions:
@@ -30,8 +35,10 @@ concurrency:
 # what runs. The docker jobs' build caches (scopes ci, ci-ocr) are their own: the release
 # build reads only its release scopes.
 
+# `inputs.eval_prod_only` is empty, so false, on every event but a manual start.
 jobs:
   backend:
+    if: ${{ !inputs.eval_prod_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -40,10 +47,6 @@ jobs:
         # 3.12 is what the Docker image runs; 3.13 keeps requires-python honest.
         python-version: ["3.12", "3.13"]
     name: backend (python ${{ matrix.python-version }})
-    permissions:
-      contents: read
-      # On main: the merged pull request's labels (the baseline guard's accept-eval-drop).
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -68,23 +71,55 @@ jobs:
         # sysmon: Python 3.12's own line events instead of a trace function on every call.
         env:
           COVERAGE_CORE: sysmon
+        # One process per core of the runner, a test file at a time (as `make test`).
         run: >-
-          uv run pytest
+          uv run pytest -n 4 --dist loadfile
           ${{ matrix.python-version == '3.12' && '--cov=api --cov=eval --cov=cli --cov-report=term-missing:skip-covered --cov-fail-under=92' || '' }}
 
+      - name: Import eval extra
+        # ragas has previously broken on import alone (an unpinned transitive
+        # langchain-community resolved to a version missing a module ragas imports
+        # unconditionally) while --validate-only (checks) never touches the ragas
+        # package at all — this step exists specifically to catch that class of
+        # regression before it reaches "the eval extra silently doesn't work."
+        run: uv run python -c "import ragas"
+
+  checks:
+    # Everything about the backend that isn't a test, once: mypy checks for python_version
+    # 3.12 (pyproject.toml), and nothing else here depends on the interpreter.
+    if: ${{ !inputs.eval_prod_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # On main: the merged pull request's labels (the baseline guard's accept-eval-drop).
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # The release jobs' uv (release.yml): one uv for one uv.lock, bumped together.
+          version: "0.13.15"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        # --locked fails on a uv.lock that has drifted from pyproject.toml; without it
+        # CI quietly re-resolved, while the Docker image (uv sync --frozen) installed
+        # the stale lock as-is.
+        run: uv sync --locked --extra dev
+
       - name: Lint
-        # 3.12 only: mypy checks for python_version 3.12 (pyproject.toml) on either leg,
-        # and ruff's result doesn't depend on the interpreter.
-        if: matrix.python-version == '3.12'
         run: uv run ruff check .
 
       - name: Format
-        if: matrix.python-version == '3.12'
         run: uv run ruff format --check .
 
       - name: Install actionlint and shellcheck
         # Release binaries checked against their SHA-256, as the actions are pinned.
-        if: matrix.python-version == '3.12'
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSLo actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
@@ -98,11 +133,9 @@ jobs:
       - name: Lint workflows
         # Every run: script through shellcheck: an apostrophe in an inline script ended
         # its quoting, and docker-ocr uploaded an empty file from pass 28 to pass 42.
-        if: matrix.python-version == '3.12'
         run: make lint-ci
 
       - name: Typecheck
-        if: matrix.python-version == '3.12'
         run: uv run mypy api eval cli
 
       - name: Build and smoke-test the CLI package
@@ -111,22 +144,13 @@ jobs:
         # From outside the checkout and with `python -I`: a plain `python -c` puts the
         # working directory on sys.path, so it imported the source tree's cli/, not the
         # wheel's. The assert proves the installed copy was the one loaded.
-        if: matrix.python-version == '3.12'
         run: make cli-smoke
-
-      - name: Import eval extra
-        # ragas has previously broken on import alone (an unpinned transitive
-        # langchain-community resolved to a version missing a module ragas imports
-        # unconditionally) while --validate-only below never touches the ragas
-        # package at all — this step exists specifically to catch that class of
-        # regression before it reaches "the eval extra silently doesn't work."
-        run: uv run python -c "import ragas"
 
       # The eval gates compare a run with the baselines in the same checkout, and
       # re-recording rewrites them: a lowered bar needs the label to say it is meant.
       # (Re-run the job after adding the label.)
       - name: Eval baselines are no lower than the base branch's
-        if: matrix.python-version == '3.12' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           ACCEPT: ${{ contains(github.event.pull_request.labels.*.name, 'accept-eval-drop') && '--accept' || '' }}
@@ -138,7 +162,7 @@ jobs:
       # whose pull request ran no guard (a stacked one, merged into a merged branch). A
       # merge of a pull request labelled accept-eval-drop was let through there.
       - name: Eval baselines are no lower than main's before the push
-        if: matrix.python-version == '3.12' && github.event_name == 'push'
+        if: github.event_name == 'push'
         env:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
@@ -151,12 +175,9 @@ jobs:
           uv run python -m eval.baseline_guard --base-ref "$BEFORE" ${ACCEPT:+"$ACCEPT"}
 
       - name: Validate eval datasets
-        if: matrix.python-version == '3.12'
         run: make validate-evals
 
       - name: Audit runtime dependencies
-        # Once: the lockfile is the same on every Python version.
-        if: matrix.python-version == '3.12'
         # What the image ships (core deps) plus the optional OCR extra — the parsers
         # here read untrusted uploads — and the mcp extra the docrag-cli package
         # installs (its httpx is a core dep too). The eval extra is excluded: it never
@@ -172,7 +193,16 @@ jobs:
   qdrant:
     # The unit suite runs Qdrant in-process (":memory:"), which never exercises the
     # server's own hybrid query, its IDF modifier, or payload indexes. This runs the
-    # server-only tests against the same Qdrant version compose pins, over REST and gRPC.
+    # server-only tests against the same Qdrant version compose pins, over REST and gRPC,
+    # and the evals. In two halves of about the same length, each with its own Qdrant.
+    if: ${{ !inputs.eval_prod_only }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # answers: the handbook's index, its retrieval eval and the replayed answers.
+        # retrieval: the server-only tests, the mixed-format and the makerspace evals.
+        part: [answers, retrieval]
+    name: qdrant (${{ matrix.part }})
     runs-on: ubuntu-latest
     # First run downloads the models (~0.5 GB); later runs restore them from cache.
     timeout-minutes: 30
@@ -210,6 +240,7 @@ jobs:
           exit 1
 
       - name: Server-only Qdrant tests
+        if: matrix.part == 'retrieval'
         env:
           DOCRAG_TEST_QDRANT_URL: http://127.0.0.1:6333
           DOCRAG_TEST_QDRANT_GRPC_PORT: "6334"
@@ -247,6 +278,7 @@ jobs:
       # question (macOS arm64 scores it 0.947 hit@1, Linux 0.895). 0.06 allows that one
       # question (1/19 = 0.053) and fails on two.
       - name: Retrieval eval vs baseline
+        if: matrix.part == 'answers'
         env:
           LITELLM_MODE: PRODUCTION
           QDRANT_URL: http://127.0.0.1:6333
@@ -271,6 +303,7 @@ jobs:
       # question, so one question per set (0.06 of 19, less of the larger share for the
       # smaller sets) is allowed, as for retrieval.
       - name: Answer evals (recorded replies) vs baselines
+        if: matrix.part == 'answers'
         env:
           LITELLM_MODE: PRODUCTION
           QDRANT_URL: http://127.0.0.1:6333
@@ -306,6 +339,7 @@ jobs:
       # a parser change that loses text shows up here, broken down by format. Its
       # baseline was measured on arm64; the same one-question allowance applies.
       - name: Mixed-format retrieval eval vs baseline
+        if: matrix.part == 'retrieval'
         env:
           LITELLM_MODE: PRODUCTION
           QDRANT_URL: http://127.0.0.1:6333
@@ -323,6 +357,7 @@ jobs:
       # A second corpus in another domain, 50 questions (eval/corpus_makerspace): two
       # questions' allowance (0.041 of 50). Its baseline was measured on arm64.
       - name: Makerspace retrieval eval vs baseline
+        if: matrix.part == 'retrieval'
         env:
           LITELLM_MODE: PRODUCTION
           QDRANT_URL: http://127.0.0.1:6333
@@ -342,7 +377,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: eval-results
+          name: eval-results-${{ matrix.part }}
           path: |
             eval-results.json
             eval-mixed-results.json
@@ -352,6 +387,7 @@ jobs:
           retention-days: 14
 
   frontend:
+    if: ${{ !inputs.eval_prod_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -392,8 +428,8 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
   e2e:
-    # After the cheaper frontend gates, so a type/lint/unit failure surfaces first.
-    needs: frontend
+    # Beside the frontend job, not after it: that made every run as long as both.
+    if: ${{ !inputs.eval_prod_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -451,6 +487,7 @@ jobs:
           retention-days: 7
 
   docker:
+    if: ${{ !inputs.eval_prod_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -657,6 +694,15 @@ jobs:
           export FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed"
           make eval-retrieval-prod EVAL_QDRANT_URL=http://127.0.0.1:6333
 
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: eval-prod-results
+          path: eval-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
   secret-scan:
     # A key, token or password committed by mistake is caught on the pull request that
     # adds it, before it reaches main (gitleaks over the pull request's commits), and on
@@ -712,7 +758,7 @@ jobs:
     # main, weekly, by hand, and on pull requests that change the image, the parsers or
     # CI (ocr-changes): a slow build, so not on every one.
     needs: ocr-changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.ocr-changes.outputs.ocr == 'true') }}
+    if: ${{ !cancelled() && !inputs.eval_prod_only && (github.event_name != 'pull_request' || needs.ocr-changes.outputs.ocr == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
