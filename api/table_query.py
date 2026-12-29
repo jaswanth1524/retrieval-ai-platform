@@ -119,6 +119,8 @@ class SheetColumns:
     sheet: str
     columns: tuple[tuple[str, tuple[str, ...]], ...]
     rows: int
+    # The columns that hold some value more than once: rows of one customer, one month.
+    repeated: frozenset[str] = frozenset()
 
 
 # --- Reading ---------------------------------------------------------------------------
@@ -174,6 +176,7 @@ def describe_tables(
     described = []
     for table in tables:
         columns = []
+        repeated = set()
         for index, name in enumerate(_column_names(table)):
             values = Counter(
                 value[:_SAMPLE_CHARS] for _, row in table.rows if (value := _cell(row, index))
@@ -183,7 +186,11 @@ def describe_tables(
             numeric = all(parse_amount(value) is not None for value in values)
             samples = [value for value, _ in values.most_common(3 if numeric else _SAMPLES)]
             columns.append((name, tuple(samples)))
-        described.append(SheetColumns(table.name, tuple(columns), len(table.rows)))
+            if values.most_common(1)[0][1] > 1:
+                repeated.add(name)
+        described.append(
+            SheetColumns(table.name, tuple(columns), len(table.rows), frozenset(repeated))
+        )
     return tuple(described)
 
 

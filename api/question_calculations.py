@@ -35,9 +35,11 @@ from api.whole_text import loads_whole
 _ASKS_RE = re.compile(
     r"\b(?:totals?|sum(?:med|s)?|add(?:ed|s)?\s+up|together|altogether"
     r"|in\s+all|combined|overall|averages?|mean|median"
-    r"|how\s+(?:many|much|often|frequently)|number\s+of|count|highest|lowest|largest|smallest|biggest|most|least"
+    r"|how\s+(?:many|much|often|frequently)|number\s+of|count|highest|lowest|largest|smallest|biggest"
+    r"|greatest|busiest|most|least|fewest"
     r"|max(?:imum)?|min(?:imum)?|cheapest|top|per|each|by"
     r"|summe|gesamt\w*|insgesamt|durchschnitt\w*|wie\s+viele?|h[öo]chste\w*|niedrigste\w*"
+    r"|meisten|wenigsten|gr[öo](?:ß|ss)te\w*|kleinste\w*|le\s+(?:plus|moins)\s+d(?=[e'’])e?"
     r"|total\w*|somme|moyenne|m[ée]diane|combien|promedio|media|mediana|cu[áa]nt[oa]s?|suma)\b",
     re.IGNORECASE,
 )
@@ -311,10 +313,8 @@ def plan_calculation(
         return None
     if query is None or (query.operation == "median" and not _MEDIAN_RE.search(question)):
         return None
-    if _largest_total(query, question):
-        query = replace(query, operation="sum")
     sheet = _sheet_of(query, sheets)
-    asked = _by_the_asked_period(query, question, sheet)
+    asked = _by_the_asked_period(_of_totals(query, question, sheet), question, sheet)
     if asked is None:
         return None
     query = asked
@@ -394,18 +394,86 @@ _LARGEST_TOTAL_RE = re.compile(
 )
 
 
-def _largest_total(query: TableQuery, question: str) -> bool:
-    """Whether a largest (or smallest) value of each group was asked for where the
-    question is about their totals. "Which region had the largest Q1 in total?":
-    llama3.1:8b took each region's largest row, and answered 800 for a total of 1,300.
-    Not where the column is itself a total ("the highest order total per region")."""
+# "The most parcels" are a depot's together, where "the highest" can be one row's. Not
+# "at least", "the most expensive", "costs the most" or "the most in one order".
+_MOST_RE = re.compile(
+    r"(?<!\bat )\b(?:most|least|fewest|busiest)\b(?!\s+(?:expensive|costly|highly|recent)\b)"
+    r"|\b(?:meisten|wenigsten)\b|\ble\s+(?:plus|moins)\s+d[e'’]",
+    re.IGNORECASE,
+)
+_OF_ONE_ROW_RE = re.compile(
+    r"\b(?:single|individual|one|once|einzeln\w*|einzig\w*|seule?)\b"
+    r"|\b(?:costs?|weigh(?:s|ed)?|scor(?:es?|ed)|lasts?|lasted)\s+(?:\w+\s+)?the\s+(?:most|least)\b"
+    r"|\b(?:kost(?:et|en|eten?)|wiegt|wiegen|wog(?:en)?|dauer(?:t|n|ten?))\b[^,;.?!]*\bam\s+(?:meisten|wenigsten)\b"
+    r"|\b(?:co[ûu]t|p[èe]s|dur)(?:e|ent|ait|aient|é)\s+le\s+(?:plus|moins)\b",
+    re.IGNORECASE,
+)
+# What adding up says nothing about.
+_MEASURE_RE = re.compile(
+    r"%|\b(?:unit|per|prices?|preis\w*|prix|precio|prezzo|rates?|ratings?|scores?|grades?|levels?"
+    r"|temperatur\w*|age|height|weight|width|length|depth|speed|distance|percent\w*|ratio"
+    r"|average|avg|mean|median|max(?:imum)?|min(?:imum)?)\b",
+    re.IGNORECASE,
+)
+_WHICH_RE = re.compile(
+    r"\b(?:which|what|welche[rsnm]?|quel(?:le)?s?)\s+([^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*)?)",
+    re.IGNORECASE,
+)
 
-    return (
-        query.operation in ("max", "min")
-        and query.group_by is not None
-        and not re.search(rf"\b{_TOTAL_RE}\b", query.column or "", re.IGNORECASE)
-        and _LARGEST_TOTAL_RE.search(question) is not None
-    )
+
+def _of_totals(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery:
+    """The sum of each group where the model took its largest (or smallest) row and the
+    question is about their totals. "Which region had the largest Q1 in total?":
+    llama3.1:8b answered 800 for a total of 1,300. "Which meter used the least energy?":
+    it and gpt-4o-mini took the smallest single reading, llama3.1:8b without a group. Not
+    where the column is itself a total ("the highest order total per region")."""
+
+    if query.operation not in ("max", "min"):
+        return query
+    if re.search(rf"\b{_TOTAL_RE}\b", query.column or "", re.IGNORECASE):
+        return query
+    if _LARGEST_TOTAL_RE.search(question) is None and (
+        _MOST_RE.search(question) is None
+        or _OF_ONE_ROW_RE.search(question) is not None
+        or _MEASURE_RE.search(query.column or "") is not None
+        or any("%" in cell for cell in _samples(sheet, query.column))
+    ):
+        return query
+    if query.group_by is not None:
+        return replace(query, operation="sum")
+    grouped = _asked_group(query, question, sheet)
+    return query if grouped is None else replace(grouped, operation="sum")
+
+
+def _asked_group(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery | None:
+    """``query`` for each "month" of "which month ...", when one column says it and several
+    rows can share it. (With a row for each customer, the largest row is the answer, and
+    says more than a total does.)"""
+
+    if sheet is None:
+        return None
+    for noun in _WHICH_RE.findall(question):
+        words = noun.casefold().split()
+        for asked in (" ".join(words), words[0]):
+            named = [
+                name
+                for name, _ in sheet.columns
+                if _singular(name) == _singular(asked) and name != query.column
+            ]
+            if len(named) == 1 and named[0] in sheet.repeated:
+                return replace(query, group_by=named[0])
+    period = _asked_period(question)
+    said = _period_columns(sheet, period) if period is not None else []
+    if len(said) != 1:
+        return None
+    (name, by) = said[0]
+    if by is None and name not in sheet.repeated:
+        return None
+    return replace(query, group_by=name, group_by_period=by)
+
+
+def _singular(name: str) -> str:
+    return re.sub(r"(?<=[^s])s$", "", " ".join(name.casefold().split()))
 
 
 def _by_the_asked_period(

@@ -2256,6 +2256,9 @@ EPUB, email and XML files; only those are listed as out of date
 - Saving a chat with a workspace name that can't exist is refused; it was a server error.
 - A server address with an IPv6 host keeps its brackets in error messages.
 - Asked for a median, a spreadsheet calculation could give the average as if it were one.
+- "Which depot delivered the most parcels?" could be answered from the largest single row: a
+  spreadsheet calculation compares the totals now. "Fewest", "busiest" and the German and
+  French words for the most and the least start one too.
 - `make eval-calculation`'s documented `--parallel 5` lost a question to "too many at once":
   the default limit is 4.
 
