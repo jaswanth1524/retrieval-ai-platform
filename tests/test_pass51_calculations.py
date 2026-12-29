@@ -294,6 +294,13 @@ def test_a_total_above_its_rows_is_left_out(content: str, value: str) -> None:
     assert _run(content, operation="sum", column="V").value == value
 
 
+def test_the_latest_year_has_no_thousands_separator() -> None:
+    assert _run("Car,V\na,2019\nb,2024\n", operation="max", column="V").value == "2024"
+    assert _run("Car,V\na,2019.0\nb,2024.0\n", operation="max", column="V").value == "2024"
+    assert _run("Car,V\na,1500\nb,2024\n", operation="max", column="V").value == "2,024"
+    assert _run("Car,V\na,2019\nb,2024\n", operation="sum", column="V").value == "4,043"
+
+
 class _Replies:
     def __init__(self, **plan: Any) -> None:
         self.plan = {"calculate": True, "sheet": None, "filters": [], "group_by": None, **plan}

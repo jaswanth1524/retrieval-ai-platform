@@ -1025,6 +1025,10 @@ def _moments(
     return counted
 
 
+# Whole numbers that are most likely years, when a column holds nothing else.
+_YEARS = range(1900, 2101)
+
+
 def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str | None:
     if operation == "count":
         return f"{len(values):,}"
@@ -1032,10 +1036,11 @@ def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str
         return None
     with localcontext() as context:
         context.prec = 60
-        if operation == "min":
-            return _written(min(values), unit)
-        if operation == "max":
-            return _written(max(values), unit)
+        if operation in ("min", "max"):
+            value = min(values) if operation == "min" else max(values)
+            if not unit and all(each in _YEARS for each in values):
+                return str(int(value))  # The newest model year is 2024, not 2,024 or 2024.0.
+            return _written(value, unit)
         if operation == "sum":
             return _written(sum(values, Decimal(0)), unit)
         average = _middle(operation, values)
