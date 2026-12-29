@@ -25,10 +25,11 @@ on:
 permissions:
   contents: read
 
-# A new push to the same PR supersedes the run in progress. Not on main: two merges in
-# a row cancelled the first one's run, and the build caches it would have saved.
+# A new push to the same PR supersedes the run in progress. On main every push has a
+# group of its own: in a shared one GitHub keeps a single waiting run, so merges a few
+# seconds apart cancelled the ones between them, and those commits were never checked.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Actions are pinned by commit (the tag is kept as a comment), so a moved tag can't change
