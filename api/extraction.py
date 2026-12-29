@@ -129,13 +129,17 @@ _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 # The model's "NOT FOUND" (as the prompt asks), with whatever it adds after it ("NOT
 # FOUND in the sources [1]"); a value that only contains the words is a value.
 _NOT_FOUND_RE = re.compile(r"^not\s+found\b", re.IGNORECASE)
-# The same in other words; "none" and "n/a" only without a source, as a document may say
+# The same in other words; "none" and "not available" only without a source, as a document may say
 # them ("Exceptions: none").
 _NOT_SAID_RE = re.compile(
-    r"not (?:specified|stated|mentioned|provided|given|available|applicable|disclosed)\W*",
+    r"not (?:specified|stated|mentioned)\W*",
     re.IGNORECASE,
 )
-_NOTHING_RE = re.compile(r"(?:n/?a|none|null|unknown|[-\u2013\u2014]+)\W*", re.IGNORECASE)
+_NOTHING_RE = re.compile(
+    r"(?:n/?a|none|null|unknown|not (?:provided|given|available|applicable|disclosed)|"
+    r"[-\u2013\u2014]+)\W*",
+    re.IGNORECASE,
+)
 # Output tokens one field's line needs at most (a name, a value of a few words, its
 # citation), so a long field list isn't cut off at LLM_MAX_TOKENS.
 TOKENS_PER_FIELD = 40

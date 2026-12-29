@@ -384,3 +384,12 @@ def test_a_number_of_thousands_of_digits_is_no_error() -> None:
     endless = "1" * 5000 + "k"
     assert _status(said.format(endless), said.format("5 euros")) == "numbers_differ"
     assert _status(said.format("5 euros"), said.format(endless)) in ("supported", "numbers_differ")
+
+
+def test_not_available_with_its_source_is_a_value() -> None:
+    """ "Parking: not available" can be what the document says."""
+
+    for said in ("Not available", "Not applicable", "Not provided"):
+        assert _extracted(f"Supplier: {said} [1]")[0] == ("found", said)
+        assert _extracted(f"Supplier: {said}")[0] == ("not_found", None)
+    assert _extracted("Supplier: Not specified [1]")[0] == ("not_found", None)
