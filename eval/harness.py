@@ -716,6 +716,16 @@ def run_retrieval_eval(
         "fingerprint": fingerprint,
         "k_values": list(ks),
         "question_count": len(examples),
+        # How many questions each level's scores are over.
+        "labelled": {
+            level: len(rows)
+            for level, rows in (
+                ("filename", filename_rows),
+                ("chunk", chunk_rows),
+                ("unanswerable", no_context_rows),
+            )
+            if rows
+        },
         "aggregate": levels,
         # Informational, never compared with a baseline: it depends on the machine.
         "latency_ms": latency_summary(latencies),

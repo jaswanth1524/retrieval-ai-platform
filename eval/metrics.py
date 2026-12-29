@@ -95,8 +95,8 @@ def compare_to_baseline(
     """Return human-readable regression messages for metrics that dropped too far.
 
     A metric regresses when ``current < baseline - max_regression``. Metrics present
-    in the baseline but absent from ``current`` are skipped (shape changes are not
-    regressions). Returns an empty list when nothing regressed.
+    in the baseline but absent from ``current`` are skipped (``baseline_shape_problems``
+    refuses such a run). Returns an empty list when nothing regressed.
     """
 
     regressions: list[str] = []
@@ -160,4 +160,20 @@ def baseline_shape_problems(current: Mapping[str, Any], baseline: Mapping[str, A
     ]
     if not shared:
         problems.append("no metric is present in both runs (unlabeled dataset?)")
+        return problems
+    # A level the baseline measured and this run didn't was skipped, and the gate passed
+    # on what was left of it.
+    problems.extend(
+        f"{level} {key} is in the baseline, missing from this run (labels gone?)"
+        for level, metrics in baseline_agg.items()
+        for key in metrics
+        if (level, key) not in shared
+    )
+    labelled = current.get("labelled", {})
+    problems.extend(
+        f"questions labelled at the {level} level differ: {labelled.get(level, 0)} vs "
+        f"baseline {count}"
+        for level, count in baseline.get("labelled", {}).items()
+        if labelled.get(level, 0) != count
+    )
     return problems

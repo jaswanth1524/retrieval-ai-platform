@@ -417,6 +417,8 @@ def answer_metrics(
     - ``uncited_rate``: the share of all answers that cite nothing while answering;
     - ``fact_hit_rate``: of the questions labeled with ``answer_contains``, the share
       whose answer states one of the facts;
+    - ``fact_in_context_rate``: of the same questions (summaries aside), the share whose
+      prompt held one of the facts, whatever the answer says;
     - ``error_rate``: the share of questions the pipeline failed on (a provider
       timeout, say);
     - ``unsupported_claims_mean``: citing sentences per answer that no passage of
@@ -452,6 +454,12 @@ def answer_metrics(
     facts = [r for e, r in zip(examples, rows, strict=True) if e.fact_groups]
     if facts:
         metrics["fact_hit_rate"] = sum(bool(r.fact_hit) for r in facts) / len(facts)
+    # A summary's row has no passages (``_summary_row``).
+    read = [(e, r) for e, r in zip(examples, rows, strict=True) if e.fact_groups and not e.task]
+    if read:
+        metrics["fact_in_context_rate"] = sum(
+            bool(states_facts("\n".join(r.contexts), e.fact_groups)) for e, r in read
+        ) / len(read)
     excluded = [r for e, r in zip(examples, rows, strict=True) if e.answer_excludes]
     if excluded:
         metrics["excluded_rate"] = sum(bool(r.excluded_hit) for r in excluded) / len(excluded)
