@@ -23,7 +23,7 @@ from api.settings import AppSettings
 from api.url_fetch import FetchedDocument, UrlFetchError, fetch_slots
 from api.url_refresh import UrlRefresher
 from api.workspace_target import WorkspaceTarget
-from tests.factories import wait_until
+from tests.factories import nothing_indexing, wait_until
 from tests.routes_http.support import FakeEmbeddingProvider, make_settings
 
 
@@ -118,6 +118,7 @@ def test_due_documents_are_asked_conditionally_a_batch_at_a_time(
         ("https://example.com/c.txt", '"v1"'),
     ]
     wait_until(lambda: "edited" in _text(repository, settings, "b.txt"))
+    wait_until(nothing_indexing)
 
     # Everything was checked this hour: nothing more until the next.
     assert sum(refresher.run_once().values()) == 0

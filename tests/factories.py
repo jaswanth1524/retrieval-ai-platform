@@ -64,3 +64,15 @@ def wait_until[T](
         if time.monotonic() >= deadline:
             raise AssertionError(message)
         time.sleep(0.01)
+
+
+def nothing_indexing() -> bool:
+    """Whether every admitted upload and re-index has finished, its bookkeeping too.
+
+    A document's new text is readable a little before that, and until then the next
+    refresh, re-index or restore of the same name leaves it alone.
+    """
+
+    from api.ingestion import ingest_sequencer
+
+    return not ingest_sequencer.in_flight()
