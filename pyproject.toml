@@ -82,6 +82,9 @@ test = [
   # A deadlocked lock/thread test fails in 120 s instead of hanging the CI job.
   "pytest-timeout>=2.3",
   "pytest-cov>=7.1",
+  # The full suite on several processes (`make test`). Not in addopts: starting the
+  # workers takes longer than a single test file does.
+  "pytest-xdist>=3.8",
 ]
 dev = [
   "docrag[eval,mcp,otel,test]",
@@ -106,6 +109,10 @@ timeout = 120
 # pytest-asyncio's coming default, set so it stops warning; every async fixture here is
 # per test.
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+# Python 3.12's own line events, not a trace function on every call.
+core = "sysmon"
 
 [tool.ruff]
 target-version = "py312"

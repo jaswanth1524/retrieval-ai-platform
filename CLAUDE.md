@@ -102,7 +102,9 @@ holds each one.
 - **Tests.** Patch a name on the module that uses it (e.g.
   `api.routes.documents_write.fetch_document`). `tests/conftest.py` makes the suite
   hermetic (no `.env`, `PARSE_TIMEOUT_SECONDS=0`, `PROMPT_CACHE_SIZE=0`, caches cleared);
-  `tests/factories.py` builds settings and an in-memory Qdrant.
+  `tests/factories.py` builds settings and an in-memory Qdrant, which takes one call at a
+  time (`tests/local_qdrant_lock.py`). Tests of different files run at the same moment
+  (`-n 4`): no fixed ports, no shared files.
 - **Live checks.** Run eval and live checks with `LITELLM_MODE=PRODUCTION`, from a scratch
   directory with `uv run --project` (the repo's `.env` otherwise leaks in). A scratch
   script that parses documents needs an `if __name__ == "__main__":` guard (forkserver).
@@ -157,7 +159,8 @@ Backend (`uv`-managed, from repo root):
 
 ```bash
 uv sync --extra dev            # install backend + test + lint + typecheck deps
-uv run pytest                  # run backend test suite
+make test                      # the whole backend suite with the coverage floor, on four processes
+uv run pytest -n 4 --dist loadfile     # the same without coverage; never split the files by hand
 uv run pytest tests/test_retrieval.py::test_name  # run a single test
 uv run ruff check .            # lint
 uv run ruff format .           # format (CI checks it)

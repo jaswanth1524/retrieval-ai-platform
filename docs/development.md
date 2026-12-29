@@ -16,7 +16,7 @@ Backend (`uv`-managed, from repo root):
 
 ```bash
 uv sync --extra dev            # install backend + test + lint + typecheck deps
-uv run pytest                  # run backend test suite
+uv run pytest -n 4 --dist loadfile   # run backend test suite, on four processes
 uv run ruff check .            # lint
 uv run ruff format .           # format (CI checks it)
 uv run mypy api eval cli         # typecheck (strict mode)

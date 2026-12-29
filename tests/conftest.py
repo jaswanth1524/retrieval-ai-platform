@@ -217,6 +217,7 @@ def _drop_log_handlers_added_by_the_test() -> Generator[None]:
                 handler.close()
 
 
-from tests import dependant_memo  # noqa: E402
+from tests import dependant_memo, local_qdrant_lock  # noqa: E402
 
 dependant_memo.install()
+local_qdrant_lock.install()
