@@ -581,10 +581,13 @@ def _statistic_rows(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
         return any(_adds_up(values, total, at) for total in totals for at in range(len(total)))
 
     without = totalled(above)
+    # A table is summed up by one "Max": of several, 36 and 30, the first was left out
+    # of a list of people as the largest figure above it.
+    times = Counter(_statistic_label(row) for _, row in ending)
     found: set[int] = set()
     for number, row in ending:
         label = _statistic_label(row)
-        if not label or not _says(above, row, _STATISTICS[_STATISTIC_LABELS[label]]):
+        if not label or times[label] > 1 or not _says(above, row, _STATISTICS[_STATISTIC_LABELS[label]]):
             continue
         if not without:
             alone = len(ending) - len(totals) == 1
