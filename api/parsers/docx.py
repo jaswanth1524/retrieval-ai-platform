@@ -9,6 +9,7 @@ from typing import Any
 
 from api.parsers.common import (
     DEFAULT_SECTION,
+    MAX_SECTION_CHARS,
     ZIP_MAX_EXPANDED_BYTES,
     DocumentParseError,
     DocumentSection,
@@ -131,9 +132,7 @@ def parse_docx_document(
                 continue
             if _is_list_item(block, numbers):
                 text = as_one_item(text)
-            paragraph = Paragraph(block, document)
-            style_name = (paragraph.style.name if paragraph.style is not None else "") or ""
-            if style_name.startswith("Heading"):
+            if _is_heading(block, Paragraph(block, document).style, label or text):
                 flush()
                 current_section = cap_section(label or text)  # without its footnotes
                 buffer = [text]
@@ -355,6 +354,44 @@ def _cell_text(cell: Any, hidden: bool = False, numbers: Mapping[Any, str] | Non
         for p in _paragraphs(cell)
     )
     return " ".join(text for text in texts if text)
+
+
+# Styles based on styles based on ...: a real chain is a few long.
+_MAX_STYLE_CHAIN = 32
+
+
+def _is_heading(paragraph: Any, style: Any, text: str) -> bool:
+    """Whether a paragraph is a heading: its style's name says so, or the outline level it
+    or its style has (Word's "Level 1" to "Level 9"), directly or from the style that one is
+    based on; the nearest says which. A whole paragraph in an outline style is a contract's
+    clause, not a title."""
+
+    level = _outline_level(paragraph)
+    if level is None and style is not None and (style.name or "").startswith("Heading"):
+        return True
+    for _ in range(_MAX_STYLE_CHAIN):
+        if level is not None or style is None:
+            break
+        name = style.name or ""
+        level = _outline_level(style.element)
+        if level is None and (name.startswith("Heading") or name == "Title"):
+            level = 0
+        style = style.base_style
+    return level is not None and level < _BODY_TEXT_LEVEL and len(text) <= MAX_SECTION_CHARS
+
+
+_BODY_TEXT_LEVEL = 9
+
+
+def _outline_level(element: Any) -> int | None:
+    """The outline level set on a paragraph or a style itself (0 is "Level 1")."""
+
+    properties = element.find(f"{_W}pPr")
+    found = None if properties is None else properties.find(f"{_W}outlineLvl")
+    try:
+        return None if found is None else int(found.get(f"{_W}val") or "")
+    except ValueError:
+        return None
 
 
 def _is_list_item(paragraph: Any, numbers: Mapping[Any, str]) -> bool:
