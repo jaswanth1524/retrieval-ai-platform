@@ -342,3 +342,8 @@ def test_a_field_said_to_be_missing_is_not_a_value(said: str) -> None:
 def test_none_with_its_source_is_a_value() -> None:
     assert _extracted("Supplier: None [1]")[0] == ("found", "None")
     assert _extracted("Supplier: Unknown Pleasures Ltd [1]")[0][0] == "found"
+
+
+def test_the_comma_between_two_citations_is_no_part_of_the_value() -> None:
+    assert _extracted("Total: 40 euros [1], [2]")[1] == ("found", "40 euros")
+    assert _extracted("Total: 40, or 50 [1]")[1] == ("found", "40, or 50")

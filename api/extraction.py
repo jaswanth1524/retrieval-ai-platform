@@ -276,6 +276,8 @@ def _clean_value(raw: str, sources: int) -> str:
     the citation ("Acme [1].") ends the line, not the value; one before it ("Acme
     Inc. [1]") and a leading one (".5%") are the value's own."""
 
+    # "40 euros [1], [2]": the comma is between the markers.
+    raw = re.sub(r"\]\s*[,;]\s*(?=\[\d)", "]", raw)
     value = strip_citation_markers(raw, sources).strip().strip("*").strip()
     if re.search(r"\]\s*\.\s*$", raw):
         value = value.removesuffix(".").rstrip()
