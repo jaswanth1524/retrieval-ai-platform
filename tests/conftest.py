@@ -37,13 +37,16 @@ os.environ["PROCESS_LOCK_PATH"] = ""
 
 import gc  # noqa: E402 - after the environment above, before litellm loads
 import logging  # noqa: E402
+import time  # noqa: E402
 from collections.abc import Generator  # noqa: E402
 
 import fastapi.dependencies.models  # noqa: E402
 import pytest  # noqa: E402
 
 from api.dependencies import get_app_settings  # noqa: E402
+from api.ingestion import ingest_sequencer  # noqa: E402
 from api.settings import AppSettings  # noqa: E402
+from tests.factories import nothing_indexing  # noqa: E402
 
 _SETTINGS_ENV_VARS = tuple(name.upper() for name in AppSettings.model_fields)
 
@@ -125,6 +128,20 @@ def _background_imports_open() -> None:
 
     reopen()
     reopen_imports()
+
+
+@pytest.fixture(autouse=True)
+def _no_ingest_left_running() -> None:
+    """What is being indexed is process-wide, by name: an "a.txt" that the test before
+    left on a worker thread made this test's own count as busy. What a stand-in executor
+    never ran is forgotten: waiting for that would be in vain."""
+
+    deadline = time.monotonic() + 0.5
+    while not nothing_indexing():
+        if time.monotonic() >= deadline:
+            ingest_sequencer._in_flight.clear()  # noqa: SLF001
+            return
+        time.sleep(0.01)
 
 
 @pytest.fixture(autouse=True)
