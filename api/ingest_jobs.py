@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException
 
@@ -249,6 +249,7 @@ def run_ingest_job(
     request: IngestRequest,
     sequence: int | None = None,
     handle: JobHandle | None = None,
+    release: Callable[[], None] | None = None,
 ) -> None:
     """Background-executor entry point: parse/chunk/embed/index and update job status.
 
@@ -258,7 +259,16 @@ def run_ingest_job(
     ``raw_store`` is set) are saved only after indexing succeeds and under the same
     filename lock: saving them at upload time left orphans for uploads that then
     failed, and overwrote the original of a still-indexed older version.
+
+    ``release`` gives back the job's name and backlog bytes. It is called before the
+    final state is written: a client that re-indexed the moment it read "done" was told
+    the document "is already being indexed".
     """
+
+    def finish(**final: Any) -> None:
+        if release is not None:
+            release()
+        job_store.update(job_id, **final)
 
     filename, content, raw_store = request.filename, request.content, request.raw_store
 
@@ -339,9 +349,7 @@ def run_ingest_job(
         logger.info("Ingest job %s for %r cancelled.", job_id, filename)
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
         ingest_jobs_total.labels(outcome="failed", error_type="cancelled").inc()
-        job_store.update(
-            job_id, state="failed", error=job_error_message(exc), error_type="cancelled"
-        )
+        finish(state="failed", error=job_error_message(exc), error_type="cancelled")
         return
     except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         logger.warning("Ingest job %s for %r failed: %s", job_id, filename, exc, exc_info=True)
@@ -349,9 +357,7 @@ def run_ingest_job(
         error_type = ingest_error_type(exc)
         ingest_jobs_total.labels(outcome="failed", error_type=error_type).inc()
         ingest_job_failures_total.labels(kind=request.kind).inc()
-        job_store.update(
-            job_id, state="failed", error=job_error_message(exc), error_type=error_type
-        )
+        finish(state="failed", error=job_error_message(exc), error_type=error_type)
         if not isinstance(exc, IngestRefusedError):
             _report_failure(request, ingest_service.settings, job_error_message(exc))
         return
@@ -365,8 +371,7 @@ def run_ingest_job(
     ingest_jobs_total.labels(outcome="done", error_type=NO_ERROR_TYPE).inc()
     if not outcome.unchanged:  # nothing was indexed
         ingest_chunks_total.inc(outcome.chunks_ingested)
-    job_store.update(
-        job_id,
+    finish(
         state="done",
         chunks_done=outcome.chunks_ingested,
         chunks_total=outcome.chunks_ingested,
@@ -499,9 +504,14 @@ def enqueue_ingest(
         backlog.release(size)
         raise
 
+    released = threading.Lock()
+
     def release() -> None:
-        backlog.release(size)
-        ingest_sequencer.release(key)
+        # Once, however many call it (the job as it ends, then its done-callback): a
+        # second one would free the place of the next job of this name.
+        if released.acquire(blocking=False):
+            backlog.release(size)
+            ingest_sequencer.release(key)
 
     if request.absent is not None:
         try:
@@ -549,6 +559,7 @@ def enqueue_ingest(
             request,
             sequence,
             handle,
+            release,
         )
     except RuntimeError as exc:
         # The executor is shut down (the process is stopping). The job already exists,
@@ -582,7 +593,8 @@ def finish_ingest_future(
     *,
     cancelled: bool = False,
 ) -> None:
-    """Release the job's backlog slot, and surface anything that escaped the job.
+    """Release the job's backlog slot (if the job didn't), and surface anything that
+    escaped the job.
 
     ``run_ingest_job`` records failures on the job, but the job store itself can fail
     while doing so (sqlite disk full); nothing observed the future, so that left the
