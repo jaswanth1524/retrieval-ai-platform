@@ -96,8 +96,8 @@ against 0.74 for the fused list, 0.68 dense-only and 0.79 sparse-only. CI allows
 of 0.06, i.e. one question. The int8 reranker scores a little differently on x86-64 than on
 arm64, so borderline questions can change places between a Mac and CI; a baseline's
 fingerprint names the machine it is from. They are from arm64, except
-`hard_reranked_448.json`, which is from CI (x86-64: chunk hit@1 0.62, against 0.65 to 0.69 on
-arm64). The small sample set still scores 1.0,
+`hard_reranked_448.json` and `makerspace_reranked_448.json`, which are from CI (x86-64: chunk
+hit@1 0.62 and 0.86, against 0.65 to 0.69 and 0.92 on arm64). The small sample set still scores 1.0,
 so it only catches breakage. `LITELLM_MODE=PRODUCTION` stops LiteLLM loading the repo's
 `.env` on import (and `LITELLM_LOCAL_MODEL_COST_MAP=True`, set in the Docker image and the tests, stops it fetching its model price list from GitHub); run from a directory without a `.env` (or unset what it sets) so the
 run uses exactly the settings you exported.
