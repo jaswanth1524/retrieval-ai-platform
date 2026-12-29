@@ -47,6 +47,8 @@ EVENTS = (
     # One document's indexing job failed (an upload, URL fetch, restore or import; the
     # watcher and scheduled re-index have their own events above).
     "ingest_failed",
+    # A document was indexed, but its original couldn't be kept (a full disk).
+    "original_not_kept",
     # A background batch of questions ended (done, cancelled or failed), with how many
     # questions it couldn't answer.
     "batch_finished",

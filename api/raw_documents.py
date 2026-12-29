@@ -108,9 +108,13 @@ class RawDocumentStore:
                 logger.warning("Could not remove stale temp file %s", temp, exc_info=True)
 
     def save(self, filename: str, content: bytes) -> None:
-        """Write atomically: a crash mid-write leaves the previous original intact."""
+        """Write atomically: a crash mid-write leaves the previous original intact.
+        The bytes already stored are left alone: there is nothing to write, and on a full
+        disk trying to cost the only copy."""
 
         target = self._path_for(filename)
+        if self._holds(target, content):
+            return
         # Made again if it went: deleting a workspace removes its directory, and a store
         # built for it before (cached, or the folder watcher's) must still work if a
         # workspace of that name is created again.
@@ -120,7 +124,7 @@ class RawDocumentStore:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(content)
             if self._keep_versions > 0 and _is_file(target):
-                self._keep_as_version(target, filename, content)
+                self._keep_as_version(target, filename)
             # A name with folders ("reports/2024/q1.pdf") is kept under them.
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(temp_path, target)
@@ -128,17 +132,28 @@ class RawDocumentStore:
             Path(temp_path).unlink(missing_ok=True)
             raise
 
+    @staticmethod
+    def _holds(path: Path, content: bytes) -> bool:
+        """Whether ``path`` is already a file of exactly these bytes."""
+
+        try:
+            return (
+                _is_file(path)
+                and path.stat().st_size == len(content)
+                and path.read_bytes() == content
+            )
+        except OSError:
+            return False
+
     def _versions_dir(self, filename: str) -> Path:
         return self._directory / VERSIONS_DIR / _store_name(filename)
 
-    def _keep_as_version(self, current: Path, filename: str, incoming: bytes) -> None:
-        """Move the current original into its versions (unless it is the same bytes),
-        then drop all but the newest ``keep_versions``. A failure here is logged: the
-        new original is saved either way."""
+    def _keep_as_version(self, current: Path, filename: str) -> None:
+        """Put the current original into its versions, then drop all but the newest
+        ``keep_versions``. A failure here is logged: the new original is saved either
+        way."""
 
         try:
-            if current.stat().st_size == len(incoming) and current.read_bytes() == incoming:
-                return
             directory = self._versions_dir(filename)
             directory.mkdir(parents=True, exist_ok=True)
             kept = directory / str(time.time_ns())
@@ -388,10 +403,30 @@ class RawDocumentStore:
                 return  # not empty (or already gone)
             folder = folder.parent
 
+    def set_aside_current(self, filename: str) -> bool:
+        """What a failed save leaves: the current original no longer describes the newly
+        indexed bytes, so it becomes an earlier version (a rename needs no room on a full
+        disk), or goes when versions aren't kept. True when there was one."""
+
+        current = self._path_for(filename)
+        if self._keep_versions > 0 and _is_file(current):
+            try:
+                newest = next(iter(self._version_paths(filename)), None)
+                # Linked there already, when only the new file taking its place failed.
+                if newest is None or not newest.samefile(current):
+                    directory = self._versions_dir(filename)
+                    directory.mkdir(parents=True, exist_ok=True)
+                    os.replace(current, directory / str(time.time_ns()))
+                    for old in self._version_paths(filename)[self._keep_versions :]:
+                        old.unlink(missing_ok=True)
+                    return True
+            except OSError:
+                logger.warning("Could not keep %s as a version", filename, exc_info=True)
+        return self.remove_current(filename)
+
     def remove_current(self, filename: str) -> bool:
-        """Remove only the current original, keeping its earlier versions: what a failed
-        save leaves behind must not describe the newly indexed bytes, but the history
-        before them is still right. True when there was one to remove."""
+        """Remove only the current original, keeping its earlier versions, which are
+        still right. True when there was one to remove."""
 
         path = self._path_for(filename)
         if not _is_file(path):

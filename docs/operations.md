@@ -190,6 +190,11 @@ and `--background` restores on the server's import thread and follows it.
 one a restart or crash cut off runs again at the next start. `MIN_FREE_BYTES` refuses
 uploads, imports and backups (507) before they fill the disk.
 
+**When an original can't be kept** (a full disk, `RAW_DOCUMENT_DIR` on): the document is
+indexed, its job carries a warning and `NOTIFY_URL` gets `original_not_kept`. The same
+file uploaded again changes nothing. When the bytes are new, the older original becomes
+an earlier version (`RAW_DOCUMENT_VERSIONS`), or is removed if versions aren't kept.
+
 ## Losing the index
 
 **After losing the index** (a wiped `qdrant_storage` volume, a collection deleted by

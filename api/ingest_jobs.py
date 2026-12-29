@@ -242,6 +242,20 @@ def _report_failure(request: IngestRequest, settings: AppSettings, error: str) -
         logger.warning("Could not report the failed job for %r.", request.filename, exc_info=True)
 
 
+def _report_unkept_original(request: IngestRequest, settings: AppSettings, reason: str) -> None:
+    """``original_not_kept`` to NOTIFY_URL: indexed, but its bytes aren't stored."""
+
+    try:
+        notify(
+            "original_not_kept",
+            f"'{request.filename}' (workspace '{workspace_of(settings) or 'default'}') was "
+            f"indexed, but its original file could not be kept ({reason}). Upload it again "
+            "once that is fixed.",
+        )
+    except Exception:  # noqa: BLE001 - a notification never fails the job it reports
+        logger.warning("Could not report the unkept original of %r.", request.filename)
+
+
 def run_ingest_job(
     job_store: JobStore,
     job_id: str,
@@ -301,6 +315,9 @@ def run_ingest_job(
         if sequence is not None:
             ingest_sequencer.check(key, sequence)
 
+    # Why the original isn't stored, when it couldn't be: a warning on the job.
+    unkept: list[str] = []
+
     def save_original() -> None:
         if sequence is not None and request.ordered:
             ingest_sequencer.mark_applied(key, sequence)
@@ -308,16 +325,22 @@ def run_ingest_job(
             return
         try:
             raw_store.save(filename, content)
-        except OSError:
+        except OSError as exc:
             # The index is already updated; failing the job would report a document
             # as not indexed when it is. The original is an opt-in extra — but a
             # previous version's original must not outlive the index it described, or
             # /original would serve bytes that no longer match what is indexed. No
-            # original (404) beats a wrong one. Its earlier versions stay: they are
+            # original (404) beats a wrong one: it joins its earlier versions, which are
             # still right, and a full disk shouldn't cost the document its history.
             logger.exception("Indexed %r but could not store its original bytes.", filename)
+            reason = exc.strerror or type(exc).__name__
+            unkept.append(
+                f"Indexed, but its original file could not be kept ({reason}): it can't be "
+                "downloaded or re-indexed until it is uploaded again."
+            )
+            _report_unkept_original(request, ingest_service.settings, reason)
             try:
-                raw_store.remove_current(filename)
+                raw_store.set_aside_current(filename)
             except OSError:
                 logger.exception(
                     "Could not remove the outdated original of %r either; "
@@ -384,7 +407,7 @@ def run_ingest_job(
             "chunks_reused": outcome.chunks_reused,
             "chunks_removed": outcome.chunks_removed,
             "duplicate_of": outcome.duplicate_of,
-            "warnings": list(outcome.warnings),
+            "warnings": [*outcome.warnings, *unkept],
         },
     )
 

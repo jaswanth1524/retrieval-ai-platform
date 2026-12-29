@@ -108,7 +108,8 @@ def test_a_failed_save_removes_the_current_original_but_keeps_its_versions(
         assert upload_and_wait(client, "p.txt", b"Intro\nthree")["state"] == "done"
 
         assert client.get("/documents/p.txt/original").status_code == 404
-        assert len(client.get("/documents/p.txt/versions").json()["versions"]) == 1
+        # "two" joined "one" there: it is no longer what is indexed, but still right.
+        assert len(client.get("/documents/p.txt/versions").json()["versions"]) == 2
     monkeypatch.undo()
     clear_dependency_caches()
 
