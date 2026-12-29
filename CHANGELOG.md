@@ -2314,6 +2314,29 @@ alphabet that aren't UTF-8 (the first entry).
   reports have it: 1 and 2 under a "Total" of 3 summed to 6.
 - The latest or earliest of a column of years is 2024, not "2,024".
 
+Pass 53: fixes from a third bug hunt. **Re-index: Excel files** (.xlsx and .xlsm are listed as out of
+date once); nothing else.
+
+### Fixed (pass 53)
+- Checks of an answer's figures: "2,000,000" is backed by "2 million", "2:30 pm" by "14:30", and
+  "50%", "2 times" and "12" by "half of", "twice" and "a dozen". They were flagged as other
+  numbers. "5%" is no longer backed by "0.5%".
+- Excel: a code shown as 00007 is indexed so, not as 7, and a duration of 30 hours as 30:00:00,
+  not "1 day, 6:00:00".
+- Extraction: values are found when the model replies with a table or a list, or names its source
+  as "[1]" or "Source 1" in JSON. "N/A" or "not specified" is "not found", not a value. No comma
+  is left after a value with two citations.
+- Archived documents stay behind the current ones for "How old must I be to join?" or "Do I need
+  the original receipt?": "old" and "original" there were read as asking about the past.
+- "M-102" is found, and calculated over, when it is typed or written with a non-breaking hyphen.
+- Feeds: a page linked once for each of its parts (`/changelog#v2`) is added once, not once for
+  each, and an item with only a permalink (`guid`) is listed.
+- `docrag extract` no longer writes a cell that a spreadsheet would run as a formula, and a
+  negative number stays a number in the UI's CSV files.
+- A downloaded chat keeps the letters of its title in every alphabet ("Договор" was "-").
+- A date of another year says which in the UI's lists, and a date filter's last day is whole when
+  the clocks go back.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
