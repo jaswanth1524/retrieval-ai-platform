@@ -2264,6 +2264,8 @@ EPUB, email and XML files; only those are listed as out of date
 - "Which depot delivered the most parcels?" could be answered from the largest single row: a
   spreadsheet calculation compares the totals now. "Fewest", "busiest" and the German and
   French words for the most and the least start one too.
+- An answer given right after an upload was marked "document changed since" when the
+  browser's clock ran behind the server's.
 - `make eval-calculation`'s documented `--parallel 5` lost a question to "too many at once":
   the default limit is 4.
 

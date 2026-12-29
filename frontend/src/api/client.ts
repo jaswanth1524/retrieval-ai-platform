@@ -96,6 +96,7 @@ import { readStored, writeStored } from '../utils/safeStorage';
 import { ApiClientError, cancelledError, networkError } from './errors';
 import { readSseStream } from './sse';
 import { toJson } from '../utils/text';
+import { noteServerTime } from '../utils/serverClock';
 
 export { ApiClientError };
 
@@ -274,6 +275,7 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
       }
       throw networkError((err as Error).message);
     }
+    noteServerTime(response);
     if (!response.ok) {
       const detail = await extractErrorDetail(response);
       noteWorkspaceMissing(workspace, response.status, detail);
