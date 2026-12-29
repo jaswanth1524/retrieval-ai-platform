@@ -1380,10 +1380,23 @@ def _row_notes(row: dict[str, Any]) -> list[str]:
     ]
 
 
+# A plain negative amount or percentage: a spreadsheet reads it as itself.
+_PLAIN_NUMBER_RE = re.compile(r"-\d[\d.,]*\s?%?")
+
+
+def _harmless(text: str) -> str:
+    """``text`` with a leading ' where a spreadsheet would run it as a formula: a
+    document can say "=HYPERLINK(…)" (as the UI's ``csvCell``)."""
+
+    if text.startswith(("=", "+", "-", "@", "\t", "\r")) and not _PLAIN_NUMBER_RE.fullmatch(text):
+        return f"'{text}"
+    return text
+
+
 def _extracted_value(value: dict[str, Any]) -> str:
     if value.get("status") in (None, "not_found"):
         return ""
-    return str(value.get("value") or "")
+    return _harmless(str(value.get("value") or ""))
 
 
 def _extracted_pages(value: dict[str, Any]) -> str:
@@ -1444,7 +1457,7 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
 
             writer.writerow(
                 [
-                    row["filename"],
+                    _harmless(str(row["filename"])),
                     *(_extracted_value(values.get(name, {})) for name in fields),
                     *(_extracted_pages(values.get(name, {})) for name in fields),
                     row.get("error") or "; ".join(_row_notes(row)),

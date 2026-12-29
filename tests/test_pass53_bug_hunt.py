@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
+import csv
 import datetime
 import io
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import openpyxl
 import pytest
@@ -18,6 +21,7 @@ from api.sitemap import SitemapPages, read_sitemap
 from api.table_query import calculate
 from api.url_fetch import FetchedDocument
 from api.verify import check_sentence
+from cli.document_commands import cmd_extract
 from tests.factories import make_test_settings
 
 
@@ -225,3 +229,25 @@ def test_a_duration_over_a_day_reads_in_hours(hours: float, shown: str) -> None:
     """30 hours under [h]:mm:ss was indexed as "1 day, 6:00:00"."""
 
     assert _sheet(datetime.timedelta(hours=hours), "[h]:mm:ss") == shown
+
+
+def test_a_spreadsheet_never_runs_what_a_document_said() -> None:
+    """The UI's export did this already; ``docrag extract`` wrote the formula as it was."""
+
+    rows = [
+        {
+            "filename": "a.md",
+            "values": [
+                {"field": "Name", "value": '=HYPERLINK("http://x")', "status": "found"},
+                {"field": "Change", "value": "-5.5%", "status": "found"},
+            ],
+        }
+    ]
+    job = {"fields": ["Name", "Change"], "rows": rows, "state": "done"}
+    with patch("cli.document_commands.follow_extraction", return_value=job):
+        out = io.StringIO()
+        client = SimpleNamespace(start_extraction=lambda *_: {"extraction_id": "1"})
+        args = argparse.Namespace(field=["Name", "Change"], doc=["a.md"], poll=0, format="csv")
+        assert cmd_extract(client, args, out) == 0  # type: ignore[arg-type]
+    written = list(csv.reader(io.StringIO(out.getvalue())))[1]
+    assert written[:3] == ["a.md", '\'=HYPERLINK("http://x")', "-5.5%"]
