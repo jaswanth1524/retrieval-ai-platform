@@ -171,9 +171,9 @@ make setup                     # uv sync --extra dev + npm ci (a fresh clone)
 make lint                      # ruff check, ruff format --check, mypy (seconds; `make fmt` applies fixes)
 make lint-ci                   # actionlint + shellcheck over .github/workflows (both on PATH)
 make check                     # backend + frontend gates as CI runs them (not e2e)
-make live-stack                # a throwaway server for live checks; make live-stack-down removes it
 make golden                    # regenerate tests/golden/ snapshots (chunks, OpenAPI) and docs/settings.md
 make settings-docs             # regenerate docs/settings.md from api/settings.py
+make live-stack                # a throwaway server for live checks; make live-stack-down removes it
 ```
 
 Frontend (`frontend/`, npm-managed):

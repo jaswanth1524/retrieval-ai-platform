@@ -21,10 +21,10 @@ uv run ruff check .            # lint
 uv run ruff format .           # format (CI checks it)
 uv run mypy api eval cli         # typecheck (strict mode)
 make check                     # the backend and frontend gates CI runs, coverage floor and audits included (not e2e)
-make live-stack                # a throwaway server with its own Qdrant, ports and data (LLM_MODEL=... make live-stack)
-make live-stack-down           # stop and delete it (DIR=<folder> when several run)
 make golden                    # regenerate the chunking and OpenAPI snapshots, then review the diff
 make settings-docs             # regenerate docs/settings.md after changing a setting or its comment
+make live-stack                # a throwaway server with its own Qdrant, ports and data (LLM_MODEL=... make live-stack)
+make live-stack-down           # stop and delete it (DIR=<folder> when several run)
 ```
 
 Frontend (`frontend/`, npm-managed):
