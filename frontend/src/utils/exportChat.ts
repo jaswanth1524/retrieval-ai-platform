@@ -126,10 +126,10 @@ export function chatToJson(turns: ChatTurn[]): string {
   return JSON.stringify(turns, null, 2);
 }
 
-/** A download's file name from free text (a conversation title): anything but word
- *  characters, dots and dashes becomes a dash. */
+/** A download's file name from free text (a conversation title): anything but
+ *  letters and digits (of any alphabet), "_", dots and dashes becomes a dash. */
 export function safeFilename(name: string): string {
-  return name.replace(/[^\w.-]+/g, '-');
+  return name.replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-');
 }
 
 export function downloadFile(filename: string, mimeType: string, content: string | Blob): void {
