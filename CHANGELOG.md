@@ -2136,6 +2136,11 @@ EPUB, email and XML files; only those are listed as out of date
 - Spreadsheet calculations know the median, and group a column of dates by month, quarter or
   year: "How much did we order per month?", "Which quarter had the most trips?"
   (`group_by_period`; `docrag calculate ... --by "Order date" --per month`).
+- `SCHEDULED_QUESTIONS_ENABLED` (off): the server asks a question again every so many hours
+  and tells you when the answer changes: a new figure or fact, answered now, or no longer
+  answered. Another wording is not a change, and nothing is asked while no document or
+  setting changed. In Settings → Scheduled questions, `docrag schedules` and `/schedules`;
+  the notice goes to `NOTIFY_URL` as `answer_changed`.
 
 ### Changed (pass 49)
 - Struck-out text is no longer indexed (Word, PowerPoint, HTML, RTF, OpenDocument): a

@@ -43,6 +43,7 @@ from api.repository import (
     clear_metadata_cache,
 )
 from api.reranking import LocalCrossEncoderReranker, RerankingError
+from api.scheduled_questions import ScheduleStore
 from api.settings import AppSettings
 from api.shares import ShareStore
 from api.summarize import DocumentSummarizer
@@ -756,6 +757,23 @@ def get_chat_history_store(
     )
 
 
+@_BuiltOncePerKey
+def _schedule_store(path: str, max_per_workspace: int) -> ScheduleStore:
+    return ScheduleStore(path, max_per_workspace=max_per_workspace)
+
+
+def get_schedule_store(
+    settings: Annotated[AppSettings, Depends(get_app_settings)],
+) -> ScheduleStore | None:
+    """The scheduled questions (SCHEDULED_QUESTIONS_ENABLED), or None when they are off."""
+
+    if not settings.scheduled_questions_enabled:
+        return None
+    return _schedule_store(
+        settings.scheduled_questions_path, int(settings.scheduled_questions_max_per_workspace)
+    )
+
+
 @_BuiltOnce
 def get_audit_log() -> AuditLog | None:
     """The optional audit store (AUDIT_LOG_PATH), or None when it is off."""
@@ -858,6 +876,7 @@ def clear_dependency_caches() -> None:
 
     clear_key_file_cache()
     _share_store.cache_clear()
+    _schedule_store.cache_clear()
     get_audit_log.cache_clear()
     get_app_settings.cache_clear()
     get_qdrant_client.cache_clear()

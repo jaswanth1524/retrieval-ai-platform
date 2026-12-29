@@ -28,6 +28,7 @@ from api.dependencies import (
     get_glossary_store,
     get_ingest_job_store,
     get_query_log_store,
+    get_schedule_store,
     get_share_store,
     get_trace_store,
     get_workspace_settings_store,
@@ -48,6 +49,7 @@ from api.raw_documents import OWN_DIRECTORIES, is_temp_file_name
 from api.repository import forget_metadata
 from api.routes.deps import QdrantClientDep, VectorRepositoryDep
 from api.routes.extraction import extraction_store
+from api.scheduled_questions import ScheduleStore
 from api.schemas import (
     GlossaryItem,
     GlossaryRequest,
@@ -201,6 +203,7 @@ def _forget_rows(
     shares: ShareStore | None = None,
     word_lists: GlossaryStore | None = None,
     chats: ChatHistoryStore | None = None,
+    schedules: ScheduleStore | None = None,
 ) -> dict[str, int]:
     """Remove a deleted workspace's rows from every store keyed by workspace, so one
     created again under its name starts empty (its ratings, asked questions, traces and
@@ -218,6 +221,7 @@ def _forget_rows(
             workspace_settings.delete_workspace if workspace_settings is not None else None,
         ),
         ("chats", chats.delete_workspace if chats is not None else None),
+        ("schedules", schedules.delete_workspace if schedules is not None else None),
         ("glossary", word_lists.delete_workspace if word_lists is not None else None),
         # A legacy workspace named "default" files its shares under the default
         # workspace's label: deleting "its" shares deleted the default workspace's.
@@ -400,6 +404,7 @@ def delete_workspace(
     grant: GrantDep,
     shares: Annotated[ShareStore | None, Depends(get_share_store)],
     chats: Annotated[ChatHistoryStore | None, Depends(get_chat_history_store)],
+    schedules: Annotated[ScheduleStore | None, Depends(get_schedule_store)],
 ) -> WorkspaceResponse:
     _require_enabled(settings)
     _check_grant(grant, name)
@@ -471,6 +476,7 @@ def delete_workspace(
         shares,
         word_lists,
         chats,
+        schedules,
     )
     audit("workspace.delete", workspace=name, **{f"{k}_removed": v for k, v in removed.items()})
     return WorkspaceResponse(name=name)

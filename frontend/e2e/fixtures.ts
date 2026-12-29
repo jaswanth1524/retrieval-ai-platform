@@ -88,6 +88,7 @@ const CONFIG = {
   workspaces_enabled: false,
   shares_enabled: false,
   chat_history_enabled: false,
+  scheduled_questions_enabled: false,
 };
 
 type JobStep = { status: number; body?: object };
@@ -244,6 +245,8 @@ export class MockApi {
   /** /chats: the server's copy of the chat history, one row per conversation. */
   readonly chats = new Map<string, { revision: number; deleted_at: number | null; conversation: SavedChat | null }>();
   chatsRevision = 0;
+  /** GET/POST /schedules; asked "at once", as a due time a day away. */
+  schedules: Record<string, unknown>[] = [];
   /** GET/PUT /workspaces/{name}/glossary. */
   glossary: { term: string; meaning: string }[] = [];
   /** GET/PUT /workspaces/{name}/settings: the stored settings, and every PUT body. */
@@ -263,7 +266,7 @@ export class MockApi {
   async install(page: Page): Promise<void> {
     await page.route(
       (url) =>
-        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|chats|workspaces|extractions)(\/|$)/.test(
+        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|schedules|chats|workspaces|extractions)(\/|$)/.test(
           url.pathname,
         ),
       (route) => this.handle(route),
@@ -807,6 +810,43 @@ export class MockApi {
         results: this.searchResults,
         timings: { embed_ms: 1, search_ms: 1, rerank_ms: 1 },
       });
+    }
+    if (path === '/schedules') {
+      if (method === 'GET') return this.json(route, 200, { schedules: this.schedules });
+      const now = Date.now() / 1000;
+      const schedule = {
+        id: `schedule${this.schedules.length + 1}`,
+        filenames: [],
+        tags: [],
+        ...(request.postDataJSON() as object),
+        created_at: now,
+        created_by: 'bob',
+        next_run_at: now + 86_400,
+        checked_at: now,
+        asked_at: now,
+        answer: { answer: 'The notice period is 30 days [1].', answer_status: 'answered', sources: [] },
+        changes: [],
+        error: null,
+      };
+      this.schedules.unshift(schedule);
+      return this.json(route, 201, schedule);
+    }
+    const scheduled = /^\/schedules\/([^/]+)(\/run)?$/.exec(path);
+    if (scheduled) {
+      if (method === 'DELETE') {
+        this.schedules = this.schedules.filter((each) => each.id !== scheduled[1]);
+        return route.fulfill({ status: 204 });
+      }
+      const schedule = this.schedules.find((each) => each.id === scheduled[1])!;
+      schedule.changes = [
+        {
+          at: Date.now() / 1000,
+          why: 'other_figures',
+          before: 'The notice period is 30 days [1].',
+          after: 'The notice period is 60 days [1].',
+        },
+      ];
+      return this.json(route, 202, schedule);
     }
     if (path === '/shares' && method === 'POST') {
       const body = request.postDataJSON() as { title: string; turns: object[] };

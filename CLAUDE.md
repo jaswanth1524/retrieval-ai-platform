@@ -45,7 +45,8 @@ What exists, by area (details in the history):
   `dependencies.get_request_settings`.
 - **Operations**: optional shared `API_KEY` + `API_READ_KEY` (`api/request_guard.py`,
   `api/dependencies.py`), sign-in through a proxy (`TRUSTED_HEADER_USER`, with its
-  secret), chat history (`api/chat_history.py`, `/chats`; in the UI
+  secret), scheduled questions (`api/scheduled_questions.py`, `/schedules`; what counts as
+  another answer is in `api/answer_compare.py`), chat history (`api/chat_history.py`, `/chats`; in the UI
   `hooks/useServerHistory.ts` and `hooks/chat/serverMerge.ts`), OpenTelemetry (`api/otel.py`, the `otel` extra), rate limit, audit log, traces and archive, query log, feedback,
   metrics (`docs/observability/`), readiness and doctor, export/import, scheduled backups,
   consistency check/repair, rebuild from originals, migration, notifications.

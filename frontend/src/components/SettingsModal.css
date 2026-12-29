@@ -320,6 +320,38 @@
   min-width: 0;
 }
 
+.settings__schedule-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.settings__schedule-form input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.settings__list li > details {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.settings__list summary {
+  cursor: pointer;
+}
+
+.settings__schedule-answer {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+
+.settings__schedule-change {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--rule);
+}
+
 .settings__word-list {
   box-sizing: border-box;
   width: 100%;

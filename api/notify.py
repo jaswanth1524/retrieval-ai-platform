@@ -49,6 +49,9 @@ EVENTS = (
     # A background batch of questions ended (done, cancelled or failed), with how many
     # questions it couldn't answer.
     "batch_finished",
+    # A scheduled question got another answer (api/scheduled_questions.py): how many, and
+    # in which workspace.
+    "answer_changed",
 )
 TEST_EVENT = "test"
 _TIMEOUT_SECONDS = 10.0

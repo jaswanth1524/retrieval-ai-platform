@@ -1353,6 +1353,36 @@ class DocragClient:
     def delete_share(self, share_id: str) -> None:
         self._request("DELETE", f"/shares/{_quote(share_id)}")
 
+    def schedules(self) -> list[dict[str, Any]]:
+        """This workspace's scheduled questions, newest first."""
+
+        result: dict[str, Any] = self._json("GET", "/schedules")
+        return list(result.get("schedules", []))
+
+    def create_schedule(
+        self,
+        question: str,
+        every_hours: int = 24,
+        filenames: Sequence[str] | None = None,
+        tags: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"question": question, "every_hours": every_hours}
+        if filenames:
+            body["filenames"] = list(filenames)
+        if tags:
+            body["tags"] = list(tags)
+        result: dict[str, Any] = self._json("POST", "/schedules", json=body)
+        return result
+
+    def run_schedule(self, schedule_id: str) -> dict[str, Any]:
+        """Ask it now; its answer comes with a later ``schedules``."""
+
+        result: dict[str, Any] = self._json("POST", f"/schedules/{_quote(schedule_id)}/run")
+        return result
+
+    def delete_schedule(self, schedule_id: str) -> None:
+        self._request("DELETE", f"/schedules/{_quote(schedule_id)}")
+
     def recheck(self, answer: str, sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """``POST /questions/recheck``: a saved answer against the documents now."""
 

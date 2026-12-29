@@ -221,6 +221,8 @@ class PublicConfigResponse(BaseModel):
     shares_enabled: bool = False
     # CHAT_HISTORY_ENABLED: conversations can be kept on the server (/chats).
     chat_history_enabled: bool = False
+    # SCHEDULED_QUESTIONS_ENABLED: questions can be asked again on a schedule (/schedules).
+    scheduled_questions_enabled: bool = False
     # URL_INGEST_ENABLED: POST /documents/from-url is available.
     url_ingest_enabled: bool = False
     # ANTHROPIC_API_KEY is set (the key itself is never checked here).
@@ -2287,6 +2289,66 @@ class ShareSummaryResponse(BaseModel):
     # The name of the key that shared it (API_KEYS_FILE), "full"/"read", or "open".
     created_by: str
     turns: int
+
+
+# A scheduled question is asked at least this often: every 90 days.
+SCHEDULE_MAX_HOURS = 24 * 90
+
+
+class ScheduleCreateRequest(BaseModel):
+    """POST /schedules: a question to ask again every so often."""
+
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    every_hours: int = Field(default=24, ge=1, le=SCHEDULE_MAX_HOURS)
+    # As a question's own: only these documents, or documents with any of these tags.
+    filenames: list[RequestFilename] | None = Field(
+        default=None, min_length=1, max_length=REQUEST_FILENAMES_MAX
+    )
+    tags: list[RequestTag] | None = Field(
+        default=None, min_length=1, max_length=MAX_TAGS_PER_DOCUMENT
+    )
+
+
+class ScheduledAnswerResponse(BaseModel):
+    answer: str
+    answer_status: str
+    sources: list[CitationResponse]
+
+
+class ScheduledChangeResponse(BaseModel):
+    """One time the answer changed."""
+
+    at: float
+    # answered_now, no_longer_answered, other_figures or other_facts; others may come.
+    why: str
+    before: str
+    after: str
+
+
+class ScheduleResponse(BaseModel):
+    id: str
+    question: str
+    every_hours: int
+    filenames: list[str] = []
+    tags: list[str] = []
+    created_at: float
+    # The name of the key that made it.
+    created_by: str
+    next_run_at: float
+    # Last looked at; last put to the model (not again while nothing it could be
+    # answered from changed).
+    checked_at: float | None = None
+    asked_at: float | None = None
+    # The answer later ones are compared with; null before the first run.
+    answer: ScheduledAnswerResponse | None = None
+    # Newest first, the last few.
+    changes: list[ScheduledChangeResponse] = []
+    # Why the last run gave no answer; it is tried again at ``next_run_at``.
+    error: str | None = None
+
+
+class ScheduleListResponse(BaseModel):
+    schedules: list[ScheduleResponse]
 
 
 class ChatSaveRequest(BaseModel):

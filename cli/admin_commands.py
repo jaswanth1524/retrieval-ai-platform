@@ -1043,6 +1043,103 @@ def cmd_glossary(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     return 0
 
 
+# A change's ``why`` in words; one a newer server adds is printed as it is.
+_CHANGE_REASONS = {
+    "answered_now": "answered now",
+    "no_longer_answered": "no longer answered",
+    "other_figures": "other figures",
+    "other_facts": "says something else",
+}
+
+
+def _clock_time(at: object) -> str:
+    if not isinstance(at, (int, float)):
+        return "never"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
+
+
+def _print_schedule(schedule: dict[str, Any], out: TextIO, *, whole: bool) -> None:
+    changes = schedule.get("changes") or []
+    answer = schedule.get("answer")
+    print(f"{schedule.get('id')}  {schedule.get('question')}", file=out)
+    state = f"every {schedule.get('every_hours')} h, next {_clock_time(schedule['next_run_at'])}"
+    if changes:
+        why = changes[0].get("why")
+        state += f", changed {_clock_time(changes[0].get('at'))}"
+        state += f" ({_CHANGE_REASONS.get(str(why), why)})"
+    elif answer:
+        state += ", no change so far"
+    print(f"  {state}", file=out)
+    if schedule.get("error"):
+        print(f"  last run failed: {schedule['error']}", file=out)
+    if not whole:
+        return
+    for label, names in (("documents", schedule.get("filenames")), ("tags", schedule.get("tags"))):
+        if names:
+            print(f"  {label}: {', '.join(names)}", file=out)
+    print(f"\nA: {answer['answer'] if answer else '(not asked yet)'}", file=out)
+    for source in (answer or {}).get("sources") or []:
+        number, page = source.get("source_number"), source.get("page")
+        print(f"  [{number}] {source.get('filename')} p.{page}", file=out)
+    for change in changes:
+        why = change.get("why")
+        print(
+            f"\n{_clock_time(change.get('at'))}, {_CHANGE_REASONS.get(str(why), why)}\n"
+            f"  before: {change.get('before')}\n  after:  {change.get('after')}",
+            file=out,
+        )
+
+
+def cmd_schedules(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    """Questions the server asks again on its own: ``list`` them, ``show`` one with its
+    changes, ``add "QUESTION"``, ``run`` one now, ``delete`` one."""
+
+    if args.action != "list" and not args.value:
+        what = "a question" if args.action == "add" else "the id of a scheduled question"
+        print(f"error: schedules {args.action} needs {what}", file=sys.stderr)
+        return 2
+    if args.action != "add" and (args.every is not None or args.file or args.tag):
+        print("error: --every, --file and --tag are for schedules add", file=sys.stderr)
+        return 2
+    if args.action == "delete":
+        client.delete_schedule(args.value)
+        said = json.dumps({"deleted": args.value}) if args.json else f"deleted {args.value}"
+        print(said, file=out)
+        return 0
+    if args.action in ("add", "run"):
+        schedule = (
+            client.create_schedule(
+                args.value, 24 if args.every is None else args.every, args.file, args.tag
+            )
+            if args.action == "add"
+            else client.run_schedule(args.value)
+        )
+        if args.json:
+            print(json.dumps(schedule), file=out)
+        elif args.action == "add":
+            print(
+                f"added {schedule['id']}: asked now, then every {schedule['every_hours']} h",
+                file=out,
+            )
+        else:
+            print(f"asking it now: see `schedules show {schedule['id']}`", file=out)
+        return 0
+    schedules = client.schedules()
+    if args.action == "show":
+        schedules = [each for each in schedules if each.get("id") == args.value]
+        if not schedules:
+            print(f"error: no scheduled question {args.value} in this workspace", file=sys.stderr)
+            return 1
+    if args.json:
+        print(json.dumps(schedules[0] if args.action == "show" else schedules), file=out)
+        return 0
+    for schedule in schedules:
+        _print_schedule(schedule, out, whole=args.action == "show")
+    if not schedules:
+        print("no scheduled questions in this workspace", file=out)
+    return 0
+
+
 def cmd_cache(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """The workspace's cached answers; --clear empties them."""
 

@@ -56,6 +56,7 @@ from cli.admin_commands import cmd_new_key as cmd_new_key
 from cli.admin_commands import cmd_notify_test as cmd_notify_test
 from cli.admin_commands import cmd_queries as cmd_queries
 from cli.admin_commands import cmd_rebuild as cmd_rebuild
+from cli.admin_commands import cmd_schedules as cmd_schedules
 from cli.admin_commands import cmd_settings as cmd_settings
 from cli.admin_commands import cmd_status as cmd_status
 from cli.admin_commands import cmd_traces as cmd_traces
@@ -782,6 +783,22 @@ def build_parser() -> argparse.ArgumentParser:
     glossary.add_argument(
         "--replace", action="store_true", help="Replace the whole list, not add to it."
     )
+    schedules = command(
+        "schedules",
+        "Questions the server asks again on its own, telling you when an answer changes "
+        "(SCHEDULED_QUESTIONS_ENABLED): list, show ID, add QUESTION, run ID, delete ID.",
+    )
+    schedules.add_argument(
+        "action", nargs="?", choices=("list", "show", "add", "run", "delete"), default="list"
+    )
+    schedules.add_argument("value", nargs="?", metavar="QUESTION or ID")
+    schedules.add_argument("--every", type=int, metavar="HOURS", help="add: how often (24).")
+    schedules.add_argument(
+        "--file", action="append", metavar="FILENAME", help="add: only this document (repeatable)."
+    )
+    schedules.add_argument(
+        "--tag", action="append", help="add: only documents with this tag (repeatable)."
+    )
     cache = command("cache", "This workspace's cached answers (full key).")
     cache.add_argument("--clear", action="store_true", help="Empty them.")
     shares = command(
@@ -852,6 +869,7 @@ COMMANDS = {
     "imports": cmd_imports,
     "settings": cmd_settings,
     "glossary": cmd_glossary,
+    "schedules": cmd_schedules,
     "cache": cmd_cache,
     "outline": cmd_outline,
     "calculate": cmd_calculate,

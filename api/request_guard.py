@@ -58,6 +58,7 @@ GUARDED_PREFIXES = (
     "/admin",
     "/shares",
     "/chats",
+    "/schedules",
     "/extractions",
     "/v1",
     "/docs",
@@ -154,6 +155,9 @@ def needs_full_key(method: str, path: str) -> bool:
     if method in ("POST", "PUT", "DELETE") and (
         path == "/workspaces" or path.startswith("/workspaces/")
     ):
+        return True
+    # What the server asks on its own, and is billed for.
+    if method in ("POST", "DELETE") and (path == "/schedules" or path.startswith("/schedules/")):
         return True
     if method == "DELETE" and path.startswith("/documents/"):
         return True

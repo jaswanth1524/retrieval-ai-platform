@@ -84,6 +84,7 @@ export interface PublicConfigResponse {
   /** SHARES_ENABLED: answers can be shared by link; absent on older servers. */
   shares_enabled?: boolean;
   chat_history_enabled?: boolean;
+  scheduled_questions_enabled?: boolean;
   /** URL_INGEST_ENABLED: documents can be added from a URL; absent on older servers. */
   url_ingest_enabled?: boolean;
   /** ANTHROPIC_API_KEY is set; absent on older servers. */
@@ -1291,6 +1292,51 @@ export interface ShareSummaryResponse {
   /** The name of the key that shared it. */
   created_by: string;
   turns: number;
+}
+
+/** POST /schedules: a question the server asks again every so many hours. */
+export interface ScheduleCreateRequest {
+  question: string;
+  every_hours?: number;
+  filenames?: string[] | null;
+  tags?: string[] | null;
+}
+
+export interface ScheduledAnswerResponse {
+  answer: string;
+  answer_status: string;
+  sources: CitationResponse[];
+}
+
+export interface ScheduledChangeResponse {
+  at: number;
+  /** answered_now, no_longer_answered, other_figures, other_facts; others may come. */
+  why: string;
+  before: string;
+  after: string;
+}
+
+export interface ScheduleResponse {
+  id: string;
+  question: string;
+  every_hours: number;
+  filenames?: string[];
+  tags?: string[];
+  created_at: number;
+  created_by: string;
+  next_run_at: number;
+  checked_at?: number | null;
+  asked_at?: number | null;
+  /** The answer later ones are compared with; null before the first run. */
+  answer?: ScheduledAnswerResponse | null;
+  /** Newest first. */
+  changes: ScheduledChangeResponse[];
+  /** Why the last run gave no answer. */
+  error?: string | null;
+}
+
+export interface ScheduleListResponse {
+  schedules: ScheduleResponse[];
 }
 
 export interface ShareListResponse {

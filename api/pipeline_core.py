@@ -277,6 +277,11 @@ class PipelineCore(TraceRecording):
 
         self._prompt_passages = {(chunk.workspace, chunk.chunk_id): chunk for chunk in selected}
 
+    def prompt_passages(self) -> list[RerankedChunk]:
+        """Every passage the last answer's prompt was given; none after a cached one."""
+
+        return list(getattr(self, "_prompt_passages", {}).values())
+
     def _prompt_passage(self, workspace: str | None, chunk_id: str) -> RerankedChunk | None:
         passages: dict[tuple[str | None, str], RerankedChunk] = getattr(
             self, "_prompt_passages", {}

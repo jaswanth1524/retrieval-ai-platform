@@ -49,6 +49,9 @@ docrag glossary set "PTO=annual leave" ["WFH=working from home" ...]
 docrag glossary import words.csv [--replace] [--name WORKSPACE]
 docrag calculate sales.xlsx sum Q1 --where "Region=North" [--by Region] [--sheet 2026]  # over every row
 docrag calculate orders.csv sum Amount --by "Order date" --per month  # or quarter, year
+docrag schedules [list | show ID]        # questions asked again on their own (SCHEDULED_QUESTIONS_ENABLED)
+docrag schedules add "What is the notice period?" --every 24 [--file contract.pdf] [--tag legal]
+docrag schedules run ID | delete ID      # ask it now (full key)
 docrag watch [--scan]                    # the watched folder's state
 docrag versions handbook.pdf [--restore VERSION]   # needs RAW_DOCUMENT_VERSIONS
 docrag shares [show ID | delete ID] [--mine]       # shared answers (SHARES_ENABLED)

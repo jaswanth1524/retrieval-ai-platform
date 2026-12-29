@@ -15,6 +15,7 @@ import { notificationsSupported } from '../hooks/useBackgroundNotice';
 import './SettingsModal.css';
 import AdminTools from './settings/AdminTools';
 import ServerHistoryChoice from './settings/ServerHistoryChoice';
+import ScheduledQuestions from './settings/ScheduledQuestions';
 import SharedLinks from './settings/SharedLinks';
 import { ANSWER_FORMATS, EMPTY_OVERRIDES, isAnswerFormat, isAnswerLanguage } from '../utils/overrides';
 import Icon from './Icon';
@@ -445,6 +446,13 @@ function SettingsModal({
             <section className="settings__section">
               <h3 className="settings__section-title mono">Chat history</h3>
               <ServerHistoryChoice history={serverHistory} />
+            </section>
+          )}
+
+          {config.scheduled_questions_enabled && (
+            <section className="settings__section">
+              <h3 className="settings__section-title mono">Scheduled questions</h3>
+              <ScheduledQuestions />
             </section>
           )}
 

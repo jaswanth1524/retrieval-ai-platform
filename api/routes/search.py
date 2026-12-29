@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import threading
-from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
+from api.answer_recheck import CitedSource, recheck_answer_now
 from api.citations import query_spans
 from api.dependencies import (
     require_api_key,
@@ -48,47 +48,9 @@ from api.verify import (
     MAX_VERIFY_SENTENCES,
     SentenceCheck,
     VerifyAbandoned,
-    recheck,
     sentences_of,
     verify_text,
-    with_calculation,
 )
-
-# Changed documents a recheck searches one by one; past this many, one search over all
-# of them per sentence (each search is an embed, a hybrid search and a rerank).
-RECHECK_SEARCHED_ONE_BY_ONE = 4
-
-
-def _search_within(pipeline: Any, filenames: list[str]) -> Any:
-    """For each changed document, its passages closest to a sentence (the passage an
-    answer cited reads differently now). Each search is kept for the sentence: every
-    source in a changed document used to search again, up to RECHECK_MAX_SOURCES
-    searches and reranks for every sentence under one slot."""
-
-    found: dict[tuple[str | None, str], list[RerankedChunk]] = {}
-    together = len(filenames) > RECHECK_SEARCHED_ONE_BY_ONE
-
-    def closest(scope: str | None, sentence: str) -> list[RerankedChunk]:
-        key = (scope, sentence)
-        if key not in found:
-            found[key] = list(
-                pipeline.retrieve(
-                    sentence,
-                    AnswerOverrides(),
-                    filenames=filenames if scope is None else [scope],
-                    for_generation=False,
-                ).context_chunks
-            )
-        return found[key]
-
-    def within(filename: str) -> Any:
-        def search(sentence: str) -> list[RerankedChunk]:
-            hits = closest(None if together else filename, sentence)
-            return [chunk for chunk in hits if chunk.filename == filename][:3]
-
-        return search
-
-    return within
 
 
 def _sentence_response(check: SentenceCheck) -> VerifySentenceResponse:
@@ -265,80 +227,37 @@ def register(app: FastAPI) -> None:
         stop = threading.Event()
         watcher = asyncio.create_task(_watch_disconnect(http_request, stop))
 
-        def check() -> tuple[list[RecheckSourceResponse], list[SentenceCheck], bool]:
-            states: list[RecheckSourceResponse] = []
-            cited: dict[int, Any] = {}
-            by_file: dict[str, list[str]] = {}
-            for source in request.sources:
-                by_file.setdefault(source.filename, []).append(source.chunk_id)
-            now = pipeline.passages_now_of(by_file)
-            # Only documents a cited passage went from: every indexed one counted made
-            # an answer citing five documents search them all together once one changed,
-            # and the others crowded out its passages.
-            changed = sorted(
-                name
-                for name, (indexed, found) in now.items()
-                if indexed and any(chunk_id not in found for chunk_id in by_file[name])
+        cited = [
+            CitedSource(
+                source.source_number,
+                source.filename,
+                source.chunk_id,
+                None if source.calculation is None else table_query(source.calculation),
             )
-            within = _search_within(pipeline, changed)
-            for source in request.sources:
-                indexed, found = now[source.filename]
-                passage = found.get(source.chunk_id)
-                state = "unchanged" if passage else "changed" if indexed else "deleted"
-                states.append(
-                    RecheckSourceResponse(
-                        source_number=source.source_number,
-                        filename=source.filename,
-                        chunk_id=source.chunk_id,
-                        state=state,
-                    )
-                )
-                # A number given twice keeps its first passage (it names one source).
-                if source.source_number in cited:
-                    continue
-                if passage is not None:
-                    cited[source.source_number] = [passage]
-                elif indexed:
-                    cited[source.source_number] = within(source.filename)
-                else:
-                    cited[source.source_number] = []
-                # A figure worked out over the sheet is in no passage: worked out again.
-                if source.calculation is not None and indexed:
-                    again = pipeline.recalculated(source.filename, table_query(source.calculation))
-                    if again is not None:
-                        cited[source.source_number] = with_calculation(
-                            cited[source.source_number], again, source.filename, source.chunk_id
-                        )
-            checks, more = recheck(
-                clean_text(request.answer),
-                cited,
-                pipeline.remembered_neighbour_text(),
-                stop.is_set,
-            )
-            return states, checks, more
-
+            for source in request.sources
+        ]
         try:
-            states, checks, more = await run_in_threadpool(check)
+            found = await run_in_threadpool(
+                recheck_answer_now, pipeline, request.answer, cited, stop.is_set
+            )
         except VerifyAbandoned:
             raise HTTPException(status_code=499, detail="The client left.") from None
         finally:
             watcher.cancel()
             release()
-        sentences = [_sentence_response(check) for check in checks]
         return RecheckResponse(
-            sources=states,
-            sentences=sentences,
-            # Sentences past the checked ones are unknown: the answer isn't said to hold.
-            still_holds=not more
-            and all(s.state != "deleted" for s in states)
-            and all(s.status not in ("unsupported", "numbers_differ") for s in sentences)
-            # An answer in another language than its passages holds while they are what
-            # they were; once one changed, its sentences can't be held against it.
-            and not (
-                any(s.state != "unchanged" for s in states)
-                and any(s.status == "other_language" for s in sentences)
-            ),
-            more=more,
+            sources=[
+                RecheckSourceResponse(
+                    source_number=source.source_number,
+                    filename=source.filename,
+                    chunk_id=source.chunk_id,
+                    state=state,
+                )
+                for source, state in found.states
+            ],
+            sentences=[_sentence_response(check) for check in found.checks],
+            still_holds=found.still_holds,
+            more=found.more,
         )
 
     # The same hybrid search, RRF (k=60) and cross-encoder rerank a question uses

@@ -319,6 +319,9 @@ What the server records about its own work and its users' questions.
 - **`CHAT_HISTORY_PATH`** (text; default `./data/chats.db`) — The chat history sqlite file (with CHAT_HISTORY_ENABLED).
 - **`CHAT_HISTORY_MAX_CONVERSATIONS`** (integer; default `1000`; ≥ 1, ≤ 100000) — Conversations kept per person; past it, a new one is refused (507) until some go.
 - **`CHAT_HISTORY_MAX_BYTES`** (integer; default `4194304`; ≥ 65536, ≤ 8388608) — Largest conversation accepted (the passages' text included), in bytes.
+- **`SCHEDULED_QUESTIONS_ENABLED`** (true/false; default false) — Questions asked again on a schedule (POST /schedules, full key), with a notice to NOTIFY_URL when the answer changes. One is only put to the model when a document or a setting its answer depends on changed. Off by default; not in backups.
+- **`SCHEDULED_QUESTIONS_PATH`** (text; default `./data/schedules.db`) — The scheduled questions sqlite file (with SCHEDULED_QUESTIONS_ENABLED).
+- **`SCHEDULED_QUESTIONS_MAX_PER_WORKSPACE`** (integer; default `50`; ≥ 1, ≤ 1000) — Scheduled questions a workspace may have; past it, a new one is refused (409).
 - **`QUERY_LOG_ENABLED`** (true/false; default false) — A persistent log of every question and summary asked (text, workspace, how it went, best passage score), for "what do people ask that the documents don't cover?" (GET /query-log, full key). Off by default: it keeps what users typed. Its own sqlite file; never in a backup. Oldest rows go past QUERY_LOG_MAX_ROWS.
 - **`QUERY_LOG_PATH`** (text; default `./data/query_log.db`) — The query log's sqlite file (with QUERY_LOG_ENABLED).
 - **`QUERY_LOG_MAX_ROWS`** (integer; default `20000`; > 0) — Oldest query-log rows are dropped past this many.
@@ -331,7 +334,7 @@ What the server records about its own work and its users' questions.
 A webhook told when unattended work fails.
 
 - **`NOTIFY_URL`** (text; default empty) — A webhook told when unattended work fails (api/notify.py); empty = off.
-- **`NOTIFY_EVENTS`** (text; default empty) — Which events (comma-separated; empty = all): backup_failed, watch_gave_up, reindex_failed, url_refresh_failed, config_warning, import_failed, import_finished, index_lost, ingest_failed, batch_finished.
+- **`NOTIFY_EVENTS`** (text; default empty) — Which events (comma-separated; empty = all): backup_failed, watch_gave_up, reindex_failed, url_refresh_failed, config_warning, import_failed, import_finished, index_lost, ingest_failed, batch_finished, answer_changed.
 - **`NOTIFY_FORMAT`** ("json" or "text"; default `json`) — "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
 - **`NOTIFY_ALLOW_PRIVATE`** (true/false; default false) — Allow a NOTIFY_URL on a private address (a service on your LAN).
 - **`NOTIFY_MIN_INTERVAL_SECONDS`** (integer; default `3600`; ≥ 0) — At most one notification per event in this many seconds (repeats are counted).

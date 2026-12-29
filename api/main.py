@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -22,20 +23,28 @@ from api.auto_reindex import StaleReindexer
 from api.batch_jobs import batch_job_store
 from api.chunking import TokenCounter
 from api.dependencies import (
+    get_answer_cache,
     get_app_settings,
     get_audit_log,
     get_embedding_provider,
     get_feedback_store,
+    get_generator,
     get_ingest_backlog,
     get_ingest_executor,
     get_ingest_job_store,
     get_qdrant_client,
+    get_question_slots,
+    get_rag_pipeline,
     get_raw_document_store,
     get_reranker,
+    get_schedule_store,
     get_token_counter,
+    get_trace_store,
     get_url_refresh_state_store,
+    get_workspace_settings_store,
     raw_store_for,
     shutdown_executors,
+    with_workspace_settings,
 )
 from api.doctor import diagnose
 from api.document_names import (
@@ -89,6 +98,7 @@ from api.routes import feedback as feedback_routes
 from api.routes import openai_compat as openai_compat_routes
 from api.routes import ops as ops_routes
 from api.routes import questions as questions_routes
+from api.routes import schedules as schedules_routes
 from api.routes import search as search_routes
 from api.routes import shares as shares_routes
 from api.routes import traces as traces_routes
@@ -97,6 +107,7 @@ from api.routes import workspaces as workspaces_routes
 from api.routes.extraction import extraction_store
 from api.routes.migrate import forget_all_exports
 from api.scheduled_backup import ScheduledBackup
+from api.scheduled_questions import AskedWorkspace, ScheduledQuestions
 from api.security_headers import SecurityHeadersMiddleware
 from api.settings import AppSettings
 from api.sitemap import reopen_imports, shutdown_imports
@@ -732,6 +743,44 @@ def start_stale_reindexer(settings: AppSettings) -> StaleReindexer | None:
     return reindexer
 
 
+def start_scheduled_questions(settings: AppSettings) -> ScheduledQuestions | None:
+    """Start asking SCHEDULED_QUESTIONS_ENABLED's questions as they come due."""
+
+    store = get_schedule_store(settings)
+    if store is None:
+        return None
+    client = get_qdrant_client()
+    repository = VectorRepository(client)
+
+    def asked_in(workspace: str) -> AskedWorkspace | None:
+        target = settings
+        if workspace:
+            if not workspace_exists(client, settings.qdrant_collection, workspace):
+                return None
+            target = settings_for(settings, workspace)
+        target = with_workspace_settings(target, get_workspace_settings_store())
+        pipeline = get_rag_pipeline(
+            repository,
+            get_embedding_provider(),
+            get_reranker(),
+            get_generator(),
+            target,
+            get_trace_store(),
+            get_answer_cache(settings),
+            # The log is of what people ask.
+            None,
+            raw_store_for(target),
+        )
+        return AskedWorkspace(pipeline, target, partial(repository.filename_metadata, target))
+
+    slots = get_question_slots(settings)
+    schedules = ScheduledQuestions(
+        store, asked_in, get_generator(), lambda: slots.try_acquire("batch")
+    )
+    schedules.start()
+    return schedules
+
+
 def start_url_refresher(settings: AppSettings) -> UrlRefresher:
     """Start URL_REFRESH_INTERVAL_MINUTES's background passes (api/url_refresh.py) over
     the default workspace and every other one."""
@@ -1085,6 +1134,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     lost_index_stop = threading.Event()
     reindexer = None
     refresher = None
+    schedules = None
     backup = None
     try:
         # One at a time: if a later folder fails to start, the earlier ones are still
@@ -1135,6 +1185,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 name="docrag-lost",
                 daemon=True,
             ).start()
+        schedules = start_scheduled_questions(settings)
+        # For POST /schedules: it looks at once.
+        app.state.schedules = schedules
         backup = start_scheduled_backup(settings) if settings.backup_dir else None
         # For GET /health/ready's last_backup.
         app.state.backup = backup
@@ -1147,6 +1200,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if backup is not None:
             backup.stop()
             backup_enabled.set(0)
+        if schedules is not None:
+            schedules.stop()
         if refresher is not None:
             refresher.stop()
         if reindexer is not None:
@@ -1245,6 +1300,7 @@ def register_routes(app: FastAPI) -> None:
     watch_routes.register(app)
     shares_routes.register(app)
     chats_routes.register(app)
+    schedules_routes.register(app)
     extraction_routes.register(app)
     openai_compat_routes.register(app)
 

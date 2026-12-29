@@ -540,7 +540,7 @@ class AppSettings(BaseSettings):
     notify_url: str = ""
     # Which events (comma-separated; empty = all): backup_failed, watch_gave_up,
     # reindex_failed, url_refresh_failed, config_warning, import_failed,
-    # import_finished, index_lost, ingest_failed, batch_finished.
+    # import_finished, index_lost, ingest_failed, batch_finished, answer_changed.
     notify_events: str = ""
     # "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
     notify_format: Literal["json", "text"] = "json"
@@ -632,6 +632,14 @@ class AppSettings(BaseSettings):
     chat_history_max_conversations: int = Field(default=1000, ge=1, le=100_000)
     # Largest conversation accepted (the passages' text included), in bytes.
     chat_history_max_bytes: int = Field(default=4 * 1024 * 1024, ge=64 * 1024, le=8 * 1024 * 1024)
+    # Questions asked again on a schedule (POST /schedules, full key), with a notice to
+    # NOTIFY_URL when the answer changes. One is only put to the model when a document or
+    # a setting its answer depends on changed. Off by default; not in backups.
+    scheduled_questions_enabled: bool = False
+    # The scheduled questions sqlite file (with SCHEDULED_QUESTIONS_ENABLED).
+    scheduled_questions_path: str = "./data/schedules.db"
+    # Scheduled questions a workspace may have; past it, a new one is refused (409).
+    scheduled_questions_max_per_workspace: int = Field(default=50, ge=1, le=1000)
     # A persistent log of every question and summary asked (text, workspace, how it went,
     # best passage score), for "what do people ask that the documents don't cover?"
     # (GET /query-log, full key). Off by default: it keeps what users typed. Its own

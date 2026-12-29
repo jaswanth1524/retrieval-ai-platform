@@ -85,6 +85,9 @@ import type {
   ChatSaveRequest,
   ShareCreateRequest,
   SharedConversationResponse,
+  ScheduleCreateRequest,
+  ScheduleListResponse,
+  ScheduleResponse,
   ShareListResponse,
   ShareSummaryResponse,
 } from './types';
@@ -849,6 +852,22 @@ export const api = {
 
   deleteShare: (id: string) =>
     request<void>(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE', workspace: '' }),
+
+  // Questions the server asks again on its own (SCHEDULED_QUESTIONS_ENABLED).
+  schedules: (signal?: AbortSignal) => request<ScheduleListResponse>('/schedules', { signal }),
+
+  createSchedule: (body: ScheduleCreateRequest) =>
+    request<ScheduleResponse>('/schedules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson(body),
+    }),
+
+  runSchedule: (id: string) =>
+    request<ScheduleResponse>(`/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' }),
+
+  deleteSchedule: (id: string) =>
+    request<void>(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Only an empty one (409 while it holds documents).
   deleteWorkspace: (name: string) =>
