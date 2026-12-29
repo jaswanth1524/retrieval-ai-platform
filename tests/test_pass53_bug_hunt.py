@@ -393,3 +393,8 @@ def test_not_available_with_its_source_is_a_value() -> None:
         assert _extracted(f"Supplier: {said} [1]")[0] == ("found", said)
         assert _extracted(f"Supplier: {said}")[0] == ("not_found", None)
     assert _extracted("Supplier: Not specified [1]")[0] == ("not_found", None)
+
+
+def test_older_than_a_year_is_a_question_about_the_past() -> None:
+    assert asks_about_the_past("Which policies are older than 2019?")
+    assert not asks_about_the_past("Is anyone older than 65 exempt?")

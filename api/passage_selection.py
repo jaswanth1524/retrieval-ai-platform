@@ -133,7 +133,7 @@ _ABOUT_THE_PAST_RE = re.compile(
 
 # The same words about something else: an age, a receipt, a permission, the clock.
 _NOT_THE_PAST_RE = re.compile(
-    r"\bhow old\b|\b(?:years?|months?)[- ]olds?\b|\bor older\b|\bolder than \d+|"
+    r"\bhow old\b|\b(?:years?|months?)[- ]olds?\b|\bor older\b|\bolder than \d{1,2}\b|"
     r"\boriginal (?:receipt|invoice|cop(?:y|ies)|packaging|box|condition)s?\b|"
     r"\bprior (?:to|approval|notice|permission|consent|written|authori[sz]ation|experience)\b|"
     r"\b(?:half|quarter) past\b",
