@@ -16,6 +16,7 @@ from api.calculation import TableFilter, TableQuery
 from api.document_ops import held_by_another_source
 from api.documents import chunking_fingerprint, parse_document_bytes
 from api.named_rows import named_rows
+from api.passage_selection import asks_about_the_past
 from api.reranking import RerankedChunk
 from api.sitemap import SitemapPages, read_sitemap
 from api.table_query import calculate
@@ -251,3 +252,27 @@ def test_a_spreadsheet_never_runs_what_a_document_said() -> None:
         assert cmd_extract(client, args, out) == 0  # type: ignore[arg-type]
     written = list(csv.reader(io.StringIO(out.getvalue())))[1]
     assert written[:3] == ["a.md", '\'=HYPERLINK("http://x")', "-5.5%"]
+
+
+@pytest.mark.parametrize(
+    ("question", "past"),
+    [
+        ("How old must I be to join?", False),
+        ("Can a 16-year-old use the saw?", False),
+        ("May people 65 or older join for free?", False),
+        ("Do I need the original receipt?", False),
+        ("Is prior approval needed before booking?", False),
+        ("Whom do I tell prior to travelling?", False),
+        ("What was the old policy?", True),
+        ("What did the older version say?", True),
+        ("What was the original rule?", True),
+        ("How old was the old policy?", True),
+        ("What did the 2019 policy say?", True),
+    ],
+)
+def test_an_age_or_an_original_receipt_is_no_question_about_the_past(
+    question: str, past: bool
+) -> None:
+    """Such a question lost what keeps archived documents behind the current ones."""
+
+    assert asks_about_the_past(question) is past
