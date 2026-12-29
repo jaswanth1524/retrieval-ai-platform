@@ -2324,7 +2324,7 @@ date once); nothing else.
 - Excel: a code shown as 00007 is indexed so, not as 7, and a duration of 30 hours as 30:00:00,
   not "1 day, 6:00:00".
 - Extraction: values are found when the model replies with a table or a list, or names its source
-  as "[1]" or "Source 1" in JSON. "N/A" or "not specified" is "not found", not a value. No comma
+  as "[1]" or "Source 1" in JSON. "N/A" without a source and "not specified" are "not found", not values. No comma
   is left after a value with two citations.
 - Archived documents stay behind the current ones for "How old must I be to join?" or "Do I need
   the original receipt?": "old" and "original" there were read as asking about the past.
