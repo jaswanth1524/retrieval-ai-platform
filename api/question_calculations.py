@@ -27,7 +27,7 @@ from api.calculation import (
 )
 from api.llm import ChatGenerator, ChatMessage
 from api.settings import AppSettings
-from api.table_query import SheetColumns, in_period
+from api.table_query import SheetColumns, in_period, sums_up
 from api.whole_text import loads_whole
 
 # Words a question asking for a calculation has: worth reading the file and asking the
@@ -313,9 +313,77 @@ def plan_calculation(
         return None
     if _largest_total(query, question):
         query = replace(query, operation="sum")
+    sheet = _sheet_of(query, sheets)
+    asked = _by_the_asked_period(query, question, sheet)
+    if asked is None:
+        return None
+    query = asked
     if query.group_by_period is not None:
         query = replace(query, group_by_period=_asked_period(question) or query.group_by_period)
+    period = query.group_by_period or _asked_period(question)
+    samples = _samples(sheet, query.group_by)
+    if period is not None and samples and _written_as(period, samples):
+        # The column holds the months already: nothing to put together.
+        query = _over_every_group(replace(query, group_by_period=None), question)
+        return _of_the_named_year(query, question, samples)
     return _within_the_year(_over_every_group(query, question), question)
+
+
+def _sheet_of(query: TableQuery, sheets: Sequence[SheetColumns]) -> SheetColumns | None:
+    if query.sheet is None:
+        return sheets[0] if len(sheets) == 1 else None
+    named = [each for each in sheets if each.sheet.casefold() == query.sheet.casefold()]
+    return named[0] if len(named) == 1 else None
+
+
+def _samples(sheet: SheetColumns | None, column: str | None) -> tuple[str, ...]:
+    """What a column of ``sheet`` holds, without the labels of its total rows."""
+
+    if sheet is None or column is None:
+        return ()
+    held = [cells for name, cells in sheet.columns if name.casefold() == column.casefold()]
+    return tuple(cell for cell in held[0] if not sums_up(cell)) if len(held) == 1 else ()
+
+
+# "January", "Feb 2025", "2025-03", "03/2025"; "Q1", "2025-Q1", "Quarter 1"; "2025", "FY24/25".
+_YEAR = r"(?:19|20)\d{2}"
+_MONTH_NAME = (
+    r"(?:jan|feb|f[ée]v|m[aä]r|apr|avr|abr|may|mai|mag|jun|jui|giu|jul|lug|aug|ao[uû]|ago|sep|set"
+    r"|oct|okt|ott|out|nov|dec|d[ée]c|dez|dic|ene|gen)[^\W\d_]*\.?"
+)
+_WRITTEN_RES: dict[Period, re.Pattern[str]] = {
+    "month": re.compile(
+        rf"{_MONTH_NAME}(?:[\s/,'-]*(?:{_YEAR}|\d{{2}}))?|{_YEAR}[\s/-]+{_MONTH_NAME}"
+        rf"|{_YEAR}[-/.](?:0[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])[-/.]{_YEAR}",
+        re.IGNORECASE,
+    ),
+    "quarter": re.compile(
+        rf"(?:{_YEAR}[\s/-]*)?(?:[qt]\s?[1-4]|quarter\s?[1-4]|[1-4](?:st|nd|rd|th)\s+quarter)"
+        rf"(?:[\s/,'-]*(?:{_YEAR}|\d{{2}}))?",
+        re.IGNORECASE,
+    ),
+    "year": re.compile(rf"(?:fy|cy)?\s?{_YEAR}(?:/\d{{2,4}})?", re.IGNORECASE),
+}
+
+
+def _written_as(period: Period, samples: Sequence[str]) -> bool:
+    """Whether a column holds months (or quarters, or years) as such, not dates."""
+
+    return bool(samples) and all(_WRITTEN_RES[period].fullmatch(cell) for cell in samples)
+
+
+def _period_columns(sheet: SheetColumns, period: Period) -> list[tuple[str, Period | None]]:
+    """The columns that say a row's ``period``, each with what its cells are put together
+    by: None where they hold it already."""
+
+    found: list[tuple[str, Period | None]] = []
+    for name, _ in sheet.columns:
+        samples = _samples(sheet, name)
+        if _written_as(period, samples):
+            found.append((name, None))
+        elif samples and all(_DATE_RE.match(cell) for cell in samples):
+            found.append((name, period))
+    return found
 
 
 _LARGEST_RE = r"(?:highest|largest|biggest|greatest|most|top|lowest|smallest|least)"
@@ -337,6 +405,52 @@ def _largest_total(query: TableQuery, question: str) -> bool:
         and query.group_by is not None
         and not re.search(rf"\b{_TOTAL_RE}\b", query.column or "", re.IGNORECASE)
         and _LARGEST_TOTAL_RE.search(question) is not None
+    )
+
+
+def _by_the_asked_period(
+    query: TableQuery, question: str, sheet: SheetColumns | None
+) -> TableQuery | None:
+    """With the group a question per month (quarter, year) asks for, where the model left it
+    out: "the monthly revenue of the North region" came back from gpt-4o-mini and
+    llama3.1:8b as the total of all months. None when the sheet says it in two columns."""
+
+    period = _asked_period(_RATE_RE.sub(" ", question))
+    if period is None or sheet is None or query.group_by is not None:
+        return query
+    if query.operation in ("max", "min") and re.search(
+        rf"\b(?:which|what)\s+(?:calendar\s+)?{period}\b", question, re.IGNORECASE
+    ):
+        return query  # the largest row says its own month
+    if re.search(rf"\b(?:{period}|annual)", query.column or "", re.IGNORECASE):
+        return query  # "Monthly charge" is a column
+    said = _period_columns(sheet, period)
+    names = {name for name, _ in said}
+    dated = [each for each in query.filters if each.column in names]
+    if not said or any(each.test == "equals" for each in dated) or _in_one_period(dated, period):
+        return query
+    if len(said) > 1 or query.operation in ("average", "median"):
+        # An average over the rows is no "average monthly revenue".
+        return None
+    (name, by) = said[0]
+    return replace(query, group_by=name, group_by_period=by)
+
+
+def _of_the_named_year(
+    query: TableQuery, question: str, samples: Sequence[str]
+) -> TableQuery | None:
+    """A result per month as the column writes them, over the year the question names; None
+    when nothing says which rows are of it: every January would be added up."""
+
+    years = set(_YEAR_RE.findall(question))
+    if not years or any(_YEAR_RE.search(each.value) for each in query.filters):
+        return query
+    if len(years) > 1 or _OPEN_RANGE_RE.search(question) or query.group_by is None:
+        return None
+    if not all(re.search(_YEAR, cell) for cell in samples):
+        return None
+    return replace(
+        query, filters=(*query.filters, TableFilter(query.group_by, "contains", years.pop()))
     )
 
 

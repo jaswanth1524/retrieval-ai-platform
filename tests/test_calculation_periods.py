@@ -327,6 +327,18 @@ def _sheet(header: str, *rows: str) -> str:
     return "\n".join([header, *rows])
 
 
+MONTHS = _sheet(
+    "Month,Year,Site,Used", *(f"{m},{y},{s},{n}" for m in ("January", "Feb.", "March")
+    for y in (2024, 2025) for n, s in enumerate(("Pier", "Fort"), 3)), "Total,,,42"
+)  # fmt: skip
+READINGS = _sheet(
+    "Period,Meter,kWh", *(f"2025-0{m},{s},{m * n}" for m in (1, 2, 3)
+    for n, s in enumerate(("Hall", "Yard"), 3)),
+)  # fmt: skip
+PARCELS = _sheet(
+    "Delivered,Depot,Parcels", *(f"2025-0{m}-1{n},{d},{m * n}" for m in (1, 2, 3)
+    for n, d in enumerate(("Hull", "Bath"), 3)),
+)  # fmt: skip
 CLIENTS = _sheet(
     "Customer,Country,Spend", *(f"C{n},{'NO' if n % 2 else 'CL'},{n}" for n in range(9))
 )
@@ -335,6 +347,41 @@ CLIENTS = _sheet(
 @pytest.mark.parametrize(
     ("sheet", "question", "reply", "expected"),
     [
+        # The column holds the months already. (Each reply is one that llama3.1:8b, qwen2.5
+        # or gpt-4o-mini gave to a question like it.)
+        (READINGS, "How much energy was used per month?",
+         {"column": "kWh", "group_by": "Period", "group_by_period": "month"},
+         ("sum", "kWh", "Period", None, [])),
+        (MONTHS, "How much was used per month?",
+         {"column": "Used", "group_by": "Month", "group_by_period": "month"},
+         ("sum", "Used", "Month", None, [])),
+        (MONTHS, "How much was used each year?",
+         {"column": "Used", "group_by": "Year", "group_by_period": "year"},
+         ("sum", "Used", "Year", None, [])),
+        # Not when it holds others: refused as it is worked out.
+        (MONTHS, "How much was used per quarter?",
+         {"column": "Used", "group_by": "Month", "group_by_period": "quarter"},
+         ("sum", "Used", "Month", "quarter", [])),
+        # Of one year: by its own column, by the months' own, or not at all.
+        (MONTHS, "How much was used per month in 2024?",
+         {"column": "Used", "group_by": "Month", "group_by_period": "month",
+          "filters": [{"column": "Year", "test": "equals", "value": "2024"}]},
+         ("sum", "Used", "Month", None, [("Year", "equals", "2024")])),
+        (MONTHS, "How much was used per month in 2024?",
+         {"column": "Used", "group_by": "Month"}, None),
+        # The group the question names, left out of the reply.
+        (PARCELS, "What are the monthly parcels for Hull?",
+         {"column": "Parcels", "filters": [{"column": "Depot", "test": "equals", "value": "Hull"}]},
+         ("sum", "Parcels", "Delivered", "month", [("Depot", "equals", "Hull")])),
+        (PARCELS, "What was the highest number of parcels each month?",
+         {"operation": "max", "column": "Parcels"},
+         ("max", "Parcels", "Delivered", "month", [])),
+        (PARCELS, "Which month had the largest delivery?",
+         {"operation": "max", "column": "Parcels"},
+         ("max", "Parcels", None, None, [])),
+        # An average of the rows is no average month.
+        (PARCELS, "What is the average monthly number of parcels?",
+         {"operation": "average", "column": "Parcels"}, None),
         # Every value as a condition of its own: no row is all of them.
         (CLIENTS, "What is the total spend per country?",
          {"column": "Spend", "filters": [
@@ -346,6 +393,12 @@ def test_a_reply_is_put_right_by_what_the_sheet_holds(
     sheet: str, question: str, reply: dict[str, Any], expected: tuple[Any, ...] | None
 ) -> None:
     assert _over(sheet, question, **reply) == expected
+
+
+def test_a_monthly_pay_is_a_column_of_its_own() -> None:
+    sheet = _sheet("Name,Monthly bonus,Started", "Ada,10,2024-01-05", "Ben,20,2025-01-05")
+    found = _over(sheet, "What is the total monthly bonus?", column="Monthly bonus")
+    assert found == ("sum", "Monthly bonus", None, None, [])
 
 
 def test_a_question_may_have_more_groups_than_a_result_lists() -> None:

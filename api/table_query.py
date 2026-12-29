@@ -495,6 +495,12 @@ def _total_rows(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
     return found
 
 
+def sums_up(label: str) -> bool:
+    """Whether a cell names a total or another statistic, not a value of its column."""
+
+    return _TOTAL_ROW_RE.fullmatch(label) is not None or bool(_statistic_label([label]))
+
+
 def _row_label(row: Sequence[str]) -> str:
     return next((cell.casefold() for each in row if (cell := _plain(each))), "")
 
