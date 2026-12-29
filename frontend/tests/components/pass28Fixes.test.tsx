@@ -49,7 +49,7 @@ describe('Move this server', () => {
     render(<AdminTools />);
     await userEvent.click(await screen.findByTestId('migrate-include-shares'));
     await userEvent.click(screen.getByTestId('migrate-pack'));
-    expect(start).toHaveBeenCalledWith({ includeShares: true, includeAudit: false });
+    expect(start).toHaveBeenCalledWith({ includeShares: true, includeAudit: false, includeChats: false });
     await waitFor(() => expect(saved).toHaveBeenCalledWith('docrag-migrate-1.zip', 'application/zip', blob), {
       timeout: 6000,
     });

@@ -137,7 +137,7 @@ def neighbour_texts(
         known = prompt_passage(chunk.workspace, chunk.chunk_id)
         # Exactly the text this request's prompt gave it (its neighbours, or none
         # when it went in alone), without reading them back.
-        texts.append(known.expanded_text or known.text if known is not None else None)
+        texts.append(known.prompt_text if known is not None else None)
         if known is None:
             pending.setdefault(chunk.workspace, []).append(index)
     for workspace, indexes in pending.items():

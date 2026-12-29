@@ -87,6 +87,9 @@ class DocumentSection:
     line_units: bool = False
     # The file's own date (``documents.document_date``), the same on every section.
     doc_date: float | None = None
+    # Which attachment of an email it is from ("" for the document's own text): no
+    # passage crosses from one to another.
+    part: str = ""
 
 
 # Ligature characters, written out ("ﬁnance" never matched a search for "finance"), and
@@ -291,6 +294,287 @@ def row_groups(
         rendered = [(number, line) for number, line in rendered if line]
         if rendered:
             yield group[0][0], group[-1][0], rendered
+
+
+# Money and percent signs around a number, as a sheet shows them ("$1,200.30", "25%").
+_NUMBER_SIGNS_RE = re.compile(
+    r"[,%$€£¥₹₩₽₺₪₫฿]|\b(?:USD|EUR|GBP|CHF|INR|JPY|CNY|CAD|AUD|SEK|NOK|DKK|PLN|CZK|kr|zł|Kč)\b"
+)
+
+
+def looks_numeric(text: str) -> bool:
+    """Whether a cell holds a number, however it is written ("-5", "25%", "$1,200")."""
+
+    if not any(char.isdigit() for char in text):
+        return False
+    try:
+        float(_NUMBER_SIGNS_RE.sub("", text).strip())
+    except ValueError:
+        return False
+    return True
+
+
+_YEAR_RE = re.compile(r"(?:19|20)\d\d")
+
+
+def names_no_column(row: Sequence[str], at: int, body: Sequence[Sequence[str]]) -> bool:
+    """Whether the cell at ``at`` is a value rather than the name of the column under it:
+    a number, unless it is a year above values that aren't all years too ("2024 | 2025"
+    over amounts, but not a row "Ada | 1990 | 2010" over another such row)."""
+
+    cell = row[at].strip() if at < len(row) else ""
+    if not looks_numeric(cell):
+        return False
+    below = (under[at].strip() for under in body if at < len(under))
+    return not _YEAR_RE.fullmatch(cell) or all(
+        _YEAR_RE.fullmatch(value) for value in below if value
+    )
+
+
+# Rows above a table's header looked at for a title; more is not a title block.
+MAX_TITLE_ROWS = 5
+
+
+def split_title_rows(
+    records: list[tuple[int, list[str]]],
+) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """A sheet's title rows, and its records from the header row on.
+
+    "Sales report 2026" alone above "Region | Q1 | Q2" was taken for the header, so every
+    row read "Sales report 2026: North; col2: 10". Rows count as a title only when
+    each has one value (or one repeated: a merge) in the first column and the row under
+    them is surely a header: names, no numbers but years, over three or more columns, or two
+    with nothing but numbers under one of them. Anything less clear is read as before.
+    """
+
+    titles: list[str] = []
+    for _, cells in records[: MAX_TITLE_ROWS + 1]:
+        filled = {cell.strip() for cell in cells if cell.strip()}
+        if len(filled) != 1 or not cells[0].strip():
+            break
+        titles.append(" ".join(filled.pop().split()))
+    rest = records[len(titles) :]
+    if not titles or len(titles) > MAX_TITLE_ROWS or len(rest) < 2:
+        return [], records
+    if not _surely_header(rest[0][1], [row for _, row in rest[1:]]):
+        return [], records
+    return titles, rest
+
+
+def _surely_header(cells: Sequence[str], body: Sequence[Sequence[str]]) -> bool:
+    """Whether the row under a title names the columns of ``body``, as
+    ``split_title_rows`` says; "Email | a@b.c" under "Contact" doesn't."""
+
+    header = [cell.strip() for cell in cells]
+    named = [at for at, cell in enumerate(header) if cell]
+    if len(named) < 2 or any(names_no_column(header, at, body) for at in named):
+        return False
+    years = [header[at] for at in named if looks_numeric(header[at])]
+    if len(set(years)) < len(years):
+        return False
+    if len(named) > 2:
+        return True
+    if years:
+        # "Founded | 1999" may be a card's first line; "(blank) | 2024 | 2025" is a header.
+        return len(years) == 2 and named[0] > 0 and any(row and row[0].strip() for row in body)
+    columns = ([row[at].strip() for row in body if at < len(row)] for at in named)
+    return any(
+        any(column) and all(looks_numeric(cell) for cell in column if cell) for column in columns
+    )
+
+
+def split_merged_header(
+    rows: Sequence[list[str]],
+    spans: Sequence[Sequence[tuple[int, int]]],
+    header_rows: int | None = None,
+) -> tuple[list[str], list[str], list[list[str]]]:
+    """A document table's titles, its header and the rows under it. ``spans``: each
+    row's cells merged across columns, as (first, one past the last); a merged cell's
+    text is in its first column.
+
+    A title merged across the table is no column's name ("Sales 2026: North"), and a
+    header of two rows is one: "Q1" merged over "Plan" and "Actual" heads "Q1 Plan" and
+    "Q1 Actual", where each row used to say "Q1: 10; Q1: 12". Only what the merges show
+    is read so: a title spans every column, and the second row has text under merged
+    cells alone (or repeats the cell it is merged down from). ``header_rows``: how many
+    of the first rows are marked as headers, where the format says; without it, a title
+    is one only above a row that is surely a header.
+    """
+
+    limit = len(rows) if header_rows is None else header_rows - 1
+    width = max((len(row) for row in rows), default=0)
+    titles: list[str] = []
+    while len(titles) < min(len(rows) - 2, MAX_TITLE_ROWS, limit):
+        row = rows[len(titles)]
+        whole = any(first == 0 and end >= width > 1 for first, end in spans[len(titles)])
+        if not whole or not row[0].strip():
+            break
+        titles.append(" ".join(row[0].split()))
+    left = None if header_rows is None else header_rows - len(titles)
+    header, body = _merged_header(rows[len(titles) :], spans[len(titles) :], width, left)
+    if titles and header_rows is None and not _surely_header(header, body):
+        return [], *_merged_header(rows, spans, width, None)
+    return titles, header, body
+
+
+def data_under_merges(under: Collection[int], body: Sequence[Sequence[str]]) -> bool:
+    """Whether the row under merged headings may as well be the first of the data: every
+    column with text is under one ("Name" and "Address" over two columns each, "Contact"
+    over a card), and none is a name with nothing but numbers below it."""
+
+    filled = {at for row in body for at, cell in enumerate(row) if cell.strip()}
+    if not filled <= set(under):
+        return False
+    for at, name in enumerate(body[0]):
+        below = [row[at].strip() for row in body[1:] if at < len(row) and row[at].strip()]
+        if name.strip() and below and all(looks_numeric(cell) for cell in below):
+            return False
+    return True
+
+
+def _merged_header(
+    rows: Sequence[list[str]],
+    spans: Sequence[Sequence[tuple[int, int]]],
+    width: int,
+    marked: int | None,
+) -> tuple[list[str], list[list[str]]]:
+    """The header (its first row, and the second where merges show it is one) and the
+    rows under it."""
+
+    if not rows:
+        return [], []
+    header = [cell.strip() for cell in rows[0]] + [""] * (width - len(rows[0]))
+    under: set[int] = set()
+    for first, end in spans[0]:
+        if first < width and header[first]:
+            under.update(range(first, min(end, width)))
+            header[first:end] = [header[first]] * (min(end, width) - first)
+    body = list(rows[1:])
+    if not under or len(body) < 2:
+        return header, body
+    if data_under_merges(under, body) if marked is None else marked < 2:
+        return header, body
+    second = [cell.strip() for cell in body[0]]
+    beneath = [column for column, cell in enumerate(second) if cell and column in under]
+    if (
+        not beneath
+        or any(names_no_column(second, column, body[1:]) for column in beneath)
+        or any(
+            cell and column not in under and cell != header[column]
+            for column, cell in enumerate(second)
+        )
+    ):
+        return header, body
+    for column in under:
+        lower = second[column] if column < len(second) else ""
+        if lower and lower != header[column]:
+            header[column] = f"{header[column]} {lower}"
+    return header, body[1:]
+
+
+# How much of a table's title goes into its rows' label (and so into every passage).
+_TITLE_LABEL_CHARS = 50
+
+
+def title_label(titles: Sequence[str]) -> str:
+    """A table's title as the start of its row labels ("Sales report 2026 · ")."""
+
+    return f"{titles[0][:_TITLE_LABEL_CHARS].strip()} · " if titles else ""
+
+
+def title_text(titles: Sequence[str]) -> str:
+    """The title rows as text of their own, when the label doesn't hold all of them."""
+
+    whole = len(titles) == 1 and len(titles[0]) <= _TITLE_LABEL_CHARS
+    return "" if whole else "\n".join(titles)
+
+
+@dataclass(frozen=True)
+class Table:
+    """A sheet's table as its rows are indexed: what a calculation reads."""
+
+    name: str
+    header: list[str]
+    # Each row's number in the sheet, and its cells.
+    rows: list[tuple[int, list[str]]]
+    # The sheet's place in the file: its passages' page.
+    page: int = 1
+    # Positions (in ``header``) of the columns holding formulas without a saved value.
+    unsaved_columns: frozenset[int] = frozenset()
+    # What separates a text file's cells ("" for a workbook), which hints at how it
+    # writes its numbers.
+    separator: str = ""
+    # Whether it writes "1.234,5" (``table_query``); None when nothing says.
+    decimal_comma: bool | None = False
+
+
+class StoredCell(str):
+    """A cell's text as the sheet shows it, with what is stored under it: "1,1" is 1.111
+    rounded, and only the stored one adds up."""
+
+    __slots__ = ("stored",)
+
+    stored: str
+
+    def __new__(cls, shown: str, stored: str) -> StoredCell:
+        cell = super().__new__(cls, shown)
+        cell.stored = stored
+        return cell
+
+
+_tables: contextvars.ContextVar[list[Table] | None] = contextvars.ContextVar("tables", default=None)
+
+
+@contextlib.contextmanager
+def collecting_tables() -> Iterator[list[Table]]:
+    """Gather the tables the spreadsheet parsers read while the block runs
+    (``table_query``): the rows an index of the file holds, still in their cells."""
+
+    tables: list[Table] = []
+    token = _tables.set(tables)
+    try:
+        yield tables
+    finally:
+        _tables.reset(token)
+
+
+def tables_wanted() -> bool:
+    return _tables.get() is not None
+
+
+def note_table(table: Table) -> None:
+    tables = _tables.get()
+    if tables is not None:
+        tables.append(table)
+
+
+# Whether struck-out text is read (INDEX_HIDDEN_CONTENT), for the parse under way: set by
+# ``documents.parse_document_bytes``, read wherever a format says text is struck out.
+_struck_out_kept: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "struck_out_kept", default=False
+)
+
+
+@contextlib.contextmanager
+def keeping_struck_out(kept: bool) -> Iterator[None]:
+    """Read struck-out text while the block runs (``kept``), or leave it out."""
+
+    token = _struck_out_kept.set(kept)
+    try:
+        yield
+    finally:
+        _struck_out_kept.reset(token)
+
+
+def leaves_out_struck(text: str) -> bool:
+    """Whether ``text``, struck out in its document, is left out: "~~500~~ 600 EUR" read
+    "500 600 EUR", the old fee beside the new. The reader is told once per document."""
+
+    if _struck_out_kept.get():
+        return False
+    if text.strip():
+        note_parse_warning("Struck-out text was left out (INDEX_HIDDEN_CONTENT=true indexes it).")
+    return True
 
 
 # What a parse left out or couldn't read, for the job result (not only the log): a

@@ -226,6 +226,22 @@ def _batch_body(
     return body
 
 
+def calculated_text(source: dict[str, Any]) -> str:
+    """ " · Calculated: ..." for a source whose figure was worked out over its sheet (it
+    stands in none of the passage's rows), else nothing."""
+
+    calculation = source.get("calculation")
+    text = calculation.get("text") if isinstance(calculation, dict) else None
+    return f" · Calculated: {text}" if text else ""
+
+
+def is_half_character(exc: UnicodeEncodeError) -> bool:
+    """Whether ``exc`` is about a lone surrogate (an emoji cut in two, a name that isn't
+    UTF-8), rather than an ASCII-only place given an ordinary letter (a key in a header)."""
+
+    return "\ud800" <= exc.object[exc.start] <= "\udfff"
+
+
 def _sendable(name: str) -> str:
     """``name``; a DocragError when it isn't UTF-8 (possible on Linux), which no request
     can carry: the traceback ended a whole folder's upload."""
@@ -1277,6 +1293,23 @@ class DocragClient:
         )
         return result
 
+    def glossary(self, name: str) -> list[dict[str, str]]:
+        """A workspace's word list ("default" for the default one)."""
+
+        result: dict[str, Any] = self._json("GET", f"/workspaces/{_quote(name)}/glossary")
+        return list(result.get("entries", []))
+
+    def set_glossary(self, name: str, entries: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+        """Replace a workspace's word list: its ``entries`` now, and whether they are
+        ``kept`` across a restart."""
+
+        result: dict[str, Any] = self._json(
+            "PUT",
+            f"/workspaces/{_quote(name)}/glossary",
+            json={"entries": [dict(entry) for entry in entries]},
+        )
+        return result
+
     def answer_cache(self) -> dict[str, Any]:
         result: dict[str, Any] = self._json("GET", "/answer-cache")
         return result
@@ -1320,6 +1353,36 @@ class DocragClient:
     def delete_share(self, share_id: str) -> None:
         self._request("DELETE", f"/shares/{_quote(share_id)}")
 
+    def schedules(self) -> list[dict[str, Any]]:
+        """This workspace's scheduled questions, newest first."""
+
+        result: dict[str, Any] = self._json("GET", "/schedules")
+        return list(result.get("schedules", []))
+
+    def create_schedule(
+        self,
+        question: str,
+        every_hours: int = 24,
+        filenames: Sequence[str] | None = None,
+        tags: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"question": question, "every_hours": every_hours}
+        if filenames:
+            body["filenames"] = list(filenames)
+        if tags:
+            body["tags"] = list(tags)
+        result: dict[str, Any] = self._json("POST", "/schedules", json=body)
+        return result
+
+    def run_schedule(self, schedule_id: str) -> dict[str, Any]:
+        """Ask it now; its answer comes with a later ``schedules``."""
+
+        result: dict[str, Any] = self._json("POST", f"/schedules/{_quote(schedule_id)}/run")
+        return result
+
+    def delete_schedule(self, schedule_id: str) -> None:
+        self._request("DELETE", f"/schedules/{_quote(schedule_id)}")
+
     def recheck(self, answer: str, sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """``POST /questions/recheck``: a saved answer against the documents now."""
 
@@ -1332,6 +1395,14 @@ class DocragClient:
 
     def outline(self, filename: str) -> dict[str, Any]:
         result: dict[str, Any] = self._json("GET", f"/documents/{_quote_name(filename)}/outline")
+        return result
+
+    def calculate(self, filename: str, query: Mapping[str, Any]) -> dict[str, Any]:
+        """``POST /documents/{name}/calculate``: a figure over a sheet's rows."""
+
+        result: dict[str, Any] = self._json(
+            "POST", f"/documents/{_quote_name(filename)}/calculate", json=dict(query)
+        )
         return result
 
     def add_archive_url(
@@ -1689,14 +1760,14 @@ def _path_part(segment: str) -> str:
 
 
 def _quote(segment: str) -> str:
-    return quote(_path_part(segment), safe="")
+    return quote(_path_part(_sendable(segment)), safe="")
 
 
 def _quote_name(name: str) -> str:
     """A document's name in a URL path: each part quoted, the ``/`` between folders
     kept (a name may carry them: reports/2024/q1.pdf). No part may be ``.`` or ``..``."""
 
-    return "/".join(quote(_path_part(part), safe="") for part in name.split("/"))
+    return "/".join(quote(_path_part(part), safe="") for part in _sendable(name).split("/"))
 
 
 # What an answer's grounding means, for a person (CLI) or an agent (MCP). The server's

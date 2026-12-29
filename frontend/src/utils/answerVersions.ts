@@ -6,6 +6,12 @@ export const MAX_ANSWER_VERSIONS = 5;
 /** Ids of replaced answers an answer remembers (links and pinned traces to them). */
 const MAX_PREVIOUS_IDS = 20;
 
+/** ``ids`` cut to MAX_PREVIOUS_IDS: the first, by which two devices' copies know an
+ *  answer again however often it was rewritten, and the latest. */
+export function cappedPreviousIds(ids: string[]): string[] {
+  return ids.length > MAX_PREVIOUS_IDS ? [ids[0], ...ids.slice(1 - MAX_PREVIOUS_IDS)] : ids;
+}
+
 /** An answer as an earlier version: its text, its sources (without their passage text,
  *  which the viewer fetches again), when and by which model it was written, and the
  *  style it was asked for. */
@@ -58,7 +64,7 @@ export function mergeRegenerated(
     return turns;
   }
   const versions = [...(oldAnswer.versions ?? []), asVersion(oldAnswer)].slice(-MAX_ANSWER_VERSIONS);
-  const previousIds = [...(oldAnswer.previousIds ?? []), oldAnswer.id].slice(-MAX_PREVIOUS_IDS);
+  const previousIds = cappedPreviousIds([...(oldAnswer.previousIds ?? []), oldAnswer.id]);
   const merged: ChatTurn = {
     ...newAnswer,
     versions,

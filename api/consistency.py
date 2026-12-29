@@ -82,7 +82,7 @@ def consistency_report(
         documents_without_original=sorted(indexed - stored) if raw_store is not None else [],
         versions_without_document=sorted(versioned - indexed - stored),
         incomplete=sorted(name for name in indexed if metadata[name].incomplete),
-        stale=sorted(name for name in indexed if is_stale(metadata[name])),
+        stale=sorted(name for name in indexed if is_stale(name, metadata[name])),
         duplicate_groups=duplicate_groups({name: metadata[name] for name in indexed}),
         in_flight=sorted(busy),
     )

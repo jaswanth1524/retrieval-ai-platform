@@ -93,6 +93,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 - `api/settings.py`, `api/qdrant_schema.py`: backend configuration and Qdrant collection schema/versioning helpers.
 - `api/documents.py`, `api/parsers/`, `api/chunking.py`: the chunk model and a suffix → parser table; one parser module per format (PDF, DOCX, HTML, CSV, text/Markdown, EPUB, email, XLSX, PPTX); token-aware sentence windowing.
 - `api/parse_isolation.py`: parses each upload in a child process with a time limit.
+- `api/named_rows.py`: spreadsheet rows that hold a value the question names, repeated after the passages.
 - `api/summarize.py`: whole-document summaries and comparisons.
 - `api/url_fetch.py`: the SSRF-guarded URL fetcher behind `POST /documents/from-url` and refresh.
 - `api/watch.py`: the watched-folder poller (`WATCH_DIR`), its retries and status.
@@ -117,6 +118,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 - `api/reranking.py`: cross-encoder reranking for fused retrieval candidates.
 - `api/generation.py`, `api/llm.py`, `api/prompting.py`, `api/citations.py`: grounded answers; the LiteLLM client and provider errors; the prompt, context-window fitting, condensing and query expansion; citation parsing and the citation retry.
 - `api/pipeline.py`: `RagPipeline`, which orchestrates retrieve → rerank → generate behind single calls; its layers are `api/answer_traces.py`, `api/pipeline_core.py` and `api/answer_stream.py` (ingestion is `api/ingest_service.py`).
+- `api/scheduled_questions.py`, `api/answer_compare.py`, `api/answer_recheck.py`: questions asked again on a schedule; whether an answer is another one or the same in other words; an earlier answer held against its documents now.
 - `api/tracing.py`: in-memory per-query debug trace store.
 - `api/jobs.py`: background job tracking for document ingestion — in-memory by default, or sqlite-backed (surviving a restart) when `JOB_STORE_BACKEND=sqlite`.
 - `api/provider_health.py`: reachability probes for Qdrant and Ollama, used by `/health/ready` and `/config`.

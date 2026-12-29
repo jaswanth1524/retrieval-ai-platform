@@ -2109,6 +2109,166 @@ small models refused to summarize. The API is unchanged. **Re-index: none.**
   and `make eval-retrieval` are lighter too.
 - CI writes Docker layer caches on `main` only.
 
+Pass 49: files read with their meaning kept, email attachments, a word list, chat
+history on the server, and calculations over spreadsheets.
+**Re-index: recommended** for spreadsheets, CSV, Word, PowerPoint, OpenDocument, RTF, HTML,
+EPUB, email and XML files; only those are listed as out of date
+(`docrag reindex --stale`). PDFs, Markdown and every other type are not.
+
+### Added (pass 49)
+- `INDEX_EMAIL_ATTACHMENTS` (off) reads the files attached to an email, and messages
+  forwarded in it, as part of it: "invoice.pdf › Totals". Off, the upload's result now says
+  how many were left out; it was only in the server's log.
+- A word list per workspace: "PTO" means "annual leave". A question that uses a term is
+  searched and ranked with its meaning too. In Settings → Administration, `docrag glossary`
+  and `GET`/`PUT /workspaces/{name}/glossary`; `GLOSSARY_PATH` keeps it across restarts
+  (without it, saving says the list lasts only until then: `kept` is false).
+- `CHAT_HISTORY_ENABLED` (off) keeps conversations on the server too, so they open on another
+  device, each person's apart by their named key or proxy sign-in. With one shared key, or
+  none, everyone sees the same history. Each browser is asked once before it sends the chats
+  it has, and again when another key is used there. `docrag migrate pack --include-chats` carries them to another server.
+- `SPREADSHEET_CALCULATIONS` (off): a question asking for a total, an average, a highest or a
+  count is answered from every row of the spreadsheet, not the few an answer reads. The model
+  says what to calculate; the server does the arithmetic. The source says "Calculated from
+  412 rows; 3 skipped", and a recheck works it out again, as sharing the answer does. Needs
+  `RAW_DOCUMENT_DIR`.
+- `POST /documents/{name}/calculate` and `docrag calculate`: the same without a model.
+- Spreadsheet calculations know the median, and group a column of dates by month, quarter or
+  year: "How much did we order per month?", "Which quarter had the most trips?"
+  (`group_by_period`; `docrag calculate ... --by "Order date" --per month`).
+- `SCHEDULED_QUESTIONS_ENABLED` (off): the server asks a question again every so many hours
+  and tells you when the answer changes: a new figure or fact, answered now, or no longer
+  answered. Another wording is not a change, and nothing is asked while no document or
+  setting changed. In Settings → Scheduled questions, `docrag schedules` and `/schedules`;
+  the notice goes to `NOTIFY_URL` as `answer_changed`.
+
+### Changed (pass 49)
+- Struck-out text is no longer indexed (Word, PowerPoint, HTML, RTF, OpenDocument): a
+  corrected price read "500 600 EUR". The parse says so; `INDEX_HIDDEN_CONTENT=true` keeps it.
+- When one file type is read differently, only documents of that type are listed as out of
+  date, not the whole corpus.
+
+### Fixed (pass 49)
+- A title above a spreadsheet's or CSV file's table was taken for its column names ("Sales
+  report 2026: North; col2: 10"). It is kept as text and the real header row is used.
+- A title merged across a table (Excel, OpenDocument, HTML, PowerPoint) was put into every
+  column's name, and a two-row header lost which column was which: with "Q1" over "Plan"
+  and "Actual", rows read "Q1: 10; Q1: 12". They read "Q1 Plan: 10; Q1 Actual: 12", in
+  Word tables too, and a calculation can use those names.
+- The first row of an Excel list whose headings are each merged over two columns was made
+  part of the column names, and a count was one short.
+- An HTML table with a single row, a header row, was left out of the index.
+- A question asked offline could disappear from every device's chat history when another
+  device then changed an older copy of the same chat.
+- With chat history on the server, a chat's new name, star, labels, scope or an answer's
+  marks (saved, note, rating) set on one device were undone when another device had asked
+  something in the same chat before they synced, and so was an answer continued, written
+  again or put back to an earlier version. Both are kept; of two rewritten answers, the
+  newer one, with the other among its versions.
+- A total over a semicolon-separated file whose numbers are all written "65,829" was a
+  thousand times too small. Nothing in such a file says whether the comma is a thousand or
+  a decimal, so the calculation says that instead.
+- A calculation with a condition on words ("Amount is not n/a") could be refused because the
+  column's numbers can be read two ways, though the condition compares none.
+- A word-list entry was ignored when its meaning was part of another word of the question
+  ("rest" in "restaurant"), and "PTO" was replaced inside "PTO bank" when the question
+  already said what a PTO bank is.
+- A calculated average close to nothing (one fault in 1,000 rows) was given as exactly 0.
+- A percentage in an Excel cell was indexed as "0.25" and an amount without its currency;
+  they read "25%" and "€1200".
+- Excel formulas saved without a value (files written by scripts) vanished without a word;
+  the upload's result says how many.
+- Word's automatic numbers were lost, so "clause 4.2" found nothing. They are written out;
+  a number that can't be worked out is left out rather than guessed.
+- A year as a column's name ("Region | 2024 | 2025") under a title, or under merged headings
+  ("Sales" over 2024 and 2025), was read as a row of data: rows said "Sales report: North;
+  col2: 10", and a calculation had no column "2025" (Excel, CSV, OpenDocument, Word,
+  PowerPoint).
+- With `PDF_TABLE_ROWS=true`, a PDF table's title and two-row header are read as in the other
+  formats. Where it is on, PDFs are listed for re-indexing once.
+- `docrag glossary import` reads files separated by semicolons (Excel in much of Europe) or
+  tabs, and `docrag glossary set "A=B = meaning"` sets "A=B", as the web editor does.
+- A CSV file with a title line and decimal commas ("1,5;2") was split at the commas.
+- XML data files lost their field names and attributes: `<total currency="EUR">310.50</total>`
+  was indexed as "310.50".
+- Half an emoji (text cut or streamed in the middle of one) no longer fails a backup
+  restore, a migration, an answer, an extraction, a calculation or a request from the
+  browser: the halves are joined, and one alone is shown as "�".
+- With `PARSE_TIMEOUT_SECONDS=0`, a damaged Word file is reported as damaged instead of as an
+  unexpected server error, which a watched folder kept retrying.
+- `docrag delete` with a name that isn't valid UTF-8 goes on with the other names.
+- A bucket object listed with a size that isn't a number no longer stops the watched
+  bucket's pass.
+- MCP `recheck_answer` works a spreadsheet figure out again instead of reporting a right
+  answer as "No longer holds"; `ask` shows the calculation to pass on.
+- "Which region had the largest Q1 in total?" adds each region up; llama3.1:8b had it answered
+  with a region's largest single row.
+- A right calculated answer that says how it was worked out ("calculated from every row of the
+  sheet") is no longer counted as a sentence with no supporting passage.
+- An answer cut off just after an opening quote continues without a stray space, and one cut
+  off inside a file name or a figure no longer gets its citation in the middle of it
+  ("sales [1].csv").
+- Small local models (llama3.1:8b) answer from what is in front of them more often:
+  - *One row of a spreadsheet* ("At which site is machine M-121?"): rows holding a value the
+    question names are repeated after the passages. Without that, "not enough information".
+    Of two rows asked about, each is repeated, and the model is told to answer for both.
+    Where the question names none of the columns ("What does M-121 weigh?"), it is told what
+    the rows hold, or for two rows isn't given them: llama3.1:8b gave their prices instead.
+    It still does now and then for one row.
+  - *Counts* ("How many lathes are there?", "How often was M-110 serviced?"), with
+    `SPREADSHEET_CALCULATIONS`: a list with no column of quantities is counted by its rows,
+    and a question that repeats the file's name ("the workshop machines") no longer gets a
+    made-up condition and a wrong figure.
+  - *Summaries with a focus* go through the document section by section.
+  - *Comparisons* take one subject at a time and give both documents' side of it. Asked for
+    "what both say", models gave one document's facts to both.
+  - *Long documents*: the notes on each part have a line for every section, room to finish
+    (`SUMMARY_MAX_TOKENS`), and all reach the final step when the model's window holds them.
+    A comparison of two long documents kept 10 of 36 figures on llama3.1:8b and 9 on
+    gpt-4o-mini.
+- Comparing or briefing long documents no longer puts made-up figures in the answer. Each part
+  was read with a task naming every document, and gpt-4o-mini invented the ones it wasn't shown
+  (26 amounts in 20 answers; now none, with every real figure kept).
+- A comparison with a focus leaves out points neither document covers.
+- A spreadsheet calculation no longer adds in the "Average", "Median", "Maximum", "Minimum" or
+  "Count" row under a table: 5, 7 and 9 with an "Average" of 7 summed to 28.
+- An XML file of a single element (`<price currency="EUR">310.50</price>`) is read again.
+- An email that is nothing but one attached text file (a report's CSV) or one forwarded
+  message is read, or listed as left out; it was dropped without a word.
+- Notes on a long document's parts that had to be cut to fit the final step are reported
+  like notes the model didn't finish. A short part's unused room goes to the longer ones.
+- The notice that a chat isn't kept on the server stays until it is, and goes when chats are
+  kept in the browser only. The next sync used to take it away.
+- `docrag new-key --json` prints JSON.
+- MCP `create_share` keeps the calculation behind a spreadsheet figure, as sharing from the UI
+  does; the share showed the figure beside rows that don't hold it. `read_share` and
+  `docrag shares show` say that a figure was calculated.
+- The CLI and the MCP server say that a text holds half a character instead of showing a
+  codec error.
+- With chat history on the server, a change could be lost between devices whose clocks
+  differ, and a chat taken out of Recently deleted could go again.
+- RTF text deleted with Track Changes is left out: "~~500~~ 600 EUR" was indexed as
+  "500600 EUR". Text formatted hidden is left out too, as in Word files
+  (`INDEX_HIDDEN_CONTENT=true` keeps it).
+- `docrag glossary set` and `import` change an entry whose accents are typed another way,
+  where they were refused with "listed twice".
+- A Word clause moved away under Track Changes is no longer counted, which made the numbers
+  after it one too high.
+- An email attachment whose name has no file extension is read by its type. In the Docker
+  image, Word, Excel and PowerPoint files without one were left out.
+- Accented letters match however they are typed: in the word list, in a sheet's columns and
+  values, and in the row a question names.
+- Saving a chat with a workspace name that can't exist is refused; it was a server error.
+- A server address with an IPv6 host keeps its brackets in error messages.
+- Asked for a median, a spreadsheet calculation could give the average as if it were one.
+- "Which depot delivered the most parcels?" could be answered from the largest single row: a
+  spreadsheet calculation compares the totals now. "Fewest", "busiest" and the German and
+  French words for the most and the least start one too.
+- An answer given right after an upload was marked "document changed since" when the
+  browser's clock ran behind the server's.
+- `make eval-calculation`'s documented `--parallel 5` lost a question to "too many at once":
+  the default limit is 4.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,

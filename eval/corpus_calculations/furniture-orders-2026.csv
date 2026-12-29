@@ -1,0 +1,162 @@
+Order,Order date,Region,Product,Sales rep,Units,Revenue,Status
+1001,2026-01-02,North,Desk lamp,Priya Nair,6,$273.00,Paid
+1002,2026-01-03,North,Whiteboard,Priya Nair,9,"$1,125.00",Open
+1003,2026-01-04,South,Office chair,Lena Voss,8,"$1,512.00",Open
+1004,2026-01-05,South,Standing desk,Tomas Rey,6,"$3,294.00",Paid
+1005,2026-01-06,East,Desk lamp,Priya Nair,7,$318.50,Open
+1006,2026-01-07,North,Standing desk,Omar Haddad,7,"$3,843.00",Cancelled
+1007,2026-01-08,South,Filing cabinet,Ines Falk,9,"$1,890.00",Cancelled
+1008,2026-01-09,East,Whiteboard,Tomas Rey,5,$625.00,Paid
+1009,2026-01-10,West,Monitor arm,Lena Voss,4,$319.60,Paid
+1010,2026-01-12,East,Monitor arm,Lena Voss,8,$639.20,Open
+1011,2026-01-13,North,Desk lamp,Tomas Rey,9,$409.50,Cancelled
+1012,2026-01-14,East,Desk lamp,Ines Falk,5,$227.50,Paid
+1013,2026-01-15,West,Monitor arm,Tomas Rey,6,$479.40,Open
+1014,2026-01-16,South,Monitor arm,Priya Nair,5,$399.50,Open
+1015,2026-01-17,North,Monitor arm,Omar Haddad,6,$479.40,Cancelled
+1016,2026-01-18,North,Monitor arm,Tomas Rey,8,$639.20,Paid
+1017,2026-01-19,North,Office chair,Tomas Rey,7,"$1,323.00",Paid
+1018,2026-01-21,North,Standing desk,Tomas Rey,6,"$3,294.00",Open
+1019,2026-01-22,West,Whiteboard,Ines Falk,5,$625.00,Open
+1020,2026-01-23,South,Standing desk,Omar Haddad,6,"$3,294.00",Cancelled
+1021,2026-01-24,West,Filing cabinet,Lena Voss,2,$420.00,Open
+1022,2026-01-25,East,Office chair,Lena Voss,7,"$1,323.00",Paid
+1023,2026-01-26,East,Desk lamp,Omar Haddad,6,$273.00,Paid
+1024,2026-01-27,South,Filing cabinet,Ines Falk,9,"$1,890.00",Paid
+1025,2026-01-28,West,Office chair,Omar Haddad,1,$189.00,Paid
+1026,2026-01-30,West,Standing desk,Lena Voss,9,"$4,941.00",Paid
+1027,2026-01-31,North,Standing desk,Omar Haddad,2,"$1,098.00",Paid
+1028,2026-02-01,South,Whiteboard,Priya Nair,3,$375.00,Paid
+1029,2026-02-02,South,Whiteboard,Lena Voss,4,$500.00,Open
+1030,2026-02-03,North,Standing desk,Ines Falk,6,"$3,294.00",Cancelled
+1031,2026-02-04,North,Monitor arm,Ines Falk,1,$79.90,Open
+1032,2026-02-05,East,Whiteboard,Priya Nair,7,$875.00,Cancelled
+1033,2026-02-06,East,Office chair,Priya Nair,8,"$1,512.00",Paid
+1034,2026-02-07,South,Filing cabinet,Tomas Rey,1,$210.00,Paid
+1035,2026-02-09,North,Filing cabinet,Ines Falk,6,"$1,260.00",Paid
+1036,2026-02-10,West,Filing cabinet,Tomas Rey,6,"$1,260.00",Paid
+1037,2026-02-11,East,Desk lamp,Ines Falk,4,$182.00,Paid
+1038,2026-02-12,North,Office chair,Tomas Rey,6,"$1,134.00",Open
+1039,2026-02-13,North,Desk lamp,Tomas Rey,2,$91.00,Paid
+1040,2026-02-14,East,Office chair,Priya Nair,6,"$1,134.00",Paid
+1041,2026-02-15,North,Filing cabinet,Tomas Rey,4,$840.00,Paid
+1042,2026-02-16,North,Monitor arm,Omar Haddad,5,$399.50,Paid
+1043,2026-02-18,South,Office chair,Ines Falk,7,"$1,323.00",Cancelled
+1044,2026-02-19,North,Filing cabinet,Priya Nair,1,$210.00,Open
+1045,2026-02-20,North,Filing cabinet,Lena Voss,3,$630.00,Cancelled
+1046,2026-02-21,South,Office chair,Ines Falk,3,$567.00,Open
+1047,2026-02-22,East,Standing desk,Tomas Rey,6,"$3,294.00",Paid
+1048,2026-02-23,South,Whiteboard,Lena Voss,7,$875.00,Paid
+1049,2026-02-24,East,Monitor arm,Omar Haddad,1,$79.90,Paid
+1050,2026-02-25,North,Monitor arm,Tomas Rey,2,$159.80,Paid
+1051,2026-02-27,North,Monitor arm,Lena Voss,7,$559.30,Paid
+1052,2026-02-28,North,Office chair,Lena Voss,3,$567.00,Cancelled
+1053,2026-03-01,East,Desk lamp,Lena Voss,3,$136.50,Paid
+1054,2026-03-02,West,Desk lamp,Ines Falk,4,$182.00,Paid
+1055,2026-03-03,South,Monitor arm,Omar Haddad,2,$159.80,Paid
+1056,2026-03-04,West,Monitor arm,Omar Haddad,1,$79.90,Cancelled
+1057,2026-03-05,East,Whiteboard,Tomas Rey,9,"$1,125.00",Paid
+1058,2026-03-06,North,Whiteboard,Priya Nair,4,$500.00,Paid
+1059,2026-03-07,North,Filing cabinet,Lena Voss,7,"$1,470.00",Paid
+1060,2026-03-09,East,Filing cabinet,Tomas Rey,9,"$1,890.00",Paid
+1061,2026-03-10,West,Desk lamp,Priya Nair,4,$182.00,Paid
+1062,2026-03-11,West,Office chair,Lena Voss,2,$378.00,Paid
+1063,2026-03-12,South,Filing cabinet,Lena Voss,8,"$1,680.00",Open
+1064,2026-03-13,South,Office chair,Priya Nair,9,"$1,701.00",Cancelled
+1065,2026-03-14,South,Office chair,Lena Voss,4,$756.00,Paid
+1066,2026-03-15,East,Desk lamp,Ines Falk,9,$409.50,Paid
+1067,2026-03-16,East,Standing desk,Tomas Rey,3,"$1,647.00",Paid
+1068,2026-03-18,East,Standing desk,Omar Haddad,9,"$4,941.00",Paid
+1069,2026-03-19,West,Whiteboard,Omar Haddad,5,$625.00,Paid
+1070,2026-03-20,East,Filing cabinet,Tomas Rey,8,"$1,680.00",Cancelled
+1071,2026-03-21,North,Standing desk,Lena Voss,6,"$3,294.00",Paid
+1072,2026-03-22,East,Whiteboard,Tomas Rey,8,"$1,000.00",Paid
+1073,2026-03-23,West,Filing cabinet,Ines Falk,7,"$1,470.00",Paid
+1074,2026-03-24,South,Standing desk,Omar Haddad,6,"$3,294.00",Paid
+1075,2026-03-25,West,Monitor arm,Priya Nair,1,$79.90,Paid
+1076,2026-03-27,West,Desk lamp,Ines Falk,5,$227.50,Paid
+1077,2026-03-28,East,Whiteboard,Ines Falk,9,"$1,125.00",Paid
+1078,2026-03-29,West,Filing cabinet,Tomas Rey,6,"$1,260.00",Paid
+1079,2026-03-30,South,Monitor arm,Omar Haddad,7,$559.30,Cancelled
+1080,2026-03-31,South,Monitor arm,Priya Nair,6,$479.40,Paid
+1081,2026-04-01,South,Desk lamp,Tomas Rey,2,$91.00,Open
+1082,2026-04-02,North,Standing desk,Ines Falk,7,"$3,843.00",Paid
+1083,2026-04-03,East,Whiteboard,Lena Voss,1,$125.00,Cancelled
+1084,2026-04-04,South,Office chair,Tomas Rey,6,"$1,134.00",Paid
+1085,2026-04-06,South,Standing desk,Omar Haddad,8,"$4,392.00",Paid
+1086,2026-04-07,South,Desk lamp,Lena Voss,2,$91.00,Paid
+1087,2026-04-08,South,Filing cabinet,Tomas Rey,9,"$1,890.00",Paid
+1088,2026-04-09,South,Whiteboard,Omar Haddad,5,$625.00,Paid
+1089,2026-04-10,South,Desk lamp,Lena Voss,2,$91.00,Paid
+1090,2026-04-11,North,Office chair,Ines Falk,2,$378.00,Paid
+1091,2026-04-12,East,Filing cabinet,Tomas Rey,9,"$1,890.00",Paid
+1092,2026-04-13,North,Office chair,Lena Voss,4,$756.00,Paid
+1093,2026-04-15,South,Whiteboard,Ines Falk,4,$500.00,Paid
+1094,2026-04-16,East,Whiteboard,Priya Nair,7,$875.00,Paid
+1095,2026-04-17,South,Filing cabinet,Priya Nair,1,$210.00,Open
+1096,2026-04-18,South,Monitor arm,Omar Haddad,9,$719.10,Paid
+1097,2026-04-19,North,Whiteboard,Priya Nair,2,$250.00,Paid
+1098,2026-04-20,South,Whiteboard,Ines Falk,2,$250.00,Cancelled
+1099,2026-04-21,South,Filing cabinet,Ines Falk,8,"$1,680.00",Open
+1100,2026-04-22,North,Office chair,Ines Falk,5,$945.00,Paid
+1101,2026-04-24,North,Standing desk,Tomas Rey,5,"$2,745.00",Paid
+1102,2026-04-25,North,Filing cabinet,Ines Falk,3,$630.00,Open
+1103,2026-04-26,West,Desk lamp,Priya Nair,1,$45.50,Open
+1104,2026-04-27,West,Whiteboard,Priya Nair,4,$500.00,Paid
+1105,2026-04-28,South,Office chair,Priya Nair,6,"$1,134.00",Paid
+1106,2026-04-29,West,Filing cabinet,Omar Haddad,9,"$1,890.00",Paid
+1107,2026-04-30,South,Office chair,Lena Voss,9,"$1,701.00",Paid
+1108,2026-05-01,North,Monitor arm,Tomas Rey,7,$559.30,Paid
+1109,2026-05-02,West,Filing cabinet,Lena Voss,8,"$1,680.00",Paid
+1110,2026-05-04,South,Monitor arm,Priya Nair,6,$479.40,Cancelled
+1111,2026-05-05,North,Office chair,Tomas Rey,5,$945.00,Cancelled
+1112,2026-05-06,South,Desk lamp,Tomas Rey,7,$318.50,Open
+1113,2026-05-07,West,Filing cabinet,Tomas Rey,7,"$1,470.00",Open
+1114,2026-05-08,West,Filing cabinet,Lena Voss,2,$420.00,Paid
+1115,2026-05-09,South,Whiteboard,Priya Nair,1,$125.00,Paid
+1116,2026-05-10,West,Office chair,Priya Nair,7,"$1,323.00",Cancelled
+1117,2026-05-11,North,Standing desk,Omar Haddad,9,"$4,941.00",Open
+1118,2026-05-13,South,Filing cabinet,Lena Voss,6,"$1,260.00",Paid
+1119,2026-05-14,North,Desk lamp,Lena Voss,9,$409.50,Paid
+1120,2026-05-15,South,Filing cabinet,Ines Falk,8,"$1,680.00",Paid
+1121,2026-05-16,North,Monitor arm,Ines Falk,5,$399.50,Paid
+1122,2026-05-17,South,Desk lamp,Priya Nair,1,$45.50,Paid
+1123,2026-05-18,West,Whiteboard,Tomas Rey,7,$875.00,Open
+1124,2026-05-19,North,Whiteboard,Tomas Rey,7,$875.00,Paid
+1125,2026-05-20,North,Whiteboard,Ines Falk,7,$875.00,Open
+1126,2026-05-22,North,Filing cabinet,Lena Voss,4,$840.00,Paid
+1127,2026-05-23,East,Office chair,Tomas Rey,2,$378.00,Paid
+1128,2026-05-24,South,Standing desk,Lena Voss,2,"$1,098.00",Paid
+1129,2026-05-25,East,Office chair,Tomas Rey,1,$189.00,Paid
+1130,2026-05-26,North,Desk lamp,Lena Voss,8,$364.00,Open
+1131,2026-05-27,West,Office chair,Ines Falk,8,"$1,512.00",Paid
+1132,2026-05-28,North,Whiteboard,Lena Voss,3,$375.00,Open
+1133,2026-05-29,East,Whiteboard,Ines Falk,8,"$1,000.00",Paid
+1134,2026-05-30,South,Monitor arm,Tomas Rey,7,$559.30,Open
+1135,2026-06-01,West,Whiteboard,Omar Haddad,7,$875.00,Open
+1136,2026-06-02,South,Filing cabinet,Priya Nair,6,"$1,260.00",Paid
+1137,2026-06-03,South,Filing cabinet,Ines Falk,1,$210.00,Paid
+1138,2026-06-04,South,Office chair,Ines Falk,6,"$1,134.00",Cancelled
+1139,2026-06-05,South,Whiteboard,Ines Falk,9,"$1,125.00",Open
+1140,2026-06-06,East,Standing desk,Omar Haddad,9,"$4,941.00",Paid
+1141,2026-06-07,West,Whiteboard,Omar Haddad,7,$875.00,Open
+1142,2026-06-08,South,Filing cabinet,Lena Voss,2,$420.00,Paid
+1143,2026-06-10,West,Filing cabinet,Lena Voss,1,$210.00,Paid
+1144,2026-06-11,South,Whiteboard,Ines Falk,9,"$1,125.00",Paid
+1145,2026-06-12,East,Office chair,Lena Voss,6,"$1,134.00",Paid
+1146,2026-06-13,North,Desk lamp,Tomas Rey,8,$364.00,Paid
+1147,2026-06-14,North,Filing cabinet,Tomas Rey,8,"$1,680.00",Paid
+1148,2026-06-15,West,Office chair,Priya Nair,9,"$1,701.00",Paid
+1149,2026-06-16,South,Office chair,Priya Nair,2,$378.00,Paid
+1150,2026-06-17,South,Monitor arm,Priya Nair,3,$239.70,Open
+1151,2026-06-19,West,Office chair,Lena Voss,8,"$1,512.00",Paid
+1152,2026-06-20,West,Office chair,Omar Haddad,4,$756.00,Paid
+1153,2026-06-21,South,Standing desk,Omar Haddad,9,"$4,941.00",Cancelled
+1154,2026-06-22,West,Filing cabinet,Priya Nair,7,"$1,470.00",Cancelled
+1155,2026-06-23,North,Desk lamp,Omar Haddad,9,$409.50,Open
+1156,2026-06-24,South,Filing cabinet,Tomas Rey,9,"$1,890.00",Open
+1157,2026-06-25,West,Standing desk,Priya Nair,3,"$1,647.00",Paid
+1158,2026-06-26,West,Office chair,Ines Falk,7,"$1,323.00",Paid
+1159,2026-06-27,East,Office chair,Tomas Rey,5,$945.00,Open
+1160,2026-06-29,West,Filing cabinet,Omar Haddad,7,"$1,470.00",Paid
+Total,,,,,883,"$177,298.80",

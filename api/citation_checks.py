@@ -249,6 +249,15 @@ def _claims_by_source(answer: str, max_number: int) -> dict[int, list[set[str]]]
     return claims
 
 
+def _claim_texts(chunk: RerankedChunk) -> tuple[str, ...]:
+    """What a claim citing ``chunk`` may rest on: its text, and the calculation over its
+    sheet, which stands in none of its rows."""
+
+    if chunk.calculation is None:
+        return (chunk.text,)
+    return (chunk.text, chunk.calculation.text)
+
+
 def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
     """How many of ``answer``'s citing sentences rest on no passage of the sources they
     cite: no span (``_best_span``) in any of them. Out-of-range numbers are ignored; a
@@ -264,8 +273,9 @@ def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
         if not numbers or len(words) < SPAN_MIN_SHARED_WORDS:
             continue
         if not any(
-            _best_span(words, _span_index(chunks[number - 1].text)) is not None
+            _best_span(words, _span_index(text)) is not None
             for number in numbers
+            for text in _claim_texts(chunks[number - 1])
         ) and not in_another_language(prose, [chunks[number - 1].text for number in numbers]):
             unsupported += 1
     return unsupported
@@ -447,7 +457,7 @@ def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: 
         available: set[str] = set(asked)
         for number in cited:
             chunk = chunks[number - 1]
-            read = apart(chunk.expanded_text or chunk.text)
+            read = apart(chunk.prompt_text)
             available |= _source_numbers(read) | _header_numbers(chunk)
         missing = figures_missing(numbers, available)
         if missing and in_another_language(prose, [chunks[n - 1].text for n in cited]):

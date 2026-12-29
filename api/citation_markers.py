@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from api.calculation import Calculation
 from api.reranking import RerankedChunk
 
 # One bracketed citation marker: [3], and the list/range forms models also write —
@@ -105,14 +106,21 @@ class SourceCitation:
     rerank_score: float | None = None
     # An answer across workspaces: the one the passage is in ("" the default).
     workspace: str | None = None
+    # A figure worked out over its whole sheet (SPREADSHEET_CALCULATIONS).
+    calculation: Calculation | None = None
 
 
 def citation_from_dict(data: dict[str, Any]) -> SourceCitation:
     """A citation back from its ``dataclasses.asdict`` form (a ``done`` frame's sources)."""
 
-    fields = {key: value for key, value in data.items() if key != "spans"}
+    fields = {key: value for key, value in data.items() if key not in ("spans", "calculation")}
     spans = tuple(CitationSpan(**span) for span in data.get("spans") or ())
-    return SourceCitation(**fields, spans=spans)
+    worked_out = data.get("calculation")
+    return SourceCitation(
+        **fields,
+        spans=spans,
+        calculation=Calculation.from_dict(worked_out) if worked_out else None,
+    )
 
 
 def source_citations(
@@ -132,6 +140,7 @@ def source_citations(
             page_end=chunk.page_end,
             rerank_score=chunk.rerank_score if scored else None,
             workspace=chunk.workspace,
+            calculation=chunk.calculation,
         )
         for index, chunk in enumerate(chunks, start=1)
     ]

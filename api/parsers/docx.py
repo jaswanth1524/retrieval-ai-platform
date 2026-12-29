@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from io import BytesIO
 from typing import Any
 
@@ -15,10 +15,13 @@ from api.parsers.common import (
     EmptyDocumentError,
     cap_section,
     check_zip_expanded_size,
+    leaves_out_struck,
     normalize_text,
     refuse_zip_xml_dtd,
     render_row,
+    split_merged_header,
 )
+from api.parsers.docx_numbering import paragraph_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +72,12 @@ def parse_docx_document(
     """Extract DOCX text, using heading styles as semantic section boundaries.
 
     DOCX has no fixed pagination, so ``page`` is always 1 and the section label
-    carries the location meaning. Tables are rendered in place, a row per line (see
-    ``_table_text``). Text formatted hidden (``w:vanish``) is left out unless ``hidden``
-    (INDEX_HIDDEN_CONTENT). Footnotes and endnotes follow the paragraph that refers to
-    them, and the headers' and footers' text is a last section of its own.
+    carries the location meaning. Word's automatic numbers ("4.2" before a clause) are
+    written out (``docx_numbering``), and struck-out text is left out. Tables are rendered
+    in place, a row per line (see ``_table_text``). Text formatted hidden (``w:vanish``)
+    is left out unless ``hidden`` (INDEX_HIDDEN_CONTENT). Footnotes and endnotes follow
+    the paragraph that refers to them, and the headers' and footers' text is a last
+    section of its own.
     """
 
     from docx.text.paragraph import Paragraph
@@ -88,6 +93,12 @@ def parse_docx_document(
     except Exception:  # noqa: BLE001 - enrichment, never a parse gate
         logger.info("DOCX %s: footnotes skipped.", filename, exc_info=True)
         notes = {}
+    blocks = list(_iter_blocks(document.element.body))
+    try:
+        numbers = paragraph_numbers(document, _body_paragraphs(blocks))
+    except Exception:  # noqa: BLE001 - enrichment, never a parse gate
+        logger.info("DOCX %s: automatic numbers skipped.", filename, exc_info=True)
+        numbers = {}
     sections: list[DocumentSection] = []
     current_section = DEFAULT_SECTION
     buffer: list[str] = []
@@ -105,10 +116,12 @@ def parse_docx_document(
                 )
             )
 
-    for block in _iter_blocks(document.element.body):
+    for block in blocks:
         if block.tag == _W_P:
             referenced: list[str] = []
             label = _paragraph_text(block, hidden, referenced).strip()
+            if label and block in numbers:
+                label = f"{numbers[block]} {label}"
             text = "\n".join([label, *_note_lines(referenced, notes)]).strip()
             if not text:
                 continue
@@ -121,7 +134,7 @@ def parse_docx_document(
             else:
                 buffer.append(text)
         else:
-            table_text = _table_text(block, hidden)
+            table_text = _table_text(block, hidden, numbers)
             if table_text:
                 buffer.append(table_text)
 
@@ -176,6 +189,16 @@ def _iter_blocks(element: Any) -> Iterator[Any]:
             yield from _iter_blocks(child)
 
 
+def _body_paragraphs(blocks: Iterable[Any]) -> Iterator[Any]:
+    """Every paragraph of ``blocks`` in order, those in table cells included."""
+
+    for block in blocks:
+        if block.tag == _W_P:
+            yield block
+        else:
+            yield from _paragraphs(block)
+
+
 def _paragraphs(element: Any) -> Iterator[Any]:
     """Every paragraph under ``element`` (nested tables' too), but none inside another
     paragraph: ``_paragraph_text`` reads a text box with the paragraph that holds it,
@@ -191,13 +214,19 @@ def _paragraphs(element: Any) -> Iterator[Any]:
 def _vanished(run: Any) -> bool:
     """A run formatted hidden: ``<w:rPr><w:vanish/>`` (not ``w:val="0"``/``false``)."""
 
+    return _formatted(run, "vanish")
+
+
+def _formatted(run: Any, *names: str) -> bool:
+    """Whether the run's own properties turn on one of ``names`` (a toggle: "0" is off)."""
+
     properties = run.find(f"{_W}rPr")
     if properties is None:
         return False
-    vanish = properties.find(f"{_W}vanish")
-    if vanish is None:
-        return False
-    return vanish.get(f"{_W}val") not in ("0", "false", "off")
+    marks = (properties.find(f"{_W}{name}") for name in names)
+    return any(
+        mark is not None and mark.get(f"{_W}val") not in ("0", "false", "off") for mark in marks
+    )
 
 
 def _paragraph_text(paragraph: Any, hidden: bool = False, notes: list[str] | None = None) -> str:
@@ -216,6 +245,10 @@ def _paragraph_text(paragraph: Any, hidden: bool = False, notes: list[str] | Non
                 continue
             if tag == f"{_W}r" and not hidden and _vanished(child):
                 continue
+            if tag == f"{_W}r" and _formatted(child, "strike", "dstrike"):
+                said = "".join(text.text or "" for text in child.iter(f"{_W}t"))
+                if leaves_out_struck(said):
+                    continue
             if tag == _W_TEXT_BOX:
                 for inner in _paragraphs(child):
                     text = _paragraph_text(inner, hidden, notes).strip()
@@ -303,42 +336,65 @@ def _header_footer_text(document: Any, hidden: bool) -> str:
     return normalize_text("\n".join(seen))
 
 
-def _cell_text(cell: Any, hidden: bool = False) -> str:
-    return " ".join(
-        text
-        for text in (" ".join(_paragraph_text(p, hidden).split()) for p in _paragraphs(cell))
-        if text
+def _cell_text(cell: Any, hidden: bool = False, numbers: Mapping[Any, str] | None = None) -> str:
+    """A cell's paragraphs on one line, each after its automatic number (a numbered
+    column's cell is often nothing else)."""
+
+    texts = (
+        " ".join(f"{(numbers or {}).get(p, '')} {_paragraph_text(p, hidden)}".split())
+        for p in _paragraphs(cell)
     )
+    return " ".join(text for text in texts if text)
 
 
-def _table_text(table: Any, hidden: bool = False) -> str:
+def _table_text(table: Any, hidden: bool = False, numbers: Mapping[Any, str] | None = None) -> str:
     """A table as text, a row per line. Each cell is read once: python-docx repeats a
     merged cell in every column it spans ("Merged | Merged"). A table with a header row
     and at least two rows under it reads like a spreadsheet's ("Days: 20; Grade: B"),
     so a chunk holding part of it still says what each value is."""
 
-    rows = _grid_rows(table, hidden)
+    rows = _grid_rows(table, hidden, numbers)
     rows = [row for row in rows if any(row)]
     # None: a column the cell before it is merged across.
-    named = [cell for cell in rows[0] if cell is not None] if rows else []
-    if len(rows) >= 3 and len(named) >= 2 and all(named):
-        header: list[str] = []
-        for cell in rows[0]:
-            header.append(header[-1] if cell is None else cell)
+    spans = [_merged_across(row) for row in rows]
+    titles, header, body = split_merged_header(
+        [[cell or "" for cell in row] for row in rows], spans
+    )
+    at = len(titles)
+    named = [cell for cell in rows[at] if cell is not None] if at < len(rows) else []
+    if len(rows) - at >= 3 and len(named) >= 2 and all(named):
+        joined = len(body) < len(rows) - at - 1  # a header of two rows
         lines = [
-            " | ".join(named),
-            *(render_row(header, [cell or "" for cell in row]) for row in rows[1:]),
+            *titles,
+            " | ".join(dict.fromkeys(header) if joined else named),
+            *(render_row(header, row) for row in body),
         ]
     else:
         lines = [" | ".join(cell for cell in row if cell is not None) for row in rows]
     return "\n".join(line for line in lines if line.strip())
 
 
+def _merged_across(row: Sequence[str | None]) -> list[tuple[int, int]]:
+    """The cells followed by Nones (``_grid_rows``), as (first, one past the last)."""
+
+    spans: list[tuple[int, int]] = []
+    for column, cell in enumerate(row):
+        if cell is not None or column == 0:
+            continue
+        if spans and spans[-1][1] == column:
+            spans[-1] = (spans[-1][0], column + 1)
+        else:
+            spans.append((column - 1, column + 1))
+    return spans
+
+
 # A row's widest merge read as columns (a real table has far fewer).
 _MAX_SPAN = 64
 
 
-def _grid_rows(table: Any, hidden: bool) -> list[list[str | None]]:
+def _grid_rows(
+    table: Any, hidden: bool, numbers: Mapping[Any, str] | None = None
+) -> list[list[str | None]]:
     """Each row's cells' text, a cell under a vertical merge (``w:vMerge`` with no
     ``restart``) given the text of the cell it continues — so "Berlin" keeps the
     "Europe" of the merged Region cell above it. Grid columns are counted with
@@ -363,7 +419,7 @@ def _grid_rows(table: Any, hidden: bool) -> list[list[str | None]]:
                 v_merge = properties.find(f"{_W}vMerge")
                 if v_merge is not None:
                     merge = v_merge.get(f"{_W}val") or "continue"
-            text = _cell_text(cell, hidden)
+            text = _cell_text(cell, hidden, numbers)
             if merge == "continue" and not text:
                 text = above.get(column, "")
             above[column] = text

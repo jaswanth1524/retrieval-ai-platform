@@ -418,10 +418,15 @@ class AppSettings(BaseSettings):
     # indexed (new or changed) without tags of its own.
     front_matter_tags: bool = False
     # Index what an Office file hides from its reader: hidden and very hidden XLSX
-    # sheets, DOCX text formatted hidden, hidden PPTX slides. Off: they are left out,
+    # sheets, DOCX and RTF text formatted hidden, hidden PPTX slides. Off: they are left out,
     # as the HTML parser leaves out hidden elements (a hidden sheet of salaries became
     # citable text). Applies when a document is next indexed.
+    # Struck-out text (Word, PowerPoint, HTML, RTF, OpenDocument) is left out the same way.
     index_hidden_content: bool = False
+    # Read the files attached to an email (.eml, .msg, .mbox), and messages forwarded in
+    # it, as part of it: "invoice.pdf › Totals". Off: the job result says how many were
+    # left out. Turning it on lists the emails already indexed as stale.
+    index_email_attachments: bool = False
     # At startup, a workspace whose index holds no document while its originals are kept
     # (a lost Qdrant volume) is reported (NOTIFY_URL, event index_lost); with this on it
     # is also rebuilt from those originals, as POST /admin/rebuild would.
@@ -535,7 +540,7 @@ class AppSettings(BaseSettings):
     notify_url: str = ""
     # Which events (comma-separated; empty = all): backup_failed, watch_gave_up,
     # reindex_failed, url_refresh_failed, config_warning, import_failed,
-    # import_finished, index_lost, ingest_failed, batch_finished.
+    # import_finished, index_lost, ingest_failed, batch_finished, answer_changed.
     notify_events: str = ""
     # "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
     notify_format: Literal["json", "text"] = "json"
@@ -616,6 +621,25 @@ class AppSettings(BaseSettings):
     share_ttl_days: int = Field(default=30, ge=0, le=3650)
     # Largest share accepted (the passages' text included), in bytes.
     share_max_bytes: int = Field(default=2 * 1024 * 1024, ge=64 * 1024, le=32 * 1024 * 1024)
+    # Keep each person's conversations on the server too, so they find them on another
+    # device (GET/PUT/DELETE /chats). A person is a named key (API_KEYS_FILE) or a user
+    # signed in through the proxy: with one shared key, or none, everyone who uses the
+    # server sees the same history. Off by default; not in backups.
+    chat_history_enabled: bool = False
+    # The chat history sqlite file (with CHAT_HISTORY_ENABLED).
+    chat_history_path: str = "./data/chats.db"
+    # Conversations kept per person; past it, a new one is refused (507) until some go.
+    chat_history_max_conversations: int = Field(default=1000, ge=1, le=100_000)
+    # Largest conversation accepted (the passages' text included), in bytes.
+    chat_history_max_bytes: int = Field(default=4 * 1024 * 1024, ge=64 * 1024, le=8 * 1024 * 1024)
+    # Questions asked again on a schedule (POST /schedules, full key), with a notice to
+    # NOTIFY_URL when the answer changes. One is only put to the model when a document or
+    # a setting its answer depends on changed. Off by default; not in backups.
+    scheduled_questions_enabled: bool = False
+    # The scheduled questions sqlite file (with SCHEDULED_QUESTIONS_ENABLED).
+    scheduled_questions_path: str = "./data/schedules.db"
+    # Scheduled questions a workspace may have; past it, a new one is refused (409).
+    scheduled_questions_max_per_workspace: int = Field(default=50, ge=1, le=1000)
     # A persistent log of every question and summary asked (text, workspace, how it went,
     # best passage score), for "what do people ask that the documents don't cover?"
     # (GET /query-log, full key). Off by default: it keeps what users typed. Its own
@@ -637,6 +661,9 @@ class AppSettings(BaseSettings):
     # Per-workspace relevance settings (PUT /workspaces/{name}/settings) are kept here
     # (sqlite) to survive a restart; empty keeps them in memory only.
     workspace_settings_path: str = ""
+    # Each workspace's word list (PUT /workspaces/{name}/glossary: "PTO" means "annual
+    # leave") is kept here (sqlite); empty keeps it in memory only.
+    glossary_path: str = ""
     # Record each candidate's rank on the dense and the sparse leg in its trace (which
     # side found it). Free when fusion runs in the app; with Qdrant's own fusion it
     # costs one more query per question, so it is off by default.
@@ -828,6 +855,15 @@ class AppSettings(BaseSettings):
     # Output budget of the "model" mode's call.
     multi_hop_max_tokens: PositiveInt = 48
 
+    # A question asking for a total, an average, a highest or a count, answered from a
+    # spreadsheet: worked out over every row of the sheet, not the few the answer reads.
+    # One short LLM call says what to calculate (never the figure itself), only when the
+    # question asks for one and a passage found is from a spreadsheet. Needs the stored
+    # originals (RAW_DOCUMENT_DIR).
+    spreadsheet_calculations: bool = False
+    # Output budget of that call.
+    spreadsheet_calculations_max_tokens: PositiveInt = 300
+
     # POST /extractions: named fields (a contract's value, its start date, ...) read out
     # of each of up to 50 documents, every value cited: one LLM call per document, or a
     # few for a long document with many fields. Off.
@@ -982,11 +1018,11 @@ class AppSettings(BaseSettings):
     # SUMMARY_MAX_BATCHES parts per request: a longer document is read at evenly spaced
     # passages, and the answer reports how many it read. Each part is one LLM call, so
     # this bounds the time a summary takes. SUMMARY_MAX_TOKENS is the final answer's
-    # budget (summaries run longer than answers); notes keep LLM_MAX_TOKENS.
+    # budget (summaries run longer than answers), and each part's notes'.
     summary_batch_chars: int = Field(default=9000, ge=1000, le=200_000)
     # Most parts read per summary request (see above).
     summary_max_batches: int = Field(default=8, ge=1, le=64)
-    # Output budget of a summary's final answer (see above).
+    # Output budget of a summary's final answer, and of the notes on each part (see above).
     summary_max_tokens: PositiveInt = 1024
     # Parts of a long document turned into notes at once, with a hosted provider (OpenAI,
     # Anthropic, an OpenAI-compatible server). Ollama always takes them one at a time:

@@ -8,24 +8,27 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 import logging
 import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Self
 
-from api import passage_reads
+from api import glossary, passage_reads
 from api.answer_cache import (
     AnswerCache,
     CachedAnswer,
     CacheKey,
     answer_cache_key,
 )
+from api.answer_events import StreamEvent
 from api.answer_run import (
     AnswerOverrides,
     AnswerRun,
@@ -43,6 +46,7 @@ from api.answer_run import (
     trace_status,
 )
 from api.answer_traces import TraceRecording
+from api.calculation import Calculation, TableQuery
 from api.citations import (
     SourceCitation,
     answer_status,
@@ -64,7 +68,7 @@ from api.conversation_history import (
     _without_unanswered_exchanges,
     condense_memo,
 )
-from api.documents import contextual_text
+from api.documents import DocumentError, contextual_text
 from api.embeddings import EmbeddedText
 from api.errors import public_error_message
 from api.generation import (
@@ -79,6 +83,7 @@ from api.generation import (
     generate_grounded_answer,
     generate_query_variants,
 )
+from api.glossary import ExpandedQuestion, GlossaryEntry
 from api.llm import (
     GenerationSlot,
     answer_cost_usd,
@@ -92,6 +97,7 @@ from api.llm import (
     was_prompt_cut,
 )
 from api.multi_hop import entity_bridge_query, model_bridge_query
+from api.parse_isolation import read_with_limit
 from api.passage_selection import (
     _select_passages,
     recency_ordered,
@@ -107,6 +113,8 @@ from api.prompting import (
 )
 from api.qdrant_schema import check_dense_dimension
 from api.query_log import log_served
+from api.question_calculations import asks_for_calculation, plan_calculation
+from api.raw_documents import RawDocumentStore
 from api.repository import LegRanks, PassageFilter, VectorRepository, reciprocal_rank_fusion
 from api.request_id import submit_in_context
 from api.reranking import (
@@ -141,6 +149,13 @@ from api.run_coordination import (
     wait_for_model,
 )
 from api.settings import AppSettings
+from api.table_query import (
+    MAX_GROUPS_ASKED,
+    as_calculation,
+    calculate,
+    describe_tables,
+    is_spreadsheet,
+)
 from api.tracing import (
     QueryTrace,
     TraceMode,
@@ -156,6 +171,30 @@ logger = logging.getLogger("api.pipeline")
 
 # Bracketed numbers up to this are taken for an earlier answer's citations.
 HISTORY_MARKER_MAX = 20
+
+
+def _calculated(
+    chunks: Sequence[RerankedChunk],
+    worked_out: tuple[tuple[str | None, str, int], Calculation] | None,
+) -> Sequence[RerankedChunk]:
+    """``chunks`` with the question's calculation on the best passage of its sheet, or of
+    its document when none is from that sheet."""
+
+    if worked_out is None:
+        return chunks
+    (workspace, filename, page), calculation = worked_out
+    same = [
+        at
+        for at, chunk in enumerate(chunks)
+        if (chunk.workspace, chunk.filename) == (workspace, filename)
+    ]
+    if not same:
+        return chunks
+    chosen = next((at for at in same if chunks[at].page == page), same[0])
+    return [
+        replace(chunk, calculation=calculation) if at == chosen else chunk
+        for at, chunk in enumerate(chunks)
+    ]
 
 
 def _with_prompt_date(chunk: RerankedChunk) -> RerankedChunk:
@@ -208,8 +247,12 @@ class PipelineCore(TraceRecording):
         settings: AppSettings,
         trace_store: TraceSink | None = None,
         answer_cache: AnswerCache | None = None,
+        raw_stores: Callable[[AppSettings], RawDocumentStore | None] | None = None,
     ) -> None:
         self._repository = repository
+        # The stored originals of a workspace's settings: what a calculation over a whole
+        # sheet reads. None: no calculations.
+        self._raw_stores = raw_stores
         # None disables answer caching (ANSWER_CACHE_SIZE=0).
         self._answer_cache = answer_cache
         self._embedding_provider = embedding_provider
@@ -233,6 +276,11 @@ class PipelineCore(TraceRecording):
         request (a batch: one question at a time, reset as each starts)."""
 
         self._prompt_passages = {(chunk.workspace, chunk.chunk_id): chunk for chunk in selected}
+
+    def prompt_passages(self) -> list[RerankedChunk]:
+        """Every passage the last answer's prompt was given; none after a cached one."""
+
+        return list(getattr(self, "_prompt_passages", {}).values())
 
     def _prompt_passage(self, workspace: str | None, chunk_id: str) -> RerankedChunk | None:
         passages: dict[tuple[str | None, str], RerankedChunk] = getattr(
@@ -824,6 +872,18 @@ class PipelineCore(TraceRecording):
             else:
                 queries.insert(1, extra_query)
 
+        # The workspace's word list: the question also searched with each term's meaning in
+        # its place, and reranked with the meaning beside it (scored on the term alone, the
+        # passage the second search found fell under the bar).
+        expansion_of = (
+            glossary.expanded(normalized_query, effective_settings)
+            if seed is None
+            else ExpandedQuestion(normalized_query)
+        )
+        if expansion_of.matched:
+            queries.append(expansion_of.reworded)
+        rerank_question = expansion_of.explained if expansion_of.matched else question
+
         # Which leg found each candidate, for its trace (none is kept without one).
         traced = for_generation if traced is None else traced
         # RERANK_DENSE_BLEND reads each candidate's dense rank, but only when the reranker
@@ -853,7 +913,7 @@ class PipelineCore(TraceRecording):
 
         rerank_start = time.monotonic()
         outcome = rerank_candidates_detailed(
-            query=question,
+            query=rerank_question,
             candidates=candidates,
             reranker=self._reranker,
             settings=effective_settings,
@@ -1624,6 +1684,7 @@ class PipelineCore(TraceRecording):
                 expansion=expansion,
                 parts=decomposition,
             )
+            drain(self._with_calculation(run, effective_settings, phase, should_stop))
             prompt_question, fitted = self._fit_prompt(run, effective_settings, phase)
             selected = fitted.context_chunks
             self._remember_prompt_passages(selected)
@@ -1876,6 +1937,118 @@ class PipelineCore(TraceRecording):
             started=time.monotonic(),
         )
 
+    def _word_list(self, question: str, condensed: str | None = None) -> ExpandedQuestion:
+        """The word-list entries a question (or its rewrite) uses: this workspace's, or
+        those of every workspace an answer spans."""
+
+        text = f"{question}\n{condensed}" if condensed else question
+        found: dict[str, GlossaryEntry] = {}
+        for settings in [spanned for _, spanned in self._spanned] or [self._settings]:
+            for entry in glossary.expanded(text, settings).matched:
+                found.setdefault(entry.term.casefold(), entry)
+        return ExpandedQuestion(text, tuple(found.values()))
+
+    def _word_list_note(self, question: str, condensed: str | None) -> str:
+        return self._word_list(question, condensed).note
+
+    def _word_list_terms(self, question: str, condensed: str | None) -> list[str]:
+        # Read by TraceRecording, which sits under this class.
+        matched = self._word_list(question, condensed).matched
+        return [f"{entry.term}: {entry.meaning}" for entry in matched]
+
+    def _with_calculation(
+        self,
+        run: AnswerRun,
+        settings: AppSettings,
+        phase: RetrievalPhase,
+        should_stop: Callable[[], bool] | None,
+    ) -> Generator[StreamEvent, None, None]:
+        """SPREADSHEET_CALCULATIONS: the figure the question asks for, worked out over
+        the whole sheet its best spreadsheet passage is from, left on ``run`` for
+        ``_fit_prompt``. Whatever goes wrong, the question gets its normal answer."""
+
+        question = run.condensed_question or run.question
+        if (
+            not settings.spreadsheet_calculations
+            or self._raw_stores is None
+            # Pages or passages picked: a whole sheet is more than was asked about.
+            or run.narrow is not None
+            or not asks_for_calculation(question)
+        ):
+            return
+        chunk = next(
+            (
+                chunk
+                for chunk in phase.context_chunks[: int(settings.max_context_chunks)]
+                if is_spreadsheet(chunk.filename)
+            ),
+            None,
+        )
+        if chunk is None:
+            return
+        try:
+            content = self._original_now(chunk.workspace, chunk.filename)
+            if content is None:
+                return
+            yield {"type": "stage", "stage": "calculating"}
+            sheets = read_with_limit(describe_tables, chunk.filename, content, settings)
+            slot = yield from wait_for_model(settings, should_stop)
+            try:
+                query = plan_calculation(
+                    question, chunk.filename, sheets, self._generator, settings
+                )
+            finally:
+                slot.release()
+            if query is None:
+                return
+            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
+            result = read_with_limit(work_out, chunk.filename, content, settings)
+        except QuestionAbandoned:
+            raise
+        except GenerationError:
+            note_degraded()
+            return
+        except (DocumentError, OSError) as exc:
+            logger.info("No calculation for this question: %s", exc)
+            return
+        # Nothing matched: a condition the sheet doesn't have, not a total of zero.
+        if result.rows_used == 0:
+            return
+        run.calculation = (
+            (chunk.workspace, chunk.filename, result.page),
+            as_calculation(result),
+        )
+
+    def _original_now(self, workspace: str | None, filename: str) -> bytes | None:
+        """The stored original of a document, when it is the one indexed now."""
+
+        settings = self._settings_in(workspace)
+        store = self._raw_stores(settings) if self._raw_stores is not None else None
+        content = store.read(filename) if store is not None else None
+        if content is None:
+            logger.info("No calculation: the original of the spreadsheet isn't kept.")
+            return None
+        indexed = self._repository.content_sha256_of(settings, filename)
+        if indexed is not None and indexed != hashlib.sha256(content).hexdigest():
+            logger.info("No calculation: the stored spreadsheet isn't the one indexed.")
+            return None
+        return content
+
+    def recalculated(self, filename: str, query: TableQuery) -> Calculation | None:
+        """An answer's calculation done again over the document as it is now; None when
+        it can't be."""
+
+        try:
+            content = self._original_now(None, filename)
+            if content is None:
+                return None
+            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
+            result = read_with_limit(work_out, filename, content, self._settings)
+        except (DocumentError, OSError) as exc:
+            logger.info("The calculation can't be repeated: %s", exc)
+            return None
+        return as_calculation(result)
+
     def _fit_prompt(
         self, run: AnswerRun, settings: AppSettings, phase: RetrievalPhase
     ) -> tuple[str, FittedPrompt]:
@@ -1883,9 +2056,11 @@ class PipelineCore(TraceRecording):
         history fits the window."""
 
         prompt_question = _with_interpretation(run.question.strip(), run.condensed_question)
+        if note := self._word_list_note(run.question, run.condensed_question):
+            prompt_question = f"{prompt_question}\n{note}"
         fitted = fit_prompt_to_context_window(
             prompt_question,
-            phase.context_chunks[: int(settings.max_context_chunks)],
+            _calculated(phase.context_chunks[: int(settings.max_context_chunks)], run.calculation),
             _clip_earlier_answers(run.history, settings),
             settings,
             weak_matches=phase.below_min_score,

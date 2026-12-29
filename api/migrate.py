@@ -36,6 +36,7 @@ from qdrant_client.qdrant_remote import QdrantRemote
 
 from api.export import build_export
 from api.feedback import FeedbackStore
+from api.glossary import GlossaryEntry
 from api.ingestion import filename_write_lock
 from api.qdrant_schema import collection_metadata, forget_collection
 from api.raw_documents import RawDocumentStore
@@ -44,6 +45,7 @@ from api.restore import _MANIFEST_MAX_BYTES, BackupImportError, restore_backup
 from api.schemas import DocumentJobAcceptedResponse
 from api.settings import AppSettings
 from api.version import app_version
+from api.whole_text import loads_whole
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import workspace_of
 
@@ -196,6 +198,7 @@ def pack(
     out: Path,
     extras: Mapping[str, Iterable[str]] | None = None,
     cancel: threading.Event | None = None,
+    glossary: Callable[[str], Sequence[GlossaryEntry]] | None = None,
 ) -> dict[str, Any]:
     """Write the bundle to ``out``; its manifest. ``extras``: the opt-in members
     (``EXTRA_MEMBERS``) and their JSON lines. ``cancel`` set stops it between blocks
@@ -237,6 +240,10 @@ def pack(
                     "backup": f"{prefix}/backup.zip",
                     "snapshot": f"{prefix}/snapshot" if has_snapshot else None,
                     "settings": own_settings(workspace_of(target.settings)),
+                    "glossary": [
+                        [each.term, each.meaning]
+                        for each in (glossary(workspace_of(target.settings)) if glossary else ())
+                    ],
                     "documents": len(repository.filename_metadata(target.settings)),
                 }
             )
@@ -258,6 +265,7 @@ def pack(
 
 SHARES_MEMBER = "shares.jsonl"
 AUDIT_MEMBER = "audit.jsonl"
+CHATS_MEMBER = "chats.jsonl"
 
 
 def extra_lines(bundle: zipfile.ZipFile, member_name: str) -> Iterator[dict[str, Any]]:
@@ -276,7 +284,7 @@ def extra_lines(bundle: zipfile.ZipFile, member_name: str) -> Iterator[dict[str,
                     line = handle.readline(_MAX_EXTRA_LINE_BYTES)
                 continue
             try:
-                value = json.loads(line)
+                value = loads_whole(line)
             except (ValueError, RecursionError):
                 continue
             if isinstance(value, dict):
@@ -291,7 +299,7 @@ def read_manifest(bundle: zipfile.ZipFile) -> dict[str, Any]:
     if info.file_size > _MANIFEST_MAX_BYTES:
         raise MigrateError("The bundle's manifest.json is too large to be one.")
     try:
-        manifest = json.loads(bundle.read(info))
+        manifest = loads_whole(bundle.read(info))
     except (ValueError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
         # RuntimeError: an encrypted member, an unsupported compression, deep nesting.
         raise MigrateError("The bundle's manifest.json can't be read.") from None

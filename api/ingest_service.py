@@ -176,7 +176,7 @@ class IngestService:
         # chunking itself works purely from parsed text.
         upload_stamp = uploaded_at if uploaded_at is not None else time.time()
         upload_size = len(content)
-        fingerprint = chunking_fingerprint(self._settings)
+        fingerprint = chunking_fingerprint(self._settings, sections[0].filename)
         # Read after chunking: the tokenizer loads (or fails to) on first use.
         counter_mode = getattr(self._token_counter, "mode", None)
         chunk_total = len(chunks)
@@ -312,7 +312,7 @@ class IngestService:
             # to write (all with this hash), and a retry of the same bytes must finish it.
             if meta.document_chunks != meta.chunk_count:
                 return None
-            if meta.is_stale(chunking_fingerprint(settings), self.counter_mode):
+            if meta.is_stale(chunking_fingerprint(settings, name), self.counter_mode):
                 return None
             if meta.source_url != (source.url if source else None):
                 return None

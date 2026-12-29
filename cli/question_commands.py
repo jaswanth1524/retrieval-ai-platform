@@ -41,6 +41,14 @@ def _print_sources(result: StreamResult, out: TextIO) -> None:
                 f" · {source.get('section') or '-'} ({source.get('chunk_id')})",
                 file=out,
             )
+            calculation = source.get("calculation")
+            if isinstance(calculation, dict):
+                skipped = calculation.get("rows_skipped")
+                print(
+                    f"      calculated from {calculation.get('rows_used')} row(s)"
+                    + (f"; {skipped} skipped" if skipped else ""),
+                    file=out,
+                )
     read, total = result.done.get("chunks_read"), result.done.get("chunks_total")
     if isinstance(read, int) and isinstance(total, int) and read < total:
         print(f"\n(read {read} of {total} passages, evenly spaced)", file=out)
@@ -63,6 +71,7 @@ STAGE_NAMES = {
     "searching": "searching documents",
     "waiting_for_model": "waiting for the model (another question is using it)",
     "joining_identical_question": "the same question is being answered; waiting for it",
+    "calculating": "calculating over the spreadsheet",
     "reading": "reading the passages",
     "verifying_citations": "checking citations",
     "continuing": "continuing the answer",
@@ -667,6 +676,7 @@ def _saved_answer(text: str) -> tuple[str, list[dict[str, Any]]]:
         raise ValueError('it has no "answer"')
     sources = [
         {key: source[key] for key in ("source_number", "filename", "chunk_id")}
+        | _saved_calculation(source)
         for source in data.get("sources") or []
         if isinstance(source, dict)
         and all(key in source for key in ("source_number", "filename", "chunk_id"))
@@ -674,6 +684,14 @@ def _saved_answer(text: str) -> tuple[str, list[dict[str, Any]]]:
     if not sources:
         raise ValueError("it cites no sources, so there is nothing to check it against")
     return data["answer"], sources
+
+
+def _saved_calculation(source: dict[str, Any]) -> dict[str, Any]:
+    """The calculation a source's figure came from, for the server to do again."""
+
+    calculation = source.get("calculation")
+    query = calculation.get("query") if isinstance(calculation, dict) else None
+    return {"calculation": query} if isinstance(query, dict) else {}
 
 
 def cmd_recheck(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:

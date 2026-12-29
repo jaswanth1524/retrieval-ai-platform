@@ -14,7 +14,6 @@ FOUND``. A value without a citation of the document's passages is kept but marke
 from __future__ import annotations
 
 import dataclasses
-import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -39,6 +38,7 @@ from api.reranking import RerankedChunk
 from api.run_coordination import QuestionAbandoned, drain, wait_for_model
 from api.settings import AppSettings
 from api.summarize import _pack, _packed_size
+from api.whole_text import loads_whole
 
 # Fields one extraction may ask for, and documents it may read.
 EXTRACTION_MAX_FIELDS = 20
@@ -175,7 +175,7 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     loaded = None
     if found is not None:
         try:
-            loaded = json.loads(found.group(0))
+            loaded = loads_whole(found.group(0))
         except ValueError:
             loaded = None
     if found is not None and wanted and isinstance(loaded, dict):

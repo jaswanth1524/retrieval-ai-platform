@@ -59,7 +59,7 @@
     "excluded_rate": 0.0,
     "uncited_rate": 0.0,
     "error_rate": 0.0,
-    "unsupported_claims_mean": 1.0,
+    "unsupported_claims_mean": 0.3333,
     "unsupported_numbers_mean": 0.0,
     "truncated_rate": 0.0,
     "prompt_cut_rate": 0.0

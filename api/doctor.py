@@ -309,6 +309,27 @@ def diagnose(
         )
 
     found.extend(_key_file_findings(settings))
+    if settings.spreadsheet_calculations and not settings.raw_document_dir:
+        found.append(
+            Finding(
+                "warning",
+                "SPREADSHEET_CALCULATIONS",
+                "Nothing is calculated: it reads the stored originals, which aren't kept "
+                "(set RAW_DOCUMENT_DIR).",
+            )
+        )
+    if settings.chat_history_enabled and not (
+        settings.api_keys_file or settings.trusted_header_user
+    ):
+        found.append(
+            Finding(
+                "warning",
+                "CHAT_HISTORY_ENABLED",
+                "Everyone who uses this server sees the same chat history: it has no named "
+                "keys (API_KEYS_FILE) and no sign-in (TRUSTED_HEADER_USER) to tell people "
+                "apart.",
+            )
+        )
     if not settings.auth_required:
         found.append(
             Finding(

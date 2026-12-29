@@ -11,7 +11,8 @@ was indexed go through the same queue as uploads (a full queue waits for the nex
 Subfolders are included, dotfiles and unsupported types skipped; documents are stored by
 file name, so two files with the same name are one document (the second is skipped and
 logged). `WATCH_DELETE_MISSING=true` also deletes the document of a file removed from the
-folder — only documents the watcher saw there, never other uploads. A file the server
+folder — only documents the watcher saw there, never other uploads, and none while the folder
+is empty: a network drive that dropped looks the same, so delete the last ones yourself. A file the server
 refuses (a bad name, a conflict) waits until it changes; one whose read or indexing job
 fails is tried again after `WATCH_INTERVAL_SECONDS` × 2ⁿ, up to `WATCH_MAX_RETRIES` times
 (`WATCH_RETRY_MAX_SECONDS` at most between tries). `GET /watch` reports the last pass
@@ -79,9 +80,67 @@ eval/datasets/multilingual_eval.jsonl`. Its baseline is
 `eval/baselines/multilingual_reranked_448.json` (`make eval-retrieval-prod`); measure on
 your own documents too before relying on it.
 
+## Email attachments
+
+`INDEX_EMAIL_ATTACHMENTS=true` reads the files attached to an `.eml`, `.msg` or `.mbox`
+message, and the messages forwarded in it, as part of that email: a citation names the
+email, the attachment's page and a section such as `invoice.pdf › Totals`. Deleting,
+re-uploading, syncing or exporting the email takes them along. Any type DocRAG reads on its
+own is read; pictures shown in the message, signatures and archives are not. At most 20
+attachments per message, two levels of forwarding and `MAX_UPLOAD_BYTES` in total. One that
+can't be read is named in the upload's warnings and the rest is indexed.
+
+Off (the default), the upload's result says how many were left out. Turning it on lists the
+emails already indexed as out of date; `docrag reindex --stale` reads them again.
+
+## When a file type is read differently after an upgrade
+
+Only documents of that type are marked as out of date in the documents panel; everything
+else stays as it is. `docrag reindex --stale` updates them
+from their stored originals (`RAW_DOCUMENT_DIR`); without originals, upload them again.
+
 ## Hidden Office content
 
-**Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX hidden text, hidden
+**Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX and RTF hidden text, hidden
 PPTX slides, and their OpenDocument counterparts) is left out of the index, and the parse
 says how much; `INDEX_HIDDEN_CONTENT=true` keeps it. A document indexed before this keeps
-its hidden text until it is re-indexed (`docrag reindex NAME`).
+its hidden text until it is re-indexed (`docrag reindex NAME`). Struck-out text (Word,
+PowerPoint, HTML, RTF, OpenDocument) is treated the same way: "~~500~~ 600 EUR" is indexed
+as "600 EUR", and the parse says that something was left out.
+
+## Calculating over a spreadsheet
+
+`POST /documents/{name}/calculate` works a figure out over every row of a sheet, with no
+model and no search:
+
+```bash
+curl -X POST localhost:8000/documents/sales.xlsx/calculate -H 'Content-Type: application/json' \
+  -d '{"operation": "sum", "column": "Q1", "group_by": "Region",
+       "filters": [{"column": "Status", "test": "equals", "value": "Paid"}]}'
+```
+
+Or `docrag calculate sales.xlsx sum Q1 --by Region --where "Status=Paid"`.
+
+- `operation`: `sum`, `average`, `median`, `min`, `max` or `count` (which needs no `column`).
+- `group_by`: one result for each value of that column, the largest first. With
+  `group_by_period` (`month`, `quarter` or `year`; `--per` in the CLI) a column of dates is
+  grouped by "2026-03", "2026-Q1" or "2026"; rows without a date are the group "(no date)".
+- `filters` (at most 5, all must hold): `equals`, `not_equals`, `contains`, `greater`,
+  `greater_or_equal`, `less`, `less_or_equal`. Dates are written `2026-03-01`, in the
+  request and in the sheet; a day includes its times.
+- `sheet` may be left out when only one sheet has the columns.
+
+The rows are the ones that are indexed: the same header row, no hidden rows or columns. A
+row that is itself a total is left out (`total_rows`): one named after a value above it
+("North Total"), or a "Total" that ends the table or adds up the rows above it. Elsewhere
+the word is a value like any other. A row the table ends with that says its average, median,
+largest, smallest or count is left out too, when every figure in it is right and no total
+beside it counts it in. (A rating called "Average" that happens to hold the average of three
+or more rows above it is taken for one, `total_rows` says a row was left out; a single `Max`
+or `Min` row with no total beside it is read as a name, and added in.) A "Source: …" line under the table is left out too. An
+ODS or Excel sheet's numbers are the ones stored, not rounded as shown. Cells without a number are skipped and
+counted (`rows_skipped`). The value comes back with its unit and English separators
+(`€1,234.50`), whichever way the sheet writes its numbers. It refuses, and says why, when a
+column mixes currencies or two ways of writing numbers, when nothing in a text file says
+whether `1.234` is a thousand or a decimal, or when a column holds formulas saved without
+their value. It needs the stored originals (`RAW_DOCUMENT_DIR`).

@@ -8,11 +8,14 @@ import type {
   ReadinessResponse,
 } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
+import type { ServerHistory } from '../hooks/useServerHistory';
 import { describeKey } from '../utils/keyAccess';
 import { formatRelativeTime } from '../utils/relativeTime';
 import { notificationsSupported } from '../hooks/useBackgroundNotice';
 import './SettingsModal.css';
 import AdminTools from './settings/AdminTools';
+import ServerHistoryChoice from './settings/ServerHistoryChoice';
+import ScheduledQuestions from './settings/ScheduledQuestions';
 import SharedLinks from './settings/SharedLinks';
 import { ANSWER_FORMATS, EMPTY_OVERRIDES, isAnswerFormat, isAnswerLanguage } from '../utils/overrides';
 import Icon from './Icon';
@@ -45,6 +48,8 @@ interface SettingsModalProps {
   /** The saved key's name (API_KEYS_FILE) and the workspaces it may use (null: all). */
   keyName?: string | null;
   keyWorkspaces?: string[] | null;
+  /** This browser's chats and the server's copy of them (CHAT_HISTORY_ENABLED). */
+  serverHistory?: ServerHistory;
 }
 
 const SYSTEM_FIELDS: Array<[label: string, key: keyof PublicConfigResponse]> = [
@@ -117,6 +122,7 @@ function SettingsModal({
   onRestored,
   keyName = null,
   keyWorkspaces = null,
+  serverHistory,
 }: SettingsModalProps) {
   const dialogRef = useDialog(true, onClose);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -435,6 +441,20 @@ function SettingsModal({
               </p>
             )}
           </section>
+
+          {config.chat_history_enabled && serverHistory && (
+            <section className="settings__section">
+              <h3 className="settings__section-title mono">Chat history</h3>
+              <ServerHistoryChoice history={serverHistory} />
+            </section>
+          )}
+
+          {config.scheduled_questions_enabled && (
+            <section className="settings__section">
+              <h3 className="settings__section-title mono">Scheduled questions</h3>
+              <ScheduledQuestions />
+            </section>
+          )}
 
           {config.shares_enabled && (
             <section className="settings__section">

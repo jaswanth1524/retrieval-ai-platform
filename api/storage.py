@@ -34,12 +34,20 @@ def enabled_store_directories(settings: AppSettings) -> list[tuple[str, Path]]:
         directories.append(("BACKUP_DIR", Path(settings.backup_dir)))
     if settings.import_spool_dir:
         directories.append(("IMPORT_SPOOL_DIR", Path(settings.import_spool_dir)))
+    if settings.chat_history_enabled:
+        directories.append(("CHAT_HISTORY_PATH", Path(settings.chat_history_path).parent))
+    if settings.scheduled_questions_enabled:
+        directories.append(
+            ("SCHEDULED_QUESTIONS_PATH", Path(settings.scheduled_questions_path).parent)
+        )
     if settings.audit_log_path:
         directories.append(("AUDIT_LOG_PATH", Path(settings.audit_log_path).parent))
     if settings.workspace_settings_path:
         directories.append(
             ("WORKSPACE_SETTINGS_PATH", Path(settings.workspace_settings_path).parent)
         )
+    if settings.glossary_path:
+        directories.append(("GLOSSARY_PATH", Path(settings.glossary_path).parent))
     if settings.trace_enabled and settings.trace_store_path:
         directories.append(("TRACE_STORE_PATH", Path(settings.trace_store_path).parent))
     return directories

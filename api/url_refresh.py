@@ -329,7 +329,7 @@ class UrlRefresher(BackgroundLoop):
         if original_kept and _same_as_indexed(
             fetched,
             meta,
-            chunking_fingerprint(target.settings),
+            chunking_fingerprint(target.settings, name),
             queue.ingest_service.counter_mode,
         ):
             return "unchanged"

@@ -4,7 +4,7 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 48 review passes; version
+DocRAG is feature-complete for its core and has been through 49 review passes; version
 0.2.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
@@ -17,11 +17,19 @@ the README.
 What exists, by area (details in the history):
 
 - **Questions** (`api/routes/questions.py` → `RagPipeline`, `api/pipeline.py`): hybrid retrieval, rerank,
-  weak-match fallback, neighbour expansion, prompt fitting, grounded generation with
-  citations and spans (`api/citations.py`, re-exporting `citation_markers`, `citation_checks`,
-  `citation_refusals` and `citation_retry`), streaming SSE with stage frames, continue,
-  follow-ups, answer cache (`api/answer_cache.py`), prompt cache (`api/prompt_cache.py`),
-  in-flight dedupe, conversation condense, per-request overrides and passage narrowing.
+  the workspace's word list (`api/glossary.py`), spreadsheet rows the question names
+  (`api/named_rows.py`, repeated after the passages), weak-match fallback, neighbour expansion,
+  prompt fitting, grounded generation with citations and spans (`api/citations.py`, re-exporting
+  `citation_markers`, `citation_checks`, `citation_refusals` and `citation_retry`), streaming
+  SSE with stage frames, continue, follow-ups, answer cache (`api/answer_cache.py`), prompt
+  cache (`api/prompt_cache.py`), in-flight dedupe, conversation condense, per-request overrides
+  and passage narrowing.
+- **Spreadsheet calculations** (`SPREADSHEET_CALCULATIONS`): `api/table_query.py` works a
+  figure out over a whole sheet (rows from the parsers, `common.collecting_tables`),
+  `api/question_calculations.py` has the model fill in the request, and
+  `PipelineCore._with_calculation` runs before `_fit_prompt`. The result is
+  `RerankedChunk.calculation`: read a passage's prompt text through `prompt_text`, never
+  `expanded_text or text`, or the checks miss the figure.
 - **Summaries** (`api/summarize.py`, `/questions/summary*`): summarize, compare, brief.
   Structured extraction (`api/extraction.py`, `/extractions`, `EXTRACTION_ENABLED`):
   fields read out of each document as a cited table, run on `batch_jobs`.
@@ -37,7 +45,9 @@ What exists, by area (details in the history):
   `dependencies.get_request_settings`.
 - **Operations**: optional shared `API_KEY` + `API_READ_KEY` (`api/request_guard.py`,
   `api/dependencies.py`), sign-in through a proxy (`TRUSTED_HEADER_USER`, with its
-  secret), OpenTelemetry (`api/otel.py`, the `otel` extra), rate limit, audit log, traces and archive, query log, feedback,
+  secret), scheduled questions (`api/scheduled_questions.py`, `/schedules`; what counts as
+  another answer is in `api/answer_compare.py`), chat history (`api/chat_history.py`, `/chats`; in the UI
+  `hooks/useServerHistory.ts` and `hooks/chat/serverMerge.ts`), OpenTelemetry (`api/otel.py`, the `otel` extra), rate limit, audit log, traces and archive, query log, feedback,
   metrics (`docs/observability/`), readiness and doctor, export/import, scheduled backups,
   consistency check/repair, rebuild from originals, migration, notifications.
 - **Clients**: the React UI (`frontend/`), the CLI (`cli/__main__.py`, also published as
@@ -55,7 +65,9 @@ holds each one.
   chunking) change only with a measurement and the owner's approval; measured-but-not-shipped
   experiments are recorded in the history. Bumping `CHUNKER_VERSION` stales and re-embeds
   the whole corpus, so it is the owner's call too — but it must be bumped whenever the
-  *embedded* text changes (vector reuse keys on `chunking_fingerprint`).
+  *embedded* text changes (vector reuse keys on `chunking_fingerprint`). When only one file
+  type's text changes, raise its entry in `documents.PARSER_REVISIONS` instead: that stales
+  documents of that type alone.
 - **API compatibility.** `tests/golden/openapi.json` pins the API; `breaking_changes`
   refuses removed paths/fields, new required fields and tighter limits — a narrowing needs
   approval. Regenerate goldens with `make golden` and review the diff.

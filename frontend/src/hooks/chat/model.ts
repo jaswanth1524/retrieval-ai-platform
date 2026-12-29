@@ -2,6 +2,7 @@
  *  order they are kept and capped in. */
 import type { ChatTurn } from '../../components/ChatMessage';
 import { newId } from '../../utils/id';
+import { sliceWhole } from '../../utils/text';
 
 // Far past any upload; a bound so a damaged value can't reach the server as garbage.
 export const MAX_TIMESTAMP_SECONDS = 32_503_680_000; // year 3000
@@ -54,14 +55,38 @@ export interface Conversation {
   // absent = the default one, which is also what every conversation from before
   // workspaces was asked in. See conversationWorkspace.
   workspace?: string;
+  // The server's copy this one came from (CHAT_HISTORY_ENABLED; see serverMerge.ts).
+  server?: ServerMark;
+}
+/** Where a conversation stands with the server's copy of it. */
+export interface ServerMark {
+  /** The history it is in (another key's, or another server's, has another name). */
+  in: string;
+  /** Whose that is: the key's name, or absent where everyone shares it. */
+  of?: string;
+  /** The server's revision this copy was made from. */
+  revision: number;
+  /** When that revision was last edited: edited since, it is to be sent. */
+  edit: number;
+  /** That revision's last turn: what comes after it was added on one side only. */
+  last?: string;
+  /** Its title, star, labels, scope and answers' marks, each as a fingerprint
+   *  (serverMerge.ts): which of two copies changed one. */
+  was?: Record<string, number>;
 }
 /** A conversation deleted in some tab, so another tab's copy doesn't bring it back. */
 export interface DeletedConversation {
   id: string;
   at: number;
+  /** Removed to make room for an import, not because it was unwanted: the server's copy
+   *  stays. */
+  room?: boolean;
 }
-// Long enough for any tab left open to have seen the delete.
-export const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// As long as the server remembers a delete (TOMBSTONE_DAYS, api/chat_history.py): one
+// made on another device months ago must hold here when this browser next hears of it.
+export const TOMBSTONE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
+// How long Recently deleted keeps a conversation.
+export const TRASH_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export interface ConversationSummary {
   id: string;
   title: string;
@@ -89,7 +114,7 @@ export function cleanLabels(raw: unknown): string[] {
   const labels: string[] = [];
   for (const value of raw) {
     if (typeof value !== 'string') continue;
-    const label = value.replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX_CHARS).trim();
+    const label = sliceWhole(value.replace(/\s+/g, ' ').trim(), LABEL_MAX_CHARS).trim();
     const key = label.toLocaleLowerCase();
     if (!label || seen.has(key)) continue;
     seen.add(key);
@@ -147,11 +172,17 @@ export interface ChatStorageV2 {
 export function lastEdit(conversation: Conversation): number {
   return Math.max(conversation.updatedAt, conversation.editedAt ?? 0);
 }
+/** The time to give a change to ``conversation`` made now: after its last edit, whatever
+ *  this device's clock says. Synced from one with a fast clock, a question asked here was
+ *  stamped earlier than the copy it was added to, never sent, and then overwritten. */
+export function nextEdit(conversation: Conversation, now = Date.now()): number {
+  return Math.max(now, lastEdit(conversation) + 1);
+}
 export function deriveTitle(turns: ChatTurn[]): string {
   const firstUser = turns.find((turn) => turn.role === 'user' && turn.content.trim());
   if (!firstUser) return 'New chat';
   const collapsed = firstUser.content.replace(/\s+/g, ' ').trim();
-  return collapsed.slice(0, TITLE_MAX_CHARS) || 'New chat';
+  return sliceWhole(collapsed, TITLE_MAX_CHARS) || 'New chat';
 }
 export function emptyConversation(): Conversation {
   const now = Date.now();

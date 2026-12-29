@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Collection
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -12,13 +14,17 @@ from api.parsers.common import (
     DocumentParseError,
     DocumentSection,
     EmptyDocumentError,
+    StoredCell,
     cap_section,
     check_zip_expanded_size,
     infer_section,
+    leaves_out_struck,
     normalize_text,
     note_parse_warning,
     refuse_zip_xml_dtd,
     render_row,
+    split_merged_header,
+    tables_wanted,
 )
 
 ODT_MAX_EXPANDED_BYTES = ZIP_MAX_EXPANDED_BYTES
@@ -43,6 +49,9 @@ class HiddenStyles:
         self.text: set[str] = set()
         self.table: set[str] = set()
         self.page: set[str] = set()
+        # Styles that strike their text out: the nearest that says so either way.
+        self.struck: set[str] = set()
+        strikes: dict[str, bool] = {}
         # Named styles live in styles.xml, and a style hides what its parent
         # (``style:parent-style-name``) hides: only content.xml's own automatic styles
         # were read, so a paragraph styled "Hidden note" was indexed.
@@ -64,12 +73,18 @@ class HiddenStyles:
                     parents.setdefault(name, parent)
                 found = flags.setdefault(name, set())
                 for properties in style:
+                    line = properties.get(f"{_STYLE}text-line-through-style") or properties.get(
+                        f"{_STYLE}text-line-through-type"
+                    )
+                    if line:
+                        strikes.setdefault(name, line != "none")
                     if properties.get(f"{_TEXT}display") == "none":
                         found.add("text")
                     if properties.get(f"{_TABLE}display") == "false":
                         found.add("table")
                     if properties.get(f"{_PRESENTATION}visibility") == "hidden":
                         found.add("page")
+        decided: set[str] = set()
         for name in flags:
             inherited: set[str] = set()
             current: str | None = name
@@ -77,6 +92,10 @@ class HiddenStyles:
             while current is not None and current not in seen and len(seen) < 64:
                 seen.add(current)
                 inherited |= flags.get(current, set())
+                if current in strikes and name not in decided:
+                    decided.add(name)
+                    if strikes[current]:
+                        self.struck.add(name)
                 current = parents.get(current)
             if "text" in inherited:
                 self.text.add(name)
@@ -90,7 +109,14 @@ class HiddenStyles:
             return True
         if element.get(f"{_TEXT}display") == "none":  # a hidden section
             return True
-        return element.get(f"{_TEXT}style-name") in self.text
+        return element.get(f"{_TEXT}style-name") in self.text or self.strikes_out(element)
+
+    def strikes_out(self, element: ElementTree.Element) -> bool:
+        """Struck-out text (a span, or a whole paragraph), which is left out too."""
+
+        return element.get(f"{_TEXT}style-name") in self.struck and leaves_out_struck(
+            "".join(element.itertext())
+        )
 
 
 def read_odf(archive: ZipFile) -> tuple[ElementTree.Element, ElementTree.Element | None]:
@@ -212,7 +238,7 @@ def parse_odt_document(
             if child.tag in _SKIPPED:
                 continue
             if styles is not None and styles.hides_text(child):
-                skipped += 1
+                skipped += not styles.strikes_out(child)
                 continue
             if child.tag == f"{_TEXT}h":
                 heading = normalize_text(_inline_text(child, styles=styles))
@@ -338,6 +364,30 @@ def merges_of(table: ElementTree.Element) -> MergedDown | None:
     return None if nested else {}
 
 
+def _stored(cell: ElementTree.Element, shown: str) -> str:
+    """A number or date as stored, with the sign shown beside it, written as an XLSX's
+    is; "" for text."""
+
+    kind = cell.get(f"{_OFFICE}value-type")
+    if kind == "date":
+        return (cell.get(f"{_OFFICE}date-value") or "").removesuffix("T00:00:00").replace("T", " ")
+    if kind not in ("float", "percentage", "currency"):
+        return ""
+    try:
+        value = Decimal(cell.get(f"{_OFFICE}value") or "")
+    except InvalidOperation:
+        return ""
+    if not value.is_finite():
+        return ""
+    if kind == "percentage":
+        return f"{(value * 100).normalize():f}%"
+    text = f"{value.normalize():f}"
+    if kind == "float":
+        return text
+    sign = next((char for char in shown if unicodedata.category(char) == "Sc"), "")
+    return f"{sign}{text}" if sign else f"{text} {cell.get(f'{_OFFICE}currency') or ''}".strip()
+
+
 def row_cells(
     row: ElementTree.Element,
     styles: HiddenStyles | None = None,
@@ -362,6 +412,8 @@ def row_cells(
         if cell.tag not in (f"{_TABLE}table-cell", f"{_TABLE}covered-table-cell"):
             continue
         text = _cell_text(cell, styles) if cell.tag == f"{_TABLE}table-cell" else ""
+        if text.strip() and tables_wanted() and (stored := _stored(cell, text)):
+            text = StoredCell(text, stored)
         repeat = _count(cell, f"{_TABLE}number-columns-repeated", _MAX_POSITION)
         if above and position < _MAX_MERGE_COLUMN:
             span = range(position, position + repeat)
@@ -391,14 +443,33 @@ def row_cells(
     return cells
 
 
+def merged_across(row: ElementTree.Element) -> list[tuple[int, int]]:
+    """The row's cells merged across columns, as (first, one past the last) in the
+    positions ``row_cells`` gives them."""
+
+    spans: list[tuple[int, int]] = []
+    position = 0
+    for cell in row:
+        if cell.tag not in (f"{_TABLE}table-cell", f"{_TABLE}covered-table-cell"):
+            continue
+        width = _count(cell, f"{_TABLE}number-columns-spanned", _MAX_REPEATED_CELLS)
+        if width > 1:
+            spans.append((position, position + width))
+        position += _count(cell, f"{_TABLE}number-columns-repeated", _MAX_REPEATED_CELLS)
+    return spans
+
+
 def _table_rows(table: ElementTree.Element, styles: HiddenStyles | None = None) -> list[str]:
     rows: list[list[str]] = []
+    spans: list[list[tuple[int, int]]] = []
     above = merges_of(table)
     for row in table.iter(f"{_TABLE}table-row"):
         cells = row_cells(row, styles, above)
         if any(cells):
             rows.append(cells)
+            spans.append(merged_across(row))
     if len(rows) < 2:
         return [" | ".join(cell for cell in row if cell) for row in rows]
-    header, *body = rows
-    return [line for line in (render_row(header, row) for row in body) if line]
+    # Trailing cells are dropped (``row_cells``), so a merge may end past the text.
+    titles, header, body = split_merged_header(rows, spans)
+    return [*titles, *(line for line in (render_row(header, row) for row in body) if line)]

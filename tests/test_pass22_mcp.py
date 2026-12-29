@@ -25,7 +25,7 @@ async def test_index_status_counts_every_stale_document(monkeypatch: Any) -> Non
         for name in ("a.txt", "b.txt", "c.txt"):
             body = f"Intro\\n{name} text".encode()
             assert upload_and_wait(test_client, name, body)["state"] == "done"
-        monkeypatch.setattr(documents_read, "staleness", lambda *a: lambda meta: True)
+        monkeypatch.setattr(documents_read, "staleness", lambda *a: lambda name, meta: True)
         page = test_client.get("/documents", params={"limit": 1}).json()
         assert len(page["stale_filenames"]) == 1 and page["stale_total"] == 3
         assert test_client.get("/documents").json()["stale_total"] is None

@@ -1,5 +1,6 @@
 import type { RecheckRequest, RecheckResponse, SearchRequest, SearchResponse } from '../api/types';
 import type { SavedAnswer } from '../hooks/useChat';
+import { sliceWhole } from './text';
 
 /** What searching a saved answer's question again found (no LLM: POST /search):
  *  - ``found``: a passage it cited still ranks among the results;
@@ -60,11 +61,13 @@ export function spansWorkspaces(sources: readonly { workspace?: string | null }[
 /** POST /questions/recheck's body for a saved answer: its text and cited passages. */
 export function recheckRequest(item: SavedAnswer): RecheckRequest {
   return {
-    answer: item.turn.content.slice(0, 8000),
-    sources: item.turn.sources.slice(0, 50).map(({ source_number, filename, chunk_id }) => ({
+    answer: sliceWhole(item.turn.content, 8000),
+    sources: item.turn.sources.slice(0, 50).map(({ source_number, filename, chunk_id, calculation }) => ({
       source_number,
       filename,
       chunk_id,
+      // A figure worked out over the sheet is in no passage: the server works it out again.
+      ...(calculation ? { calculation: calculation.query } : {}),
     })),
   };
 }

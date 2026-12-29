@@ -87,9 +87,18 @@ const CONFIG = {
   watch_enabled: false,
   workspaces_enabled: false,
   shares_enabled: false,
+  chat_history_enabled: false,
+  scheduled_questions_enabled: false,
 };
 
 type JobStep = { status: number; body?: object };
+
+interface SavedChat {
+  title: string;
+  updatedAt: number;
+  editedAt?: number;
+  turns: { content: string }[];
+}
 
 /**
  * In-memory stand-in for the DocRAG API, installed with page.route before the app
@@ -233,6 +242,13 @@ export class MockApi {
   /** POST /traces/{id}/rerun's answer, and the settings each was asked with. */
   rerun: object | null = null;
   readonly reruns: object[] = [];
+  /** /chats: the server's copy of the chat history, one row per conversation. */
+  readonly chats = new Map<string, { revision: number; deleted_at: number | null; conversation: SavedChat | null }>();
+  chatsRevision = 0;
+  /** GET/POST /schedules; asked "at once", as a due time a day away. */
+  schedules: Record<string, unknown>[] = [];
+  /** GET/PUT /workspaces/{name}/glossary. */
+  glossary: { term: string; meaning: string }[] = [];
   /** GET/PUT /workspaces/{name}/settings: the stored settings, and every PUT body. */
   workspaceSettings: Record<string, unknown> = {};
   /** GET /workspaces: the named workspaces (with config.workspaces_enabled). */
@@ -250,7 +266,7 @@ export class MockApi {
   async install(page: Page): Promise<void> {
     await page.route(
       (url) =>
-        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|workspaces|extractions)(\/|$)/.test(
+        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|schedules|chats|workspaces|extractions)(\/|$)/.test(
           url.pathname,
         ),
       (route) => this.handle(route),
@@ -368,6 +384,11 @@ export class MockApi {
         enabled: Boolean(this.config.workspaces_enabled),
         workspaces: this.workspaceNames,
       });
+    }
+    if (path === '/chats' || path.startsWith('/chats/')) return this.chatHistory(route);
+    if (/^\/workspaces\/[^/]+\/glossary$/.test(path)) {
+      if (method === 'PUT') this.glossary = JSON.parse(request.postData() ?? '{}').entries;
+      return this.json(route, 200, { workspace: 'default', entries: this.glossary });
     }
     if (/^\/workspaces\/[^/]+\/settings$/.test(path)) {
       const empty = { rerank_min_score: null, recency_boost_weight: null, answer_language: null, answer_format: null };
@@ -790,6 +811,43 @@ export class MockApi {
         timings: { embed_ms: 1, search_ms: 1, rerank_ms: 1 },
       });
     }
+    if (path === '/schedules') {
+      if (method === 'GET') return this.json(route, 200, { schedules: this.schedules });
+      const now = Date.now() / 1000;
+      const schedule = {
+        id: `schedule${this.schedules.length + 1}`,
+        filenames: [],
+        tags: [],
+        ...(request.postDataJSON() as object),
+        created_at: now,
+        created_by: 'bob',
+        next_run_at: now + 86_400,
+        checked_at: now,
+        asked_at: now,
+        answer: { answer: 'The notice period is 30 days [1].', answer_status: 'answered', sources: [] },
+        changes: [],
+        error: null,
+      };
+      this.schedules.unshift(schedule);
+      return this.json(route, 201, schedule);
+    }
+    const scheduled = /^\/schedules\/([^/]+)(\/run)?$/.exec(path);
+    if (scheduled) {
+      if (method === 'DELETE') {
+        this.schedules = this.schedules.filter((each) => each.id !== scheduled[1]);
+        return route.fulfill({ status: 204 });
+      }
+      const schedule = this.schedules.find((each) => each.id === scheduled[1])!;
+      schedule.changes = [
+        {
+          at: Date.now() / 1000,
+          why: 'other_figures',
+          before: 'The notice period is 30 days [1].',
+          after: 'The notice period is 60 days [1].',
+        },
+      ];
+      return this.json(route, 202, schedule);
+    }
     if (path === '/shares' && method === 'POST') {
       const body = request.postDataJSON() as { title: string; turns: object[] };
       this.shareBodies.push(body);
@@ -857,6 +915,50 @@ export class MockApi {
 
     this.unmocked.push(`${method} ${path}`);
     return this.json(route, 404, { detail: `Unmocked ${method} ${path}` });
+  }
+
+  /** As api/chat_history.py: a save over a revision it wasn't made from is refused. */
+  private chatHistory(route: Route): Promise<void> {
+    const request = route.request();
+    const url = new URL(request.url());
+    const id = url.pathname.split('/')[2];
+    const row = id ? this.chats.get(id) : undefined;
+    if (!id) {
+      const since = Number(url.searchParams.get('since') ?? 0);
+      return this.json(route, 200, {
+        owner: 'alice',
+        shared: false,
+        history: 'history-1',
+        revision: this.chatsRevision,
+        more: false,
+        tombstone_days: 180,
+        chats: [...this.chats]
+          .map(([each, value]) => ({ id: each, ...value }))
+          .filter((each) => each.revision > since)
+          .sort((a, b) => a.revision - b.revision),
+      });
+    }
+    if (request.method() === 'GET') {
+      return row
+        ? this.json(route, 200, { id, ...row })
+        : this.configured(route, 404, { detail: 'No such conversation.' });
+    }
+    const edited = Math.max(row?.conversation?.updatedAt ?? 0, row?.conversation?.editedAt ?? 0);
+    if (request.method() === 'DELETE') {
+      if (!row) return this.json(route, 200, { revision: 0 });
+      const at = Number(url.searchParams.get('at'));
+      if (edited > at) return this.configured(route, 409, { detail: 'Changed.' });
+      this.chatsRevision += 1;
+      this.chats.set(id, { revision: this.chatsRevision, deleted_at: at, conversation: null });
+      return this.json(route, 200, { revision: this.chatsRevision });
+    }
+    const body = request.postDataJSON() as { base_revision: number; conversation: SavedChat };
+    if (row && row.revision !== body.base_revision) {
+      return this.configured(route, 409, { detail: 'Changed.' });
+    }
+    this.chatsRevision += 1;
+    this.chats.set(id, { revision: this.chatsRevision, deleted_at: null, conversation: body.conversation });
+    return this.json(route, 200, { revision: this.chatsRevision });
   }
 
   private startJob(filename: string) {

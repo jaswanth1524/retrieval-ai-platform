@@ -5,9 +5,11 @@ from __future__ import annotations
 import dataclasses
 import logging
 
+from api.calculation import TableFilter, TableQuery
 from api.generation import ChatMessage, StageTimings
 from api.retrieval import payload_optional_int
 from api.schemas import (
+    CalculationQuery,
     DocumentChunkResponse,
     HistoryMessageRequest,
     PromptMessageResponse,
@@ -104,6 +106,7 @@ def trace_detail_response(trace: QueryTrace) -> TraceDetailResponse:
         weak_matches=trace.weak_matches,
         history_message_count=trace.history_message_count,
         query_variants=trace.query_variants,
+        glossary_terms=trace.glossary_terms,
         citation_retry_used=trace.citation_retry_used,
         citation_backfilled=trace.citation_backfilled,
         unsupported_claims=trace.unsupported_claims,
@@ -140,4 +143,17 @@ def log_question(*, provider: str | None, source_count: int, timings: dict[str, 
         timings["generate_ms"],
         timings.get("citation_retry_ms", 0.0),
         timings["total_ms"],
+    )
+
+
+def table_query(request: CalculationQuery) -> TableQuery:
+    """A calculation's request as ``table_query`` works it out."""
+
+    return TableQuery(
+        operation=request.operation,
+        column=request.column,
+        sheet=request.sheet,
+        filters=tuple(TableFilter(each.column, each.test, each.value) for each in request.filters),
+        group_by=request.group_by,
+        group_by_period=request.group_by_period,
     )

@@ -15,6 +15,10 @@ function serve(): void {
     settings: { rerank_min_score: 0.3 },
     effective: { rerank_min_score: 0.3 },
   } as never);
+  vi.spyOn(api, 'glossary').mockResolvedValue({
+    workspace: 'default',
+    entries: [{ term: 'PTO', meaning: 'annual leave' }],
+  });
   vi.spyOn(api, 'listBackups').mockResolvedValue({
     backups: [{ name: 'docrag-20261101-000000.zip', created_at: 1, size: 10, verified: true }],
     interval_hours: 24,

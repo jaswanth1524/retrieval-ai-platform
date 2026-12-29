@@ -14,9 +14,11 @@ from api.parsers.common import (
     EmptyDocumentError,
     cap_section,
     check_zip_expanded_size,
+    leaves_out_struck,
     normalize_text,
     refuse_zip_xml_dtd,
     render_row,
+    split_merged_header,
 )
 
 # python-pptx parses each slide's XML in memory; see ZIP_MAX_EXPANDED_BYTES.
@@ -56,6 +58,7 @@ def parse_pptx_document(
             if not hidden and slide._element.get("show") in ("0", "false"):  # noqa: SLF001
                 continue
             _unwrap_alternates(slide.shapes._spTree)  # noqa: SLF001
+            _drop_struck_out(slide.shapes._spTree)  # noqa: SLF001
             title_shape = slide.shapes.title
             title = normalize_text(title_shape.text_frame.text) if title_shape is not None else ""
             # By its element: python-pptx hands out a new proxy object per lookup, and a
@@ -70,6 +73,7 @@ def parse_pptx_document(
             # None when the notes page has no text placeholder.
             frame = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
             if frame is not None:
+                _drop_struck_out(frame._txBody)  # noqa: SLF001
                 notes = normalize_text(frame.text or "")
                 if notes:
                     parts.append(f"Notes: {notes}")
@@ -178,10 +182,19 @@ def _shape_text(shape: Any) -> str:
         rows = _table_rows(shape.table)
         if not rows:
             return ""
-        header = [cell.strip() for cell in rows[0]]
-        rendered = [render_row(header, row) for row in rows[1:]]
-        lines = [line for line in rendered if line] or ["; ".join(cell for cell in header if cell)]
-        return "\n".join(lines)
+        spans = [
+            [
+                (column, column + cell.span_width)
+                for column, cell in enumerate(row.cells)
+                if cell.is_merge_origin and cell.span_width > 1
+            ]
+            for row in shape.table.rows
+        ]
+        titles, header, body = split_merged_header(rows, spans)
+        rendered = [render_row(header, row) for row in body]
+        named = dict.fromkeys(cell for cell in header if cell)
+        lines = [line for line in rendered if line] or ["; ".join(named)]
+        return "\n".join([*titles, *lines])
     if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
         return normalize_text(shape.text_frame.text)
     try:
@@ -212,6 +225,17 @@ def _unwrap_alternates(tree: Any) -> None:
         parent.remove(wrapper)
 
 
+def _drop_struck_out(tree: Any) -> None:
+    """Take struck-out text out of a slide's XML (as read, not the file)."""
+
+    for run in list(tree.iter(f"{_A}r", f"{_A}fld")):
+        properties = run.find(f"{_A}rPr")
+        if properties is None or properties.get("strike") in (None, "noStrike"):
+            continue
+        if leaves_out_struck("".join(text.text or "" for text in run.iter(f"{_A}t"))):
+            run.getparent().remove(run)
+
+
 def _diagram_text(shape: Any) -> str:
     """A SmartArt diagram's text, a line per box, from its data part."""
 
@@ -221,6 +245,7 @@ def _diagram_text(shape: Any) -> str:
     if ids is None:
         return ""
     root = parse_xml(shape.part.related_part(ids.get(_DIAGRAM_DATA)).blob)
+    _drop_struck_out(root)
     lines = (
         "".join(run.text or "" for run in paragraph.iter(f"{_A}t")).strip()
         for paragraph in root.iter(f"{_A}p")

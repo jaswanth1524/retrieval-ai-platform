@@ -20,14 +20,21 @@ import platform
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from multiprocessing.connection import Connection
-from typing import Any
+from typing import Any, cast
 
-from api.documents import DocumentError, DocumentParseError, parse_document_bytes
+from api.documents import (
+    DocumentError,
+    DocumentParseError,
+    damaged_file_message,
+    parse_document_bytes,
+)
 from api.parsers.common import DocumentSection, collect_parse_warnings
 from api.settings import AppSettings
 
 logger = logging.getLogger(__name__)
+
 
 _context_lock = threading.Lock()
 _context: Any = None
@@ -212,6 +219,25 @@ def _parse(filename: str, content: bytes, settings: AppSettings) -> ParsedSectio
 def _parse_in_child(
     connection: Connection, filename: str, content: bytes, settings: AppSettings
 ) -> None:
+    _work_in_child(_parsed, connection, filename, content, settings)
+
+
+def _parsed(filename: str, content: bytes, settings: AppSettings) -> object:
+    parsed = _parse(filename, content, settings)
+    # Plain values across the pipe: the sections and the warnings.
+    return list(parsed), parsed.warnings
+
+
+def _work_in_child(
+    work: Callable[[str, bytes, AppSettings], object],
+    connection: Connection,
+    filename: str,
+    content: bytes,
+    settings: AppSettings,
+) -> None:
+    """The child's whole life: ``work`` done on the file, and its result (or what went
+    wrong) sent back."""
+
     try:
         # The child starts with no logging set up: its warnings bypassed LOG_FORMAT=json
         # and LOG_LEVEL.
@@ -225,9 +251,7 @@ def _parse_in_child(
     except Exception:  # noqa: BLE001, S110 - parse without the cap rather than not at all
         pass
     try:
-        parsed = _parse(filename, content, settings)
-        # Plain values across the pipe: the sections and the warnings.
-        result: tuple[str, object] = ("ok", (list(parsed), parsed.warnings))
+        result: tuple[str, object] = ("ok", work(filename, content, settings))
     except DocumentError as exc:
         result = ("document_error", exc)
     except MemoryError:
@@ -259,15 +283,45 @@ def parse_with_limit(
 
     ``_target`` is the child's entry point (tests swap in one that crashes)."""
 
-    timeout = float(settings.parse_timeout_seconds)
-    if timeout <= 0:
+    if float(settings.parse_timeout_seconds) <= 0:
         return _parse(filename, content, settings)
+    payload = _in_child(_target, filename, content, settings)
+    if isinstance(payload, tuple) and len(payload) == 2:
+        sections, warnings = payload
+        return ParsedSections(list(sections), [str(warning) for warning in warnings])
+    if isinstance(payload, list):  # a child that sends sections only
+        return ParsedSections(payload)
+    raise ParseEnvironmentError(f"Could not read '{filename}' (a server-side problem).")
 
+
+def read_with_limit[T](
+    work: Callable[[str, bytes, AppSettings], T],
+    filename: str,
+    content: bytes,
+    settings: AppSettings,
+) -> T:
+    """``work`` (a module's function, or a ``partial`` of one) done on a document's bytes
+    under a parse's limits: in a child process, stopped after PARSE_TIMEOUT_SECONDS."""
+
+    if float(settings.parse_timeout_seconds) <= 0:
+        return work(filename, content, settings)
+    return cast(T, _in_child(partial(_work_in_child, work), filename, content, settings))
+
+
+def _in_child(
+    target: Callable[[Connection, str, bytes, AppSettings], None],
+    filename: str,
+    content: bytes,
+    settings: AppSettings,
+) -> object:
+    """What ``target`` sends back from its child process; its failure raised here."""
+
+    timeout = float(settings.parse_timeout_seconds)
     context = _forkserver_context()
     receiver, sender = context.Pipe(duplex=False)
     try:
         process = context.Process(
-            target=_target,
+            target=target,
             args=(sender, filename, content, settings),
             name="docrag-parse",
             daemon=True,
@@ -300,11 +354,8 @@ def parse_with_limit(
         if process.is_alive():
             process.kill()
         process.join(timeout=5)
-    if status == "ok" and isinstance(payload, tuple) and len(payload) == 2:
-        sections, warnings = payload
-        return ParsedSections(list(sections), [str(warning) for warning in warnings])
-    if status == "ok" and isinstance(payload, list):  # a child that sends sections only
-        return ParsedSections(payload)
+    if status == "ok":
+        return payload
     if status == "document_error" and isinstance(payload, DocumentError):
         raise payload
     if status == "memory":
@@ -317,9 +368,6 @@ def parse_with_limit(
         # A parser broke on this file's content (an IndexError deep in a PDF or DOCX
         # library): the same bytes break it again, so it is the document's fault and
         # permanent — the watcher and the re-indexer used to retry it for ever.
-        raise DocumentParseError(
-            f"Could not read '{filename}': its content isn't something the parser can "
-            "handle (it may be damaged)."
-        )
+        raise DocumentParseError(damaged_file_message(filename))
     # What is left is the process's environment (an OSError, a missing module).
     raise ParseEnvironmentError(f"Could not read '{filename}' (a server-side problem).")

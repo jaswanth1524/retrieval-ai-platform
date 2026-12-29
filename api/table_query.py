@@ -1,0 +1,1126 @@
+"""Work a figure out of a whole spreadsheet: "the total of Q1 for the North region".
+
+An answer reads a handful of passages, so it can't add up a column of 400 rows. This
+does, over the stored original: a small request (sheet, operation, column, filters,
+group) is checked against the file's real sheets and columns and worked out in decimal
+arithmetic. No model is involved here; ``question_calculations`` asks one to fill in the
+request for a question.
+
+The rows are the ones the parsers index (``common.collecting_tables``): the same header
+row, titles, merged cells and hidden rows, so a figure and the passages agree. A row that
+is itself a total is left out, or a column's sum would count everything twice. What
+can't be worked out honestly is refused (``TableQueryError``) rather than guessed:
+several currencies, a formula saved without its value, a column that isn't there.
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+import statistics
+import unicodedata
+from collections import Counter
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+from pathlib import PurePosixPath
+from typing import Any
+
+from api.calculation import (
+    MAX_FILTERS,
+    Calculation,
+    Operation,
+    Period,
+    TableFilter,
+    TableQuery,
+)
+from api.documents import DocumentError, parse_document_bytes
+from api.parsers.common import (
+    StoredCell,
+    Table,
+    collect_parse_warnings,
+    collecting_tables,
+)
+from api.settings import AppSettings
+
+SPREADSHEET_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".ods", ".csv", ".tsv"})
+# Groups a result lists; an answer's text names fifty of them, and the smallest, so a
+# question ("which customer spent the most?") may have many more.
+MAX_GROUPS = 200
+MAX_GROUPS_ASKED = 20_000
+
+_TEST_WORDS: dict[str, str] = {
+    "equals": "is",
+    "not_equals": "is not",
+    "contains": "contains",
+    "greater": "is more than",
+    "greater_or_equal": "is at least",
+    "less": "is less than",
+    "less_or_equal": "is at most",
+}
+_OPERATION_WORDS: dict[str, str] = {
+    "sum": "sum",
+    "average": "average",
+    "median": "median",
+    "min": "lowest value",
+    "max": "highest value",
+    "count": "number of rows",
+}
+
+
+class TableQueryError(DocumentError):
+    """The calculation can't be done as asked: the message says why, and what there is."""
+
+
+def is_spreadsheet(filename: str) -> bool:
+    return PurePosixPath(filename).suffix.lower() in SPREADSHEET_EXTENSIONS
+
+
+@dataclass(frozen=True)
+class GroupResult:
+    group: str
+    # None: no row of the group has a number there.
+    value: str | None
+    rows_used: int
+
+
+@dataclass(frozen=True)
+class TableResult:
+    filename: str
+    sheet: str
+    query: TableQuery
+    # As the sheet writes it ("€1,200.30", "25%"); None when no row had a number.
+    value: str | None
+    # The rows the filters let through, and those of them with no number in the column.
+    rows_matched: int
+    rows_skipped: int
+    # Rows of the sheet that are totals themselves, left out.
+    total_rows: int
+    # The rows it was worked out from: "4-9, 12".
+    rows: str
+    # The sheet's place in the file, which is its passages' page.
+    page: int = 1
+    # Largest first.
+    groups: tuple[GroupResult, ...] = ()
+    # "min" and "max": the first rows that hold the value, whole.
+    held_by: tuple[str, ...] = ()
+    # What the reader left out (hidden rows), as an upload's result says it.
+    notes: tuple[str, ...] = ()
+
+    @property
+    def rows_used(self) -> int:
+        return self.rows_matched - self.rows_skipped
+
+
+@dataclass(frozen=True)
+class SheetColumns:
+    """A sheet's columns, with a few of each one's values: what a request can name."""
+
+    sheet: str
+    columns: tuple[tuple[str, tuple[str, ...]], ...]
+    rows: int
+    # The columns that hold some value more than once: rows of one customer, one month.
+    repeated: frozenset[str] = frozenset()
+
+
+# --- Reading ---------------------------------------------------------------------------
+
+
+def read_tables(
+    filename: str, content: bytes, settings: AppSettings
+) -> tuple[list[Table], list[str]]:
+    """The file's tables as the parser reads them, and what it said it left out."""
+
+    if not is_spreadsheet(filename):
+        raise TableQueryError(
+            f"'{filename}' is not a spreadsheet: calculations need XLSX, XLSM, ODS, CSV or TSV."
+        )
+    with collecting_tables() as tables, collect_parse_warnings() as warnings:
+        parse_document_bytes(filename, content, settings)
+    if not tables:
+        raise TableQueryError(f"'{filename}' has no table with rows under a header.")
+    # A sentence for a title or a header is cut: a result names both.
+    tables = [
+        replace(
+            each,
+            name=_plain(each.name)[:_NAME_CHARS],
+            header=[_plain(name)[:_NAME_CHARS] for name in each.header],
+        )
+        for each in tables
+    ]
+    # A workbook's numbers are stored; a text file's are as somebody wrote them.
+    tables = [
+        replace(each, decimal_comma=_writes_decimal_comma(each))
+        if each.separator
+        else replace(each, rows=[(number, _stored(row)) for number, row in each.rows])
+        for each in tables
+    ]
+    return tables, warnings
+
+
+def _stored(row: Sequence[str]) -> list[str]:
+    return [cell.stored if isinstance(cell, StoredCell) else cell for cell in row]
+
+
+_NAME_CHARS = 200
+_SAMPLES = 12
+_SAMPLE_CHARS = 40
+
+
+def describe_tables(
+    filename: str, content: bytes, settings: AppSettings
+) -> tuple[SheetColumns, ...]:
+    """What each sheet's columns are called and hold (runs in the parse process)."""
+
+    tables, _ = read_tables(filename, content, settings)
+    described = []
+    for table in tables:
+        columns = []
+        repeated = set()
+        for index, name in enumerate(_column_names(table)):
+            values = Counter(
+                value[:_SAMPLE_CHARS] for _, row in table.rows if (value := _cell(row, index))
+            )
+            if not values:
+                continue
+            numeric = all(parse_amount(value) is not None for value in values)
+            samples = [value for value, _ in values.most_common(3 if numeric else _SAMPLES)]
+            columns.append((name, tuple(samples)))
+            if values.most_common(1)[0][1] > 1:
+                repeated.add(name)
+        described.append(
+            SheetColumns(table.name, tuple(columns), len(table.rows), frozenset(repeated))
+        )
+    return tuple(described)
+
+
+def _column_names(table: Table) -> list[str]:
+    """Every column's name, as the indexed rows call it ("col3" without a header)."""
+
+    width = max([len(table.header), *(len(row) for _, row in table.rows)])
+    return [
+        _plain(table.header[index])
+        if index < len(table.header) and table.header[index].strip()
+        else f"col{index + 1}"
+        for index in range(width)
+    ]
+
+
+def _plain(text: str) -> str:
+    # "é" as one character, whether the file or the question wrote it as one or two.
+    return unicodedata.normalize("NFC", " ".join(text.split()))
+
+
+def _cell(row: Sequence[str], index: int) -> str:
+    return _plain(row[index]) if index < len(row) else ""
+
+
+# --- Numbers ---------------------------------------------------------------------------
+
+_SPACES_RE = re.compile(r"[\s\u00a0\u202f\u2009']")
+# "1 200" is a number; "10 20" is two, and 6'2 a height.
+_NOT_THOUSANDS_RE = re.compile(r"\d[\s\u00a0\u202f\u2009']+(?!\d{3}(?!\d))\d")
+# What may stand beside a number: a percent sign, a currency's sign or code.
+_UNIT_RE = re.compile(r"%|[$€£¥₹₩₽₺₪₫฿]|\b(?:[A-Z]{3}|kr\.?|zł|Kč)(?![A-Za-z])|(?<=\d)[A-Z]{3}\b")
+# "INV-100" is an identifier, not minus a hundred of a currency called INV.
+_IDENTIFIER_RE = re.compile(r"(?!EUR|USD|GBP|CHF|JPY|INR|CAD|AUD)[A-Z]{3}[-\u2212]\d")
+_POINT_RE = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+")
+_COMMA_RE = re.compile(r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?")
+_EXPONENT_RE = re.compile(r"\d(?:\.\d+)?[eE][+-]?\d{1,2}")
+# A comma that can only be a decimal one ("12,5", "1.234,56"), or only a thousands one.
+_SURELY_COMMA_RE = re.compile(r"\d,\d{1,2}$|\d,\d{4,}$|\.\d{3},\d|\.\d{3}\.\d{3}|^0,\d")
+_SURELY_POINT_RE = re.compile(r"\d\.\d{1,2}$|\d\.\d{4,}$|,\d{3}\.\d|,\d{3},\d{3}|^0\.\d|\.\d+[eE]")
+
+
+@dataclass(frozen=True)
+class Amount:
+    digits: str
+    negative: bool
+    unit: str
+
+
+def parse_amount(text: str) -> Amount | None:
+    """A cell's number, still in its own notation, and the sign beside it; None for text.
+    "(1,200)" is an accountant's -1,200."""
+
+    if not any(char.isdigit() for char in text) or _IDENTIFIER_RE.match(text):
+        return None
+    units = _UNIT_RE.findall(text)
+    if len(units) > 1:
+        return None
+    unitless = _UNIT_RE.sub(" ", text)
+    if _NOT_THOUSANDS_RE.search(unitless):
+        return None
+    bare = _SPACES_RE.sub("", unitless).replace("\u2212", "-")
+    negative = False
+    if bare.startswith("(") and bare.endswith(")"):
+        bare, negative = bare[1:-1], True
+    if bare[:1] in "+-" and bare[1:2] not in ("+", "-"):
+        negative, bare = negative != (bare[0] == "-"), bare[1:]
+    elif bare.endswith("-"):
+        negative, bare = not negative, bare[:-1]
+    if not any(pattern.fullmatch(bare) for pattern in (_POINT_RE, _COMMA_RE, _EXPONENT_RE)):
+        return None
+    return Amount(bare, negative, units[0].rstrip(".") if units else "")
+
+
+def _surely(amounts: Sequence[Amount]) -> tuple[bool, bool]:
+    """Whether some amount can only have a decimal comma, and some only a point."""
+
+    return (
+        any(_SURELY_COMMA_RE.search(amount.digits) for amount in amounts),
+        any(_SURELY_POINT_RE.search(amount.digits) for amount in amounts),
+    )
+
+
+def _decimal_comma(amounts: Sequence[Amount], column: str, table: Table) -> bool:
+    """Whether a column writes its decimals with a comma: "1.234" alone doesn't say, and
+    then the rest of the file does."""
+
+    comma, point = _surely(amounts)
+    if comma and point:
+        raise TableQueryError(
+            f"The numbers in '{column}' are written in two ways (1,234.5 and 1.234,5), so "
+            "they can't be added up safely."
+        )
+    if comma or point:
+        return comma
+    # A tab says neither how numbers are written; semicolons go with decimal commas, but
+    # also stand where "65,829" has its thousands comma: read as 65.829, a sum was a
+    # thousandth of the real one.
+    unclear = "."
+    if table.separator == ";":
+        unclear = "" if _votes(table) else ","
+    elif table.decimal_comma is not None:
+        unclear = ""
+    if unclear and any(
+        unclear in amount.digits and _ONE_GROUP_RE.fullmatch(amount.digits) for amount in amounts
+    ):
+        raise TableQueryError(
+            f"'{column}' has numbers like 1{unclear}234, and nothing in the file says whether "
+            "that is a thousand or a decimal."
+        )
+    return bool(table.decimal_comma)
+
+
+def _writes_decimal_comma(table: Table) -> bool | None:
+    """How a text file writes its numbers: as most of its columns surely do (one may hold
+    versions, "2.0"), else as its separator says: a program that writes decimal commas
+    puts semicolons between the cells. None when a tab says neither."""
+
+    votes = _votes(table)
+    if votes:
+        return votes > 0
+    return {";": True, ",": False}.get(table.separator)
+
+
+def _votes(table: Table) -> int:
+    """How many more columns surely write a decimal comma than a decimal point."""
+
+    votes = 0
+    for index in range(len(_column_names(table))):
+        cells = (_cell(row, index) for _, row in table.rows)
+        comma, point = _surely([a for cell in cells if cell and (a := parse_amount(cell))])
+        votes += comma - point
+    return votes
+
+
+# A spreadsheet keeps fifteen digits; past them is the float's noise (0.30000000000000004).
+_KEPT_DIGITS = 15
+
+
+def _value(amount: Amount, comma: bool) -> Decimal | None:
+    digits = amount.digits
+    digits = digits.replace(".", "").replace(",", ".") if comma else digits.replace(",", "")
+    try:
+        value = Decimal(digits)
+    except InvalidOperation:
+        return None
+    if "." in digits and len(value.as_tuple().digits) > _KEPT_DIGITS:
+        with localcontext() as context:
+            context.prec = _KEPT_DIGITS
+            value = +value
+    return -value if amount.negative else value
+
+
+_ONE_GROUP_RE = re.compile(r"[1-9]\d{0,2}[.,]\d{3}")
+
+
+def _asked_number(given: Amount, amounts: Sequence[Amount], comma: bool) -> Decimal | None:
+    """A number of the request, which whoever asks writes their own way: "more than
+    30,000" of a column that writes "44.382,24" is thirty thousand, not thirty. Read as the
+    column's when it can be either and the column has three decimals somewhere."""
+
+    if _ONE_GROUP_RE.fullmatch(given.digits):
+        mark = "," if comma else "."
+        if not any(re.search(rf"\{mark}\d{{3}}$", amount.digits) for amount in amounts):
+            digits = re.sub(r"[.,]", "", given.digits)
+            return _value(replace(given, digits=digits), False)
+    plain = _SURELY_POINT_RE.search(given.digits) is not None
+    pointless = _SURELY_COMMA_RE.search(given.digits) is not None
+    return _value(given, pointless or (comma and not plain))
+
+
+_CODES = {"$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR"}
+
+
+def _alike(unit: str, other: str) -> bool:
+    """Whether two amounts can be compared: "€" is "EUR", and a bare number any."""
+
+    return not unit or not other or _CODES.get(unit, unit) == _CODES.get(other, other)
+
+
+def _unit_of(amounts: Sequence[Amount], column: str) -> str:
+    """The one unit of a column's amounts, as first written. An amount without a sign
+    among euros is taken for euros; a plain 0.25 among percentages isn't one of them."""
+
+    first: dict[str, str] = {}
+    for amount in amounts:
+        first.setdefault(_CODES.get(amount.unit, amount.unit), amount.unit)
+    units = set(first.values())
+    named = units - {""}
+    if len(named) > 1 or (named == {"%"} and "" in units):
+        shown = ", ".join(sorted(unit or "no sign" for unit in units))
+        raise TableQueryError(
+            f"'{column}' mixes units ({shown}) in the rows asked about: filter it to one."
+        )
+    return next(iter(named), "")
+
+
+def _written(value: Decimal, unit: str) -> str:
+    """``value`` with thousands separated and its unit where the sheet puts it."""
+
+    text = f"{value:,f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+        whole, _, decimals = text.partition(".")
+        if unit and unit != "%" and len(decimals) == 1:
+            text = f"{whole}.{decimals}0"
+    if text in ("-0", ""):
+        text = "0"
+    if unit == "%":
+        return f"{text}%"
+    sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
+    if not unit:
+        return text
+    return f"{sign}{unit}{digits}" if len(unit) == 1 else f"{text} {unit}"
+
+
+# --- The calculation -------------------------------------------------------------------
+
+_TOTAL_ROW_RE = re.compile(
+    r"(?:(?:grand|overall|sub)[\s-]*)?totals?(?:\s+\d{4})?\s*:?|sub-?totals?\b.*|sums?\s*:?"
+    r"|gesamt(?:summe)?\s*:?|summe\s*:?|totale?\s*:?|total\s+g[ée]n[ée]ral\s*:?",
+    re.IGNORECASE,
+)
+
+
+# Under a table: "Source: ministry of labour", "* provisional".
+_FOOTNOTE_RE = re.compile(
+    r"(?:sources?|notes?|quellen?|hinweise?|generated|exported)\b.*|[*\u2020\u00b9].+",
+    re.IGNORECASE,
+)
+
+
+def _without_footnotes(
+    rows: Sequence[tuple[int, Sequence[str]]],
+) -> list[tuple[int, Sequence[str]]]:
+    kept = list(rows)
+    while kept:
+        filled = [cell for each in kept[-1][1] if (cell := _plain(each))]
+        if len(filled) != 1 or not _FOOTNOTE_RE.fullmatch(filled[0]):
+            break
+        kept.pop()
+    return kept
+
+
+# Excel's own subtotals and a pivot table's: "North Total", "Total North".
+_BEFORE_TOTAL_RE = re.compile(r"(.+?)\s+(?:sub)?total", re.IGNORECASE)
+_AFTER_TOTAL_RE = re.compile(r"(?:sub)?total\s+(.+)", re.IGNORECASE)
+
+
+def _totalled(label: str) -> list[str]:
+    """What a label could be the total of: "North" for "North Total" and "Total North"."""
+
+    found = (each.fullmatch(label) for each in (_BEFORE_TOTAL_RE, _AFTER_TOTAL_RE))
+    return [match[1].casefold() for match in found if match]
+
+
+# A word like "Total" that is one of a column's own values ("Partial", "Total") isn't
+# checked against the rows above it for ever.
+_MAX_FAILED_TOTALS = 20
+
+
+def _total_rows(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
+    """The numbers of the rows that are totals of others: one named after a value above it
+    in the same column ("North Total" under North; "Total Energies" is a company), one
+    labelled "Total" that ends the table or adds up rows above it (elsewhere the word can
+    be a value: "Partial", "Total"), and a last row with only sums. Where most rows with
+    the word add nothing up, one that does is chance, unless it is the last. The rows
+    that say an average or the like are theirs too (``_statistic_rows``)."""
+
+    found = _statistic_rows(rows)
+    if found:
+        return found | _total_rows([each for each in rows if each[0] not in found])
+    seen: list[set[str]] = [set() for _ in range(max((len(row) for _, row in rows), default=0))]
+    ending = _ending_totals(rows)
+    # By column: rows with "Total" there that add up, and how many don't.
+    summing: dict[int, list[int]] = {}
+    failed: Counter[int] = Counter()
+    tried = 0
+    for index, (number, row) in enumerate(rows):
+        first = True
+        for at, each in enumerate(row):
+            cell = _plain(each)
+            if not cell:
+                continue
+            if parse_amount(cell) is not None:
+                break
+            if any(name in seen[at] for name in _totalled(cell)) or (first and index in ending):
+                found.add(number)
+                break
+            if _TOTAL_ROW_RE.fullmatch(cell):
+                ends = index == len(rows) - 1
+                if (ends or tried < _MAX_FAILED_TOTALS) and _sums_group(rows, index, at, found):
+                    found.add(number)
+                    if not ends:
+                        summing.setdefault(at, []).append(number)
+                    break
+                tried += 1
+                failed[at] += 1
+            seen[at].add(cell.casefold())
+            first = False
+    for at, numbers in summing.items():
+        if failed[at] > len(numbers):
+            found.difference_update(numbers)
+    left = [(number, row) for number, row in rows if number not in found]
+    if len(left) >= 3 and not _cell(left[-1][1], 0) and all(_cell(row, 0) for _, row in left[:-1]):
+        *others, (number, last) = left
+        filled = [at for at in range(len(last)) if _cell(last, at)]
+        if filled and all(_adds_up([row for _, row in others], last, at) for at in filled):
+            found.add(number)
+    return found
+
+
+def sums_up(label: str) -> bool:
+    """Whether a cell names a total or another statistic, not a value of its column."""
+
+    return _TOTAL_ROW_RE.fullmatch(label) is not None or bool(_statistic_label([label]))
+
+
+def _row_label(row: Sequence[str]) -> str:
+    return next((cell.casefold() for each in row if (cell := _plain(each))), "")
+
+
+# What a row under a table says about the rows above it, other than their total.
+_STATISTICS: dict[str, Callable[[Sequence[Decimal]], Decimal]] = {
+    "average": lambda values: sum(values, Decimal(0)) / len(values),
+    "median": statistics.median,
+    "maximum": max,
+    "minimum": min,
+    "count": lambda values: Decimal(len(values)),
+}
+_STATISTIC_LABELS = {
+    **dict.fromkeys(
+        ("average", "avg", "avg.", "mean", "durchschnitt", "mittelwert", "moyenne", "promedio"),
+        "average",
+    ),
+    "median": "median",
+    **dict.fromkeys(("maximum", "max", "max."), "maximum"),
+    **dict.fromkeys(("minimum", "min", "min."), "minimum"),
+    "count": "count",
+}
+
+
+# Names as well: one of these alone under a list of people is a person.
+_ALSO_NAMES = frozenset(("max", "max.", "min", "min."))
+
+
+# More labelled rows in a row than a table is summed up with are the table's own.
+_MAX_ENDING = 12
+
+
+def _statistic_label(row: Sequence[str]) -> str:
+    """The row's label when it names a statistic, else ""."""
+
+    label = _row_label(row).rstrip(" :")
+    return label if label in _STATISTIC_LABELS else ""
+
+
+def _statistic_rows(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
+    """The numbers of the rows a table ends with that say its average, median, largest,
+    smallest or count, among any totals: added up with the rest, an "Average" of 7 under
+    5, 7 and 9 made their sum 28. Every figure in the row has to be right, and a total
+    beside it mustn't count the row in: "Average" can be a rating, Max a person."""
+
+    start = len(rows)
+    while start and (
+        _statistic_label(rows[start - 1][1])
+        or _TOTAL_ROW_RE.fullmatch(_row_label(rows[start - 1][1]))
+    ):
+        start -= 1
+        if len(rows) - start > _MAX_ENDING:
+            return set()  # a metrics export: "Max", "Min", ... name its data
+    # The last person listed may be a Max, above the rows that do sum the table up: the
+    # ending is the longest one whose every statistic is right for the rows above it.
+    for at in range(start, len(rows)):
+        said = [(label, row) for _, row in rows[at:] if (label := _statistic_label(row))]
+        over = [row for _, row in rows[:at]]
+        if said and all(
+            _says(over, row, _STATISTICS[_STATISTIC_LABELS[label]]) for label, row in said
+        ):
+            start = at
+            break
+    above = [row for _, row in rows[:start]]
+    ending = rows[start:]
+    totals = [row for _, row in ending if not _statistic_label(row)]
+    if len(above) < 2:
+        return set()
+
+    def totalled(values: Sequence[Sequence[str]]) -> bool:
+        return any(_adds_up(values, total, at) for total in totals for at in range(len(total)))
+
+    without = totalled(above)
+    found: set[int] = set()
+    for number, row in ending:
+        label = _statistic_label(row)
+        if not label or not _says(above, row, _STATISTICS[_STATISTIC_LABELS[label]]):
+            continue
+        if not without:
+            alone = len(ending) - len(totals) == 1
+            if totalled([*above, row]) or (alone and (label in _ALSO_NAMES or len(above) < 3)):
+                continue
+        found.add(number)
+    return found
+
+
+def _says(
+    rows: Sequence[Sequence[str]],
+    said: Sequence[str],
+    statistic: Callable[[Sequence[Decimal]], Decimal],
+) -> bool:
+    """Whether every number of ``said`` is ``statistic`` of its column in ``rows``, rounded
+    to the decimals it is written with; read either way."""
+
+    figures = {at: shown for at in range(len(said)) if (shown := parse_amount(_cell(said, at)))}
+
+    def right(at: int, shown: Amount) -> bool:
+        amounts = [amount for row in rows if (amount := parse_amount(_cell(row, at)))]
+        for comma in (False, True):
+            figure = _value(shown, comma)
+            values = [each for a in amounts if (each := _value(a, comma)) is not None]
+            if figure is None or not values:
+                continue
+            place = Decimal(1).scaleb(min(int(figure.as_tuple().exponent), 0))
+            with localcontext() as context:
+                context.prec = 60
+                exact = statistic(values)
+                if figure in (
+                    exact.quantize(place, ROUND_HALF_UP),
+                    exact.quantize(place, ROUND_HALF_EVEN),
+                ):
+                    return True
+        return False
+
+    return bool(figures) and all(right(at, shown) for at, shown in figures.items())
+
+
+def _ending_totals(rows: Sequence[tuple[int, Sequence[str]]]) -> set[int]:
+    """The positions of the total rows a table ends with ("Subtotal",
+    "Total"), when each label is there once: several "Total" rows are a value's."""
+
+    ending: set[int] = set()
+    for index in range(len(rows) - 1, -1, -1):
+        if not _TOTAL_ROW_RE.fullmatch(_row_label(rows[index][1])):
+            break
+        ending.add(index)
+    times = Counter(_row_label(row) for _, row in rows)
+    ending = {index for index in ending if times[_row_label(rows[index][1])] == 1}
+    if len(ending) > 1:
+        # The last one says what the others are: rows it counts in are values.
+        *before, (_, last) = rows
+        others = [row for index, (_, row) in enumerate(before) if index not in ending]
+        figures = [at for at in range(len(last)) if parse_amount(_cell(last, at))]
+        if any(_adds_up([row for _, row in before], last, at) for at in figures) and not any(
+            _adds_up(others, last, at) for at in figures
+        ):
+            return {len(rows) - 1}
+    return ending
+
+
+def _sums_group(
+    rows: Sequence[tuple[int, Sequence[str]]], index: int, at: int, totals: set[int]
+) -> bool:
+    """Whether a figure of row ``index`` is the sum of the rows just above that share its
+    cells before column ``at``: those since the last total, or all of them."""
+
+    row = rows[index][1]
+    since: list[Sequence[str]] | None = None
+    group: list[Sequence[str]] = []
+    figures = [each for each in range(at + 1, len(row)) if parse_amount(_cell(row, each))]
+    for position in range(index - 1, -1, -1):
+        number, above = rows[position]
+        if any(_cell(row, each) not in ("", _cell(above, each)) for each in range(at)):
+            break
+        if number not in totals:
+            group.append(above)
+        elif since is None:
+            since = list(group)
+            if any(_adds_up(since, row, each) for each in figures):
+                return True
+    return any(_adds_up(group, row, each) for each in figures)
+
+
+def _adds_up(rows: Sequence[Sequence[str]], total: Sequence[str], at: int) -> bool:
+    """Whether column ``at`` of ``total`` is the sum of ``rows``', read either way."""
+
+    amounts = [parse_amount(_cell(row, at)) for row in (*rows, total)]
+    for comma in (False, True):
+        *values, said = [_value(amount, comma) if amount else None for amount in amounts]
+        if said and sum((value for value in values if value), Decimal(0)) == said:
+            return True
+    return False
+
+
+def calculate(
+    query: TableQuery,
+    filename: str,
+    content: bytes,
+    settings: AppSettings,
+    *,
+    max_groups: int = MAX_GROUPS,
+) -> TableResult:
+    """Work ``query`` out over ``filename`` (runs in the parse process)."""
+
+    if len(query.filters) > MAX_FILTERS:
+        raise TableQueryError(f"At most {MAX_FILTERS} filters.")
+    if query.column is None and query.operation != "count":
+        raise TableQueryError(f"Name the column to take the {query.operation} of.")
+    if query.group_by_period is not None and query.group_by is None:
+        raise TableQueryError(f"Name the column of dates to group by {query.group_by_period}.")
+    tables, notes = read_tables(filename, content, settings)
+    table = _table_for(query, tables, filename)
+    names = _column_names(table)
+    column = None if query.column is None else _position(query.column, names, table)
+    group = None if query.group_by is None else _position(query.group_by, names, table)
+    tests = [(_position(each.column, names, table), each) for each in query.filters]
+    for index in (column, group, *(at for at, _ in tests)):
+        if index is not None and index in table.unsaved_columns:
+            raise TableQueryError(
+                f"'{names[index]}' holds formulas without a saved value: open the file in a "
+                "spreadsheet program and save it, then upload it again."
+            )
+    matches = [(_test_for(each, index, table), index) for index, each in tests]
+    table_rows = _without_footnotes(table.rows) if len(names) > 1 else table.rows
+    total_rows = _total_rows(table_rows)
+    rows: list[tuple[int, Sequence[str]]] = []
+    left_out: list[tuple[int, Sequence[str]]] = []
+    for number, row in table_rows:
+        if all(test(_cell(row, index)) for test, index in matches):
+            (left_out if number in total_rows else rows).append((number, row))
+    asks_for_one = any(
+        _TOTAL_ROW_RE.fullmatch(value := _plain(each.value))
+        or _totalled(value)
+        or _statistic_label([value])
+        for each in query.filters
+        if each.test in ("equals", "contains")
+    )
+    if asks_for_one and not rows:
+        rows, left_out = left_out, []  # "Region is Grand Total": the total row itself
+
+    counted = _values(query, rows, column, names, table)
+    used = [(number, row, value) for (number, row), value in counted if value is not None]
+    unit = ""
+    if query.operation != "count" and column is not None:
+        amounts = [a for _, row in rows if (a := parse_amount(_cell(row, column))) is not None]
+        unit = _unit_of(amounts, names[column])
+    groups: tuple[GroupResult, ...] = ()
+    if group is not None:
+        if query.group_by_period is not None and not any(
+            _date(_cell(row, group)) for _, row in table_rows
+        ):
+            raise TableQueryError(
+                f"'{names[group]}' has no dates written YYYY-MM-DD to group by "
+                f"{query.group_by_period}."
+            )
+        groups = _grouped(query, counted, group, unit, names[group], max_groups)
+    return TableResult(
+        filename=filename,
+        sheet=table.name,
+        # The names as the sheet has them, whatever case they were asked in.
+        query=TableQuery(
+            operation=query.operation,
+            column=None if column is None else names[column],
+            sheet=table.name,
+            filters=tuple(
+                TableFilter(names[index], each.test, each.value) for index, each in tests
+            ),
+            group_by=None if group is None else names[group],
+            group_by_period=query.group_by_period,
+        ),
+        value=_work_out(query.operation, [value for _, _, value in used], unit),
+        rows_matched=len(rows),
+        rows_skipped=len(rows) - len(used),
+        total_rows=len(left_out),
+        rows=row_ranges([number for number, _, _ in used]),
+        page=table.page,
+        groups=groups,
+        held_by=_held_by(query, used, names),
+        notes=tuple(notes),
+    )
+
+
+Counted = list[tuple[tuple[int, Sequence[str]], Decimal | None]]
+
+
+def _values(
+    query: TableQuery,
+    rows: Sequence[tuple[int, Sequence[str]]],
+    column: int | None,
+    names: Sequence[str],
+    table: Table,
+) -> Counted:
+    """Each row with what it adds: its number, or for a count 1 (0 rows with the cell
+    empty). None: it is skipped."""
+
+    if query.operation == "count":
+        return [
+            (row, Decimal(1) if column is None or _cell(row[1], column) else None) for row in rows
+        ]
+    assert column is not None
+    amounts = [parse_amount(_cell(row, column)) for _, row in rows]
+    comma = _decimal_comma([amount for amount in amounts if amount], names[column], table)
+    return [
+        (row, None if amount is None else _value(amount, comma))
+        for row, amount in zip(rows, amounts, strict=True)
+    ]
+
+
+def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str | None:
+    if operation == "count":
+        return f"{len(values):,}"
+    if not values:
+        return None
+    with localcontext() as context:
+        context.prec = 60
+        if operation == "min":
+            return _written(min(values), unit)
+        if operation == "max":
+            return _written(max(values), unit)
+        if operation == "sum":
+            return _written(sum(values, Decimal(0)), unit)
+        average = _middle(operation, values)
+        # No more decimals than are worth reading, and never fewer than the sheet has.
+        places = max(2, *(-int(value.as_tuple().exponent) for value in values))
+        if average:
+            # One fault in 1,000 rows is 0.001, not an "exact" 0.
+            places = max(places, 1 - average.adjusted())
+        return _written(round(average, min(places, 10)), unit)
+
+
+def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
+    """The average or the median of ``values``."""
+
+    if operation == "median":
+        return statistics.median(values)
+    return sum(values, Decimal(0)) / len(values)
+
+
+NO_DATE = "(no date)"
+
+
+def in_period(at: datetime.date, period: Period) -> str:
+    """The month, quarter or year of a date: "2026-03", "2026-Q1", "2026"."""
+
+    if period == "month":
+        return f"{at.year:04d}-{at.month:02d}"
+    if period == "quarter":
+        return f"{at.year:04d}-Q{(at.month + 2) // 3}"
+    return f"{at.year:04d}"
+
+
+def _grouped(
+    query: TableQuery, counted: Counted, group: int, unit: str, name: str, max_groups: int
+) -> tuple[GroupResult, ...]:
+    shown: dict[str, str] = {}
+    members: dict[str, list[Decimal]] = {}
+    for (_, row), value in counted:
+        label = _cell(row, group)
+        if query.group_by_period is not None:
+            # A row without a date is still a row of the sheet, and is shown as such.
+            at = _date(label)
+            label = in_period(at, query.group_by_period) if at is not None else NO_DATE
+        key = label.casefold()
+        shown.setdefault(key, label or "(empty)")
+        members.setdefault(key, [])
+        if value is not None:
+            members[key].append(value)
+    if len(members) > max_groups:
+        raise TableQueryError(
+            f"'{name}' has {len(members)} different values; at most {max_groups} groups."
+        )
+    # The largest first, whatever they are worked out as: "which region sold most".
+    ranked = sorted(
+        members.items(), key=lambda each: _ranking(query.operation, each[1]), reverse=True
+    )
+    return tuple(
+        GroupResult(shown[key], _work_out(query.operation, values, unit), len(values))
+        for key, values in ranked
+    )
+
+
+def _ranking(operation: Operation, values: Sequence[Decimal]) -> tuple[bool, Decimal]:
+    """Where a group comes among the others; one without numbers comes last."""
+
+    if not values:
+        return operation == "count", Decimal(0)
+    if operation in ("min", "max"):
+        return True, min(values) if operation == "min" else max(values)
+    if operation in ("average", "median"):
+        return True, _middle(operation, values)
+    return True, sum(values, Decimal(0))
+
+
+_HELD_BY = 3
+_ROW_CHARS = 300
+
+
+def _held_by(
+    query: TableQuery,
+    used: Sequence[tuple[int, Sequence[str], Decimal]],
+    names: Sequence[str],
+) -> tuple[str, ...]:
+    if query.operation not in ("min", "max") or query.group_by is not None or not used:
+        return ()
+    best = (min if query.operation == "min" else max)(value for _, _, value in used)
+    rows = [row for _, row, value in used if value == best][:_HELD_BY]
+    return tuple(
+        "; ".join(
+            f"{name}: {cell}" for index, name in enumerate(names) if (cell := _cell(row, index))
+        )[:_ROW_CHARS]
+        for row in rows
+    )
+
+
+def _table_for(query: TableQuery, tables: Sequence[Table], filename: str) -> Table:
+    if query.sheet is not None:
+        wanted = _plain(query.sheet)[:_NAME_CHARS].casefold()
+        found = [table for table in tables if _plain(table.name).casefold() == wanted]
+        if not found:
+            raise TableQueryError(f"'{filename}' has no sheet '{query.sheet}': {_listed(tables)}.")
+        return found[0]
+    if len(tables) == 1:
+        return tables[0]
+    needed = [query.column, query.group_by, *(each.column for each in query.filters)]
+    fitting = [
+        table
+        for table in tables
+        if all(
+            _plain(name)[:_NAME_CHARS].casefold()
+            in {each.casefold() for each in _column_names(table)}
+            for name in needed
+            if name is not None
+        )
+    ]
+    if len(fitting) != 1:
+        raise TableQueryError(f"Name the sheet of '{filename}': {_listed(tables)}.")
+    return fitting[0]
+
+
+def _listed(tables: Sequence[Table]) -> str:
+    return "it has " + ", ".join(f"'{table.name}'" for table in tables[:20])
+
+
+def _position(name: str, names: Sequence[str], table: Table) -> int:
+    asked = _plain(name)[:_NAME_CHARS]
+    for wanted, among in (
+        (asked, list(names)),
+        (asked.casefold(), [each.casefold() for each in names]),
+    ):
+        found = [index for index, each in enumerate(among) if each == wanted]
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            raise TableQueryError(f"'{table.name}' has {len(found)} columns named '{name}'.")
+    listed = ", ".join(f"'{each}'" for each in names[:40])
+    raise TableQueryError(f"'{table.name}' has no column '{name}': it has {listed}.")
+
+
+def _test_for(each: TableFilter, index: int, table: Table) -> Callable[[str], bool]:
+    """``each`` as a function of a cell's text. Numbers compare as numbers, dates as
+    dates, and anything else can only be equal or contained."""
+
+    wanted = _plain(each.value)
+    folded = wanted.casefold()
+    if each.test == "contains":
+        return lambda cell: folded in cell.casefold()
+    cells = [cell for _, row in table.rows if (cell := _cell(row, index))]
+    amounts = [amount for cell in cells if (amount := parse_amount(cell)) is not None]
+    # The value is written by whoever asks: read as the column writes its numbers, or
+    # plainly when it can only be plain ("12.5" asked of a column of "12,5").
+    given = parse_amount(wanted)
+    # "Is not n/a" compares no numbers, however the column writes them.
+    comma = given is not None and _decimal_comma(amounts, each.column, table)
+    limit: Decimal | None = None
+    if given is not None:
+        limit = _asked_number(given, amounts, comma)
+
+    def number(cell: str) -> Decimal | None:
+        amount = parse_amount(cell)
+        # "More than USD 100" says nothing about a cell of EUR 150.
+        if amount is None or given is None or not _alike(amount.unit, given.unit):
+            return None
+        return _value(amount, comma)
+
+    day = _date(wanted)
+
+    def as_asked(at: datetime.datetime) -> datetime.datetime:
+        # Asked for a day, a cell with a time counts by its day.
+        return at if len(wanted) > 10 else at.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    no_dates = day is not None and not any(_date(cell) for cell in cells)
+    if no_dates and not any(folded == cell.casefold() for cell in cells):
+        raise TableQueryError(f"'{each.column}' has no dates written YYYY-MM-DD to compare.")
+
+    if each.test in ("equals", "not_equals"):
+        same = each.test == "equals"
+
+        def equal(cell: str) -> bool:
+            if cell.casefold() == folded:
+                return same
+            if day is not None and (at := _date(cell)) is not None:
+                return (as_asked(at) == day) == same
+            amount = parse_amount(cell)
+            if amount is None or given is None or limit is None:
+                return not same
+            # "EUR 100" isn't "USD 100"; a bare 100 is either.
+            alike = _alike(amount.unit, given.unit)
+            return (alike and _value(amount, comma) == limit) == same
+
+        return equal
+
+    compare: Callable[[Any, Any], bool] = {
+        "greater": lambda a, b: a > b,
+        "greater_or_equal": lambda a, b: a >= b,
+        "less": lambda a, b: a < b,
+        "less_or_equal": lambda a, b: a <= b,
+    }[each.test]
+    if day is not None:
+        return lambda cell: (at := _date(cell)) is not None and compare(as_asked(at), day)
+    if limit is None or given is None:
+        raise TableQueryError(f"'{each.value}' is neither a number nor a date (YYYY-MM-DD).")
+    if not any(_alike(amount.unit, given.unit) for amount in amounts):
+        raise TableQueryError(f"'{each.column}' has no numbers to compare with {each.value}.")
+    return lambda cell: (value := number(cell)) is not None and compare(value, limit)
+
+
+def _date(text: str) -> datetime.datetime | None:
+    if not re.match(r"\d{4}-\d{2}-\d{2}", text):
+        return None
+    try:
+        return datetime.datetime.fromisoformat(text).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+_MAX_RANGES = 20
+
+
+def row_ranges(numbers: Sequence[int]) -> str:
+    """``[4, 5, 6, 9]`` as "4-6, 9" (the first _MAX_RANGES ranges)."""
+
+    ranges: list[list[int]] = []
+    for number in numbers:
+        if ranges and number == ranges[-1][1] + 1:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    shown = [f"{a}" if a == b else f"{a}-{b}" for a, b in ranges[:_MAX_RANGES]]
+    return ", ".join(shown) + (", …" if len(ranges) > _MAX_RANGES else "")
+
+
+def describe_query(query: TableQuery) -> str:
+    """``query`` in words: sum of "Q1" where "Region" is "North", for each "Month"."""
+
+    said = _OPERATION_WORDS[query.operation]
+    if query.column is not None:
+        joined = "with a value in" if query.operation == "count" else "of"
+        said += f' {joined} "{query.column}"'
+    if query.filters:
+        said += " where " + " and ".join(
+            f'"{each.column}" {_TEST_WORDS[each.test]} "{each.value}"' for each in query.filters
+        )
+    if query.group_by is None:
+        return said
+    period = f"{query.group_by_period} of " if query.group_by_period else ""
+    return f'{said}, for each {period}"{query.group_by}"'
+
+
+_DESCRIBED_GROUPS = 50
+
+
+def describe_result(result: TableResult) -> str:
+    """The result in words, a plain statement first: put as "Calculated from every row:
+    sum of ... = ...", llama3.1:8b set it aside and added up the rows it was shown."""
+
+    what, value = describe_query(result.query), result.value
+    said = [f"The {what} is {value}." if value else f"The {what} has no numbers."]
+    if result.groups and result.query.group_by_period:
+        said = _described_periods(what, result.groups)
+    elif result.groups:
+        shown = result.groups[:_DESCRIBED_GROUPS]
+        listed = [f"{group.group}: {group.value or 'no numbers'}" for group in shown]
+        if len(result.groups) > len(shown):
+            # "Which one has the lowest": the end of a long list is still said.
+            last = result.groups[-1]
+            listed.append(
+                f"and {len(result.groups) - len(shown)} more, the smallest being "
+                f"{last.group}: {last.value or 'no numbers'}"
+            )
+        said = [f"The {what}, largest first: {'; '.join(listed)}."]
+    if result.groups and value and result.query.operation in ("sum", "count"):
+        # No average of all rows beside each product's: as "All together: 54.17",
+        # llama3.1:8b, and once gpt-4o-mini, gave it for "the average price per product".
+        said.append(f"The grand total is {value}.")
+    if result.held_by:
+        rows = " and the row ".join(f"({row})" for row in result.held_by)
+        said.append(f"It is in the row {rows}.")
+    counted = f"{result.rows_used} row{'' if result.rows_used == 1 else 's'} used"
+    if result.rows_skipped:
+        what_for = "value" if result.query.operation == "count" else "number"
+        counted += f", {result.rows_skipped} without a {what_for} skipped"
+    if result.total_rows:
+        counted += f"; {result.total_rows} total row{'s' * (result.total_rows > 1)} left out"
+    said.append(
+        f'This is exact: calculated from every row of the sheet "{result.sheet}" ({counted}).'
+    )
+    return " ".join(said)
+
+
+def _described_periods(what: str, groups: Sequence[GroupResult]) -> list[str]:
+    """Months, quarters or years in their own order, and which was the largest: "revenue
+    per month" is read as a course of time, "the best month" as one of them."""
+
+    def shown(group: GroupResult) -> str:
+        return f"{group.group}: {group.value or 'no numbers'}"
+
+    ordered = sorted(groups, key=lambda group: (group.group == NO_DATE, group.group))
+    listed = [shown(group) for group in ordered[-_DESCRIBED_GROUPS:]]
+    if len(ordered) > len(listed):
+        listed.insert(0, f"{len(ordered) - len(listed)} earlier ones left out")
+    said = [f"The {what}, in order: {'; '.join(listed)}."]
+    # ``groups`` is largest first.
+    ranked = [group for group in groups if group.value and group.group != NO_DATE]
+    if len(ranked) > 1:
+        said.append(f"The largest is {shown(ranked[0])}. The smallest is {shown(ranked[-1])}.")
+    return said
+
+
+def as_calculation(result: TableResult) -> Calculation:
+    return Calculation(
+        query=result.query,
+        value=result.value,
+        rows_used=result.rows_used,
+        rows_skipped=result.rows_skipped,
+        text=describe_result(result),
+    )

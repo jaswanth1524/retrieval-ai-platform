@@ -1,4 +1,5 @@
 // Whether the document a citation points at is still the one the answer was drawn from.
+import { onServerClock } from './serverClock';
 
 /** Why a cited source may no longer say what the answer quoted. */
 export type SourceChange = 'deleted' | 'changed';
@@ -22,7 +23,7 @@ export function sourceChange(
   const document = documents[filename];
   if (!document) return 'deleted';
   // Seconds in the listing, milliseconds on the turn.
-  if (typeof document.uploadedAt === 'number' && document.uploadedAt * 1000 > answeredAtMs) {
+  if (typeof document.uploadedAt === 'number' && document.uploadedAt * 1000 > onServerClock(answeredAtMs)) {
     return 'changed';
   }
   return null;

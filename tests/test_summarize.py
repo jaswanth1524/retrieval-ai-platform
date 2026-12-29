@@ -335,7 +335,7 @@ def test_compare_reads_both_documents_and_asks_for_the_comparison() -> None:
     assert len(generator.calls) == 1
     prompt = generator.calls[-1][-1]["content"]
     assert 'Compare the documents "a.txt" and "b.txt"' in prompt
-    assert "where they differ" in prompt
+    assert "a.txt: … [n]; b.txt: … [n]" in prompt
     assert [source.filename for source in result.grounded.sources] == ["a.txt", "b.txt"]
 
 
@@ -609,7 +609,7 @@ class NotesRecorder(SlowNotes):
 def test_notes_for_several_documents_say_the_others_are_read_separately() -> None:
     # A part shows one document while a compare/brief task names all of them; told
     # nothing more, gpt-4o-mini answered NOTHING RELEVANT for every part.
-    marker = "the others are read separately"
+    marker = "Other documents are read separately"
     settings = _settings(llm_provider="ollama", summary_batch_chars=3000)
     repository = FakeRepository(
         {name: [_payload(name, n, "w" * 1200) for n in range(1, 7)] for name in ("a.txt", "b.txt")}
@@ -619,6 +619,10 @@ def test_notes_for_several_documents_say_the_others_are_read_separately() -> Non
     list(_summarizer(repository, generator, settings).summarize_stream(request))
     assert len(generator.notes_prompts) >= 2
     assert all(marker in prompt for prompt in generator.notes_prompts)
+    # Told to compare both while shown one, it wrote the other's excerpts itself.
+    for prompt in generator.notes_prompts:
+        assert ("a.txt" in prompt) != ("b.txt" in prompt)
+        assert "Compare" not in prompt
 
     generator = NotesRecorder()
     request = SummaryRequest(mode="summarize", filenames=("long.txt",))
@@ -762,8 +766,10 @@ def test_combined_notes_are_cut_to_their_weighted_share_of_the_budget() -> None:
         block.split(" of 20:\n", 1)[1] for block in prompt.split("\n\n") if " of 20:" in block
     ]
     assert len(bodies) == 20
-    # 100 weighted characters each (plus the " …" marking the cut), never 400 raw ones.
-    assert all(weighted_length(body.removesuffix(" …")) <= 100 for body in bodies)
+    # 100 weighted characters each (plus the " …" marking the cut), never 400 raw ones;
+    # what one can't use of its share goes to the next.
+    weights = [weighted_length(body.removesuffix(" …")) for body in bodies]
+    assert sum(weights) <= 2000 and max(weights) <= 110
 
 
 def test_combined_notes_of_several_documents_name_their_source_numbers() -> None:
@@ -944,3 +950,26 @@ def test_sources_are_numbered_once_across_documents_and_parts() -> None:
 
     assert selected == [a1, a2, b1]
     assert numbered == [("a.txt", [[(1, a1)], [(2, a2)]]), ("b.txt", [[(3, b1)]])]
+
+
+def test_notes_cut_to_fit_the_final_prompt_are_reported() -> None:
+    texts = [f"Passage {index} " + "word " * 150 for index in range(1, 4)]  # a part each
+    repository = FakeRepository(
+        {"a.txt": [_payload("a.txt", index, text) for index, text in enumerate(texts, 1)]}
+    )
+    settings = _settings(
+        llm_provider="openai_compatible",
+        openai_compatible_base_url="http://localhost:1/v1",
+        openai_compatible_model="m",
+        summary_batch_chars=1000,
+    )
+    request = SummaryRequest(mode="summarize", filenames=("a.txt",))
+    long_note = "The figure is 7 [1]. " * 60
+    cut = _summarizer(
+        repository, ScriptedGenerator(notes=[long_note, "B [2].", long_note]), settings
+    )
+    assert cut.summarize(request).notes_truncated == 2
+    whole = _summarizer(
+        repository, ScriptedGenerator(notes=["A [1].", "B [2].", "C [3]."]), settings
+    )
+    assert whole.summarize(request).notes_truncated == 0

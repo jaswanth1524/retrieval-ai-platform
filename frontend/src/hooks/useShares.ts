@@ -7,6 +7,7 @@ import { copyText } from '../utils/clipboard';
 import { parseShareLink, sharedTurns, shareLinkUrl } from '../utils/shares';
 import { useStableHandler } from './useStableHandler';
 import type { UseToastsResult } from './useToasts';
+import { sliceWhole } from '../utils/text';
 
 interface SharesOptions {
   /** SHARES_ENABLED: off, nothing is offered (a #s= link still says why it can't open). */
@@ -51,7 +52,7 @@ export function useShares({ enabled, turns, conversationTitle, pushToast }: Shar
       try {
         // The server reads each cited passage's text from the index itself.
         const share = await api.createShare({
-          title: title.slice(0, 200) || 'Shared answer',
+          title: sliceWhole(title, 200) || 'Shared answer',
           turns: shared,
         });
         const link = shareLinkUrl(share.id, window.location);

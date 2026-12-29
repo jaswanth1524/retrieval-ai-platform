@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { getWorkspace } from '../../api/client';
-import { EMPTY_SCOPE, conversationWorkspace } from '../chatPersistence';
+import { EMPTY_SCOPE, conversationWorkspace, nextEdit } from '../chatPersistence';
 import type { ChatStorageV2, ConversationScope } from '../chatPersistence';
 
 export interface ConversationScopes {
@@ -27,7 +27,7 @@ export function useConversationScopes(
             ? {
                 ...conversation,
                 scope: typeof next === 'function' ? next(conversation.scope ?? EMPTY_SCOPE) : next,
-                editedAt: Date.now(),
+                editedAt: nextEdit(conversation),
               }
             : conversation,
         ),
@@ -73,7 +73,7 @@ export function useConversationScopes(
             // "Also search" isn't about these documents: it stays.
             ...(workspaces?.length ? { workspaces } : {}),
           },
-          editedAt: Date.now(),
+          editedAt: nextEdit(conversation),
         };
       });
       return changed ? { ...prev, conversations } : prev;

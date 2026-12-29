@@ -1,12 +1,12 @@
-"""Email (.eml) parsing: headers plus the message body; attachments are skipped."""
+"""Email (.eml) parsing: headers, the message body, then what is attached to it."""
 
 from __future__ import annotations
 
-import logging
 from email import policy
 from email.message import EmailMessage, MIMEPart
 from email.parser import BytesParser
 
+from api.parsers.attachments import Attachment, attachment_sections
 from api.parsers.common import (
     DEFAULT_SECTION,
     DocumentParseError,
@@ -18,8 +18,6 @@ from api.parsers.common import (
 )
 from api.parsers.html import parse_html_document
 from api.parsers.text import declared_html_charset, read_text
-
-logger = logging.getLogger(__name__)
 
 _HEADERS = ("Subject", "From", "To", "Cc", "Date")
 # A text part's charset when it names none that says anything (the last is how a mailer
@@ -33,8 +31,8 @@ def parse_eml_document(filename: str, content: bytes) -> list[DocumentSection]:
     The headers come first, as their own section, so "who sent the invoice" and "when"
     are answerable and citable. The body prefers the plain-text part and falls back to
     the HTML one (through the HTML parser); a message of several parts has each read.
-    The subject is the section label of a plain-text body. Attachments are not indexed;
-    their count is logged.
+    The subject is the section label of a plain-text body. Attachments and forwarded
+    messages follow as sections of their own (``parsers.attachments``).
     """
 
     try:
@@ -92,9 +90,9 @@ def _message_sections(filename: str, message: EmailMessage) -> list[DocumentSect
                 DocumentSection(filename=filename, page=1, section=label, text=normalize_text(text))
             )
 
-    attachments = sum(1 for _ in message.iter_attachments())
-    if attachments:
-        logger.info("Email %s: %d attachment(s) not indexed.", filename, attachments)
+    sections.extend(
+        attachment_sections(filename, [_attachment(part) for part in _attached(message)])
+    )
     if not sections:
         raise EmptyDocumentError(f"Email '{filename}' has no extractable text.")
     return sections
@@ -121,6 +119,49 @@ def _bodies(part: MIMEPart) -> list[MIMEPart]:
         # Some mailers send a blank plain part beside the real HTML one.
         body = part.get_body(preferencelist=("html",)) or body
     return [body] if body is not None else []
+
+
+def _attached(part: MIMEPart) -> list[MIMEPart]:
+    """What is attached under ``part``: every part ``_bodies`` doesn't read as the
+    message's text. (``iter_attachments`` counts the text's own container as one.)"""
+
+    kind = part.get_content_type()
+    if part.get_content_maintype() != "multipart":
+        # A scanner's or a report's mail: nothing but the file, which may be text.
+        return [] if _bodies(part) else [part]
+    found: list[MIMEPart] = []
+    for index, child in enumerate(part.iter_parts()):
+        if child.get_content_maintype() == "multipart" and not child.is_attachment():
+            found.extend(_attached(child))
+        elif child.is_attachment() or (index and child.get_filename()):
+            found.append(child)
+        elif child.get_content_maintype() != "text" and not (
+            kind == "multipart/alternative" and child.get_content_maintype() != "message"
+        ):
+            found.append(child)
+    return found
+
+
+def _attachment(part: MIMEPart) -> Attachment:
+    kind = part.get_content_type()
+    name = part.get_filename() or ""
+    inline = not part.is_attachment() and bool(part.get("Content-ID"))
+    if kind == "message/rfc822":
+        inner = part.get_payload()
+        message = inner[0] if isinstance(inner, list) and inner else None
+        if isinstance(message, EmailMessage):
+            forwarded = message
+            subject = _header(forwarded, "Subject").strip()
+            title = name or (f"Forwarded: {subject}" if subject else "")
+            return Attachment(
+                title, kind, message=lambda: _message_sections(title or "message", forwarded)
+            )
+
+    def content() -> bytes:
+        payload = part.get_payload(decode=True)
+        return payload if isinstance(payload, bytes) else b""
+
+    return Attachment(name, kind, inline, content)
 
 
 def _part_text(part: MIMEPart) -> str:

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from threading import Event, Lock
 from typing import Any
 
+from api import glossary
 from api.citations import citation_from_dict
 from api.corpus import changed_since, corpus_generation
 from api.generation import (
@@ -175,6 +176,7 @@ def answer_cache_key(
     """
 
     model, _ = completion_model_and_kwargs(settings)
+    terms = glossary.expanded(question, settings)
     return (
         " ".join(question.split()).casefold(),
         tuple(sorted(set(filenames or ()))),
@@ -212,6 +214,9 @@ def answer_cache_key(
         str(settings.rerank_passage_window),
         bool(settings.insufficient_context_second_hop),
         str(settings.multi_hop_retrieval),
+        bool(settings.spreadsheet_calculations),
+        # The workspace's word list, as far as this question uses it.
+        (terms.matched, terms.spelled_out),
         corpus_state(settings, filenames, tags),
     )
 

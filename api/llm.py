@@ -21,6 +21,7 @@ from litellm.exceptions import Timeout as LiteLLMTimeout
 from api import otel
 from api.metrics import llm_cost_usd_total, llm_tokens_total, prompt_cuts_total
 from api.settings import AppSettings
+from api.whole_text import ends_in_half, whole_text
 
 _OLLAMA_MODEL_PREFIXES = ("ollama/", "ollama_chat/")
 
@@ -179,6 +180,8 @@ def redact_url(url: str) -> str:
     if parts.username is None and parts.password is None:
         return url
     host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"  # an IPv6 address, which urlsplit gives without its brackets
     netloc = f"{host}:{parts.port}" if parts.port else host
     return urlunsplit(parts._replace(netloc=netloc))
 
@@ -818,6 +821,18 @@ _PROVIDER_MODEL_FIELDS = {
 }
 
 
+def fallback_settings(settings: AppSettings) -> AppSettings | None:
+    """``settings`` pointed at LLM_FALLBACK_PROVIDER and its model; None without one."""
+
+    provider = settings.llm_fallback_provider.lower().strip()
+    if not provider:
+        return None
+    update: dict[str, object] = {"llm_provider": provider}
+    if settings.llm_fallback_model.strip():
+        update[_PROVIDER_MODEL_FIELDS[provider]] = settings.llm_fallback_model.strip()
+    return settings.model_copy(update=update)
+
+
 def _worth_a_fallback(error: GenerationError) -> bool:
     """Whether the provider answered with a 429 or a 5xx. Not a connection failure or a
     timeout (LiteLLM gives those a status too), nor a request it refused."""
@@ -859,13 +874,11 @@ class LiteLLMGenerator:
         when there is none to use. Only for the server's own provider: someone who
         picked another for a question (a local one, say) chose where their text goes."""
 
-        provider = settings.llm_fallback_provider.lower().strip()
-        if not provider or _provider(settings) != _provider(self.settings):
+        if _provider(settings) != _provider(self.settings):
             return None
-        update: dict[str, object] = {"llm_provider": provider}
-        if settings.llm_fallback_model.strip():
-            update[_PROVIDER_MODEL_FIELDS[provider]] = settings.llm_fallback_model.strip()
-        fallback = settings.model_copy(update=update)
+        fallback = fallback_settings(settings)
+        if fallback is None:
+            return None
         try:
             model, _ = completion_model_and_kwargs(fallback)
         except GenerationConfigError as exc:
@@ -997,6 +1010,8 @@ class LiteLLMGenerator:
         # chunks; cast narrows that for the loop below.
         last_with_usage: object | None = None
         first = True
+        # Half an emoji: some servers cut a stream in the middle of one.
+        held = ""
         try:
             for chunk in cast(Iterable[object], response):
                 if first:
@@ -1006,9 +1021,13 @@ class LiteLLMGenerator:
                 _record_finish_reason(chunk)
                 if read_value(chunk, "usage") is not None:
                     last_with_usage = chunk
-                delta = extract_delta_text(chunk)
+                delta = held + extract_delta_text(chunk)
+                held = delta[-1] if ends_in_half(delta) else ""
+                delta = whole_text(delta[: len(delta) - len(held)])
                 if delta:
                     yield delta
+            if held:
+                yield whole_text(held)
         finally:
             _close_stream(response)
         if last_with_usage is not None:
@@ -1208,7 +1227,7 @@ def extract_completion_text(response: object) -> str:
     content = read_value(message, "content")
     if not isinstance(content, str):
         raise GenerationError("Generation provider response did not include message content.")
-    return content
+    return whole_text(content)
 
 
 def extract_delta_text(chunk: object) -> str:

@@ -457,6 +457,7 @@ def _group_sections_for_windowing(
             section.boundary == "physical"
             and groups
             and groups[-1][-1].boundary == "physical"
+            and groups[-1][-1].part == section.part
             and groups[-1][-1].filename == section.filename
         ):
             groups[-1].append(section)
@@ -491,6 +492,7 @@ def merge_tiny_semantic_sections(
             index < len(sections)
             and sections[index].boundary == "semantic"
             and sections[index].page == sections[run_start].page
+            and sections[index].part == sections[run_start].part
         ):
             index += 1
         result.extend(_merge_semantic_run(sections[run_start:index], min_words))

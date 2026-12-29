@@ -24,6 +24,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 
+from api import glossary
 from api.answer_cache import AnswerCache, CachedAnswer, CacheKey, corpus_state
 from api.audit import actor_name
 from api.citations import (
@@ -48,6 +49,7 @@ from api.llm import (
     completion_model_and_kwargs,
     effective_max_tokens,
     fallback_model_used,
+    fallback_settings,
     is_local_provider,
     note_fallback,
     reset_finish_reason,
@@ -208,19 +210,77 @@ def task_description(request: SummaryRequest) -> str:
     return task
 
 
+def part_task(request: SummaryRequest, filename: str) -> str:
+    """The task for the notes on one document. Told to compare a.md and b.md while shown
+    only a.md, gpt-4o-mini wrote an excerpt of b.md itself, and its made-up fees (300 euros
+    for 702) reached the answer with a citation."""
+
+    if len(request.filenames) < 2:
+        return task_description(request)
+    return task_description(replace(request, mode="summarize", filenames=(filename,)))
+
+
 def batch_char_budget(settings: AppSettings, reserve_chars: int = 0) -> int:
     """The most passage text one part may hold: ``summary_batch_chars``, lowered to fit
     the model's context window when it is known. ``reserve_chars`` is prompt text the
     window must hold besides the passages (an extraction's field list)."""
 
     budget = int(settings.summary_batch_chars)
-    window = context_window_tokens(settings)
-    if window > 0:
-        model, _ = completion_model_and_kwargs(settings)
-        answer_tokens = max(effective_max_tokens(settings, model), int(settings.summary_max_tokens))
-        room = (window - answer_tokens - _PROMPT_OVERHEAD_TOKENS) * CHARS_PER_TOKEN_ESTIMATE
+    room = _window_room_chars(settings)
+    if room is not None:
         budget = min(budget, room - reserve_chars)
     return max(budget, _MIN_BATCH_CHARS)
+
+
+def notes_char_budget(settings: AppSettings) -> int:
+    """The most text of notes the final call may hold: what the model's window has room
+    for, or two parts' size when it isn't known (at the defaults less than a question's
+    prompt, which isn't fitted then either; one part's for Ollama, which cuts what it
+    can't read without a word). Cut to one part's size whatever the window, eight parts'
+    notes kept 1,125 characters each and lost the rest unsaid. The fallback model may be
+    the one that writes, so the smaller window counts."""
+
+    def budget(model: AppSettings) -> int:
+        room = _window_room_chars(model)
+        if room is not None:
+            return max(room, _MIN_BATCH_CHARS)
+        ollama = model.llm_provider.lower().strip() == "ollama"
+        return batch_char_budget(model) * (1 if ollama else 2)
+
+    fallback = fallback_settings(settings)
+    return min(budget(settings), budget(fallback)) if fallback is not None else budget(settings)
+
+
+def fit_notes(texts: Sequence[str], budget: int) -> list[str]:
+    """``texts`` cut to ``budget`` together: the shorter ones whole, the longer ones to
+    an even share of what those leave."""
+
+    # Weighted like the parts were packed (a CJK character is a token), and with no
+    # floor: a fixed minimum per note let many notes overrun a small window together.
+    fitted = list(texts)
+    left = budget
+    order = sorted(range(len(texts)), key=lambda at: weighted_length(texts[at]))
+    for done, at in enumerate(order):
+        share = max(left // (len(order) - done), 1)
+        fitted[at] = clip_to_weight(texts[at], share)
+        left -= weighted_length(fitted[at])
+    return fitted
+
+
+def _window_room_chars(settings: AppSettings) -> int | None:
+    """The text the model's window holds besides the instructions and the answer; None
+    when the window isn't known."""
+
+    window = context_window_tokens(settings)
+    if window <= 0:
+        return None
+    model, _ = completion_model_and_kwargs(settings)
+    longest = max(int(settings.llm_max_tokens), int(settings.summary_max_tokens))
+    # With a reasoning model's hidden tokens, which are on top of the longest reply's.
+    answer_tokens = effective_max_tokens(
+        settings.model_copy(update={"llm_max_tokens": longest}), model
+    )
+    return (window - answer_tokens - _PROMPT_OVERHEAD_TOKENS) * CHARS_PER_TOKEN_ESTIMATE
 
 
 def _evenly_spaced[T](items: Sequence[T], count: int) -> list[T]:
@@ -355,15 +415,18 @@ def build_notes_messages(
     can't be irrelevant to it: the NOTHING RELEVANT reply isn't offered. With it, small
     models answered it for whole documents: qwen2.5 for 4 of 16 parts of the handbook
     briefs and comparisons, llama3.1:8b for every part of 4 of 8 long documents, whose
-    summaries were then refusals.
+    summaries were then refusals. Asked for "concise notes on what bears on the task",
+    small models named the subjects and left out what is said about them: two documents
+    of 18 rules each compared with 2 of 36 figures (llama3.1:8b), 36 with a line for every
+    section.
 
     A ``focus`` is asked about by name, and one mention is said to be enough. Told only
     to note "what bears on the task", llama3.1:8b answered NOTHING RELEVANT for a lease
     that states its deposit when asked for a summary about the deposit.
 
-    ``several_documents`` (compare, brief): a part shows one document while the task
-    names all of them, and without saying so the model answered NOTHING RELEVANT for a
-    part that plainly covered its own document's side.
+    ``several_documents`` (compare, brief): the others are said to be read separately, or
+    the model answered NOTHING RELEVANT for a part that plainly covered its own document's
+    side. ``task`` names only this part's document (``part_task``).
     """
 
     return [
@@ -380,13 +443,13 @@ def build_notes_messages(
                     "- Read every excerpt: one sentence or one table row about it is enough "
                     "to note.\n"
                     if focus
-                    else "- Write concise notes on what these excerpts say that bears on the "
-                    "task.\n"
+                    else "- Go through the excerpts in order and write one line of notes for "
+                    "every section: what it says, with its figures, names, dates and "
+                    "conditions.\n"
                 )
                 + (
-                    "- They come from one of the documents; the others are read separately. "
-                    "Note what these say that the task will need, even if they cover only "
-                    "one side of it.\n"
+                    "- Other documents are read separately. Write about this one only, "
+                    "even if it covers only one side of what is asked.\n"
                     if several_documents
                     else ""
                 )
@@ -401,7 +464,71 @@ def build_notes_messages(
     ]
 
 
-def _final_instructions(mode: SummaryMode) -> str:
+@dataclass(frozen=True)
+class FinalForm:
+    """What the last prompt of a summary says beyond the task: the reader's focus, the
+    documents compared, and whether the layout is free (no ANSWER_FORMAT asks for one)."""
+
+    focus: str = ""
+    filenames: tuple[str, ...] = ()
+    free_layout: bool = True
+
+
+def final_form(request: SummaryRequest, settings: AppSettings) -> FinalForm:
+    return FinalForm(
+        focus=one_line(request.instruction or "").strip(),
+        filenames=tuple(one_line(name) for name in request.filenames),
+        free_layout=settings.answer_format == "default",
+    )
+
+
+# Told only to focus, llama3.1:8b paired each source with one point and stopped at the
+# last source: 12 of 24 weeks of a log whose passages hold two each, "the rest is not
+# clear". Going by section it lists them all (35 of 110 before, 110 after; qwen2.5 74 and
+# 98).
+_FOCUS_INSTRUCTION = (
+    "- Go through the sections in order and write one line for every point that answers the "
+    "focus, naming its section and citing its source number. Several sections can share one "
+    "source."
+)
+
+
+def _compare_instructions(form: FinalForm) -> list[str]:
+    """Both sides of every subject, one subject at a time. Asked for "what both documents
+    say, where they differ, and what only one of them covers", llama3.1:8b put one
+    document's facts under "both" for 6 of 12 pairs, and none this way. A closing line on
+    what they share brought it back; words in place of the dots were copied by qwen2.5."""
+
+    lines = ["- Keep to the subjects the focus asks about."] if form.focus else []
+    if len(form.filenames) != 2 or not form.free_layout:
+        return [
+            *lines,
+            "- Take every subject the documents cover in turn, and give what each document "
+            'says about it, or "not mentioned" for one that says nothing about it.',
+        ]
+    first, second = form.filenames
+    if form.focus:
+        # "For every subject either document covers", kept to the focus, listed the others
+        # too, as "not mentioned; not mentioned": 6 of 70 lines, and none this way.
+        return [
+            "- Write one list line for every point on the focus that either document covers, "
+            "its name in bold, in this form:",
+            f"- **…**: {first}: … [n]; {second}: … [n]",
+            "- Fill in what each document says, with its figures and conditions. Write "
+            '"not mentioned" in place of what one document does not say about that point; a '
+            "point neither covers gets no line. Add no closing summary.",
+        ]
+    return [
+        "- Write one list line for every subject either document covers, its name in bold, in "
+        "this form:",
+        f"- **…**: {first}: … [n]; {second}: … [n]",
+        "- Fill in what each document says, with its figures and conditions. Write "
+        '"not mentioned" in place of what a document does not say about that subject, and add '
+        "no closing summary.",
+    ]
+
+
+def _final_instructions(mode: SummaryMode, form: FinalForm) -> str:
     lines = [
         "- Cite every claim inline with its source numbers, such as [3]; never invent a number.",
         "- Cite inline only; do not end with a list of sources or references.",
@@ -409,22 +536,23 @@ def _final_instructions(mode: SummaryMode) -> str:
         "enough information.",
     ]
     if mode == "compare":
-        lines.insert(
-            0,
-            "- Organize the answer as: what both documents say, where they differ, and "
-            "what only one of them covers.",
-        )
+        lines[:0] = _compare_instructions(form)
     elif mode == "brief":
         lines.insert(
             0,
             "- Organize the answer by theme, not document by document; say which document "
             "a point comes from when only some of them make it, and where they disagree.",
         )
+    elif form.focus and form.free_layout:
+        lines.insert(0, _FOCUS_INSTRUCTION)
     return "Instructions:\n" + "\n".join(lines)
 
 
 def build_direct_messages(
-    task: str, mode: SummaryMode, part: Sequence[tuple[int, RerankedChunk]]
+    task: str,
+    mode: SummaryMode,
+    part: Sequence[tuple[int, RerankedChunk]],
+    form: FinalForm = FinalForm(),
 ) -> list[ChatMessage]:
     """The prompt when every passage fits in one part: the answer in one call."""
 
@@ -434,7 +562,7 @@ def build_direct_messages(
             "role": "user",
             "content": (
                 f"Task:\n{task}\n\nContext:\n{_numbered_context(part)}\n\n"
-                + _final_instructions(mode)
+                + _final_instructions(mode, form)
             ),
         },
     ]
@@ -446,18 +574,17 @@ def build_combine_messages(
     notes: Sequence[tuple[str, int, int, str]],
     budget: int,
     source_ranges: Sequence[tuple[int, int]] | None = None,
+    form: FinalForm = FinalForm(),
 ) -> list[ChatMessage]:
     """The prompt that combines every part's notes into the answer.
 
-    ``notes`` are ``(filename, part, parts, text)``. Each is cut to its share of
-    ``budget`` so the combined prompt stays within one part's size."""
+    ``notes`` are ``(filename, part, parts, text)``, cut to ``budget`` together
+    (``fit_notes``)."""
 
-    # Weighted like the parts were packed (a CJK character is a token), and with no
-    # floor: a fixed minimum per note let many notes overrun a small window together.
-    share = max(budget // max(len(notes), 1), 1)
+    fitted = fit_notes([text for *_, text in notes], budget)
     blocks = []
     for position, (filename, index, count, text) in enumerate(notes):
-        clipped = clip_to_weight(text, share)
+        clipped = fitted[position]
         if clipped != text:
             clipped = clipped.rstrip() + " …"
         # Several documents: which source numbers are this document's. Without it qwen2.5
@@ -482,7 +609,7 @@ def build_combine_messages(
             "content": (
                 f"Task:\n{task}\n\nNotes, in document order:\n{joined}\n\n"
                 "- Write the final answer from these notes only, keeping their source "
-                "numbers.\n" + _final_instructions(mode)
+                "numbers.\n" + _final_instructions(mode, form)
             ),
         },
     ]
@@ -646,7 +773,6 @@ class DocumentSummarizer:
         request: SummaryRequest,
         numbered: Sequence[tuple[str, list[list[tuple[int, RerankedChunk]]]]],
         settings: AppSettings,
-        budget: int,
         should_stop: Callable[[], bool] | None,
         steps: int,
         waits: list[float],
@@ -667,7 +793,7 @@ class DocumentSummarizer:
             jobs,
             (
                 yield from self._part_notes(
-                    task,
+                    request,
                     jobs,
                     settings,
                     should_stop,
@@ -687,6 +813,11 @@ class DocumentSummarizer:
             notes.append(("the documents", 1, 1, NOTHING_RELEVANT))
         if should_stop is not None and should_stop():
             raise QuestionAbandoned
+        budget = notes_char_budget(settings)
+        texts = [text for *_, text in notes]
+        cut = sum(kept != text for kept, text in zip(fit_notes(texts, budget), texts, strict=True))
+        # The same loss to the reader as notes that stopped at the token limit.
+        report.truncated = max(report.truncated, cut)
         yield {"type": "stage", "stage": "combining"}
         return with_answer_language(
             build_combine_messages(
@@ -696,13 +827,14 @@ class DocumentSummarizer:
                 budget,
                 # Only where one document's points could be cited under another's.
                 ranges if len({job[0] for job in jobs}) > 1 and len(ranges) == len(notes) else None,
+                final_form(request, settings),
             ),
             settings,
         )
 
     def _part_notes(
         self,
-        task: str,
+        request: SummaryRequest,
         jobs: Sequence[tuple[str, int, int, Sequence[tuple[int, RerankedChunk]]]],
         settings: AppSettings,
         should_stop: Callable[[], bool] | None,
@@ -736,11 +868,20 @@ class DocumentSummarizer:
             return should_stop is not None and should_stop()
 
         several_documents = len({job[0] for job in jobs}) > 1
+        # As much room as the final answer: LLM_MAX_TOKENS cut the notes on a part of
+        # many short sections, and its last ones were missing from the summary.
+        settings = settings.model_copy(
+            update={
+                "llm_max_tokens": max(
+                    int(settings.llm_max_tokens), int(settings.summary_max_tokens)
+                )
+            }
+        )
 
         def note(job: tuple[str, int, int, Sequence[tuple[int, RerankedChunk]]]) -> _PartNote:
             filename, index, count, excerpts = job
             messages = build_notes_messages(
-                task,
+                part_task(request, filename),
                 filename,
                 index,
                 count,
@@ -903,6 +1044,11 @@ class DocumentSummarizer:
 
         started = time.monotonic()
         settings = self._effective_settings(request)
+        if request.instruction:
+            # A focus on "PTO" with the meaning the workspace's word list gives it, in the
+            # cache key with it.
+            explained = glossary.expanded(request.instruction, settings).explained
+            request = replace(request, instruction=explained)
         try:
             key = summary_cache_key(request, settings) if self._answer_cache is not None else None
         except GenerationConfigError:
@@ -1130,7 +1276,10 @@ class DocumentSummarizer:
                 pair for _, doc_parts in reading.numbered for part in doc_parts for pair in part
             ]
             run.final_messages = with_answer_language(
-                build_direct_messages(task, run.request.mode, everything), settings
+                build_direct_messages(
+                    task, run.request.mode, everything, final_form(run.request, settings)
+                ),
+                settings,
             )
         else:
             run.final_messages = yield from self._notes_then_combine(
@@ -1138,7 +1287,6 @@ class DocumentSummarizer:
                 run.request,
                 reading.numbered,
                 settings,
-                reading.budget,
                 should_stop,
                 part_total,
                 waits,

@@ -83,6 +83,8 @@ export interface PublicConfigResponse {
   workspaces_enabled?: boolean;
   /** SHARES_ENABLED: answers can be shared by link; absent on older servers. */
   shares_enabled?: boolean;
+  chat_history_enabled?: boolean;
+  scheduled_questions_enabled?: boolean;
   /** URL_INGEST_ENABLED: documents can be added from a URL; absent on older servers. */
   url_ingest_enabled?: boolean;
   /** ANTHROPIC_API_KEY is set; absent on older servers. */
@@ -495,6 +497,32 @@ export interface CitationResponse {
   rerank_score?: number | null;
   /** On an answer across workspaces: the workspace the passage is in ("" the default). */
   workspace?: string | null;
+  /** The figure was worked out over the passage's whole sheet, not read in it. */
+  calculation?: CitedCalculation | null;
+}
+
+export interface CalculationFilter {
+  column: string;
+  test?: 'equals' | 'not_equals' | 'contains' | 'greater' | 'greater_or_equal' | 'less' | 'less_or_equal';
+  value: string;
+}
+
+export interface CalculationQuery {
+  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count';
+  column?: string | null;
+  sheet?: string | null;
+  filters?: CalculationFilter[];
+  group_by?: string | null;
+  group_by_period?: 'month' | 'quarter' | 'year' | null;
+}
+
+export interface CitedCalculation {
+  query: CalculationQuery;
+  value: string | null;
+  rows_used: number;
+  rows_skipped: number;
+  /** The calculation in words, as the model read it. */
+  text: string;
 }
 
 export interface TimingsResponse {
@@ -767,6 +795,8 @@ export interface TraceDetailResponse {
   weak_matches?: boolean;
   history_message_count?: number;
   query_variants?: string[];
+  /** The workspace's word-list entries the question used ("PTO: annual leave"). */
+  glossary_terms?: string[];
   citation_retry_used?: boolean;
   /** The model cited nothing; the citations were added by matching its sentences to the
    *  sources (CITATION_RETRY_MODE). Absent from older servers. */
@@ -861,6 +891,49 @@ export interface WorkspaceSettingsResponse {
   workspace: string;
   settings: WorkspaceSettingsRequest;
   effective: WorkspaceSettingsRequest;
+}
+
+/** One word-list entry: people ask with `term`, the documents say `meaning`. */
+export interface GlossaryItem {
+  term: string;
+  meaning: string;
+}
+
+export interface GlossaryRequest {
+  entries: GlossaryItem[];
+}
+
+export interface ChatSaveRequest {
+  base_revision: number;
+  conversation: Record<string, unknown>;
+}
+
+export interface ChatRevisionResponse {
+  revision: number;
+}
+
+export interface ChatRecordResponse {
+  id: string;
+  revision: number;
+  deleted_at?: number | null;
+  conversation?: Record<string, unknown> | null;
+}
+
+export interface ChatChangesResponse {
+  owner: string;
+  shared: boolean;
+  history: string;
+  revision: number;
+  more: boolean;
+  tombstone_days: number;
+  chats: ChatRecordResponse[];
+}
+
+export interface GlossaryResponse {
+  workspace: string;
+  entries: GlossaryItem[];
+  /** False: only in the server's memory, so a restart loses it. */
+  kept?: boolean;
 }
 
 export interface CachedQuestionResponse {
@@ -1163,7 +1236,13 @@ export interface VerifyResponse {
 /** POST /questions/recheck: a saved answer against the documents as they are now. */
 export interface RecheckRequest {
   answer: string;
-  sources: { source_number: number; filename: string; chunk_id: string }[];
+  sources: {
+    source_number: number;
+    filename: string;
+    chunk_id: string;
+    /** The source's calculation, done again. */
+    calculation?: CalculationQuery;
+  }[];
 }
 
 export interface RecheckSourceResponse {
@@ -1213,6 +1292,53 @@ export interface ShareSummaryResponse {
   /** The name of the key that shared it. */
   created_by: string;
   turns: number;
+}
+
+/** POST /schedules: a question the server asks again every so many hours. */
+export interface ScheduleCreateRequest {
+  question: string;
+  every_hours?: number;
+  filenames?: string[] | null;
+  tags?: string[] | null;
+}
+
+export interface ScheduledAnswerResponse {
+  answer: string;
+  answer_status: string;
+  sources: CitationResponse[];
+}
+
+export interface ScheduledChangeResponse {
+  at: number;
+  /** answered_now, no_longer_answered, other_figures, other_facts; others may come. */
+  why: string;
+  before: string;
+  after: string;
+}
+
+export interface ScheduleResponse {
+  id: string;
+  question: string;
+  every_hours: number;
+  filenames?: string[];
+  tags?: string[];
+  created_at: number;
+  created_by: string;
+  next_run_at: number;
+  /** Being asked, or within a minute: by the server's clock, this one's may be off. */
+  due?: boolean;
+  checked_at?: number | null;
+  asked_at?: number | null;
+  /** The answer later ones are compared with; null before the first run. */
+  answer?: ScheduledAnswerResponse | null;
+  /** Newest first. */
+  changes: ScheduledChangeResponse[];
+  /** Why the last run gave no answer. */
+  error?: string | null;
+}
+
+export interface ScheduleListResponse {
+  schedules: ScheduleResponse[];
 }
 
 export interface ShareListResponse {

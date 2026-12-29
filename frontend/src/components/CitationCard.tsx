@@ -1,5 +1,7 @@
 import { usePreviewTrigger } from '../hooks/usePreviewTrigger';
 import { SOURCE_CHANGE_HINTS, SOURCE_CHANGE_LABELS, type SourceChange } from '../utils/citationFreshness';
+import type { CitedCalculation } from '../api/types';
+import { calculationNote } from '../utils/calculation';
 import { pageLabel } from '../utils/pages';
 import './CitationCard.css';
 
@@ -23,6 +25,8 @@ interface CitationCardProps {
   askDisabled?: boolean;
   /** The document was deleted or uploaded again since the answer. */
   change?: SourceChange | null;
+  /** The figure was worked out over the passage's whole sheet. */
+  calculation?: CitedCalculation | null;
 }
 
 function CitationCard({
@@ -40,6 +44,7 @@ function CitationCard({
   onAskWithout,
   askDisabled = false,
   change = null,
+  calculation,
 }: CitationCardProps) {
   const trigger = usePreviewTrigger({ onOpen, onHoverStart, onHoverEnd });
   const card = (
@@ -56,6 +61,7 @@ function CitationCard({
         pageLabel(page, pageEnd),
         section || null,
         typeof score === 'number' ? `match ${score.toFixed(2)}` : null,
+        calculation ? calculationNote(calculation) : null,
         change ? SOURCE_CHANGE_LABELS[change] : null,
       ]
         .filter(Boolean)
@@ -76,6 +82,15 @@ function CitationCard({
           </span>
         )}
       </span>
+      {calculation && (
+        <span
+          className="citation-card__calculation"
+          title={calculation.text}
+          data-testid="citation-calculation"
+        >
+          {calculationNote(calculation)}
+        </span>
+      )}
       {change && (
         <span
           className="citation-card__changed"

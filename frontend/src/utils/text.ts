@@ -8,3 +8,12 @@ export function sliceWhole(text: string, limit: number): string {
   const end = code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit;
   return text.slice(0, Math.max(end, 0));
 }
+
+/** ``value`` as a request body, half an emoji in any of its text (a title kept from
+ *  before cuts were whole, a pasted one) sent as "�": the server refuses it otherwise.
+ *  ``JSON.stringify`` writes a whole pair as itself and only a lone half as ``\ud83d``. */
+export function toJson(value: unknown): string {
+  return JSON.stringify(value).replace(/\\\\|\\ud[89a-f][0-9a-f]{2}/g, (found) =>
+    found === '\\\\' ? found : '\ufffd',
+  );
+}

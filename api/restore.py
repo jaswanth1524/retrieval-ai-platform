@@ -12,7 +12,6 @@ are read, each through a capped read, so a zip bomb or a ``../`` name gets nowhe
 from __future__ import annotations
 
 import io
-import json
 import logging
 import lzma
 import math
@@ -47,6 +46,7 @@ from api.schemas import (
     DocumentJobAcceptedResponse,
 )
 from api.url_fetch import usable_validator
+from api.whole_text import loads_whole
 from api.workspaces import WorkspaceClosingError
 from api.zip_safety import open_zip, too_many_entries
 
@@ -234,7 +234,7 @@ def _manifest(
     except _UnreadableMemberError:
         raise BackupImportError("manifest.json in the archive is damaged or encrypted.") from None
     try:
-        manifest = json.loads(raw) if raw is not None else None
+        manifest = loads_whole(raw) if raw is not None else None
     except (ValueError, RecursionError):  # RecursionError: nested past the parser's depth
         manifest = None
     if not isinstance(manifest, dict) or not isinstance(manifest.get("documents"), list):
@@ -502,7 +502,7 @@ def _feedback_row(line: str) -> Feedback | None:
     if not line.strip():
         return None
     try:
-        data = json.loads(line)
+        data = loads_whole(line)
         if not isinstance(data, dict) or data.get("rating") not in ("up", "down"):
             return None
         question = data["question"]

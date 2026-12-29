@@ -63,6 +63,9 @@ import type {
   TraceWhatIfRequest,
   TraceWhatIfResponse,
   TraceRerunResponse,
+  GlossaryItem,
+  GlossaryRequest,
+  GlossaryResponse,
   WorkspaceSettingsRequest,
   WorkspaceSettingsResponse,
   UsageResponse,
@@ -76,8 +79,15 @@ import type {
   TraceDetailResponse,
   TraceDiffResponse,
   TraceListResponse,
+  ChatChangesResponse,
+  ChatRecordResponse,
+  ChatRevisionResponse,
+  ChatSaveRequest,
   ShareCreateRequest,
   SharedConversationResponse,
+  ScheduleCreateRequest,
+  ScheduleListResponse,
+  ScheduleResponse,
   ShareListResponse,
   ShareSummaryResponse,
 } from './types';
@@ -85,6 +95,8 @@ import { readStored, writeStored } from '../utils/safeStorage';
 
 import { ApiClientError, cancelledError, networkError } from './errors';
 import { readSseStream } from './sse';
+import { toJson } from '../utils/text';
+import { noteServerTime } from '../utils/serverClock';
 
 export { ApiClientError };
 
@@ -194,6 +206,8 @@ function authHeaders(workspace?: string): Record<string, string> {
 // way to cancel. Question-answering routinely takes 70+ seconds, so it gets a much
 // longer budget than health/config.
 const DEFAULT_TIMEOUT_MS = 15_000;
+// A page of chats is a few megabytes, passages' text included.
+const CHATS_TIMEOUT_MS = 60_000;
 
 interface RequestOptions extends Omit<RequestInit, 'headers'> {
   timeoutMs?: number;
@@ -261,6 +275,7 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
       }
       throw networkError((err as Error).message);
     }
+    noteServerTime(response);
     if (!response.ok) {
       const detail = await extractErrorDetail(response);
       noteWorkspaceMissing(workspace, response.status, detail);
@@ -815,7 +830,7 @@ export const api = {
     request<{ name: string }>('/workspaces', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
+      body: toJson({ name }),
     }),
 
   // Shared answers (SHARES_ENABLED): a frozen copy opened by link (#s=<id>) with a key
@@ -824,7 +839,7 @@ export const api = {
     request<ShareSummaryResponse>('/shares', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
     }),
 
   listShares: (mine = false, signal?: AbortSignal) =>
@@ -840,6 +855,22 @@ export const api = {
   deleteShare: (id: string) =>
     request<void>(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE', workspace: '' }),
 
+  // Questions the server asks again on its own (SCHEDULED_QUESTIONS_ENABLED).
+  schedules: (signal?: AbortSignal) => request<ScheduleListResponse>('/schedules', { signal }),
+
+  createSchedule: (body: ScheduleCreateRequest) =>
+    request<ScheduleResponse>('/schedules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson(body),
+    }),
+
+  runSchedule: (id: string) =>
+    request<ScheduleResponse>(`/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' }),
+
+  deleteSchedule: (id: string) =>
+    request<void>(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
   // Only an empty one (409 while it holds documents).
   deleteWorkspace: (name: string) =>
     request<{ name: string }>(`/workspaces/${encodeURIComponent(name)}`, { method: 'DELETE' }),
@@ -852,7 +883,7 @@ export const api = {
     request<DocumentJobAcceptedResponse>('/documents/from-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(tags && tags.length > 0 ? { url, tags } : { url }),
+      body: toJson(tags && tags.length > 0 ? { url, tags } : { url }),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
       workspace,
@@ -900,7 +931,7 @@ export const api = {
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_minutes: refreshMinutes }),
+        body: toJson({ refresh_minutes: refreshMinutes }),
         signal,
         workspace,
       },
@@ -922,7 +953,7 @@ export const api = {
     request<DocumentTagsResponse>(`/documents/${documentPath(filename)}/tags`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tags }),
+      body: toJson({ tags }),
       // Rewrites the payload of every passage of the document.
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
@@ -1012,7 +1043,7 @@ export const api = {
     request<SearchResponse>('/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
       ...(workspace !== undefined ? { workspace } : {}),
@@ -1024,7 +1055,7 @@ export const api = {
     request<RecheckResponse>('/questions/recheck', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
       ...(workspace !== undefined ? { workspace } : {}),
@@ -1034,7 +1065,7 @@ export const api = {
     request<FeedbackResponse>('/feedback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
       signal,
     }),
 
@@ -1090,7 +1121,7 @@ export const api = {
     request<ScoreReportResponse>('/admin/calibrate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
       signal,
     }),
 
@@ -1106,7 +1137,7 @@ export const api = {
     request<TraceWhatIfResponse>('/traces/what-if', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
     }),
@@ -1116,7 +1147,7 @@ export const api = {
     request<TraceRerunResponse>(`/traces/${encodeURIComponent(traceId)}/rerun`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings),
+      body: toJson(settings),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
     }),
@@ -1131,7 +1162,47 @@ export const api = {
     request<WorkspaceSettingsResponse>(`/workspaces/${encodeURIComponent(name)}/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings),
+      body: toJson(settings),
+    }),
+
+  // A workspace's word list ("PTO" means "annual leave"), replaced whole.
+  glossary: (name: string, signal?: AbortSignal) =>
+    request<GlossaryResponse>(`/workspaces/${encodeURIComponent(name)}/glossary`, { signal }),
+
+  putGlossary: (name: string, entries: GlossaryItem[]) =>
+    request<GlossaryResponse>(`/workspaces/${encodeURIComponent(name)}/glossary`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson({ entries } satisfies GlossaryRequest),
+    }),
+
+  // The chat history kept on the server (CHAT_HISTORY_ENABLED). One history for every
+  // workspace: sent without the one in use.
+  chatChanges: (since: number) =>
+    request<ChatChangesResponse>(`/chats?since=${since}`, { workspace: '', timeoutMs: CHATS_TIMEOUT_MS }),
+
+  readChat: (id: string) =>
+    request<ChatRecordResponse>(`/chats/${encodeURIComponent(id)}`, {
+      workspace: '',
+      timeoutMs: CHATS_TIMEOUT_MS,
+    }),
+
+  saveChat: (id: string, baseRevision: number, conversation: object) =>
+    request<ChatRevisionResponse>(`/chats/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson({
+        base_revision: baseRevision,
+        conversation: conversation as Record<string, unknown>,
+      } satisfies ChatSaveRequest),
+      workspace: '',
+      timeoutMs: CHATS_TIMEOUT_MS,
+    }),
+
+  deleteChat: (id: string, at: number) =>
+    request<ChatRevisionResponse>(`/chats/${encodeURIComponent(id)}?at=${at}`, {
+      method: 'DELETE',
+      workspace: '',
     }),
 
   // This workspace's cached answers, and clearing them.
@@ -1175,7 +1246,7 @@ export const api = {
     request<ConsistencyRepairResponse>('/admin/consistency/repair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(remedies),
+      body: toJson(remedies),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
     }),
 
@@ -1226,10 +1297,13 @@ export const api = {
   // the background: the plain GET held the request open for the whole pack and a
   // proxy's timeout cut big servers off. Followed with backgroundImport, downloaded
   // with migrateExportDownload, then removed with migrateExportForget.
-  migrateExportStart: (options: { includeShares?: boolean; includeAudit?: boolean } = {}) => {
+  migrateExportStart: (
+    options: { includeShares?: boolean; includeAudit?: boolean; includeChats?: boolean } = {},
+  ) => {
     const params = new URLSearchParams();
     if (options.includeShares) params.set('include_shares', 'true');
     if (options.includeAudit) params.set('include_audit', 'true');
+    if (options.includeChats) params.set('include_chats', 'true');
     const query = params.toString();
     return request<MigrateExportStartedResponse>(`/admin/migrate/export${query ? `?${query}` : ''}`, {
       method: 'POST',
@@ -1328,7 +1402,7 @@ export const api = {
     request<BatchJobStartedResponse>('/questions/batch/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(filenames && filenames.length > 0 ? { questions, filenames } : { questions }),
+      body: toJson(filenames && filenames.length > 0 ? { questions, filenames } : { questions }),
       workspace,
     }),
   batch: (batchId: string, signal?: AbortSignal, workspace?: string) =>
@@ -1347,7 +1421,7 @@ export const api = {
     request<ExtractionStartedResponse>('/extractions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: toJson(body),
       workspace,
     }),
   extraction: (extractionId: string, signal?: AbortSignal, workspace?: string) =>
@@ -1367,7 +1441,7 @@ export const api = {
       await request<{ missing: string[] }>('/documents/missing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documents }),
+        body: toJson({ documents }),
       })
     ).missing,
 
@@ -1376,7 +1450,7 @@ export const api = {
     request<VerifyResponse>('/questions/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(filenames && filenames.length > 0 ? { text, filenames } : { text }),
+      body: toJson(filenames && filenames.length > 0 ? { text, filenames } : { text }),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
     }),
@@ -1387,7 +1461,7 @@ export const api = {
     request<ArchiveUploadResponse>('/documents/archive-from-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(tags && tags.length > 0 ? { url, tags } : { url }),
+      body: toJson(tags && tags.length > 0 ? { url, tags } : { url }),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       workspace,
     }),
@@ -1397,7 +1471,7 @@ export const api = {
     request<SitemapIngestResponse>('/documents/from-sitemap', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(tags && tags.length > 0 ? { url, tags } : { url }),
+      body: toJson(tags && tags.length > 0 ? { url, tags } : { url }),
       timeoutMs: LONG_RUNNING_TIMEOUT_MS,
       signal,
       workspace,
@@ -1557,7 +1631,7 @@ export const api = {
         response = await fetch(`${BASE_URL}${path}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders(workspace) },
-          body: JSON.stringify(
+          body: toJson(
             continueFrom
               ? { trace_id: continueFrom }
               : task

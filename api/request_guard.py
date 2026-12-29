@@ -57,6 +57,8 @@ GUARDED_PREFIXES = (
     "/backups",
     "/admin",
     "/shares",
+    "/chats",
+    "/schedules",
     "/extractions",
     "/v1",
     "/docs",
@@ -103,8 +105,11 @@ def route_path(scope: Scope) -> str:
 
 def is_rate_limited(method: str, path: str) -> bool:
     """Requests RATE_LIMIT_PER_MINUTE counts: changes, plus the export, which reads
-    every stored original."""
+    every stored original. Not a chat saved to the history: it follows a question that
+    was counted, and counting both halved what a person may ask."""
 
+    if path.startswith("/chats/"):
+        return False
     return method in RATE_LIMITED_METHODS or (
         method == "GET"
         and (
@@ -151,6 +156,9 @@ def needs_full_key(method: str, path: str) -> bool:
         path == "/workspaces" or path.startswith("/workspaces/")
     ):
         return True
+    # What the server asks on its own, and is billed for.
+    if method in ("POST", "DELETE") and (path == "/schedules" or path.startswith("/schedules/")):
+        return True
     if method == "DELETE" and path.startswith("/documents/"):
         return True
     if method == "POST" and path in (
@@ -180,6 +188,8 @@ def body_limit(method: str, path: str, settings: AppSettings) -> int:
     # A shared conversation carries its passages' text: more than a question's JSON.
     if method == "POST" and path == "/shares":
         return int(settings.share_max_bytes)
+    if method == "PUT" and path.startswith("/chats/"):
+        return int(settings.chat_history_max_bytes)
     return MAX_JSON_BODY_BYTES
 
 

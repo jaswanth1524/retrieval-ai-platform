@@ -163,7 +163,7 @@ def test_bulk_reindex_admits_a_document_alone(monkeypatch: pytest.MonkeyPatch) -
         def filename_metadata(self, settings: Any) -> dict[str, DocumentMetadata]:
             return {"a.md": DocumentMetadata(1, 1, 1, None, incomplete=True)}
 
-    monkeypatch.setattr(ops, "staleness", lambda settings, counter: lambda meta: False)
+    monkeypatch.setattr(ops, "staleness", lambda settings, counter: lambda name, meta: False)
     monkeypatch.setattr(ops, "indexing_now", lambda settings: set())
     monkeypatch.setattr(ops, "read_within_backlog", lambda queue, size, read: read())
     monkeypatch.setattr(ops, "original_still_stored", lambda store, name, identity: None)

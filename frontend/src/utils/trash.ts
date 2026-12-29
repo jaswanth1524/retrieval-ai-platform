@@ -1,10 +1,10 @@
 /** Recently deleted conversations, kept in this browser so a delete can be taken back
- *  after its Undo toast is gone: the newest TRASH_MAX_CONVERSATIONS, each for as long
- *  as the delete's tombstone lasts (TOMBSTONE_MAX_AGE_MS). Passage text is dropped (as
+ *  after its Undo toast is gone: the newest TRASH_MAX_CONVERSATIONS, each for
+ *  TRASH_MAX_AGE_MS. Passage text is dropped (as
  *  for the localStorage copy): a restored answer opens its sources from the server. */
 import { compactForStorage } from '../hooks/chat/persist';
 import { sanitizeConversation } from '../hooks/chat/sanitize';
-import { CHAT_STORAGE_MAX_TURNS, TOMBSTONE_MAX_AGE_MS, type Conversation } from '../hooks/chat/model';
+import { CHAT_STORAGE_MAX_TURNS, TRASH_MAX_AGE_MS, type Conversation } from '../hooks/chat/model';
 
 export const TRASH_STORAGE_KEY = 'docrag-trash';
 export const TRASH_MAX_CONVERSATIONS = 20;
@@ -27,7 +27,7 @@ export function readTrash(now = Date.now()): TrashedConversation[] {
     if (!entry || typeof entry !== 'object') continue;
     const { conversation, deletedAt } = entry as { conversation?: unknown; deletedAt?: unknown };
     const parsed = sanitizeConversation(conversation);
-    if (!parsed || typeof deletedAt !== 'number' || now - deletedAt > TOMBSTONE_MAX_AGE_MS) continue;
+    if (!parsed || typeof deletedAt !== 'number' || now - deletedAt > TRASH_MAX_AGE_MS) continue;
     kept.push({ conversation: parsed, deletedAt });
   }
   return kept.sort((a, b) => b.deletedAt - a.deletedAt);

@@ -124,6 +124,8 @@ export default defineConfig({
       '/search': 'http://localhost:8000',
       '/workspaces': 'http://localhost:8000',
       '/shares': 'http://localhost:8000',
+      '/schedules': 'http://localhost:8000',
+      '/chats': 'http://localhost:8000',
       '/admin': 'http://localhost:8000',
       '/backups': 'http://localhost:8000',
       '/watch': 'http://localhost:8000',
