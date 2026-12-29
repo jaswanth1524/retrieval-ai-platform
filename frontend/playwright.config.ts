@@ -5,6 +5,9 @@ import { defineConfig, devices } from '@playwright/test';
 // deterministic. Checking the live stack end to end stays with the verify skills.
 const PORT = 4173;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+// Where the build under test goes. `make check-fast` names a folder of its own: the
+// backend tests it runs beside these serve frontend/dist.
+const OUT_DIR = process.env.E2E_OUT_DIR ?? 'dist';
 
 export default defineConfig({
   testDir: './e2e',
@@ -28,7 +31,9 @@ export default defineConfig({
     video: process.env.CI ? 'retain-on-failure' : 'off',
   },
   webServer: {
-    command: `npm run build && npx vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+    command:
+      `npm run build -- --outDir "${OUT_DIR}" --emptyOutDir && ` +
+      `npx vite preview --outDir "${OUT_DIR}" --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

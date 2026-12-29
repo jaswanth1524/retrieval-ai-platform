@@ -6,6 +6,12 @@
 
 check: backend frontend
 
+# The same checks and the browser tests, side by side, each with its own log: about a
+# minute instead of four. Names what failed, and runs everything even after a failure.
+.PHONY: check-fast
+check-fast:
+	@scripts/check_fast.sh
+
 # Everything a fresh clone needs for `make check` (Python deps and the frontend's).
 setup:
 	uv sync --extra dev
@@ -14,6 +20,7 @@ setup:
 help:
 	@echo "setup          install backend (uv) and frontend (npm) dependencies"
 	@echo "check          the backend and frontend gates, as CI runs them"
+	@echo "check-fast     the same and the browser tests, side by side, one log each"
 	@echo "lint / fmt     ruff + mypy checks / apply ruff's formatting and fixes"
 	@echo "lint-ci        actionlint + shellcheck over .github/workflows (both on PATH)"
 	@echo "test           the backend suite with the coverage floor"
