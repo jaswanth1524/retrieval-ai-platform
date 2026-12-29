@@ -42,7 +42,10 @@ start() {
 # Stopped (Ctrl-C) or done: nothing keeps running.
 stop() {
   local group
-  for group in "${groups[@]}"; do kill -TERM -- "-$group" 2>/dev/null; done
+  for group in "${groups[@]}"; do
+    # The process alone, should the system have refused it a group.
+    kill -TERM -- "-$group" 2>/dev/null || kill -TERM "$group" 2>/dev/null
+  done
 }
 trap stop EXIT
 trap 'exit 130' INT TERM
