@@ -129,6 +129,13 @@ _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 # The model's "NOT FOUND" (as the prompt asks), with whatever it adds after it ("NOT
 # FOUND in the sources [1]"); a value that only contains the words is a value.
 _NOT_FOUND_RE = re.compile(r"^not\s+found\b", re.IGNORECASE)
+# The same in other words; "none" and "n/a" only without a source, as a document may say
+# them ("Exceptions: none").
+_NOT_SAID_RE = re.compile(
+    r"not (?:specified|stated|mentioned|provided|given|available|applicable|disclosed)\W*",
+    re.IGNORECASE,
+)
+_NOTHING_RE = re.compile(r"(?:n/?a|none|null|unknown|[-\u2013\u2014]+)\W*", re.IGNORECASE)
 # Output tokens one field's line needs at most (a name, a value of a few words, its
 # citation), so a long field list isn't cut off at LLM_MAX_TOKENS.
 TOKENS_PER_FIELD = 40
@@ -292,6 +299,9 @@ def parse_extraction(
             values.append(ExtractedValue(item.name, "not_found"))
             continue
         numbers = cited_numbers(raw, len(passages))
+        if _NOT_SAID_RE.fullmatch(value) or (not numbers and _NOTHING_RE.fullmatch(value)):
+            values.append(ExtractedValue(item.name, "not_found"))
+            continue
         cited = [source for source in offered if source.source_number in numbers]
         if not cited:
             values.append(ExtractedValue(item.name, "unsupported", value))

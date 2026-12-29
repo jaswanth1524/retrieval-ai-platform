@@ -327,3 +327,18 @@ def test_a_table_or_a_list_of_fields_is_read(reply: str) -> None:
     """Every field read as "not found"."""
 
     assert _extracted(reply) == ALL_FOUND
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["N/A", "n/a.", "None", "Not specified", "not mentioned", "Unknown", "-", "Not stated [1]"],
+)
+def test_a_field_said_to_be_missing_is_not_a_value(said: str) -> None:
+    """The table showed "N/A" as what the document says, with no source."""
+
+    assert _extracted(f"Supplier: {said}")[0] == ("not_found", None)
+
+
+def test_none_with_its_source_is_a_value() -> None:
+    assert _extracted("Supplier: None [1]")[0] == ("found", "None")
+    assert _extracted("Supplier: Unknown Pleasures Ltd [1]")[0][0] == "found"
