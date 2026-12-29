@@ -106,6 +106,10 @@ holds each one.
 - **Live checks.** Run eval and live checks with `LITELLM_MODE=PRODUCTION`, from a scratch
   directory with `uv run --project` (the repo's `.env` otherwise leaks in). A scratch
   script that parses documents needs an `if __name__ == "__main__":` guard (forkserver).
+  `make live-stack` does this for a server (`LLM_MODEL=... make live-stack`): free ports, its
+  own Qdrant and folder, and the log at once when it can't start; `make live-stack-down`
+  removes it. By hand, `uvicorn` needs `--app-dir <repo>` there. Run what takes over two
+  minutes in the background, and checks against a hosted and a local model at the same time.
 
 - Treat new work as additive to this implementation, not a from-scratch scaffold — read the relevant module before changing it.
 
@@ -167,6 +171,7 @@ make setup                     # uv sync --extra dev + npm ci (a fresh clone)
 make lint                      # ruff check, ruff format --check, mypy (seconds; `make fmt` applies fixes)
 make lint-ci                   # actionlint + shellcheck over .github/workflows (both on PATH)
 make check                     # backend + frontend gates as CI runs them (not e2e)
+make live-stack                # a throwaway server for live checks; make live-stack-down removes it
 make golden                    # regenerate tests/golden/ snapshots (chunks, OpenAPI) and docs/settings.md
 make settings-docs             # regenerate docs/settings.md from api/settings.py
 ```

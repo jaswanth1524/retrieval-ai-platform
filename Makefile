@@ -18,8 +18,16 @@ help:
 	@echo "lint-ci        actionlint + shellcheck over .github/workflows (both on PATH)"
 	@echo "test           the backend suite with the coverage floor"
 	@echo "frontend / e2e the frontend gates / the Playwright suite"
+	@echo "live-stack     a throwaway server for live checks (live-stack-down removes it)"
 	@echo "golden         regenerate the pinned snapshots (then review the diff)"
 	@echo "eval-*         retrieval and answer evals (see the comments in this file)"
+
+# A server with its own Qdrant, ports and data for live checks (scripts/live_stack.sh).
+.PHONY: live-stack live-stack-down
+live-stack:
+	@scripts/live_stack.sh
+live-stack-down:
+	@scripts/live_stack.sh down $(DIR)
 
 # The quick checks first: a lint error shows in seconds, not after the whole suite.
 backend: lint test cli-smoke validate-evals audit
