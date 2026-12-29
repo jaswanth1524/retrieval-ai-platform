@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from urllib.parse import SplitResult, unquote, urljoin, urlsplit
+from urllib.parse import SplitResult, unquote, urldefrag, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from fastapi import HTTPException
@@ -99,6 +99,15 @@ def _joined(base_url: str, url: str) -> str:
 
     try:
         return urljoin(base_url, url)
+    except ValueError:
+        return url
+
+
+def without_fragment(url: str) -> str:
+    """``url`` without its "#part", which no server is sent."""
+
+    try:
+        return urldefrag(url).url
     except ValueError:
         return url
 
@@ -303,10 +312,16 @@ def read_sitemap(
             problems.append((child, "this sitemap could not be read"))
             continue
         entries.extend(more)
-    pages = [page for page, _ in entries]
+    # "/changelog#v2" and "/changelog#v1" are one page, changed when the later of them was.
+    changed: dict[str, float | None] = {}
+    for listed, when in entries:
+        page = without_fragment(listed)
+        changed[page] = max(filter(None, (when, changed.get(page))), default=None)
+    # A page listed again counts as left out.
+    pages = [without_fragment(listed) for listed, _ in entries]
     selected, left_out = select_pages(pages, listing.final_url, same_host=same_host, limit=limit)
     chosen = set(selected)
-    lastmods = {page: when for page, when in entries if page in chosen and when is not None}
+    lastmods = {page: at for page, at in changed.items() if page in chosen and at is not None}
     return SitemapPages(selected, left_out, children[:MAX_CHILD_SITEMAPS], lastmods, problems)
 
 

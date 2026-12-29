@@ -65,7 +65,13 @@ from api.schemas import (
     UrlIngestRequest,
 )
 from api.settings import AppSettings
-from api.sitemap import KnownPage, PageImport, read_sitemap, start_page_import
+from api.sitemap import (
+    KnownPage,
+    PageImport,
+    read_sitemap,
+    start_page_import,
+    without_fragment,
+)
 from api.storage import require_free_space, require_import_room
 from api.url_fetch import (
     FetchedDocument,
@@ -96,9 +102,10 @@ def _names_and_sources(
     names: dict[str, str | None] = dict.fromkeys(indexing_now(settings))
     pages: dict[str, KnownPage] = {}
     for name, meta in repository.filename_metadata(settings).items():
-        names[name] = meta.source_url
-        if meta.source_url:
-            pages[meta.source_url] = KnownPage(
+        source = without_fragment(meta.source_url) if meta.source_url else None
+        names[name] = source
+        if source:
+            pages[source] = KnownPage(
                 # One cut off part way is fetched again, whatever the sitemap's lastmod.
                 None if meta.incomplete else meta.uploaded_at,
                 meta.source_etag,

@@ -38,6 +38,7 @@ from api.schemas import (
     DocumentJobAcceptedResponse,
 )
 from api.settings import AppSettings
+from api.sitemap import without_fragment
 from api.url_fetch import FetchedDocument
 from api.workspaces import document_key, workspace_of
 
@@ -260,7 +261,11 @@ def held_by_another_source(
     listing's, which drops the query string."""
 
     identity = repository.content_identity(settings, name)
-    return identity is not None and identity[1] != url
+    if identity is None:
+        return False
+    stored = identity[1]
+    # A link to a part of the page is a link to the page.
+    return stored is None or without_fragment(stored) != without_fragment(url)
 
 
 def free_or_from(
