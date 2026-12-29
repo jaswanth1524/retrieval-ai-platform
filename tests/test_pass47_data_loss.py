@@ -34,6 +34,7 @@ from api.settings import AppSettings
 from cli.__main__ import main as cli_main
 from cli.client import DocragClient
 from cli.document_commands import sync_tag
+from tests.factories import let_indexing_finish
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
@@ -112,6 +113,7 @@ def _wait_for_jobs(jobs: Any) -> None:
     while jobs.list_active(""):
         assert time.monotonic() < deadline
         time.sleep(0.01)
+    let_indexing_finish()
 
 
 def test_the_folder_watcher_reads_a_half_indexed_file_again(

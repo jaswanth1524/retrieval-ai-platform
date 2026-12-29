@@ -76,3 +76,13 @@ def nothing_indexing() -> bool:
     from api.ingestion import ingest_sequencer
 
     return not ingest_sequencer.in_flight()
+
+
+def let_indexing_finish(seconds: float = 0.5) -> None:
+    """Wait a little for ``nothing_indexing``: a job says "done" a moment before its
+    document is free for the next one. No error after that, as a test may hold another
+    job open on purpose."""
+
+    deadline = time.monotonic() + seconds
+    while not nothing_indexing() and time.monotonic() < deadline:
+        time.sleep(0.005)

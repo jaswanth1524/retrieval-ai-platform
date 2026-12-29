@@ -16,7 +16,7 @@ from api.dependencies import clear_dependency_caches
 from api.documents import UnsupportedDocumentError, normalize_document_name, validate_document_name
 from api.raw_documents import RawDocumentStore
 from api.watch import names_on_disk, scan_folder
-from tests.routes_http.support import hermetic_app, make_settings, wait_until
+from tests.routes_http.support import hermetic_app, make_settings, wait_for_job, wait_until
 
 NAME = "reports/2024/q1.txt"
 
@@ -38,14 +38,7 @@ def _server(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> Iterator[Te
 def _upload(client: TestClient, name: str, content: bytes) -> dict[str, object]:
     accepted = client.post("/documents", files={"file": ("q1.txt", content)}, data={"name": name})
     assert accepted.status_code == 202, accepted.text
-    job_id = accepted.json()["job_id"]
-
-    def finished() -> bool:
-        return client.get(f"/documents/jobs/{job_id}").json()["state"] in ("done", "failed")
-
-    wait_until(finished)
-    result: dict[str, object] = client.get(f"/documents/jobs/{job_id}").json()
-    return result
+    return wait_for_job(client, accepted.json()["job_id"])
 
 
 @pytest.mark.parametrize(

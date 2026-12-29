@@ -33,12 +33,12 @@ from api.repository import VectorRepository
 from api.scheduled_backup import BackupStatus, ScheduledBackup
 from api.url_fetch import UrlFetchError, fetch_document
 from api.workspace_target import WorkspaceTarget
-from tests.factories import wait_until
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
     make_settings,
     upload_and_wait,
+    wait_for_job,
 )
 from tests.test_url_fetch import _coded, _gzipped, fetch, resolver, transport
 
@@ -51,10 +51,7 @@ def executor() -> Iterator[ThreadPoolExecutor]:
 
 
 def _finished(client: TestClient, job_id: str) -> dict[str, Any]:
-    wait_until(
-        lambda: client.get(f"/documents/jobs/{job_id}").json()["state"] in ("done", "failed")
-    )
-    return dict(client.get(f"/documents/jobs/{job_id}").json())
+    return wait_for_job(client, job_id)
 
 
 # --- URL retry ---------------------------------------------------------------------
