@@ -2269,6 +2269,38 @@ EPUB, email and XML files; only those are listed as out of date
 - `make eval-calculation`'s documented `--parallel 5` lost a question to "too many at once":
   the default limit is 4.
 
+Pass 51: spreadsheet figures that are right or not given, units and dates in spreadsheets,
+and two upload fixes. No change to stored data. **Re-index: none.**
+
+### Added (pass 51)
+- Spreadsheet calculations (`SPREADSHEET_CALCULATIONS`, off by default):
+  - *Units*: `10 kg` and `20 kg` are 30 kg, and `£1.2m`, `£800k` and `1.5k` are read in full.
+    A plain number in a column with one unit takes that unit.
+  - *Dates* written `31/12/2026` or `31.12.2026`. The whole column shows whether the day or
+    the month comes first.
+  - *The latest or earliest date*: "When was the last inspection?".
+
+### Changed (pass 51)
+- Search scores the same passages in the same order every time, so asking again agrees more
+  often. The scores on every search-quality set are unchanged.
+- `SUMMARY_MAX_TOKENS` is 2048 by default (was 1024): a summary of a long list is no longer cut
+  off (90 of 90 entries of a log, where 56 to 73 were kept). With a model window under 8,192
+  tokens the default is lowered to a quarter of it, not under 1024. A `.env` with the old
+  value keeps it.
+
+### Fixed (pass 51)
+- A spreadsheet calculation left out cells it couldn't read and still called the figure exact:
+  the total of `500` and `£1.2m` was 500. It now reads them, or gives no figure: for different
+  units or ways of writing dates in one column, and for cells such as `12-15`. Words with a
+  number in them (`see note 3`) are left out by name.
+- Several people called Max or Min at the end of a list are counted in its total.
+- A document can be re-indexed or uploaded again the moment its job says "done". Now and then
+  that was refused with "is already being indexed".
+- Deleting a document stops its first upload if that is still waiting. The delete said "not
+  found", and the document was indexed afterwards.
+- `[ 1 ]` in an answer is a citation, like `[1]`.
+- `make check-fast` removes its folder of logs when everything passed.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
