@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Sequence
+from typing import Any, cast
 
 import pytest
 
 from api.calculation import TableFilter, TableQuery
-from api.table_query import TableQueryError, TableResult, calculate, describe_result
+from api.question_calculations import SYSTEM_PROMPT, asks_for_calculation, plan_calculation
+from api.table_query import (
+    SheetColumns,
+    TableQueryError,
+    TableResult,
+    calculate,
+    describe_result,
+    describe_tables,
+)
 from tests.factories import make_test_settings
 
 
@@ -228,3 +239,75 @@ def test_the_latest_and_the_earliest_date() -> None:
     # A sum of dates is none.
     with pytest.raises(TableQueryError, match="can't be read as numbers"):
         _run(text, "sum", "Inspected")
+
+
+@pytest.mark.parametrize(
+    ("question", "asks"),
+    [
+        ("When was the last inspection?", True),
+        ("When did Hull last have an inspection?", True),
+        ("What is the date of the latest service?", True),
+        ("Which machine was serviced most recently?", True),
+        ("Which van is the oldest?", True),
+        ("Wann war die letzte Wartung?", True),
+        ("Quand a eu lieu la dernière inspection ?", True),
+        ("¿Cuándo fue la última revisión?", True),
+        ("How heavy was the heaviest delivery?", True),
+        ("How long did the programme last?", False),
+        ("What is on the last page?", False),
+        ("When is the office open?", False),
+        ("Who signed first?", False),
+    ],
+)
+def test_what_asks_for_the_latest_date(question: str, asks: bool) -> None:
+    assert asks_for_calculation(question) is asks
+
+
+VISITS = """Site,Inspected,V
+Hull,31/12/2025,1
+Leith,05/03/2026,2
+Hull,07/02/2026,3
+"""
+
+
+class _Replies:
+    def __init__(self, **plan: Any) -> None:
+        self.plan = {"calculate": True, "sheet": None, "filters": [], "group_by": None, **plan}
+        self.system = ""
+
+    def complete(self, messages: Sequence[Any], settings: object) -> str:
+        self.system = messages[0]["content"]
+        return json.dumps(self.plan)
+
+
+def _planned(question: str, **plan: Any) -> tuple[TableQuery | None, str]:
+    sheets: tuple[SheetColumns, ...] = describe_tables(
+        "v.csv", VISITS.encode(), make_test_settings()
+    )
+    replies = _Replies(**plan)
+    planned = plan_calculation(question, "v.csv", sheets, cast(Any, replies), make_test_settings())
+    return planned, replies.system
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["When was the last inspection?", "Which site was inspected most recently?"],
+)
+def test_the_latest_date_is_no_total(question: str) -> None:
+    """ "Most recently" was taken for "the most", which adds up."""
+
+    query, system = _planned(question, operation="max", column="Inspected")
+    assert query == TableQuery("max", "Inspected")
+    assert system.startswith(SYSTEM_PROMPT) and system != SYSTEM_PROMPT
+
+
+def test_a_question_without_a_date_is_asked_as_before() -> None:
+    _, system = _planned("What is the total of V?", operation="sum", column="V")
+    assert system == SYSTEM_PROMPT
+
+
+def test_a_month_is_found_in_dates_with_the_day_first() -> None:
+    """Left out by the model, the group a question per month asks for is put in."""
+
+    query, _ = _planned("What is the total V per month?", operation="sum", column="V")
+    assert query == TableQuery("sum", "V", group_by="Inspected", group_by_period="month")
