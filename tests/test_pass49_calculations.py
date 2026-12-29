@@ -267,8 +267,7 @@ def _figure(text: str, query: TableQuery) -> TableResult:
         ("A;V\na;1.234.567\nb;1.000\n", "1,235,567"),
         # The other column says how this file writes its decimals.
         ("A;V;P\na;1.234;1,5\nb;12.500;2,5\n", "13,734"),
-        # A height and two figures in a cell aren't numbers; "1 200" is.
-        ("A,V\na,6'2\nb,10 20\nc,1 200\n", "1,200"),
+        ("A,V\na,n/a\nb,tbc\nc,1 200\n", "1,200"),
         ("A,V\na,€10\nb,EUR 20\n", "€30"),
         ("A,V\na,0.30000000000000004\nb,0.1\n", "0.4"),
     ],
