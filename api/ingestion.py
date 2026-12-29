@@ -188,12 +188,14 @@ class IngestSequencer:
         self._lock = Lock()
         self._next = 0
         self._in_flight: dict[str, int] = {}
+        # Those of them that are deletes.
+        self._deletes: dict[str, int] = {}
         # Newest applied (sequence, was_a_delete) per filename.
         self._applied: dict[str, tuple[int, bool]] = {}
         # Groups of keys (a workspace being deleted) that admit nothing, by name.
         self._closed: dict[str, Callable[[str], bool]] = {}
 
-    def admit(self, filename: str) -> int:
+    def admit(self, filename: str, *, delete: bool = False) -> int:
         """A sequence number for a new ingest or delete of ``filename``; raises
         ``ClosedForWorkError`` while ``close_if_idle`` has closed its group."""
 
@@ -203,6 +205,8 @@ class IngestSequencer:
                     raise ClosedForWorkError(group)
             self._next += 1
             self._in_flight[filename] = self._in_flight.get(filename, 0) + 1
+            if delete:
+                self._deletes[filename] = self._deletes.get(filename, 0) + 1
             return self._next
 
     def admit_if_idle(self, filename: str) -> int | None:
@@ -254,6 +258,13 @@ class IngestSequencer:
             if sequence > self._applied.get(filename, (0, False))[0]:
                 self._applied[filename] = (sequence, deleted)
 
+    def ingest_in_flight(self, filename: str) -> bool:
+        """Whether an upload or re-index of ``filename``, not only a delete, is admitted
+        and not yet finished."""
+
+        with self._lock:
+            return self._in_flight.get(filename, 0) > self._deletes.get(filename, 0)
+
     def in_flight(self) -> list[str]:
         """Filenames with an admitted upload, re-index or delete not yet finished."""
 
@@ -280,8 +291,12 @@ class IngestSequencer:
         with self._lock:
             self._closed.pop(group, None)
 
-    def release(self, filename: str) -> None:
+    def release(self, filename: str, *, delete: bool = False) -> None:
         with self._lock:
+            if delete:
+                self._deletes[filename] = self._deletes.get(filename, 0) - 1
+                if self._deletes[filename] <= 0:
+                    del self._deletes[filename]
             remaining = self._in_flight.get(filename, 0) - 1
             if remaining > 0:
                 self._in_flight[filename] = remaining

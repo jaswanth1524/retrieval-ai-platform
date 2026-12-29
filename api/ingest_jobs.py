@@ -404,11 +404,11 @@ _TAKEN = "'{}' is already indexed; nothing was changed."
 _BUSY = "'{}' is already being indexed; wait for that job to finish."
 
 
-def admit_or_refuse(key: str) -> int:
+def admit_or_refuse(key: str, *, delete: bool = False) -> int:
     """``ingest_sequencer.admit(key)``, or a 409 while its workspace is being deleted."""
 
     try:
-        return ingest_sequencer.admit(key)
+        return ingest_sequencer.admit(key, delete=delete)
     except ClosedForWorkError as exc:
         raise WorkspaceClosingError(exc.group) from None
 
