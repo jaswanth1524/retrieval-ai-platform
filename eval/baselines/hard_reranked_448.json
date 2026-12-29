@@ -1,40 +1,40 @@
 {
   "aggregate": {
     "chunk": {
-      "hit@1": 0.6923076923076923,
+      "hit@1": 0.6153846153846154,
+      "hit@3": 0.8076923076923077,
+      "hit@5": 0.8076923076923077,
+      "hit@6": 0.8076923076923077,
+      "hit@8": 0.8076923076923077,
+      "mrr": 0.6923076923076923,
+      "ndcg@1": 0.6153846153846154,
+      "ndcg@3": 0.7216099810439582,
+      "ndcg@5": 0.7216099810439582,
+      "ndcg@6": 0.7216099810439582,
+      "ndcg@8": 0.7216099810439582,
+      "recall@1": 0.6153846153846154,
+      "recall@3": 0.8076923076923077,
+      "recall@5": 0.8076923076923077,
+      "recall@6": 0.8076923076923077,
+      "recall@8": 0.8076923076923077
+    },
+    "filename": {
+      "hit@1": 0.6153846153846154,
       "hit@3": 0.8461538461538461,
       "hit@5": 0.8461538461538461,
       "hit@6": 0.8461538461538461,
       "hit@8": 0.8461538461538461,
-      "mrr": 0.7564102564102565,
-      "ndcg@1": 0.6923076923076923,
-      "ndcg@3": 0.779302288736266,
-      "ndcg@5": 0.779302288736266,
-      "ndcg@6": 0.779302288736266,
-      "ndcg@8": 0.779302288736266,
-      "recall@1": 0.6923076923076923,
+      "mrr": 0.7115384615384616,
+      "ndcg@1": 0.6153846153846154,
+      "ndcg@3": 0.7458765100274759,
+      "ndcg@5": 0.7458765100274759,
+      "ndcg@6": 0.7458765100274759,
+      "ndcg@8": 0.7458765100274759,
+      "recall@1": 0.6153846153846154,
       "recall@3": 0.8461538461538461,
       "recall@5": 0.8461538461538461,
       "recall@6": 0.8461538461538461,
       "recall@8": 0.8461538461538461
-    },
-    "filename": {
-      "hit@1": 0.6923076923076923,
-      "hit@3": 0.9230769230769231,
-      "hit@5": 0.9230769230769231,
-      "hit@6": 0.9230769230769231,
-      "hit@8": 0.9230769230769231,
-      "mrr": 0.7948717948717949,
-      "ndcg@1": 0.6923076923076923,
-      "ndcg@3": 0.8278353467033012,
-      "ndcg@5": 0.8278353467033012,
-      "ndcg@6": 0.8278353467033012,
-      "ndcg@8": 0.8278353467033012,
-      "recall@1": 0.6923076923076923,
-      "recall@3": 0.9230769230769231,
-      "recall@5": 0.9230769230769231,
-      "recall@6": 0.9230769230769231,
-      "recall@8": 0.9230769230769231
     }
   },
   "fingerprint": {
@@ -53,7 +53,7 @@
     "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
     "fused_top_n": 50,
     "min_section_words": 40,
-    "platform_machine": "arm64",
+    "platform_machine": "x86_64",
     "qdrant_quantization": "none",
     "query_decomposition_enabled": false,
     "query_decomposition_max_parts": 3,
@@ -84,9 +84,9 @@
     8
   ],
   "latency_ms": {
-    "mean": 1310.8,
-    "p50": 1292.2,
-    "p95": 1540.6
+    "mean": 7491.5,
+    "p50": 7177.6,
+    "p95": 8931.3
   },
   "per_question": [
     {
@@ -130,10 +130,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 55.9,
-        "rerank_ms": 1815.5,
-        "search_ms": 8.1,
-        "total_ms": 1883.3
+        "embed_ms": 235.9,
+        "rerank_ms": 9355.1,
+        "search_ms": 10.3,
+        "total_ms": 9613.5
       },
       "question": "Where's the band-aid box?"
     },
@@ -158,30 +158,30 @@
       },
       "filename": {
         "hit@1": 0.0,
-        "hit@3": 1.0,
-        "hit@5": 1.0,
-        "hit@6": 1.0,
-        "hit@8": 1.0,
-        "mrr": 0.5,
+        "hit@3": 0.0,
+        "hit@5": 0.0,
+        "hit@6": 0.0,
+        "hit@8": 0.0,
+        "mrr": 0.0,
         "ndcg@1": 0.0,
-        "ndcg@3": 0.6309297535714575,
-        "ndcg@5": 0.6309297535714575,
-        "ndcg@6": 0.6309297535714575,
-        "ndcg@8": 0.6309297535714575,
+        "ndcg@3": 0.0,
+        "ndcg@5": 0.0,
+        "ndcg@6": 0.0,
+        "ndcg@8": 0.0,
         "recall@1": 0.0,
-        "recall@3": 1.0,
-        "recall@5": 1.0,
-        "recall@6": 1.0,
-        "recall@8": 1.0
+        "recall@3": 0.0,
+        "recall@5": 0.0,
+        "recall@6": 0.0,
+        "recall@8": 0.0
       },
       "formats": [
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.9,
-        "rerank_ms": 1185.8,
-        "search_ms": 7.5,
-        "total_ms": 1201.1
+        "embed_ms": 41.3,
+        "rerank_ms": 7063.1,
+        "search_ms": 7.2,
+        "total_ms": 7119.3
       },
       "question": "I nicked my finger on a chisel, who do I tell and by when?"
     },
@@ -226,10 +226,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 1406.9,
-        "search_ms": 6.7,
-        "total_ms": 1420.8
+        "embed_ms": 29.5,
+        "rerank_ms": 8581.7,
+        "search_ms": 11.6,
+        "total_ms": 8632.5
       },
       "question": "The alarm went off, where should everyone wait outside?"
     },
@@ -274,10 +274,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.7,
-        "rerank_ms": 1354.2,
-        "search_ms": 7.1,
-        "total_ms": 1369.0
+        "embed_ms": 29.6,
+        "rerank_ms": 7629.3,
+        "search_ms": 8.4,
+        "total_ms": 7672.9
       },
       "question": "The bandsaw is making a grinding noise, what should I do with it?"
     },
@@ -322,10 +322,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 1200.4,
-        "search_ms": 18.1,
-        "total_ms": 1227.8
+        "embed_ms": 29.1,
+        "rerank_ms": 7134.3,
+        "search_ms": 11.3,
+        "total_ms": 7177.6
       },
       "question": "Can I zap some vinyl stickers on the laser?"
     },
@@ -370,10 +370,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.7,
-        "rerank_ms": 1297.5,
-        "search_ms": 11.5,
-        "total_ms": 1319.0
+        "embed_ms": 34.7,
+        "rerank_ms": 7989.5,
+        "search_ms": 7.7,
+        "total_ms": 8035.8
       },
       "question": "Is it OK to pop out for a coffee while my laser job runs?"
     },
@@ -418,45 +418,45 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.6,
-        "rerank_ms": 1437.5,
-        "search_ms": 10.0,
-        "total_ms": 1453.9
+        "embed_ms": 14.4,
+        "rerank_ms": 8472.5,
+        "search_ms": 7.7,
+        "total_ms": 8503.3
       },
       "question": "My phone battery is swollen, where do I put it?"
     },
     {
       "chunk": {
-        "hit@1": 1.0,
+        "hit@1": 0.0,
         "hit@3": 1.0,
         "hit@5": 1.0,
         "hit@6": 1.0,
         "hit@8": 1.0,
-        "mrr": 1.0,
-        "ndcg@1": 1.0,
-        "ndcg@3": 1.0,
-        "ndcg@5": 1.0,
-        "ndcg@6": 1.0,
-        "ndcg@8": 1.0,
-        "recall@1": 1.0,
+        "mrr": 0.3333333333333333,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.5,
+        "ndcg@5": 0.5,
+        "ndcg@6": 0.5,
+        "ndcg@8": 0.5,
+        "recall@1": 0.0,
         "recall@3": 1.0,
         "recall@5": 1.0,
         "recall@6": 1.0,
         "recall@8": 1.0
       },
       "filename": {
-        "hit@1": 1.0,
+        "hit@1": 0.0,
         "hit@3": 1.0,
         "hit@5": 1.0,
         "hit@6": 1.0,
         "hit@8": 1.0,
-        "mrr": 1.0,
-        "ndcg@1": 1.0,
-        "ndcg@3": 1.0,
-        "ndcg@5": 1.0,
-        "ndcg@6": 1.0,
-        "ndcg@8": 1.0,
-        "recall@1": 1.0,
+        "mrr": 0.3333333333333333,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.5,
+        "ndcg@5": 0.5,
+        "ndcg@6": 0.5,
+        "ndcg@8": 0.5,
+        "recall@1": 0.0,
         "recall@3": 1.0,
         "recall@5": 1.0,
         "recall@6": 1.0,
@@ -466,10 +466,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 1212.8,
-        "search_ms": 13.4,
-        "total_ms": 1235.4
+        "embed_ms": 21.5,
+        "rerank_ms": 6513.7,
+        "search_ms": 8.3,
+        "total_ms": 6554.2
       },
       "question": "Can I fix the broken shop kettle myself?"
     },
@@ -514,10 +514,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.7,
-        "rerank_ms": 1445.5,
-        "search_ms": 11.9,
-        "total_ms": 1463.9
+        "embed_ms": 30.8,
+        "rerank_ms": 8661.8,
+        "search_ms": 14.5,
+        "total_ms": 8716.2
       },
       "question": "Can I keep a camping gas canister on my shelf?"
     },
@@ -562,10 +562,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.6,
-        "rerank_ms": 1447.8,
-        "search_ms": 13.3,
-        "total_ms": 1468.3
+        "embed_ms": 42.1,
+        "rerank_ms": 8593.1,
+        "search_ms": 8.9,
+        "total_ms": 8648.9
       },
       "question": "Somebody left a box with no name on it ages ago, what happens to it?"
     },
@@ -610,10 +610,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 4.1,
-        "rerank_ms": 1259.6,
-        "search_ms": 11.6,
-        "total_ms": 1281.2
+        "embed_ms": 24.8,
+        "rerank_ms": 6793.6,
+        "search_ms": 8.0,
+        "total_ms": 6829.7
       },
       "question": "Where do the metal shavings from the lathe go?"
     },
@@ -658,58 +658,58 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.9,
-        "rerank_ms": 1013.6,
-        "search_ms": 12.8,
-        "total_ms": 1033.2
+        "embed_ms": 37.0,
+        "rerank_ms": 5838.5,
+        "search_ms": 9.9,
+        "total_ms": 5891.0
       },
       "question": "Can I wear my work gloves on the table saw?"
     },
     {
       "chunk": {
-        "hit@1": 0.0,
-        "hit@3": 0.0,
-        "hit@5": 0.0,
-        "hit@6": 0.0,
-        "hit@8": 0.0,
-        "mrr": 0.0,
-        "ndcg@1": 0.0,
-        "ndcg@3": 0.0,
-        "ndcg@5": 0.0,
-        "ndcg@6": 0.0,
-        "ndcg@8": 0.0,
-        "recall@1": 0.0,
-        "recall@3": 0.0,
-        "recall@5": 0.0,
-        "recall@6": 0.0,
-        "recall@8": 0.0
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
       },
       "filename": {
-        "hit@1": 0.0,
-        "hit@3": 0.0,
-        "hit@5": 0.0,
-        "hit@6": 0.0,
-        "hit@8": 0.0,
-        "mrr": 0.0,
-        "ndcg@1": 0.0,
-        "ndcg@3": 0.0,
-        "ndcg@5": 0.0,
-        "ndcg@6": 0.0,
-        "ndcg@8": 0.0,
-        "recall@1": 0.0,
-        "recall@3": 0.0,
-        "recall@5": 0.0,
-        "recall@6": 0.0,
-        "recall@8": 0.0
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
       },
       "formats": [
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.8,
-        "rerank_ms": 1418.7,
-        "search_ms": 12.1,
-        "total_ms": 1440.4
+        "embed_ms": 44.2,
+        "rerank_ms": 8563.4,
+        "search_ms": 10.6,
+        "total_ms": 8626.6
       },
       "question": "I found some old floorboards in a skip, anything to check before I cut them?"
     },
@@ -754,106 +754,106 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.8,
-        "rerank_ms": 1313.4,
-        "search_ms": 12.8,
-        "total_ms": 1332.2
+        "embed_ms": 32.0,
+        "rerank_ms": 7673.4,
+        "search_ms": 18.3,
+        "total_ms": 7730.8
       },
       "question": "Is there a way to skip the monthly payment by helping out?"
     },
     {
       "chunk": {
-        "hit@1": 1.0,
-        "hit@3": 1.0,
-        "hit@5": 1.0,
-        "hit@6": 1.0,
-        "hit@8": 1.0,
-        "mrr": 1.0,
-        "ndcg@1": 1.0,
-        "ndcg@3": 1.0,
-        "ndcg@5": 1.0,
-        "ndcg@6": 1.0,
-        "ndcg@8": 1.0,
-        "recall@1": 1.0,
-        "recall@3": 1.0,
-        "recall@5": 1.0,
-        "recall@6": 1.0,
-        "recall@8": 1.0
+        "hit@1": 0.0,
+        "hit@3": 0.0,
+        "hit@5": 0.0,
+        "hit@6": 0.0,
+        "hit@8": 0.0,
+        "mrr": 0.0,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.0,
+        "ndcg@5": 0.0,
+        "ndcg@6": 0.0,
+        "ndcg@8": 0.0,
+        "recall@1": 0.0,
+        "recall@3": 0.0,
+        "recall@5": 0.0,
+        "recall@6": 0.0,
+        "recall@8": 0.0
       },
       "filename": {
-        "hit@1": 1.0,
-        "hit@3": 1.0,
-        "hit@5": 1.0,
-        "hit@6": 1.0,
-        "hit@8": 1.0,
-        "mrr": 1.0,
-        "ndcg@1": 1.0,
-        "ndcg@3": 1.0,
-        "ndcg@5": 1.0,
-        "ndcg@6": 1.0,
-        "ndcg@8": 1.0,
-        "recall@1": 1.0,
-        "recall@3": 1.0,
-        "recall@5": 1.0,
-        "recall@6": 1.0,
-        "recall@8": 1.0
+        "hit@1": 0.0,
+        "hit@3": 0.0,
+        "hit@5": 0.0,
+        "hit@6": 0.0,
+        "hit@8": 0.0,
+        "mrr": 0.0,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.0,
+        "ndcg@5": 0.0,
+        "ndcg@6": 0.0,
+        "ndcg@8": 0.0,
+        "recall@1": 0.0,
+        "recall@3": 0.0,
+        "recall@5": 0.0,
+        "recall@6": 0.0,
+        "recall@8": 0.0
       },
       "formats": [
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.5,
-        "rerank_ms": 1075.3,
+        "embed_ms": 39.1,
+        "rerank_ms": 6225.6,
         "search_ms": 7.6,
-        "total_ms": 1090.2
+        "total_ms": 6282.8
       },
       "question": "I'm on universal credit, do I pay the full whack?"
     },
     {
       "chunk": {
-        "hit@1": 1.0,
-        "hit@3": 1.0,
-        "hit@5": 1.0,
-        "hit@6": 1.0,
-        "hit@8": 1.0,
-        "mrr": 1.0,
-        "ndcg@1": 1.0,
-        "ndcg@3": 1.0,
-        "ndcg@5": 1.0,
-        "ndcg@6": 1.0,
-        "ndcg@8": 1.0,
-        "recall@1": 1.0,
-        "recall@3": 1.0,
-        "recall@5": 1.0,
-        "recall@6": 1.0,
-        "recall@8": 1.0
+        "hit@1": 0.0,
+        "hit@3": 0.0,
+        "hit@5": 0.0,
+        "hit@6": 0.0,
+        "hit@8": 0.0,
+        "mrr": 0.0,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.0,
+        "ndcg@5": 0.0,
+        "ndcg@6": 0.0,
+        "ndcg@8": 0.0,
+        "recall@1": 0.0,
+        "recall@3": 0.0,
+        "recall@5": 0.0,
+        "recall@6": 0.0,
+        "recall@8": 0.0
       },
       "filename": {
-        "hit@1": 1.0,
-        "hit@3": 1.0,
-        "hit@5": 1.0,
-        "hit@6": 1.0,
-        "hit@8": 1.0,
-        "mrr": 1.0,
-        "ndcg@1": 1.0,
-        "ndcg@3": 1.0,
-        "ndcg@5": 1.0,
-        "ndcg@6": 1.0,
-        "ndcg@8": 1.0,
-        "recall@1": 1.0,
-        "recall@3": 1.0,
-        "recall@5": 1.0,
-        "recall@6": 1.0,
-        "recall@8": 1.0
+        "hit@1": 0.0,
+        "hit@3": 0.0,
+        "hit@5": 0.0,
+        "hit@6": 0.0,
+        "hit@8": 0.0,
+        "mrr": 0.0,
+        "ndcg@1": 0.0,
+        "ndcg@3": 0.0,
+        "ndcg@5": 0.0,
+        "ndcg@6": 0.0,
+        "ndcg@8": 0.0,
+        "recall@1": 0.0,
+        "recall@3": 0.0,
+        "recall@5": 0.0,
+        "recall@6": 0.0,
+        "recall@8": 0.0
       },
       "formats": [
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 1278.9,
-        "search_ms": 6.1,
-        "total_ms": 1292.2
+        "embed_ms": 30.1,
+        "rerank_ms": 7087.6,
+        "search_ms": 12.3,
+        "total_ms": 7134.4
       },
       "question": "How much does it cost to run the laser for an hour?"
     },
@@ -898,10 +898,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 1147.5,
-        "search_ms": 6.5,
-        "total_ms": 1160.8
+        "embed_ms": 38.5,
+        "rerank_ms": 6394.3,
+        "search_ms": 10.5,
+        "total_ms": 6451.5
       },
       "question": "How much is full membership?"
     },
@@ -946,10 +946,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 1144.8,
-        "search_ms": 6.7,
-        "total_ms": 1159.6
+        "embed_ms": 46.8,
+        "rerank_ms": 6426.7,
+        "search_ms": 11.6,
+        "total_ms": 6494.4
       },
       "question": "How many days ahead must flights be booked?"
     },
@@ -994,10 +994,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.1,
-        "rerank_ms": 1269.5,
-        "search_ms": 6.6,
-        "total_ms": 1282.9
+        "embed_ms": 13.7,
+        "rerank_ms": 7135.3,
+        "search_ms": 9.9,
+        "total_ms": 7176.1
       },
       "question": "What is the hotel cap per night?"
     },
@@ -1042,10 +1042,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 1102.1,
-        "search_ms": 13.2,
-        "total_ms": 1122.2
+        "embed_ms": 32.0,
+        "rerank_ms": 6396.4,
+        "search_ms": 15.6,
+        "total_ms": 6451.6
       },
       "question": "On which flights is business class allowed?"
     },
@@ -1090,10 +1090,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 1281.1,
-        "search_ms": 8.5,
-        "total_ms": 1296.5
+        "embed_ms": 37.2,
+        "rerank_ms": 7479.1,
+        "search_ms": 16.7,
+        "total_ms": 7539.8
       },
       "question": "What did full membership cost back in 2019?"
     },
@@ -1138,10 +1138,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.3,
-        "rerank_ms": 1367.1,
-        "search_ms": 6.5,
-        "total_ms": 1382.7
+        "embed_ms": 32.0,
+        "rerank_ms": 7831.2,
+        "search_ms": 17.6,
+        "total_ms": 7886.3
       },
       "question": "What was the laser rate under the old fee schedule?"
     },
@@ -1186,10 +1186,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.7,
-        "rerank_ms": 1369.0,
-        "search_ms": 12.9,
-        "total_ms": 1390.5
+        "embed_ms": 45.8,
+        "rerank_ms": 7807.7,
+        "search_ms": 19.7,
+        "total_ms": 7880.9
       },
       "question": "What was the meal allowance abroad in 2019?"
     },
@@ -1234,10 +1234,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 2.7,
-        "rerank_ms": 1105.1,
-        "search_ms": 12.3,
-        "total_ms": 1123.8
+        "embed_ms": 54.3,
+        "rerank_ms": 6311.1,
+        "search_ms": 10.7,
+        "total_ms": 6385.8
       },
       "question": "How far ahead did people have to book flights under the previous travel policy?"
     },
@@ -1248,12 +1248,12 @@
         "hit@5": 1.0,
         "hit@6": 1.0,
         "hit@8": 1.0,
-        "mrr": 0.3333333333333333,
+        "mrr": 0.5,
         "ndcg@1": 0.0,
-        "ndcg@3": 0.5,
-        "ndcg@5": 0.5,
-        "ndcg@6": 0.5,
-        "ndcg@8": 0.5,
+        "ndcg@3": 0.6309297535714575,
+        "ndcg@5": 0.6309297535714575,
+        "ndcg@6": 0.6309297535714575,
+        "ndcg@8": 0.6309297535714575,
         "recall@1": 0.0,
         "recall@3": 1.0,
         "recall@5": 1.0,
@@ -1266,12 +1266,12 @@
         "hit@5": 1.0,
         "hit@6": 1.0,
         "hit@8": 1.0,
-        "mrr": 0.3333333333333333,
+        "mrr": 0.5,
         "ndcg@1": 0.0,
-        "ndcg@3": 0.5,
-        "ndcg@5": 0.5,
-        "ndcg@6": 0.5,
-        "ndcg@8": 0.5,
+        "ndcg@3": 0.6309297535714575,
+        "ndcg@5": 0.6309297535714575,
+        "ndcg@6": 0.6309297535714575,
+        "ndcg@8": 0.6309297535714575,
         "recall@1": 0.0,
         "recall@3": 1.0,
         "recall@5": 1.0,
@@ -1282,10 +1282,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.4,
-        "rerank_ms": 1090.4,
-        "search_ms": 12.4,
-        "total_ms": 1109.8
+        "embed_ms": 48.8,
+        "rerank_ms": 6349.7,
+        "search_ms": 8.7,
+        "total_ms": 6411.9
       },
       "question": "Can my friend use the bandsaw when they visit with me?"
     },
@@ -1296,12 +1296,12 @@
         "hit@5": 1.0,
         "hit@6": 1.0,
         "hit@8": 1.0,
-        "mrr": 0.5,
+        "mrr": 0.3333333333333333,
         "ndcg@1": 0.0,
-        "ndcg@3": 0.6309297535714575,
-        "ndcg@5": 0.6309297535714575,
-        "ndcg@6": 0.6309297535714575,
-        "ndcg@8": 0.6309297535714575,
+        "ndcg@3": 0.5,
+        "ndcg@5": 0.5,
+        "ndcg@6": 0.5,
+        "ndcg@8": 0.5,
         "recall@1": 0.0,
         "recall@3": 1.0,
         "recall@5": 1.0,
@@ -1314,12 +1314,12 @@
         "hit@5": 1.0,
         "hit@6": 1.0,
         "hit@8": 1.0,
-        "mrr": 0.5,
+        "mrr": 0.3333333333333333,
         "ndcg@1": 0.0,
-        "ndcg@3": 0.6309297535714575,
-        "ndcg@5": 0.6309297535714575,
-        "ndcg@6": 0.6309297535714575,
-        "ndcg@8": 0.6309297535714575,
+        "ndcg@3": 0.5,
+        "ndcg@5": 0.5,
+        "ndcg@6": 0.5,
+        "ndcg@8": 0.5,
         "recall@1": 0.0,
         "recall@3": 1.0,
         "recall@5": 1.0,
@@ -1330,10 +1330,10 @@
         ".md"
       ],
       "latency_ms": {
-        "embed_ms": 3.2,
-        "rerank_ms": 1519.4,
-        "search_ms": 13.5,
-        "total_ms": 1540.6
+        "embed_ms": 27.4,
+        "rerank_ms": 8889.5,
+        "search_ms": 8.1,
+        "total_ms": 8931.3
       },
       "question": "If I quit, do I get my key money back?"
     }
