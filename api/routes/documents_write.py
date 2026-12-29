@@ -726,6 +726,7 @@ def reindex_stale_documents(
         in_progress=len(outcome.in_progress),
         failed=len(outcome.failed),
         no_original=len(outcome.no_original),
+        originals_outdated=len(outcome.originals_outdated),
     )
     return DocumentReindexAllResponse(
         jobs=outcome.jobs,
@@ -733,6 +734,7 @@ def reindex_stale_documents(
         in_progress=outcome.in_progress,
         failed=outcome.failed,
         no_original=outcome.no_original,
+        originals_outdated=outcome.originals_outdated,
     )
 
 
@@ -744,7 +746,8 @@ def reindex_stale_documents(
     responses={
         409: {
             "description": "The document is already being indexed, originals aren't "
-            "kept (RAW_DOCUMENT_DIR), or the index was built for another embedding setup."
+            "kept (RAW_DOCUMENT_DIR), the stored original is older than what is indexed, "
+            "or the index was built for another embedding setup."
         }
     },
 )

@@ -108,4 +108,17 @@ describe('pass 46: re-indexing every out-of-date document', () => {
       body: 'No original is kept to re-index from: a.md',
     });
   });
+
+  it('names the ones whose original is older than what is indexed', async () => {
+    const pushToast = vi.fn();
+    const result = await setup(listing(['a.md', 'b.md']), pushToast);
+    api.listDocuments.mockResolvedValue(listing(['a.md', 'b.md']));
+    api.reindexStaleDocuments.mockResolvedValue({ jobs: [], deferred: [], originals_outdated: ['b.md'] });
+
+    await act(() => result.current.handleReindexAllStale());
+
+    expect(pushToast.mock.calls.map(([toast]) => [toast.tone, toast.body])).toEqual([
+      ['warn', 'The original kept is older than what is indexed: b.md'],
+    ]);
+  });
 });

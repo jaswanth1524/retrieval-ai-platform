@@ -2290,6 +2290,14 @@
       "title": "Originals Kept",
       "type": "boolean"
      },
+     "originals_outdated": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Originals Outdated",
+      "type": "array"
+     },
      "originals_without_document": {
       "items": {
        "type": "string"
@@ -3056,6 +3064,14 @@
        "type": "string"
       },
       "title": "No Original",
+      "type": "array"
+     },
+     "originals_outdated": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Originals Outdated",
       "type": "array"
      }
     },
@@ -13212,7 +13228,7 @@
       "description": "Successful Response"
      },
      "409": {
-      "description": "The document is already being indexed, originals aren't kept (RAW_DOCUMENT_DIR), or the index was built for another embedding setup."
+      "description": "The document is already being indexed, originals aren't kept (RAW_DOCUMENT_DIR), the stored original is older than what is indexed, or the index was built for another embedding setup."
      },
      "422": {
       "content": {

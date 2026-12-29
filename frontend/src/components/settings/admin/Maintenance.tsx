@@ -22,6 +22,7 @@ const WRITING = 'Writing the bundle… (a big server takes a while; you can keep
 const CONSISTENCY_SECTIONS: Array<[keyof ConsistencyResponse, string]> = [
   ['originals_without_document', 'Original with no document'],
   ['documents_without_original', 'Document with no original'],
+  ['originals_outdated', 'Original older than what is indexed (upload it again)'],
   ['versions_without_document', 'Earlier versions with no document'],
   ['incomplete', 'Incomplete (re-index repairs it)'],
 ];
@@ -132,7 +133,7 @@ export function Consistency() {
           </p>
           <ul className="settings__backups">
             {CONSISTENCY_SECTIONS.flatMap(([key, label]) =>
-              (report[key] as string[]).map((name) => (
+              ((report[key] ?? []) as string[]).map((name) => (
                 <li key={`${key}-${name}`} data-testid="consistency-item">
                   {label}: <span className="mono">{name}</span>
                 </li>

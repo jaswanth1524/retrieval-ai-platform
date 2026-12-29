@@ -332,6 +332,8 @@ export interface DocumentReindexAllResponse {
   failed?: string[];
   /** Stale, but no original is kept to re-index from: upload these again. */
   no_original?: string[];
+  /** Stale, but the original kept is older than what is indexed: upload these again. */
+  originals_outdated?: string[];
 }
 
 export interface DocumentJobStatusResponse {
@@ -1010,6 +1012,8 @@ export interface ConsistencyResponse {
   stale: string[];
   duplicate_groups: string[][];
   in_flight: string[];
+  /** The original kept is an older version than the one indexed. */
+  originals_outdated?: string[];
 }
 
 export interface ArchiveSkipResponse {

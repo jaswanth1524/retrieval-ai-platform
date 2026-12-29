@@ -940,6 +940,7 @@ def cmd_reindex(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         jobs, deferred = report.get("jobs", []), report.get("deferred", [])
         busy, failed = report.get("in_progress", []), report.get("failed", [])
         no_original = report.get("no_original", [])
+        outdated = report.get("originals_outdated", [])
         # Beside --json's one value on stdout, not lost.
         notes = sys.stderr if args.json else out
         print(f"{len(jobs)} queued, {len(deferred)} deferred (queue full)", file=notes)
@@ -952,7 +953,14 @@ def cmd_reindex(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                 f"no original kept, upload again to re-index: {', '.join(no_original)}",
                 file=notes,
             )
-        return _follow(client, jobs, args, out) or (1 if deferred or failed or no_original else 0)
+        if outdated:
+            print(
+                "the original kept is an older version, upload the current file again: "
+                f"{', '.join(outdated)}",
+                file=notes,
+            )
+        left = deferred or failed or no_original or outdated
+        return _follow(client, jobs, args, out) or (1 if left else 0)
     return _follow(client, [client.reindex(args.file)], args, out)
 
 

@@ -4,15 +4,19 @@ background, a few jobs at a time."""
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from qdrant_client import QdrantClient
 
+from api import ingest_service
 from api.auto_reindex import StaleReindexer
 from api.chunking import HeuristicTokenCounter
+from api.documents import DocumentError
 from api.ingest_jobs import IngestQueue
 from api.ingest_service import IngestService
 from api.jobs import IngestBacklog, IngestJobStore
@@ -181,12 +185,22 @@ def test_an_incomplete_document_is_repaired_from_its_original(
 
 
 def test_documents_that_fail_for_good_wait_for_a_new_original(
-    tmp_path: Path, executor: ThreadPoolExecutor, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    executor: ThreadPoolExecutor,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repository, settings, store, jobs, _ = _setup(tmp_path, executor)
-    # The first two (by name) can no longer be parsed: binary bytes under a .txt name.
-    for name in ("a.txt", "b.txt"):
-        store.save(name, b"\x00\x01\x02\x03" * 64)
+    # The first two (by name) can no longer be parsed.
+    unreadable = {"a.txt", "b.txt"}
+    parse = ingest_service.parse_with_limit
+
+    def parse_unless_unreadable(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name in unreadable:
+            raise DocumentError(f"'{name}' can't be read.")
+        return parse(name, *args, **kwargs)
+
+    monkeypatch.setattr(ingest_service, "parse_with_limit", parse_unless_unreadable)
     current = settings.model_copy(update={"chunk_size_tokens": 30, "auto_reindex_batch": 2})
     reindexer = _reindexer(repository, current, store, jobs, executor)
     caplog.set_level(logging.WARNING, logger="api.auto_reindex")
@@ -200,7 +214,9 @@ def test_documents_that_fail_for_good_wait_for_a_new_original(
     assert reindexer.run_once() == 0
     assert sum("until its original changes" in r.getMessage() for r in caplog.records) == 2
 
-    store.save("a.txt", b"Intro\na.txt alpha beta gamma, readable again")
+    unreadable.clear()
+    assert reindexer.run_once() == 0  # the same file: nothing says it reads now
+    os.utime(tmp_path / "a.txt", (1, 1))  # put in place again
     assert reindexer.run_once() == 1
     wait_until(lambda: _stale(repository, current) == ["b.txt"])
 

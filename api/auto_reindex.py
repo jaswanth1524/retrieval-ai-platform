@@ -196,6 +196,7 @@ class StaleReindexer(BackgroundLoop):
                 + len(outcome.failed)
                 + len(outcome.skipped)
                 + len(outcome.no_original)
+                + len(outcome.originals_outdated)
             )
             for job in outcome.jobs:
                 self._jobs.add(

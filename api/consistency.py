@@ -10,6 +10,8 @@ lock. What it looks at:
   kept by an older release, or a document deleted while its original couldn't be);
 * indexed documents with no stored original, when originals are kept (they can't be
   re-indexed, restored from a backup or downloaded);
+* documents whose stored original is older than what is indexed (originals were off for
+  a while): a re-index would bring the old text back;
 * folders of earlier versions whose document is gone;
 * documents missing passages (a write cut off part way), stale ones, and documents
   with identical bytes under different names.
@@ -21,7 +23,7 @@ import logging
 from dataclasses import dataclass, field
 
 from api.document_names import indexing_now
-from api.document_ops import reindex_stale, staleness
+from api.document_ops import original_is_outdated, reindex_stale, staleness
 from api.ingest_jobs import IngestQueue
 from api.ingestion import filename_write_lock
 from api.raw_documents import RawDocumentStore
@@ -46,6 +48,7 @@ class ConsistencyReport:
     # Being indexed or deleted right now: left out of the findings above, which they
     # would otherwise show half-way.
     in_flight: list[str] = field(default_factory=list)
+    originals_outdated: list[str] = field(default_factory=list)
 
     @property
     def problems(self) -> int:
@@ -54,6 +57,7 @@ class ConsistencyReport:
             + len(self.documents_without_original)
             + len(self.versions_without_document)
             + len(self.incomplete)
+            + len(self.originals_outdated)
         )
 
 
@@ -85,6 +89,12 @@ def consistency_report(
         stale=sorted(name for name in indexed if is_stale(name, metadata[name])),
         duplicate_groups=duplicate_groups({name: metadata[name] for name in indexed}),
         in_flight=sorted(busy),
+        originals_outdated=sorted(
+            name
+            for name in indexed & stored
+            if raw_store is not None
+            and original_is_outdated(repository, settings, raw_store, name, metadata[name])
+        ),
     )
 
 

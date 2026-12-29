@@ -254,6 +254,17 @@ export function documentMutations({
           (noOriginal.length > 3 ? ', …' : ''),
       });
     }
+    const outdated = response.originals_outdated ?? [];
+    if (outdated.length > 0) {
+      deps.current.pushToast({
+        tone: 'warn',
+        title: `${outdated.length} document${outdated.length === 1 ? '' : 's'} must be uploaded again`,
+        body:
+          'The original kept is older than what is indexed: ' +
+          outdated.slice(0, 3).join(', ') +
+          (outdated.length > 3 ? ', …' : ''),
+      });
+    }
     const items: UploadItem[] = response.jobs.map((job) => ({
       id: newId(),
       filename: job.filename,

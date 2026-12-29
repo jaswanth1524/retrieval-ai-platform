@@ -637,11 +637,17 @@ def test_reindex_stale_names_the_documents_it_has_no_original_of(
 ) -> None:
     """The server lists them; "0 queued" with exit 0 read as nothing left to do."""
 
-    report = {"jobs": [], "deferred": ["b.md"], "no_original": ["leave.md", "old.pdf"]}
+    report = {
+        "jobs": [],
+        "deferred": ["b.md"],
+        "no_original": ["leave.md", "old.pdf"],
+        "originals_outdated": ["rent.md"],
+    }
     client = scripted(lambda _: httpx.Response(202, json=report))
     code, out = run(client, "reindex", "--stale")
     assert code == 1
     assert "no original kept, upload again to re-index: leave.md, old.pdf" in out
+    assert "older version, upload the current file again: rent.md" in out
 
     capsys.readouterr()
     code, out = run(client, "--json", "reindex", "--stale")

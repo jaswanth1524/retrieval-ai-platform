@@ -75,6 +75,30 @@ def original_still_stored(
     return check
 
 
+def original_is_outdated(
+    repository: VectorRepository,
+    settings: AppSettings,
+    store: RawDocumentStore,
+    name: str,
+    meta: DocumentMetadata,
+) -> bool:
+    """Whether ``name``'s stored original isn't the version that is indexed: kept before
+    originals were off for a while, say. Re-indexing from it brings the old text back
+    over the current one. Only known for a complete document that recorded its bytes'
+    hash; an incomplete one is repaired from its original whatever it holds."""
+
+    if meta.incomplete or meta.content_sha256 is None:
+        return False
+    size = store.size(name)
+    if size is None:
+        return False
+    if meta.byte_size in (None, size) and store.content_sha256(name) == meta.content_sha256:
+        return False
+    # Read again: an upload that finished since ``meta`` was read replaced both.
+    now = repository.content_sha256_of(settings, name)
+    return now is not None and store.content_sha256(name) not in (None, now)
+
+
 def staleness(
     settings: AppSettings, token_counter: object
 ) -> Callable[[str, DocumentMetadata], bool]:
@@ -322,6 +346,9 @@ class StaleReindex:
     skipped: list[str] = field(default_factory=list)
     # Stale, but with no stored original to re-index from: only a re-upload helps.
     no_original: list[str] = field(default_factory=list)
+    # Stale, but the stored original is older than what is indexed: re-indexing it would
+    # bring the old text back, so these too need the current file uploaded again.
+    originals_outdated: list[str] = field(default_factory=list)
 
 
 def reindex_stale(
@@ -350,6 +377,7 @@ def reindex_stale(
     failed: list[str] = []
     skipped: list[str] = []
     no_original: list[str] = []
+    outdated: list[str] = []
     for name, meta in sorted(metadata.items()):
         # Incomplete documents too: re-indexing from the original is their repair.
         if not (is_stale(name, meta) or meta.incomplete):
@@ -366,10 +394,16 @@ def reindex_stale(
             deferred.append(name)
             continue
         identity = store.identity(name)  # before the read: what the bytes are
+        size = store.size(name)
         try:
-            content = read_within_backlog(
-                queue, store.size(name), functools.partial(store.read, name)
-            )
+            if (
+                size is not None
+                and queue.backlog.has_room(size)
+                and original_is_outdated(repository, settings, store, name, meta)
+            ):
+                outdated.append(name)
+                continue
+            content = read_within_backlog(queue, size, functools.partial(store.read, name))
         except HTTPException:  # the backlog is full: the rest wait for the next pass
             deferred.append(name)
             continue
@@ -406,7 +440,7 @@ def reindex_stale(
             # the client without their ids.
             logger.exception("Could not queue the re-index of %s.", name)
             failed.append(name)
-    return StaleReindex(jobs, deferred, in_progress, failed, skipped, no_original)
+    return StaleReindex(jobs, deferred, in_progress, failed, skipped, no_original, outdated)
 
 
 def admit_from_store(
@@ -476,6 +510,13 @@ def reindex_from_original(
         f"No stored original for '{name}' to re-index.",
     )
     meta = repository.document_metadata(settings, name)
+    if meta is not None and original_is_outdated(repository, settings, store, name, meta):
+        raise HTTPException(
+            status_code=409,
+            detail=f"The stored original of '{name}' is not the version that is indexed: "
+            "it is an older one, from before originals were off or couldn't be kept. "
+            "Re-indexing it would bring the old text back. Upload the current file again.",
+        )
     accepted = queue.enqueue(
         filename=name,
         content=content,

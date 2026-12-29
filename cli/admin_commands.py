@@ -671,6 +671,7 @@ def cmd_check(client: DocragClient, args: argparse.Namespace, out: TextIO) -> in
     sections = [
         ("originals_without_document", "original, no document"),
         ("documents_without_original", "document, no original"),
+        ("originals_outdated", "original older than what is indexed (upload it again)"),
         ("versions_without_document", "earlier versions, no document"),
         ("incomplete", "incomplete (re-index repairs it)"),
         ("stale", "stale (re-index recommended)"),

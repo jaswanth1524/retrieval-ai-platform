@@ -99,6 +99,11 @@ Only documents of that type are marked as out of date in the documents panel; ev
 else stays as it is. `docrag reindex --stale` updates them
 from their stored originals (`RAW_DOCUMENT_DIR`); without originals, upload them again.
 
+A stored original that is older than what is indexed (originals were off when the document
+last changed) is never re-indexed, because that would bring the old text back: the
+request answers 409, and `docrag reindex --stale` and `docrag check` name such documents.
+Upload the current file again.
+
 ## Hidden Office content
 
 **Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX and RTF hidden text, hidden

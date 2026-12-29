@@ -471,6 +471,9 @@ class DocumentReindexAllResponse(BaseModel):
     failed: list[str] = []
     # Stale, but no stored original to re-index from (re-upload them).
     no_original: list[str] = []
+    # Stale, but the stored original is older than what is indexed: re-indexing it would
+    # bring the old text back (re-upload the current files).
+    originals_outdated: list[str] = []
 
 
 class DocumentDeleteResponse(BaseModel):
@@ -2187,6 +2190,9 @@ class ConsistencyResponse(BaseModel):
     stale: list[str]
     duplicate_groups: list[list[str]]
     in_flight: list[str]
+    # The stored original isn't the version that is indexed (an older one): upload the
+    # current file again before re-indexing.
+    originals_outdated: list[str] = []
 
 
 class ImportResponse(BaseModel):

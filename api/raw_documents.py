@@ -9,6 +9,7 @@ uploaded, and ``POST /documents/{filename}/reindex`` re-chunks a document from t
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -80,6 +81,8 @@ class RawDocumentStore:
         # Set once the details of originals stored before details were kept have been
         # written (``original_details.record_missing_details``).
         self.details_backfilled = False
+        # Each original's SHA-256 with the identity it was read at (``content_sha256``).
+        self._hashes: dict[str, tuple[tuple[int, int], str]] = {}
         self._directory.mkdir(parents=True, exist_ok=True)
         self._sweep_stale_temp_files()
 
@@ -352,6 +355,31 @@ class RawDocumentStore:
         except OSError:
             return None
         return stat.st_size, stat.st_mtime_ns
+
+    def content_sha256(self, filename: str) -> str | None:
+        """The stored original's SHA-256, or None when none is stored. Read once: kept
+        until its size or modification time changes, since the scheduled re-index and the
+        consistency check ask again on every pass."""
+
+        identity = self.identity(filename)  # before the read: what the bytes are
+        if identity is None:
+            self._hashes.pop(filename, None)
+            return None
+        known = self._hashes.get(filename)
+        if known is not None and known[0] == identity:
+            return known[1]
+        handle = self.open(filename)
+        if handle is None:
+            return None
+        try:
+            with handle:
+                digest = hashlib.sha256()
+                while block := handle.read(1 << 20):
+                    digest.update(block)
+        except OSError:
+            return None
+        self._hashes[filename] = (identity, digest.hexdigest())
+        return digest.hexdigest()
 
     def open(self, filename: str) -> BinaryIO | None:
         """An open handle on the stored original, or None when none is stored.
