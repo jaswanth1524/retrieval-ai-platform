@@ -23,5 +23,8 @@ export function fromDateInput(value: string): number | undefined {
  *  "up to and including" bound), or undefined when it is empty or not a date. */
 export function endOfDayFromDateInput(value: string): number | undefined {
   const start = fromDateInput(value);
-  return start === undefined ? undefined : start + 86_399;
+  if (start === undefined) return undefined;
+  // Not 24 hours on: the day the clocks go back has 25, and its last one was left out.
+  const day = new Date(start * 1000);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime() / 1000 - 1;
 }

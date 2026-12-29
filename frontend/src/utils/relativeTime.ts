@@ -12,7 +12,10 @@ export function formatRelativeTime(timestampMs: number, now: number = Date.now()
   const days = Math.floor(diff / DAY);
   if (days === 1) return 'yesterday';
   if (days < 7) return `${days}d`;
-  return new Date(timestampMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const date = new Date(timestampMs);
+  // "Mar 5" of last year read as this year's.
+  const year = date.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric';
+  return date.toLocaleDateString(undefined, { year, month: 'short', day: 'numeric' });
 }
 
 /** Same as formatRelativeTime, with a trailing "ago" where that still reads naturally

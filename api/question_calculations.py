@@ -27,7 +27,7 @@ from api.calculation import (
 )
 from api.llm import ChatGenerator, ChatMessage
 from api.settings import AppSettings
-from api.table_query import SheetColumns, in_period, sums_up
+from api.table_query import SheetColumns, in_period, looks_like_a_date, sums_up
 from api.whole_text import loads_whole
 
 # Words a question asking for a calculation has: worth reading the file and asking the
@@ -36,7 +36,7 @@ _ASKS_RE = re.compile(
     r"\b(?:totals?|sum(?:med|s)?|add(?:ed|s)?\s+up|together|altogether"
     r"|in\s+all|combined|overall|averages?|mean|median"
     r"|how\s+(?:many|much|often|frequently)|number\s+of|count|highest|lowest|largest|smallest|biggest"
-    r"|greatest|busiest|most|least|fewest"
+    r"|greatest|busiest|most|least|fewest|heaviest|lightest|longest|shortest"
     r"|max(?:imum)?|min(?:imum)?|cheapest|top|per|each|by"
     r"|summe|gesamt\w*|insgesamt|durchschnitt\w*|wie\s+viele?|h[öo]chste\w*|niedrigste\w*"
     r"|meisten|wenigsten|gr[öo](?:ß|ss)te\w*|kleinste\w*|le\s+(?:plus|moins)\s+d(?=[e'’])e?"
@@ -55,7 +55,7 @@ _RATE_RE = re.compile(
 
 def asks_for_calculation(question: str) -> bool:
     asked = _RATE_RE.sub(" ", question)
-    return _ASKS_RE.search(asked) is not None or _PERIOD_RE.search(asked) is not None
+    return bool(_ASKS_RE.search(asked) or _PERIOD_RE.search(asked)) or _asks_which_date(asked)
 
 
 SYSTEM_PROMPT = """\
@@ -246,6 +246,46 @@ _PERIOD_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
 )
 
+# The latest or the earliest date of a column. "How long does the course last?" is a length
+# of time, and "the last page" no date.
+_WHICH_DATE_RE = re.compile(
+    r"\b(?:when|(?:what|which)\s+(?:date|day)|dates?\s+of|how\s+recently|how\s+long\s+ago)\b"
+    r"[^?!;]*\b(?:last|latest|first|earliest|(?:most|least)\s+recent(?:ly)?|newest|oldest)\b"
+    r"|\b(?:latest|earliest|newest|oldest|(?:most|least)\s+recent(?:ly)?|longest\s+ago)\b"
+    r"|\bwann\b[^?!;]*\b(?:zuletzt|zuerst|letzte\w*|erste\w*)\b"
+    r"|\bquand\b[^?!;]*\b(?:derni[èe]re?\w*|premi[èe]re?\w*)\b"
+    r"|\bcu[áa]ndo\b[^?!;]*\b(?:[úu]ltim\w*|primer\w*)\b",
+    re.IGNORECASE,
+)
+# When something is due or allowed is a rule: the columns hold what happened. "In May" is
+# the month, and "the latest due date" can be a column's.
+_WHEN_BY_RULE_RE = re.compile(r"\b(?:due(?!\s+dates?\b)|should|must|(?<!in )may|can|allowed)\b")
+_WHICH_DATE_RULE = """\
+The last (latest, most recent) date is "max" of the column of dates, the first (earliest, \
+oldest) is "min". How long something lasts, or when something is due or allowed, is no \
+calculation."""
+_WHICH_DATE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
+    (
+        "When was the last pump shipped?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "max",
+            "column": "Shipped",
+            "filters": [{"column": "Item", "test": "equals", "value": "Pump"}],
+            "group_by": None,
+        },
+    ),
+    ("When is the first payment for an order due?", {"calculate": False}),
+)
+
+
+def _asks_which_date(question: str) -> bool:
+    found = _WHICH_DATE_RE.search(question)
+    # From there on: "can you tell me when the last inspection was?" asks for the date.
+    return found is not None and not _WHEN_BY_RULE_RE.search(question, found.start())
+
+
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # What the prompt shows of a large workbook.
@@ -285,14 +325,21 @@ def plan_calculation(
     says there is none, or its reply isn't one."""
 
     by_period = _PERIOD_RE.search(question) is not None
+    by_date = _asks_which_date(question)
     rules = [SYSTEM_PROMPT]
     if _MEDIAN_RE.search(question):
         rules.append(_MEDIAN_RULE)
     if by_period:
         rules.append(_PERIOD_RULE)
+    if by_date:
+        rules.append(_WHICH_DATE_RULE)
     messages: list[ChatMessage] = [{"role": "system", "content": "\n".join(rules)}]
     for name, shown, examples in (
-        ("orders-2025.xlsx", _EXAMPLE_SHEETS, _EXAMPLES + _PERIOD_EXAMPLES * by_period),
+        (
+            "orders-2025.xlsx",
+            _EXAMPLE_SHEETS,
+            _EXAMPLES + _PERIOD_EXAMPLES * by_period + _WHICH_DATE_EXAMPLES * by_date,
+        ),
         ("depot-vans.xlsx", _LIST_SHEETS, _LIST_EXAMPLES),
     ):
         for example, reply in examples:
@@ -381,7 +428,7 @@ def _period_columns(sheet: SheetColumns, period: Period) -> list[tuple[str, Peri
         samples = _samples(sheet, name)
         if _written_as(period, samples):
             found.append((name, None))
-        elif samples and all(_DATE_RE.match(cell) for cell in samples):
+        elif samples and all(looks_like_a_date(cell) for cell in samples):
             found.append((name, period))
     return found
 
@@ -397,7 +444,7 @@ _LARGEST_TOTAL_RE = re.compile(
 # "The most parcels" are a depot's together, where "the highest" can be one row's. Not
 # "at least", "the most expensive", "costs the most" or "the most in one order".
 _MOST_RE = re.compile(
-    r"(?<!\bat )\b(?:most|least|fewest|busiest)\b(?!\s+(?:expensive|costly|highly|recent)\b)"
+    r"(?<!\bat )\b(?:most|least|fewest|busiest)\b(?!\s+(?:expensive|costly|highly|recent(?:ly)?)\b)"
     r"|\b(?:meisten|wenigsten)\b|\ble\s+(?:plus|moins)\s+d[e'’]",
     re.IGNORECASE,
 )
@@ -436,7 +483,7 @@ def _of_totals(query: TableQuery, question: str, sheet: SheetColumns | None) -> 
         _MOST_RE.search(question) is None
         or _OF_ONE_ROW_RE.search(question) is not None
         or _MEASURE_RE.search(query.column or "") is not None
-        or any("%" in cell for cell in _samples(sheet, query.column))
+        or any("%" in cell or looks_like_a_date(cell) for cell in _samples(sheet, query.column))
     ):
         return query
     if query.group_by is not None:

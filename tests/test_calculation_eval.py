@@ -32,7 +32,7 @@ def _labelled(path: Path, **values: object) -> list[CalculationQuestion]:
 def test_the_committed_set_holds() -> None:
     assert main(["--validate-only"]) == 0
     questions = load_questions()
-    assert len(questions) == 34 and sum(1 for item in questions if item.query is None) == 11
+    assert len(questions) == 47 and sum(1 for item in questions if item.query is None) == 15
 
 
 def test_a_wrong_label_is_refused(tmp_path: Path) -> None:

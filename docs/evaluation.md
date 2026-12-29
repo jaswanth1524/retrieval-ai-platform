@@ -190,8 +190,8 @@ right, cited from the passage that states them, missed, or invented.
 
 Spreadsheet calculations have one too: `make eval-calculation EVAL_ARGS="--provider openai
 --parallel 4"` asks a running server (`SPREADSHEET_CALCULATIONS=true` and `RAW_DOCUMENT_DIR`)
-34 questions over an order list, a workbook and a page of rules
-(`eval/datasets/calculation_questions.jsonl`): 23 need a figure from every row, 11 must not
+47 questions over two lists, a workbook and a page of rules
+(`eval/datasets/calculation_questions.jsonl`): 32 need a figure from every row, 15 must not
 lead to a calculation. Run it with the setting off for the comparison.
 
 `harness sweep DATASET --grid rerank_min_score=0.1,0.15,0.2 rerank_fallback_count=0,3` ranks

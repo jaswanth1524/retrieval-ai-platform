@@ -1,9 +1,10 @@
 /** One CSV cell (RFC 4180): quoted when it holds a comma, quote or line break, and
  *  with a leading ' when it would start a spreadsheet formula (= + - @, or a tab or
- *  carriage return before one) — the rows hold what users typed. */
+ *  carriage return before one) — the rows hold what users typed. Not a plain
+ *  negative number: an extracted "-5" was text to the spreadsheet. */
 export function csvCell(value: unknown): string {
   let text = value === null || value === undefined ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^[=+\-@\t\r]/.test(text) && !/^-\d[\d.,]*\s?%?$/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

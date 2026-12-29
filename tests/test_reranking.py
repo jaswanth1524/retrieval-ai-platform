@@ -376,6 +376,18 @@ def test_local_cross_encoder_reranker_scores_shortest_first_but_returns_input_or
     assert scores == [4.0, 1.0, 5.0, 2.0]
 
 
+def test_the_same_passages_make_the_same_batches_in_any_order() -> None:
+    """The int8 scores depend on the batch: passages of one length kept the order the
+    search returned them in, which differs between two identical runs."""
+
+    passages = ["bb", "a", "cc", "aa"]
+    model = CountingCrossEncoder()
+    reranker = LocalCrossEncoderReranker(make_settings(rerank_cache_size=0), model=model)
+    for order in (passages, passages[::-1], sorted(passages)):
+        reranker.score("query", order)
+    assert model.calls == [["a", "aa", "bb", "cc"]] * 3
+
+
 def test_local_cross_encoder_reranker_reports_time_queued_behind_another_question() -> None:
     import threading
     import time

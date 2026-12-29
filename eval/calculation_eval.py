@@ -1,8 +1,8 @@
 """Score SPREADSHEET_CALCULATIONS: questions over spreadsheets whose answers are known.
 
-``eval/corpus_calculations`` holds an invented order list (CSV), a workbook of machines
-and a page of rules; ``eval/datasets/calculation_questions.jsonl`` asks 34 questions of
-them. Twenty-three need a figure from every row of a sheet; eleven must not lead to a
+``eval/corpus_calculations`` holds invented orders and deliveries (CSV), a workbook of machines
+and a page of rules; ``eval/datasets/calculation_questions.jsonl`` asks 47 questions of
+them. Thirty-two need a figure from every row of a sheet; fifteen must not lead to a
 calculation (a rule in the text, or one row's own value). Asked of a running server
 through the public API::
 

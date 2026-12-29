@@ -419,9 +419,11 @@ def test_only_the_changed_types_have_another_fingerprint() -> None:
     plain = chunking_fingerprint(settings)
     for name in ("a.pdf", "a.md", "a.txt", "a.json", "a.ipynb", "a.srt", "a"):
         assert chunking_fingerprint(settings, name) == plain
-    assert {chunking_fingerprint(settings, f"A{kind.upper()}") for kind in PARSER_REVISIONS} == {
+    first = {kind for kind, revision in PARSER_REVISIONS.items() if revision == 1}
+    assert {chunking_fingerprint(settings, f"A{kind.upper()}") for kind in first} == {
         chunking_fingerprint(settings, "a.docx")
     }
+    assert set(PARSER_REVISIONS) - first == {".xlsx", ".xlsm"}  # pass 53
     assert chunking_fingerprint(settings, "a.docx") != plain
     assert CHUNKER_VERSION == 11  # the whole corpus is not re-embedded for these
 

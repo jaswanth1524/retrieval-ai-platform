@@ -7,6 +7,7 @@ import functools
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from decimal import Decimal
 
 from api.chunking import sentence_spans
 from api.citation_markers import (
@@ -346,8 +347,28 @@ _ONE_WORD_RE = re.compile(r"\b(?:no one|one of|one another)\b", re.IGNORECASE)
 _BARE_HOUR_RE = re.compile(r"\b\d{1,2}\s*(?:[ap]\.?m\b|o['\u2019]clock\b|uhr\b)", re.IGNORECASE)
 
 
+# "5%" as a figure of its own beside the "5": the "5" alone is also in "0.5%".
+_PERCENT_RE = re.compile(r"(?<![\d.,])(\d{1,3})\s*(?:%|per ?cent\b)", re.IGNORECASE)
+_DECIMAL_RE = re.compile(r"(?<![\d.,])(\d+)(?:\.(\d+)|,(\d{1,2}))(?![\d]|[.,]\d)(\s*%)?")
+
+
 def _claim_numbers(claim: str) -> set[str]:
-    return _numbers(_ONE_WORD_RE.sub(" ", _SOURCE_COUNT_RE.sub(" ", claim)))
+    percentages = {f"{int(number)}%" for number in _PERCENT_RE.findall(claim)}
+    return _numbers(_ONE_WORD_RE.sub(" ", _SOURCE_COUNT_RE.sub(" ", claim))) | percentages
+
+
+def _percentages(text: str, found: set[str]) -> set[str]:
+    """What ``text`` may be cited for as whole percentages: each number that isn't only
+    the decimals of another (``found`` has those too), and a decimal without its own."""
+
+    decimals: set[str] = set()
+
+    def whole(match: re.Match[str]) -> str:
+        decimals.update(_numbers(match[2] or match[3]))
+        return f"{match[1]} "
+
+    kept = _numbers(_DECIMAL_RE.sub(whole, text))
+    return {f"{number}%" for number in (found - decimals) | kept}
 
 
 # "9am", "10GB": a figure written against its unit, which an answer writes apart ("9 am").
@@ -356,14 +377,93 @@ _UNIT_NUMBER_RE = re.compile(r"\b(\d+)(?!(?:st|nd|rd|th)\b)[^\W\d_]{1,3}\b", re.
 _THOUSANDS_BEFORE_UNIT_RE = re.compile(r"(?<=\d)[,\u202f\u00a0'](?=\d{3}[^\W\d_])")
 
 
+# "2.5 million", "10k", "1,5 Mio.": what the digits written out say.
+_SCALES = {
+    "k": 10**3,
+    "thousand": 10**3,
+    "tsd": 10**3,
+    "m": 10**6,
+    "mn": 10**6,
+    "mio": 10**6,
+    "million": 10**6,
+    "millions": 10**6,
+    "bn": 10**9,
+    "billion": 10**9,
+}
+# At most so many digits: Python refuses to write out a number of 4,300.
+_SCALED_RE = re.compile(
+    rf"(?<![\w.,])(\d[\d,]{{0,20}}(?:\.\d{{1,9}})?|{'|'.join([*_NUMBER_UNITS, *_NUMBER_TENS])})\s*"
+    rf"({'|'.join(sorted(_SCALES, key=len, reverse=True))})\b",
+    re.IGNORECASE,
+)
+_CLOCK_RE = re.compile(
+    r"(?<![\d.,:])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\b\.?", re.IGNORECASE
+)
+
+
+def _written_out(text: str) -> str:
+    """``text`` with "2.5 million" as 2500000 and "2:30 pm" as 14:30."""
+
+    def amount(found: re.Match[str]) -> str:
+        said = found[1].lower()
+        spelled = _NUMBER_UNITS.get(said, _NUMBER_TENS.get(said))
+        if spelled is None:
+            decimal_comma = re.fullmatch(r"\d+,\d{1,2}", said) is not None
+            value = Decimal(said.replace(",", "." if decimal_comma else ""))
+        else:
+            value = Decimal(spelled)
+        value *= _SCALES[found[2].lower()]
+        return str(int(value)) if value == int(value) else found[0]
+
+    def time(found: re.Match[str]) -> str:
+        hour = int(found[1]) % 12 + (12 if found[3].lower() == "p" else 0)
+        return f"{hour}:{found[2] or '00'}"
+
+    return _SCALED_RE.sub(amount, _CLOCK_RE.sub(time, text))
+
+
+_AND_A_HALF_RE = re.compile(r"\band a half\b", re.IGNORECASE)
+# A source's words for a figure an answer may give in digits.
+_FIGURES_IN_WORDS = tuple(
+    (re.compile(pattern, re.IGNORECASE), figures)
+    for pattern, figures in (
+        (r"\btwice\b", ("2",)),
+        (r"\ba dozen\b", ("12",)),
+        (r"\bhalf (?:an|the) hour\b|\bhalf-hour\b", ("30",)),
+        # Not "the first half of the year".
+        (r"(?<!first )(?<!second )(?<!other )\bhalf (?:of|the|a|an)\b", ("50",)),
+        (r"\b(?:a|one) quarter of\b", ("25",)),
+        (r"\bthree[- ]quarters of\b", ("75",)),
+    )
+)
+
+
 def _source_numbers(text: str) -> set[str]:
     found = _numbers(text)
+    written_out = _written_out(text)
+    if written_out != text:
+        found |= _numbers(written_out)
     ungrouped = _ungrouped(text)
     if ungrouped != text:
         found |= _numbers(ungrouped)
     found.update(_UNIT_NUMBER_RE.findall(_THOUSANDS_BEFORE_UNIT_RE.sub("", text)))
     if _SUBUNIT_RE.search(text) or _BARE_HOUR_RE.search(text):
         found.add("0")
+    for words, figures in _FIGURES_IN_WORDS:
+        if words.search(text):
+            found.update(figures)
+    # "0.05" is 5%, whose "5" isn't in "05".
+    shares = {
+        str(int(value))
+        for match in _DECIMAL_RE.finditer(text)
+        if match[1] == "0"
+        and not match[4]
+        and (value := Decimal(f"0.{match[2] or match[3]}") * 100) == int(value)
+    }
+    found |= shares
+    found |= _percentages(text, found) | {f"{share}%" for share in shares}
+    if _AND_A_HALF_RE.search(text):
+        found.add("5")  # The "5" of 2.5, never 5%.
     return found | _months_named(text)
 
 
@@ -383,6 +483,9 @@ def claim_figures(claim: str) -> tuple[set[str], ...]:
     ungrouped = _ungrouped(claim)
     if ungrouped != claim:
         texts.append(ungrouped)
+    written_out = _written_out(claim)
+    if written_out != claim:
+        texts.append(written_out)
     readings = [_claim_numbers(text) for text in texts]
     # "2026-03-01" is also the "1 March 2026" a passage may write.
     months = {f"month {int(found[2] or found[3])}" for found in _ISO_DATE_RE.finditer(claim)}
@@ -394,7 +497,9 @@ def claim_figures(claim: str) -> tuple[set[str], ...]:
 def figures_missing(figures: Sequence[set[str]], available: set[str]) -> set[str]:
     """What the claim's likeliest reading states and ``available`` doesn't."""
 
-    return min((reading - available for reading in figures), key=len, default=set())
+    missing = min((reading - available for reading in figures), key=len, default=set())
+    # "7" says it for "7%" too.
+    return {each for each in missing if each.removesuffix("%") not in missing - {each}}
 
 
 # A figure up to twelve is often written as a word, which only English ones are read from.
@@ -409,7 +514,9 @@ def figures_missing_across_languages(missing: set[str]) -> set[str]:
     return {
         number
         for number in missing
-        if not number.isdecimal() or len(number) > 2 or int(number) > _SPELLED_OUT_MAX
+        if not (plain := number.removesuffix("%")).isdecimal()
+        or len(plain) > 2
+        or int(plain) > _SPELLED_OUT_MAX
     }
 
 
@@ -421,7 +528,8 @@ def _header_numbers(chunk: RerankedChunk) -> set[str]:
 
     header = f"{chunk.filename} {chunk.section or ''}"
     # Underscores and dots join words: "policy_2019_archived" has no number on its own.
-    return _numbers(re.sub(r"[_\W]+", " ", header))
+    found = _numbers(re.sub(r"[_\W]+", " ", header))
+    return found | _percentages(header, found)
 
 
 # A year: "Under the 2021 remote work policy, …" names which document, as the question did.

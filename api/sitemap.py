@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from urllib.parse import SplitResult, unquote, urljoin, urlsplit
+from urllib.parse import SplitResult, unquote, urldefrag, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from fastapi import HTTPException
@@ -99,6 +99,15 @@ def _joined(base_url: str, url: str) -> str:
 
     try:
         return urljoin(base_url, url)
+    except ValueError:
+        return url
+
+
+def without_fragment(url: str) -> str:
+    """``url`` without its "#part", which no server is sent."""
+
+    try:
+        return urldefrag(url).url
     except ValueError:
         return url
 
@@ -179,10 +188,19 @@ def listed_entries(xml: bytes, base_url: str) -> tuple[list[tuple[str, float | N
         elif kind == "sitemapindex" and name == "sitemap" and len(open_elements) == 1:
             children.extend((loc.text or "").strip() for loc in entry if _local(loc.tag) == "loc")
         elif kind == "rss" and name == "item":
-            for link in entry:
-                if _local(link.tag) == "link":
-                    pages.append((link.text or "").strip())
-                    changed.append(_parse_lastmod(text_of(entry, "pubDate")))
+            addresses = [(link.text or "").strip() for link in entry if _local(link.tag) == "link"]
+            if not any(addresses):
+                # RSS 2.0: a guid is the item's address unless it says it isn't.
+                addresses = [
+                    address
+                    for guid in entry
+                    if _local(guid.tag) == "guid"
+                    and guid.get("isPermaLink", "true").strip().lower() != "false"
+                    and (address := (guid.text or "").strip()).startswith(("http://", "https://"))
+                ]
+            for address in addresses:
+                pages.append(address)
+                changed.append(_parse_lastmod(text_of(entry, "pubDate")))
         elif kind == "feed" and name == "entry" and len(open_elements) == 1:
             links = [link for link in entry if _local(link.tag) == "link"]
             chosen = next((link for link in links if link.get("rel") in (None, "alternate")), None)
@@ -303,10 +321,16 @@ def read_sitemap(
             problems.append((child, "this sitemap could not be read"))
             continue
         entries.extend(more)
-    pages = [page for page, _ in entries]
+    # "/changelog#v2" and "/changelog#v1" are one page, changed when the later of them was.
+    changed: dict[str, float | None] = {}
+    for listed, when in entries:
+        page = without_fragment(listed)
+        changed[page] = max(filter(None, (when, changed.get(page))), default=None)
+    # A page listed again counts as left out.
+    pages = [without_fragment(listed) for listed, _ in entries]
     selected, left_out = select_pages(pages, listing.final_url, same_host=same_host, limit=limit)
     chosen = set(selected)
-    lastmods = {page: when for page, when in entries if page in chosen and when is not None}
+    lastmods = {page: at for page, at in changed.items() if page in chosen and at is not None}
     return SitemapPages(selected, left_out, children[:MAX_CHILD_SITEMAPS], lastmods, problems)
 
 

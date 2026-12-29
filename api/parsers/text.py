@@ -5,6 +5,8 @@ from __future__ import annotations
 import codecs
 import re
 
+from charset_normalizer import from_bytes
+
 from api.parsers.common import (
     DEFAULT_SECTION,
     DocumentParseError,
@@ -152,6 +154,8 @@ def read_text(content: bytes, declared: str | None = None) -> str:
     rejected outright even though it decodes cleanly under one of these fallbacks.
     latin-1 never raises (every byte maps to a codepoint), so it's the final,
     always-succeeding fallback rather than a real "unsupported encoding" signal.
+    Before those two, a file whose letters are mostly outside ASCII is read as the
+    Cyrillic, Greek, Japanese, ... encoding it is in (``_other_alphabet``).
     """
 
     # A byte-order mark names the encoding outright. UTF-16 ("Unicode" in Notepad's
@@ -167,10 +171,55 @@ def read_text(content: bytes, declared: str | None = None) -> str:
         return text
     for encoding in _TEXT_DECODE_FALLBACKS:
         try:
-            return content.decode(encoding)
+            text = content.decode(encoding)
         except UnicodeDecodeError:
             continue
-    return content.decode("latin-1")
+        return text if encoding == "utf-8-sig" else _other_alphabet(content) or text
+    return _other_alphabet(content) or content.decode("latin-1")
+
+
+# The encodings text in another alphabet was saved in before UTF-8.
+_OTHER_ALPHABETS = (
+    *("cp1251", "koi8_r", "cp1253", "cp1255", "cp1256", "cp874"),
+    *("cp932", "euc_jp", "gb18030", "big5", "cp949"),
+)
+_ALPHABET_SAMPLE_BYTES = 65_536
+_ALPHABET_MIN_LETTERS = 10  # Different ones.
+_ALPHABET_MIN_SHARE = 0.4
+_ALPHABET_MIN_SIDE_BY_SIDE = 0.7
+_HIGH_BYTE_RE = re.compile(rb"[\x80-\xff]")
+_SIDE_BY_SIDE_RE = re.compile(rb"[\x80-\xff]{2,}")
+
+
+def _other_alphabet(content: bytes) -> str | None:
+    """``content``, not UTF-8, in the alphabet it was written in; None for Western text.
+
+    Read as windows-1252, a Russian file was indexed as "Ïðèâåò" and never found. Western
+    text has at most a third of its letters outside ASCII, so what is over that is another
+    alphabet, unless it is a list of measures and signs ("1,5 µm", "Ø 12"). Those stand
+    alone; in another alphabet they make words: several different ones, side by side.
+    Tried on eleven languages: right from some 60 characters on."""
+
+    sample = content[:_ALPHABET_SAMPLE_BYTES]
+    if len(sample) < len(content):
+        # Not through the middle of a character.
+        sample = sample[: sample.rfind(b"\n") + 1] or sample
+    letters = [each for each in sample.decode("cp1252", errors="ignore") if each.isalpha()]
+    foreign = [each for each in letters if not each.isascii()]
+    side_by_side = sum(map(len, _SIDE_BY_SIDE_RE.findall(sample)))
+    if (
+        len(set(foreign)) < _ALPHABET_MIN_LETTERS
+        or len(foreign) <= _ALPHABET_MIN_SHARE * len(letters)
+        or side_by_side < _ALPHABET_MIN_SIDE_BY_SIDE * len(_HIGH_BYTE_RE.findall(sample))
+    ):
+        return None
+    found = from_bytes(sample, cp_isolation=list(_OTHER_ALPHABETS)).best()
+    if found is None:
+        return None
+    try:
+        return content.decode(found.encoding)
+    except UnicodeDecodeError:
+        return None
 
 
 def decode_text_document(

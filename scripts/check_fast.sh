@@ -3,7 +3,8 @@
 #
 # One line per check as it ends, each check's whole output in a file of its own, and for a
 # failed one the lines that name what failed. Exits 1 if any check failed. All of them run
-# to the end: one failure doesn't hide the next.
+# to the end: one failure doesn't hide the next. The logs go when all passed, unless
+# CHECK_LOGS says where to keep them.
 #
 # The browser tests start when the UI's unit tests are done, which use every core. They
 # build into a folder of their own: api/main.py serves frontend/dist when it exists, so a
@@ -12,7 +13,13 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 
 tmp=${TMPDIR:-/tmp}
-logs=${CHECK_LOGS:-$(mktemp -d "${tmp%/}/docrag-check.XXXXXX")}
+made="" # the folder made here, to remove
+if [ -n "${CHECK_LOGS:-}" ]; then
+  logs=$CHECK_LOGS
+else
+  made=$(mktemp -d "${tmp%/}/docrag-check.XXXXXX") || exit 2
+  logs=$made
+fi
 port=${CHECK_E2E_PORT:-4173} # frontend/playwright.config.ts
 mkdir -p "$logs" && rm -f "$logs"/*.status
 
@@ -104,3 +111,4 @@ if [ ${#failed[@]} -gt 0 ]; then
   exit 1
 fi
 echo "All ${#names[@]} checks passed in ${SECONDS}s."
+[ -z "$made" ] || rm -rf "$made"

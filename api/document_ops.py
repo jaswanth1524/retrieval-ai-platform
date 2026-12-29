@@ -38,6 +38,7 @@ from api.schemas import (
     DocumentJobAcceptedResponse,
 )
 from api.settings import AppSettings
+from api.sitemap import without_fragment
 from api.url_fetch import FetchedDocument
 from api.workspaces import document_key, workspace_of
 
@@ -260,7 +261,11 @@ def held_by_another_source(
     listing's, which drops the query string."""
 
     identity = repository.content_identity(settings, name)
-    return identity is not None and identity[1] != url
+    if identity is None:
+        return False
+    stored = identity[1]
+    # A link to a part of the page is a link to the page.
+    return stored is None or without_fragment(stored) != without_fragment(url)
 
 
 def free_or_from(
@@ -516,7 +521,8 @@ def delete_indexed_document(
     """Delete a stored document's points and original; the number of points removed.
 
     ``DELETE /documents/{filename}`` and the folder watcher's removals (api/watch.py).
-    404 when there is nothing to delete, 409 when a newer upload won the race.
+    404 when there is nothing to delete, 409 when a newer upload won the race. 0 when
+    only an upload of the name is under way: it is refused once it reaches the index.
 
     Same lock the ingest path takes: snapshot-then-delete is a read-modify-write, so
     without it a delete landing between a concurrent ingest's upsert and its
@@ -529,7 +535,7 @@ def delete_indexed_document(
     # upload already queued for this name is refused when it reaches the lock
     # instead of indexing the document straight back after the delete.
     key = document_key(settings, filename)
-    sequence = admit_or_refuse(key)
+    sequence = admit_or_refuse(key, delete=True)
     try:
         with filename_write_lock(key):
             # The lock isn't fair: an upload admitted after this delete can reach
@@ -554,11 +560,12 @@ def delete_indexed_document(
             removed_original = _delete_original(
                 raw_store, filename, points_gone=bool(points_deleted)
             )
-            if not points_deleted and not removed_original:
+            nothing_stored = not points_deleted and not removed_original
+            if nothing_stored and not ingest_sequencer.ingest_in_flight(key):
                 raise DocumentNotFoundError(f"No indexed document named '{filename}'.")
             ingest_sequencer.mark_applied(key, sequence, deleted=True)
     finally:
-        ingest_sequencer.release(key)
+        ingest_sequencer.release(key, delete=True)
     audit(
         "document.delete",
         workspace=workspace_of(settings),

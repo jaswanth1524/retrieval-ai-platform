@@ -24,10 +24,8 @@ from tests.test_pass21_features import _DOC, _client
         ("见【1】【2】", "见[1][2]"),
         # Not markers, or already plain: left as written.
         ("【注意】请假需要批准。【2024】年度", "【注意】请假需要批准。【2024】年度"),
-        (
-            "Leave is 28 days [1, 2] and [3-4]. See [ 5 ].",
-            "Leave is 28 days [1, 2] and [3-4]. See [ 5 ].",
-        ),
+        ("Leave is 28 days [1, 2] and [3-4].", "Leave is 28 days [1, 2] and [3-4]."),
+        ("Leave is 28 days [ 5 ], [ 1, 2 ].", "Leave is 28 days [5], [1, 2]."),
         ("【1] mismatched ［2】", "【1] mismatched ［2】"),
     ],
 )

@@ -129,6 +129,17 @@ _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 # The model's "NOT FOUND" (as the prompt asks), with whatever it adds after it ("NOT
 # FOUND in the sources [1]"); a value that only contains the words is a value.
 _NOT_FOUND_RE = re.compile(r"^not\s+found\b", re.IGNORECASE)
+# The same in other words; "none" and "not available" only without a source, as a document may say
+# them ("Exceptions: none").
+_NOT_SAID_RE = re.compile(
+    r"not (?:specified|stated|mentioned)\W*",
+    re.IGNORECASE,
+)
+_NOTHING_RE = re.compile(
+    r"(?:n/?a|none|null|unknown|not (?:provided|given|available|applicable|disclosed)|"
+    r"[-\u2013\u2014]+)\W*",
+    re.IGNORECASE,
+)
 # Output tokens one field's line needs at most (a name, a value of a few words, its
 # citation), so a long field list isn't cut off at LLM_MAX_TOKENS.
 TOKENS_PER_FIELD = 40
@@ -141,6 +152,17 @@ def fold_name(name: str) -> str:
     return re.sub(r"[\s_-]+", " ", name).strip().casefold()
 
 
+_SOURCE_KEYS = ("sources", "source", "citations", "citation")
+
+
+def _markers(cited: object) -> str:
+    """1, "1", "[1]" and "Source 1" as markers; nothing for "Section 4.2"."""
+
+    said = "" if cited is None else str(cited)
+    numbers = re.sub(r"\bsources?\b|[\[\],;]", " ", said, flags=re.IGNORECASE).split()
+    return " ".join(f"[{n}]" for n in numbers) if all(map(str.isdecimal, numbers)) else ""
+
+
 def _json_value(value: object) -> str | None:
     """A JSON reply's value as the line form's text: None for null; an object's
     ``value`` with its ``source``/``sources`` as markers; a list joined."""
@@ -151,9 +173,8 @@ def _json_value(value: object) -> str | None:
         inner = _json_value(value.get("value"))
         if inner is None:
             return None
-        cited = value.get("sources", value.get("source"))
-        numbers = cited if isinstance(cited, list) else [cited]
-        markers = " ".join(f"[{n}]" for n in numbers if isinstance(n, int))
+        cited = next((value[key] for key in _SOURCE_KEYS if value.get(key) is not None), None)
+        markers = " ".join(map(_markers, cited if isinstance(cited, list) else [cited]))
         return f"{inner} {markers}".strip()
     if isinstance(value, list):
         parts = [part for part in map(_json_value, value) if part]
@@ -171,6 +192,8 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     A field whose line gives no value takes the list under it ("parties:", "- Acme
     [1]", "- Beta [1]"), joined with commas, or the cited line right after it."""
 
+    if wanted and (listed := _listed_fields(text, wanted)):
+        return listed
     found = _JSON_OBJECT_RE.search(text)
     loaded = None
     if found is not None:
@@ -186,6 +209,68 @@ def _replies(text: str, wanted: frozenset[str] = frozenset()) -> dict[str, str |
     if isinstance(loaded, dict):
         return {fold_name(str(key)): _json_value(value) for key, value in loaded.items()}
     return _line_replies(text, wanted)
+
+
+_TABLE_RULE_RE = re.compile(r":?-+:?")
+
+
+def _table_fields(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
+    """A Markdown table's fields: a row each ("| Supplier | Acme [1] |"), or a column
+    each over the document's row."""
+
+    rows = [
+        [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        for line in text.splitlines()
+        if line.lstrip().startswith("|")
+    ]
+    rows = [row for row in rows if len(row) > 1]
+    names = [[fold_name(cell.strip("*`_")) for cell in row] for row in rows]
+    rules = [at for at, row in enumerate(rows) if all(map(_TABLE_RULE_RE.fullmatch, row))]
+    under = rules[0] + 1 if rules else len(rows)
+    header = names[0] if rules and rules[0] == 1 else []
+
+    def said(row: Sequence[str], at: int) -> str:
+        # A source column's "1" is a marker.
+        cited = [
+            _markers(cell)
+            for name, cell in zip(header, row, strict=False)
+            if name in _SOURCE_KEYS and name not in wanted
+        ]
+        return " ".join(filter(None, [row[at], *cited]))
+
+    replies: dict[str, str | None] = {}
+    if under < len(rows) and not any(row[0] in wanted for row in names[under:]):
+        for at, name in enumerate(header):
+            if name in wanted and name not in replies and at < len(rows[under]):
+                replies[name] = said(rows[under], at)
+        return replies
+    for row, folded in zip(rows, names, strict=True):
+        if folded[0] in wanted and folded[0] not in replies:
+            replies[folded[0]] = said(row, 1)
+    return replies
+
+
+_JSON_LIST_RE = re.compile(r"\[\s*\{.*\}\s*\]", re.DOTALL)
+
+
+def _listed_fields(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
+    """The fields of a Markdown table ("| Supplier | Acme [1] |", its source in the same
+    cell or the next) or of a JSON list ({"field": …, "value": …, "source": …}); empty
+    when the reply is neither."""
+
+    if replies := _table_fields(text, wanted):
+        return replies
+    found = _JSON_LIST_RE.search(text)
+    try:
+        items = loads_whole(found.group(0)) if found is not None else None
+    except ValueError:
+        return {}
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and "value" in item:
+            name = fold_name(str(item.get("field", item.get("name", ""))))
+            if name in wanted and name not in replies:
+                replies[name] = _json_value(item)
+    return replies
 
 
 def _line_replies(text: str, wanted: frozenset[str]) -> dict[str, str | None]:
@@ -231,6 +316,8 @@ def _clean_value(raw: str, sources: int) -> str:
     the citation ("Acme [1].") ends the line, not the value; one before it ("Acme
     Inc. [1]") and a leading one (".5%") are the value's own."""
 
+    # "40 euros [1], [2]": the comma is between the markers.
+    raw = re.sub(r"\]\s*[,;]\s*(?=\[\d)", "]", raw)
     value = strip_citation_markers(raw, sources).strip().strip("*").strip()
     if re.search(r"\]\s*\.\s*$", raw):
         value = value.removesuffix(".").rstrip()
@@ -254,6 +341,9 @@ def parse_extraction(
             values.append(ExtractedValue(item.name, "not_found"))
             continue
         numbers = cited_numbers(raw, len(passages))
+        if _NOT_SAID_RE.fullmatch(value) or (not numbers and _NOTHING_RE.fullmatch(value)):
+            values.append(ExtractedValue(item.name, "not_found"))
+            continue
         cited = [source for source in offered if source.source_number in numbers]
         if not cited:
             values.append(ExtractedValue(item.name, "unsupported", value))

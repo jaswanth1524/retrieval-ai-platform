@@ -24,6 +24,7 @@ from api.summarize import (
     is_nothing_relevant,
     payload_chunk,
     select_parts,
+    summary_token_limit,
     task_description,
 )
 from api.tracing import QueryTrace
@@ -244,6 +245,26 @@ def test_the_part_size_shrinks_to_fit_a_known_context_window() -> None:
     assert batch_char_budget(tiny) == 1000
 
 
+@pytest.mark.parametrize(
+    ("window", "limit", "expected"),
+    [
+        (0, 2048, 2048),
+        (16384, 2048, 2048),
+        (6000, 2048, 1500),
+        (4096, 2048, 1024),
+        (1024, 2048, 1024),
+        # Chosen by the server's owner: used as it is.
+        (4096, 1536, 1536),
+        (8192, 4096, 4096),
+    ],
+)
+def test_the_default_summary_length_leaves_a_small_window_its_room(
+    window: int, limit: int, expected: int
+) -> None:
+    settings = _settings(llm_context_window=window, summary_max_tokens=limit)
+    assert summary_token_limit(settings) == expected
+
+
 def test_payload_chunk_skips_points_without_text() -> None:
     assert payload_chunk({"filename": "a", "chunk_id": "c", "text": "  "}) is None
     chunk = payload_chunk({**_payload("a.txt", 3, "Body"), "page_end": 4})
@@ -280,7 +301,7 @@ def test_a_short_document_is_summarized_in_one_cited_call() -> None:
     assert result.grounded.answer_status == "answered"
     assert (result.chunks_read, result.chunks_total) == (2, 2)
     # The final answer gets the summary budget, not LLM_MAX_TOKENS.
-    assert generator.max_tokens == [1024]
+    assert generator.max_tokens == [2048]
 
 
 def test_a_long_document_is_mapped_into_notes_then_combined_with_global_numbers() -> None:

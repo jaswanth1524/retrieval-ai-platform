@@ -131,10 +131,20 @@ _ABOUT_THE_PAST_RE = re.compile(
 )
 
 
+# The same words about something else: an age, a receipt, a permission, the clock.
+_NOT_THE_PAST_RE = re.compile(
+    r"\bhow old\b|\b(?:years?|months?)[- ]olds?\b|\bor older\b|\bolder than \d{1,2}\b|"
+    r"\boriginal (?:receipt|invoice|cop(?:y|ies)|packaging|box|condition)s?\b|"
+    r"\bprior (?:to|approval|notice|permission|consent|written|authori[sz]ation|experience)\b|"
+    r"\b(?:half|quarter) past\b",
+    re.IGNORECASE,
+)
+
+
 def asks_about_the_past(text: str) -> bool:
     """Whether a question asks about an earlier version or year (no recency boost)."""
 
-    return bool(_ABOUT_THE_PAST_RE.search(text))
+    return bool(_ABOUT_THE_PAST_RE.search(_NOT_THE_PAST_RE.sub(" ", text)))
 
 
 def without_recency_for_the_past(settings: AppSettings, *questions: str | None) -> AppSettings:

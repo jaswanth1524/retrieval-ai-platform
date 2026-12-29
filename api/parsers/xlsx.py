@@ -471,11 +471,24 @@ def _shown(cell: Any) -> str:
         return f"{shown.rstrip('0').rstrip('.') if '.' in shown else shown}%"
     text = _cell_text(value)
     if not (before or after):
-        return text
+        return _with_zeros(text, getattr(cell, "number_format", None) or "")
     if re.fullmatch(r"-?\d+\.\d", text):
         text += "0"  # an amount: 1200.3 is 1200.30
     sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
     return f"{sign}{before}{digits}{after}"
+
+
+_ZEROS_RE = re.compile(r"0{2,}")
+
+
+def _with_zeros(text: str, number_format: str) -> str:
+    """A code as its format shows it: 7 under "00000" is 00007."""
+
+    shown = number_format.split(";", 1)[0]
+    sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
+    if not (_ZEROS_RE.fullmatch(shown) and digits.isdecimal()):
+        return text
+    return sign + digits.zfill(len(shown))
 
 
 # A currency in a number format: "[$€-407]" (the part before the dash; none names only a
@@ -526,4 +539,8 @@ def _cell_text(value: object) -> str:
         return value.isoformat(sep=" ")
     if isinstance(value, datetime.date | datetime.time):
         return value.isoformat()
+    if isinstance(value, datetime.timedelta) and value >= datetime.timedelta(0):
+        minutes, seconds = divmod(int(value.total_seconds()), 60)
+        fraction = f".{value.microseconds:06}".rstrip("0").rstrip(".")
+        return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}{fraction}"
     return str(value)

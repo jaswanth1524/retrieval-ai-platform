@@ -2269,6 +2269,74 @@ EPUB, email and XML files; only those are listed as out of date
 - `make eval-calculation`'s documented `--parallel 5` lost a question to "too many at once":
   the default limit is 4.
 
+Pass 51: spreadsheet figures that are right or not given, units and dates in spreadsheets,
+and two upload fixes. No change to stored data. **Re-index: none.**
+
+### Added (pass 51)
+- Spreadsheet calculations (`SPREADSHEET_CALCULATIONS`, off by default):
+  - *Units*: `10 kg` and `20 kg` are 30 kg, and `£1.2m`, `£800k` and `1.5k` are read in full.
+    A plain number in a column with one unit takes that unit.
+  - *Dates* written `31/12/2026` or `31.12.2026`. The whole column shows whether the day or
+    the month comes first.
+  - *The latest or earliest date*: "When was the last inspection?".
+
+### Changed (pass 51)
+- Search scores the same passages in the same order every time, so asking again agrees more
+  often. Search quality is the same.
+- `SUMMARY_MAX_TOKENS` is 2048 by default (was 1024): a summary of a long list is no longer cut
+  off (90 of 90 entries of a log, where 56 to 73 were kept). With a model window under 8,192
+  tokens the default is lowered to a quarter of it, not under 1024. A `.env` with the old
+  value keeps it.
+
+### Fixed (pass 51)
+- A spreadsheet calculation left out cells it couldn't read and still called the figure exact:
+  the total of `500` and `£1.2m` was 500. It now reads them, or gives no figure: for different
+  units or ways of writing dates in one column, and for cells such as `12-15`. Words with a
+  number in them (`see note 3`) are left out by name.
+- Several people called Max or Min at the end of a list are counted in its total.
+- A document can be re-indexed or uploaded again the moment its job says "done". Now and then
+  that was refused with "is already being indexed".
+- Deleting a document stops its first upload if that is still waiting. The delete said "not
+  found", and the document was indexed afterwards.
+- `[ 1 ]` in an answer is a citation, like `[1]`.
+- `make check-fast` removes its folder of logs when everything passed.
+
+Pass 52: fixes from another bug hunt. **Re-index: recommended** only for text files in another
+alphabet that aren't UTF-8 (the first entry).
+
+### Fixed (pass 52)
+- Text files in Cyrillic, Greek, Hebrew, Arabic, Thai, Chinese, Japanese or Korean saved in an
+  encoding older than UTF-8 are read. They were indexed as "Ïðèâåò", without a word, and never
+  found. Western text is read as before. Documents already indexed that way aren't listed as
+  out of date: re-index them, or without stored originals delete them and upload them again (the
+  same file sent again is skipped as unchanged).
+- A spreadsheet calculation leaves out a "Total" row above the rows it adds up, as exported
+  reports have it: 1 and 2 under a "Total" of 3 summed to 6.
+- The latest or earliest of a column of years is 2024, not "2,024".
+
+Pass 53: fixes from a third bug hunt. **Re-index: Excel files** (.xlsx and .xlsm are listed as out of
+date once); nothing else.
+
+### Fixed (pass 53)
+- Checks of an answer's figures: "2,000,000" is backed by "2 million", "2:30 pm" by "14:30", and
+  "50%", "2 times" and "12" by "half of", "twice" and "a dozen". They were flagged as other
+  numbers. "5%" is no longer backed by "0.5%".
+- Excel: a code shown as 00007 is indexed so, not as 7, and a duration of 30 hours as 30:00:00,
+  not "1 day, 6:00:00".
+- Extraction: values are found when the model replies with a table or a list, or names its source
+  as "[1]" or "Source 1" in JSON. "N/A" without a source and "not specified" are "not found", not values. No comma
+  is left after a value with two citations.
+- Archived documents stay behind the current ones for "How old must I be to join?" or "Do I need
+  the original receipt?": "old" and "original" there were read as asking about the past.
+- "M-102" is found, and calculated over, when it is typed or written with a non-breaking hyphen.
+- Feeds: a page linked once for each of its parts (`/changelog#v2`) is added once, not once for
+  each, and an item with only a permalink (`guid`) is listed.
+- `docrag extract` no longer writes a cell that a spreadsheet would run as a formula, and a
+  negative number stays a number in the UI's CSV files.
+- A downloaded chat keeps the letters of its title in every alphabet ("Договор" was "-").
+- A date of another year says which in the UI's lists, and a date filter's last day is whole when
+  the clocks go back.
+
 ## 0.2.0 — 2026-11-17
 
 Everything since 0.1.0: the latency and features pass, then two improvement passes (fixes, security, accessibility,
