@@ -565,12 +565,13 @@ class VectorRepository:
 
     def stored_vectors(
         self, settings: AppSettings, point_ids: Sequence[str]
-    ) -> dict[str, tuple[list[float], models.SparseVector, str | None]]:
-        """The dense and sparse vectors and the chunking fingerprint of each of
-        ``point_ids`` that is stored, read in batches (ingestion reuses them)."""
+    ) -> Iterator[tuple[str, list[float], models.SparseVector, str | None]]:
+        """The id, dense and sparse vectors and chunking fingerprint of each of
+        ``point_ids`` that is stored (ingestion reuses them). Yielded as each page is
+        read, so the caller can keep them in a smaller form: as Python floats they take
+        ~26 KB a passage, for every passage of the document at once."""
 
         self.ensure_ready(settings)
-        found: dict[str, tuple[list[float], models.SparseVector, str | None]] = {}
         dense_name = settings.qdrant_dense_vector_name
         sparse_name = settings.qdrant_sparse_vector_name
         ids = list(point_ids)
@@ -590,12 +591,13 @@ class VectorRepository:
                 if not isinstance(dense, list) or not isinstance(sparse, models.SparseVector):
                     continue
                 fingerprint = (point.payload or {}).get(DocumentChunk.PAYLOAD_FINGERPRINT_KEY)
-                found[str(point.id)] = (
-                    [float(value) for value in dense],
+                yield (
+                    str(point.id),
+                    dense,
                     sparse,
                     fingerprint if isinstance(fingerprint, str) else None,
                 )
-        return found
+            del points  # before the next page is read, or two are held at once
 
     def chunks_for_filename(
         self,
