@@ -50,3 +50,26 @@ def test_a_time_after_noon_is_the_same_on_either_clock(passage: str, claim: str)
     said = "The weekly meeting starts at {} in the main conference room."
     assert _status(said.format(passage), said.format(claim)) == "supported"
     assert _status(said.format(passage), said.format("5:45 pm")) == "numbers_differ"
+
+
+@pytest.mark.parametrize(
+    ("passage", "claim"),
+    [
+        ("Half of the deposit is refunded", "50% of the deposit is refunded"),
+        ("A quarter of the deposit is refunded", "25% of the deposit is refunded"),
+        ("The filters are changed twice a year", "The filters are changed 2 times a year"),
+        ("The store keeps a dozen spare laptops", "The store keeps 12 spare laptops"),
+        ("The warranty lasts two and a half years", "The warranty lasts 2.5 years"),
+        ("Each lunch break lasts half an hour", "Each lunch break lasts 30 minutes"),
+    ],
+)
+def test_a_figure_said_in_a_word_is_found(passage: str, claim: str) -> None:
+    rest = " under the current office policy."
+    assert _status(passage + rest, claim + rest) == "supported"
+
+
+def test_the_first_half_of_a_year_is_no_fifty_percent() -> None:
+    passage = "Sales in the first half of the year grew in every region."
+    assert _status(passage, "Sales in the first half of the year grew 50% in every region.") == (
+        "numbers_differ"
+    )

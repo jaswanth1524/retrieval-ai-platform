@@ -401,6 +401,22 @@ def _written_out(text: str) -> str:
     return _SCALED_RE.sub(amount, _CLOCK_RE.sub(time, text))
 
 
+# A source's words for a figure an answer may give in digits.
+_FIGURES_IN_WORDS = tuple(
+    (re.compile(pattern, re.IGNORECASE), figures)
+    for pattern, figures in (
+        (r"\btwice\b", ("2",)),
+        (r"\ba dozen\b", ("12",)),
+        (r"\band a half\b", ("5",)),
+        (r"\bhalf (?:an|the) hour\b|\bhalf-hour\b", ("30",)),
+        # Not "the first half of the year".
+        (r"(?<!first )(?<!second )(?<!other )\bhalf (?:of|the|a|an)\b", ("50",)),
+        (r"\b(?:a|one) quarter of\b", ("25",)),
+        (r"\bthree[- ]quarters of\b", ("75",)),
+    )
+)
+
+
 def _source_numbers(text: str) -> set[str]:
     found = _numbers(text)
     written_out = _written_out(text)
@@ -412,6 +428,9 @@ def _source_numbers(text: str) -> set[str]:
     found.update(_UNIT_NUMBER_RE.findall(_THOUSANDS_BEFORE_UNIT_RE.sub("", text)))
     if _SUBUNIT_RE.search(text) or _BARE_HOUR_RE.search(text):
         found.add("0")
+    for words, figures in _FIGURES_IN_WORDS:
+        if words.search(text):
+            found.update(figures)
     return found | _months_named(text)
 
 
