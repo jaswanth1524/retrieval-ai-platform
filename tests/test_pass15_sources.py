@@ -16,7 +16,7 @@ from qdrant_client import QdrantClient
 from api.dependencies import clear_dependency_caches
 from api.sitemap import SitemapError, listed_urls, select_pages
 from api.url_fetch import fetch_document
-from tests.factories import wait_until
+from tests.factories import wait_until, with_quick_watching
 from tests.routes_http.support import hermetic_app, make_settings
 from tests.test_url_fetch import resolver, transport
 
@@ -256,11 +256,12 @@ def test_each_watched_folder_indexes_into_its_own_workspace(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         os.utime(path, (time.time() - 60, time.time() - 60))
-    settings = make_settings(
-        watch_dir=str(tmp_path / "hr"),
-        watch_dirs=f"{tmp_path / 'law'}=>legal",
-        watch_interval_seconds=2,
-        workspaces_enabled=True,
+    settings = with_quick_watching(
+        make_settings(
+            watch_dir=str(tmp_path / "hr"),
+            watch_dirs=f"{tmp_path / 'law'}=>legal",
+            workspaces_enabled=True,
+        )
     )
     qdrant = QdrantClient(":memory:")
     monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)

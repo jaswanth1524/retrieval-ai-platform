@@ -12,7 +12,7 @@ from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches
 from api.repository import VectorRepository
 from api.watch import FolderWatcher, UnreadableFileError, WatchedJob, scan_folder
-from tests.factories import wait_until
+from tests.factories import wait_until, with_quick_watching
 from tests.routes_http.support import FakeEmbeddingProvider, make_settings
 
 
@@ -173,9 +173,7 @@ def test_the_app_watcher_indexes_reindexes_and_deletes(
     write(folder / "guide.txt", "Intro\nAlpha is first.", mtime=time.time() - 60)
     # Stays: a folder that lists no files at all deletes nothing (a dropped mount).
     write(folder / "keep.txt", "Intro\nKeep me.", mtime=time.time() - 60)
-    settings = make_settings(
-        watch_dir=str(folder), watch_interval_seconds=2, watch_delete_missing=True
-    )
+    settings = with_quick_watching(make_settings(watch_dir=str(folder), watch_delete_missing=True))
     qdrant = QdrantClient(":memory:")
     monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
     monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
@@ -220,12 +218,13 @@ def test_the_app_watcher_indexes_into_its_workspace(
     clear_dependency_caches()
     folder = tmp_path / "watched"
     write(folder / "contract.txt", "Intro\nKappa is defined here.", mtime=time.time() - 60)
-    settings = make_settings(
-        watch_dir=str(folder),
-        watch_interval_seconds=2,
-        watch_workspace="legal",
-        workspaces_enabled=True,
-        raw_document_dir=str(tmp_path / "raw"),
+    settings = with_quick_watching(
+        make_settings(
+            watch_dir=str(folder),
+            watch_workspace="legal",
+            workspaces_enabled=True,
+            raw_document_dir=str(tmp_path / "raw"),
+        )
     )
     qdrant = QdrantClient(":memory:")
     monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
@@ -390,8 +389,8 @@ def test_the_app_watcher_refuses_a_near_duplicate_name_with_originals_stored(
     folder = tmp_path / "watched"
     write(folder / "one" / "Report.txt", "Intro\nUpper case.", mtime=time.time() - 60)
     write(folder / "two" / "report.txt", "Intro\nLower case.", mtime=time.time() - 60)
-    settings = make_settings(
-        watch_dir=str(folder), watch_interval_seconds=2, raw_document_dir=str(tmp_path / "raw")
+    settings = with_quick_watching(
+        make_settings(watch_dir=str(folder), raw_document_dir=str(tmp_path / "raw"))
     )
     qdrant = QdrantClient(":memory:")
     monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
@@ -695,9 +694,7 @@ def test_a_file_deleted_while_the_api_was_down_is_deleted_after_a_restart(
     folder = tmp_path / "watched"
     write(folder / "guide.txt", "Intro\nAlpha is first.", mtime=time.time() - 60)
     write(folder / "keep.txt", "Intro\nKeep me.", mtime=time.time() - 60)
-    settings = make_settings(
-        watch_dir=str(folder), watch_interval_seconds=2, watch_delete_missing=True
-    )
+    settings = with_quick_watching(make_settings(watch_dir=str(folder), watch_delete_missing=True))
     qdrant = QdrantClient(":memory:")
     monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
     monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())

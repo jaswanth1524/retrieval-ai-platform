@@ -30,6 +30,13 @@ def make_test_settings(**values: Any) -> AppSettings:
 TEST_HOSTS = ("testserver", "test", "docrag", "docrag.test", "x")
 
 
+def with_quick_watching(settings: AppSettings) -> AppSettings:
+    """``settings`` with a pass over the watched folders every 0.2 s, not the 2 s that is
+    the setting's minimum (``model_copy`` doesn't validate)."""
+
+    return settings.model_copy(update={"watch_interval_seconds": 0.2})
+
+
 def in_memory_qdrant(collection: str) -> dict[str, Any]:
     """Settings for an in-process ``:memory:`` collection of 3-dimensional test vectors."""
 
