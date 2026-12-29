@@ -31,17 +31,13 @@ function ago(seconds: number): string {
   return formatRelativeTimeAgo(seconds * 1000);
 }
 
-/** Its time has come: being asked, or within a minute. */
-function isDue(schedule: ScheduleResponse): boolean {
-  return schedule.next_run_at * 1000 <= Date.now();
-}
 
 function scope(schedule: ScheduleResponse): string {
   return [...(schedule.filenames ?? []), ...(schedule.tags ?? []).map((tag) => `#${tag}`)].join(', ');
 }
 
 function state(schedule: ScheduleResponse): string {
-  if (isDue(schedule)) return 'being asked…';
+  if (schedule.due) return 'being asked…';
   const [latest] = schedule.changes;
   if (latest) return `changed ${ago(latest.at)}: ${REASONS[latest.why] ?? 'another answer'}`;
   return schedule.answer ? 'no change so far' : 'no answer yet';
@@ -67,7 +63,7 @@ export default function ScheduledQuestions() {
         if (controller.signal.aborted) return;
         setFailed(false);
         setSchedules(answer.schedules);
-        if (answer.schedules.some(isDue)) timer = setTimeout(() => setLook((n) => n + 1), POLL_MS);
+        if (answer.schedules.some((each) => each.due)) timer = setTimeout(() => setLook((n) => n + 1), POLL_MS);
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
@@ -204,7 +200,7 @@ export default function ScheduledQuestions() {
               {schedule.error && <p className="settings__hint">Last run failed: {schedule.error}</p>}
               <button
                 type="button"
-                disabled={busy || isDue(schedule)}
+                disabled={busy || schedule.due}
                 onClick={() => void act(() => api.runSchedule(schedule.id), 'Could not ask it now.')}
                 data-testid="schedule-run"
               >

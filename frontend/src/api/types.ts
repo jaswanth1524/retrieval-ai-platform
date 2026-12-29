@@ -1325,6 +1325,8 @@ export interface ScheduleResponse {
   created_at: number;
   created_by: string;
   next_run_at: number;
+  /** Being asked, or within a minute: by the server's clock, this one's may be off. */
+  due?: boolean;
   checked_at?: number | null;
   asked_at?: number | null;
   /** The answer later ones are compared with; null before the first run. */

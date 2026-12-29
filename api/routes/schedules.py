@@ -50,7 +50,7 @@ def _store(
 StoreDep = Annotated[ScheduleStore, Depends(_store)]
 
 
-def _response(schedule: Schedule) -> ScheduleResponse:
+def _response(schedule: Schedule, now: float) -> ScheduleResponse:
     kept = schedule.kept
     return ScheduleResponse(
         id=schedule.id,
@@ -61,6 +61,7 @@ def _response(schedule: Schedule) -> ScheduleResponse:
         created_at=schedule.created_at,
         created_by=schedule.created_by,
         next_run_at=schedule.due_at,
+        due=schedule.due_at <= now,
         checked_at=schedule.checked_at,
         asked_at=schedule.asked_at,
         answer=None
@@ -99,7 +100,9 @@ def list_schedules(settings: SettingsDep, store: StoreDep) -> ScheduleListRespon
     the last times it changed."""
 
     return ScheduleListResponse(
-        schedules=[_response(each) for each in store.of_workspace(workspace_of(settings))]
+        schedules=[
+            _response(each, store.now()) for each in store.of_workspace(workspace_of(settings))
+        ]
     )
 
 
@@ -137,7 +140,7 @@ def create_schedule(
         ) from exc
     audit("schedule.create", workspace=schedule.workspace, schedule=schedule.id)
     _wake(http_request)
-    return _response(schedule)
+    return _response(schedule, store.now())
 
 
 @router.post(
@@ -154,7 +157,7 @@ def run_schedule(
     schedule = _existing(store, schedule_id, workspace_of(settings))
     store.make_due(schedule.id)
     _wake(http_request)
-    return _response(_existing(store, schedule_id, schedule.workspace))
+    return _response(_existing(store, schedule_id, schedule.workspace), store.now())
 
 
 @router.delete(

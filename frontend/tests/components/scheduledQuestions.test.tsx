@@ -41,7 +41,7 @@ afterEach(() => {
 describe('ScheduledQuestions', () => {
   it('adds a question and shows it being asked until its answer is there', async () => {
     const create = vi.spyOn(api, 'createSchedule').mockImplementation(async (body) => {
-      list = [schedule({ question: body.question, next_run_at: now() - 1, answer: null })];
+      list = [schedule({ question: body.question, due: true, answer: null })];
       return list[0];
     });
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -63,6 +63,20 @@ describe('ScheduledQuestions', () => {
     const calls = vi.mocked(api.schedules).mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(api.schedules).toHaveBeenCalledTimes(calls);
+  });
+
+  it('takes the server’s word on what is being asked, not this computer’s clock', async () => {
+    // A minute behind the server, a question just added looked as if it was not due, and its
+    // answer never came; ahead of it, one that was answered was "being asked" for ever.
+    list = [
+      schedule({ question: 'Just added?', next_run_at: now() + 60, due: true, answer: null }),
+      schedule({ id: 's2', question: 'Answered?', next_run_at: now() - 60, due: false }),
+    ];
+    render(<ScheduledQuestions />);
+    const [added, answered] = await screen.findAllByTestId('scheduled-question');
+    expect(added).toHaveTextContent('being asked');
+    expect(answered).toHaveTextContent('no change so far');
+    expect(within(answered).getByTestId('schedule-run')).toBeEnabled();
   });
 
   it('shows how an answer changed, a reason it does not know included', async () => {

@@ -778,6 +778,7 @@ def test_a_question_is_scheduled_listed_run_and_deleted(client: Any) -> None:
     assert made.status_code == 201, made.text
     schedule = made.json()
     assert schedule["question"] == "What is the notice period?"
+    assert schedule["due"] is True
     assert (schedule["created_by"], schedule["answer"], schedule["changes"]) == ("boss", None, [])
     assert client.get("/schedules", headers=READ).json()["schedules"] == [schedule]
     assert client.post(f"/schedules/{schedule['id']}/run", headers=FULL).status_code == 202

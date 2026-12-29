@@ -2335,6 +2335,9 @@ class ScheduleResponse(BaseModel):
     # The name of the key that made it.
     created_by: str
     next_run_at: float
+    # It is that time already: being asked, or within a minute. By the server's clock, for
+    # clients whose own is off.
+    due: bool = False
     # Last looked at; last put to the model (not again while nothing it could be
     # answered from changed).
     checked_at: float | None = None
