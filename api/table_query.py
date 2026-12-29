@@ -1053,7 +1053,7 @@ def describe_result(result: TableResult) -> str:
     what, value = describe_query(result.query), result.value
     said = [f"The {what} is {value}." if value else f"The {what} has no numbers."]
     if result.groups and result.query.group_by_period:
-        said = [*_described_periods(what, result.groups), f"All together: {value or 'no numbers'}."]
+        said = _described_periods(what, result.groups)
     elif result.groups:
         shown = result.groups[:_DESCRIBED_GROUPS]
         listed = [f"{group.group}: {group.value or 'no numbers'}" for group in shown]
@@ -1064,10 +1064,11 @@ def describe_result(result: TableResult) -> str:
                 f"and {len(result.groups) - len(shown)} more, the smallest being "
                 f"{last.group}: {last.value or 'no numbers'}"
             )
-        said = [
-            f"The {what}, largest first: {'; '.join(listed)}.",
-            f"All together: {value or 'no numbers'}.",
-        ]
+        said = [f"The {what}, largest first: {'; '.join(listed)}."]
+    if result.groups and value and result.query.operation in ("sum", "count"):
+        # No average of all rows beside each product's: as "All together: 54.17",
+        # llama3.1:8b, and once gpt-4o-mini, gave it for "the average price per product".
+        said.append(f"The grand total is {value}.")
     if result.held_by:
         rows = " and the row ".join(f"({row})" for row in result.held_by)
         said.append(f"It is in the row {rows}.")

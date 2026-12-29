@@ -83,7 +83,7 @@ def test_groups_join_whatever_case_they_are_written_in() -> None:
     ]
     said = describe_result(found)
     assert 'for each "Region", largest first: North: 1,300; South: 300' in said
-    assert "All together: 1,600." in said
+    assert "The grand total is 1,600." in said
     assert "North: 1,300" in said and "3 rows used, 2 without a number skipped" in said
 
 

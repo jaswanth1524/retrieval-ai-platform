@@ -102,7 +102,7 @@ def test_periods_are_told_in_the_order_of_time() -> None:
     assert describe_result(found).startswith(
         'The sum of "Amount", for each quarter of "Day", in order: 2025-Q4: 100; 2026-Q1: 80; '
         "2026-Q2: 200; (no date): 7. The largest is 2026-Q2: 200. The smallest is 2026-Q1: 80. "
-        "All together: 387."
+        "The grand total is 387."
     )
 
 
