@@ -208,9 +208,10 @@ class IngestJobStore:
     """Thread-safe in-memory store for background ingest job status."""
 
     def __init__(self, max_retained: int) -> None:
-        # Finished jobs beyond this count are pruned oldest-first, so a long-running
-        # process doesn't accumulate unbounded job history in memory — mirrors
-        # TraceStore's max_retained (api.tracing), sized from AppSettings.
+        # Finished jobs beyond this count are pruned oldest-first (failed ones beyond as
+        # many again), so a long-running process doesn't accumulate unbounded job
+        # history in memory — mirrors TraceStore's max_retained (api.tracing), sized
+        # from AppSettings.
         self._max_retained = max_retained
         self._lock = Lock()
         self._jobs: OrderedDict[str, IngestJob] = OrderedDict()
@@ -299,35 +300,30 @@ class IngestJobStore:
         return len(gone)
 
     def _prune_finished_locked(self) -> None:
-        """Evict oldest-first to stay within the cap, finished jobs first.
+        """Evict oldest-first to stay within the caps: failed jobs under one of their own,
+        the rest (in flight or done) under theirs, done ones first.
 
-        Finished jobs go first because nobody is polling them any more. Non-terminal
+        Failures are kept apart because they are the ones someone still has to look at:
+        under one cap, 50 later uploads that went well pushed them out unread. In-flight
         jobs are evicted only as a last resort: ``IngestBacklog``'s job cap (sized to
-        this one in ``api.dependencies``) keeps in-flight jobs within it, so this only
-        fires for a store built without that cap. A client polling an evicted job gets
-        a 404 (``JobNotFoundError``).
+        this one in ``api.dependencies``) keeps them within it, so this only fires for a
+        store built without that cap. A client polling an evicted job gets a 404
+        (``JobNotFoundError``).
         """
 
-        overflow = len(self._jobs) - self._max_retained
-        if overflow <= 0:
+        if len(self._jobs) <= self._max_retained:
             return
-        finished_ids = [
-            job_id for job_id, job in self._jobs.items() if job.state in TERMINAL_STATES
-        ]
-        to_evict = finished_ids[:overflow]
-        for job_id in to_evict:
+        # Insertion order is creation order, so each list is oldest first.
+        failed = [job_id for job_id, job in self._jobs.items() if job.state == "failed"]
+        done = [job_id for job_id, job in self._jobs.items() if job.state == "done"]
+        active = [job_id for job_id, job in self._jobs.items() if job.state not in TERMINAL_STATES]
+        others = len(done) + len(active) - self._max_retained
+        evicted = failed[: max(0, len(failed) - self._max_retained)]
+        evicted += (done + active)[: max(0, others)]
+        for job_id in evicted:
             del self._jobs[job_id]
-        if to_evict:
-            ingest_jobs_evicted_total.inc(len(to_evict))
-
-        still_over = len(self._jobs) - self._max_retained
-        if still_over <= 0:
-            return
-        # Insertion order is creation order, so this drops the least recently created.
-        still_evicting = list(self._jobs)[:still_over]
-        for job_id in still_evicting:
-            del self._jobs[job_id]
-        ingest_jobs_evicted_total.inc(len(still_evicting))
+        if evicted:
+            ingest_jobs_evicted_total.inc(len(evicted))
 
 
 _JOB_COLUMNS = (
@@ -563,42 +559,27 @@ class SqliteIngestJobStore:
             )
 
     def _prune_finished_locked(self, conn: sqlite3.Connection) -> None:
-        """Mirrors ``IngestJobStore._prune_finished_locked``: evict oldest-first (by
-        insertion order, i.e. ``rowid``) to stay within the cap, finished jobs first,
-        then any job regardless of state if the cap is still exceeded."""
+        """Mirrors ``IngestJobStore._prune_finished_locked``: oldest-first (by insertion
+        order, i.e. ``rowid``), failed jobs under a cap of their own, done ones before
+        any in flight."""
 
         if self._rows is None:
             (self._rows,) = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()
-        total = int(self._rows or 0)
-        overflow = total - self._max_retained
-        if overflow <= 0:
+        if int(self._rows or 0) <= self._max_retained:
             return
-        finished_states = ", ".join("?" for _ in TERMINAL_STATES)
-        finished_ids = [
-            row[0]
-            for row in conn.execute(
-                f"SELECT id FROM jobs WHERE state IN ({finished_states}) "
-                "ORDER BY rowid ASC LIMIT ?",
-                (*TERMINAL_STATES, overflow),
-            ).fetchall()
-        ]
-        if finished_ids:
-            placeholders = ", ".join("?" for _ in finished_ids)
-            conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", finished_ids)
-            ingest_jobs_evicted_total.inc(len(finished_ids))
-            total -= len(finished_ids)
-            self._rows = total
-
-        still_over = total - self._max_retained
-        if still_over <= 0:
-            return
-        still_evicting = [
-            row[0]
-            for row in conn.execute(
-                "SELECT id FROM jobs ORDER BY rowid ASC LIMIT ?", (still_over,)
-            ).fetchall()
-        ]
-        placeholders = ", ".join("?" for _ in still_evicting)
-        conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", still_evicting)
-        ingest_jobs_evicted_total.inc(len(still_evicting))
-        self._rows = total - len(still_evicting)
+        ((failed, others),) = conn.execute(
+            "SELECT TOTAL(state = 'failed'), TOTAL(state != 'failed') FROM jobs"
+        ).fetchall()
+        evicted = 0
+        for over, chosen in (
+            (int(failed) - self._max_retained, "state = 'failed' ORDER BY rowid"),
+            (int(others) - self._max_retained, "state != 'failed' ORDER BY state != 'done', rowid"),
+        ):
+            if over > 0:
+                evicted += conn.execute(
+                    f"DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE {chosen} LIMIT ?)",
+                    (over,),
+                ).rowcount
+        if evicted:
+            ingest_jobs_evicted_total.inc(evicted)
+            self._rows = int(self._rows or 0) - evicted

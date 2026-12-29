@@ -559,7 +559,8 @@ class AppSettings(BaseSettings):
 
     # Finished background ingest jobs beyond this count are pruned oldest-first, so
     # a long-running process doesn't accumulate unbounded job history in memory —
-    # same tradeoff/pattern as trace_max_retained below. It also caps the jobs queued
+    # same tradeoff/pattern as trace_max_retained below. Failed ones are kept apart, as
+    # many again, so later uploads don't push them out. It also caps the jobs queued
     # or running at once (IngestBacklog): past it an upload gets 503 + Retry-After
     # even with byte budget left, so the store never evicts a job still in flight.
     ingest_jobs_max_retained: PositiveInt = 50
