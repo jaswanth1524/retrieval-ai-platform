@@ -29,6 +29,7 @@ from api.table_query import (
     TableResult,
     calculate,
     describe_result,
+    describe_tables,
 )
 from tests.factories import make_test_settings
 from tests.test_cli import mock_client, run
@@ -310,8 +311,41 @@ def test_groups_listed_as_conditions_are_dropped() -> None:
     assert named is not None and len(named.filters) == 1
 
 
+def _over(sheet: str, question: str, **reply: Any) -> tuple[Any, ...] | None:
+    """What a model's reply to ``question`` over ``sheet`` is worked out as."""
+
+    sheets = describe_tables("s.csv", sheet.encode(), make_test_settings())
+    planner = cast(Any, Planner(**({"sheet": None} | reply)))
+    query = plan_calculation(question, "s.csv", sheets, planner, make_test_settings())
+    if query is None:
+        return None
+    tests = [(each.column, each.test, each.value) for each in query.filters]
+    return (query.operation, query.column, query.group_by, query.group_by_period, tests)
+
+
 def _sheet(header: str, *rows: str) -> str:
     return "\n".join([header, *rows])
+
+
+CLIENTS = _sheet(
+    "Customer,Country,Spend", *(f"C{n},{'NO' if n % 2 else 'CL'},{n}" for n in range(9))
+)
+
+
+@pytest.mark.parametrize(
+    ("sheet", "question", "reply", "expected"),
+    [
+        # Every value as a condition of its own: no row is all of them.
+        (CLIENTS, "What is the total spend per country?",
+         {"column": "Spend", "filters": [
+             {"column": "Country", "test": "equals", "value": each} for each in ("NO", "CL")]},
+         ("sum", "Spend", "Country", None, [])),
+    ],
+)  # fmt: skip
+def test_a_reply_is_put_right_by_what_the_sheet_holds(
+    sheet: str, question: str, reply: dict[str, Any], expected: tuple[Any, ...] | None
+) -> None:
+    assert _over(sheet, question, **reply) == expected
 
 
 def test_a_question_may_have_more_groups_than_a_result_lists() -> None:

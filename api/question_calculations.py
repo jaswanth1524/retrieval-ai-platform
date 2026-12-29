@@ -342,11 +342,20 @@ def _largest_total(query: TableQuery, question: str) -> bool:
 
 def _over_every_group(query: TableQuery, question: str) -> TableQuery:
     """Without the groups listed as conditions. "How much did each charity receive?":
-    qwen2.5 asked for each charity where the charity is A, and is B, and is C: no row."""
+    qwen2.5 asked for each charity where the charity is A, and is B, and is C: no row. And
+    for "per country" where it is Norway, and is Chile, without a group."""
 
-    if query.group_by is None:
-        return query
     asked = question.casefold()
+    if query.group_by is None:
+        listed: dict[str, set[str]] = {}
+        for each in query.filters:
+            if each.test == "equals" and each.value.casefold() not in asked:
+                listed.setdefault(each.column, set()).add(each.value.casefold())
+        # No row is two of them at once.
+        columns = [name for name, values in listed.items() if len(values) > 1]
+        if len(columns) != 1:
+            return query
+        query = replace(query, group_by=columns[0])
     return replace(
         query,
         filters=tuple(
