@@ -210,7 +210,7 @@ def test_a_senseless_span_is_survived(span: str) -> None:
     text = _text(
         "t.html", f'<table><tr><td colspan="{span}" rowspan="{span}">Leave</td></tr></table>'
     )
-    assert text == "| col1: Leave"
+    assert text == "Leave"
 
 
 @pytest.mark.parametrize(
@@ -245,7 +245,7 @@ def test_highlighted_code_keeps_its_lines() -> None:
 def test_a_heading_and_a_cell_with_markup_keep_their_words_whole() -> None:
     page = "<h2>L<b>ea</b>ve</h2><table><tr><td>B<i>erl</i>in</td></tr></table>"
     (section,) = _parse("p.html", page)
-    assert section.section == "Leave" and "| col1: Berlin" in section.text
+    assert section.section == "Leave" and "\n\nBerlin" in section.text
 
 
 # ---- B6 and B11: Word ----------------------------------------------------------------------
