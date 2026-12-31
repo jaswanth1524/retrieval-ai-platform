@@ -52,6 +52,8 @@ EVENTS = (
     # A scheduled question got another answer (api/scheduled_questions.py): how many, and
     # in which workspace.
     "answer_changed",
+    # A damaged trace or query-log file was set aside and a new one started.
+    "store_damaged",
 )
 TEST_EVENT = "test"
 _TIMEOUT_SECONDS = 10.0

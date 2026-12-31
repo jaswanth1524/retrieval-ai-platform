@@ -46,6 +46,7 @@ from api.reranking import LocalCrossEncoderReranker, RerankingError
 from api.scheduled_questions import ScheduleStore
 from api.settings import AppSettings
 from api.shares import ShareStore
+from api.sqlite_store import open_or_set_aside
 from api.summarize import DocumentSummarizer
 from api.trace_archive import TraceArchive
 from api.tracing import TraceSink, TraceStore
@@ -515,7 +516,11 @@ def get_trace_store() -> TraceStore:
 
     settings = get_app_settings()
     archive = (
-        TraceArchive(settings.trace_store_path, int(settings.trace_store_max_rows))
+        open_or_set_aside(
+            "TRACE_STORE_PATH",
+            settings.trace_store_path,
+            lambda: TraceArchive(settings.trace_store_path, int(settings.trace_store_max_rows)),
+        )
         if settings.trace_enabled and settings.trace_store_path
         else None
     )
@@ -791,10 +796,14 @@ def get_query_log_store() -> QueryLogStore | None:
     settings = get_app_settings()
     if not settings.query_log_enabled:
         return None
-    return QueryLogStore(
+    return open_or_set_aside(
+        "QUERY_LOG_PATH",
         settings.query_log_path,
-        int(settings.query_log_max_rows),
-        max_age_days=int(settings.query_log_retention_days),
+        lambda: QueryLogStore(
+            settings.query_log_path,
+            int(settings.query_log_max_rows),
+            max_age_days=int(settings.query_log_retention_days),
+        ),
     )
 
 

@@ -9,10 +9,12 @@ import os
 import re
 import sqlite3
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import Lock
+
+from api.notify import notify
 
 logger = logging.getLogger(__name__)
 
@@ -108,10 +110,51 @@ def sqlite_transaction(path: str) -> Iterator[sqlite3.Connection]:
     connection = sqlite3.connect(path)
     try:
         connection.execute("PRAGMA synchronous=NORMAL")
+        # Deleted rows are overwritten: a deleted chat, or a question past its retention,
+        # stayed readable in the file until SQLite used the page again.
+        connection.execute("PRAGMA secure_delete=ON")
         with connection:
             yield connection
     finally:
         connection.close()
+
+
+# The file itself is broken. Never "locked", "disk full" or an I/O error: those pass, and
+# the file is good.
+_DAMAGED = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
+
+
+def _is_damage(exc: sqlite3.DatabaseError) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in _DAMAGED
+
+
+def open_or_set_aside[Store](setting: str, path: str, opened: Callable[[], Store]) -> Store:
+    """``opened()``, or a new, empty store when the file at ``path`` is damaged: that file
+    is kept beside it as ``<name>.damaged-<time>`` and reported. For logs only (traces, the
+    query log), which every question opens: a damaged one failed them all."""
+
+    try:
+        store = opened()
+        with sqlite_transaction(path) as conn:
+            sound = conn.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+        if sound:
+            return store
+    except sqlite3.DatabaseError as exc:
+        if not _is_damage(exc):
+            raise
+    aside = f"{path}.damaged-{time.time_ns()}"
+    # The main file last: with its -wal left behind, a new database would read that.
+    for suffix in ("-wal", "-shm", ""):
+        with contextlib.suppress(FileNotFoundError):
+            os.replace(path + suffix, aside + suffix)
+    logger.error("%s: %s is damaged; kept as %s, and a new file started.", setting, path, aside)
+    notify(
+        "store_damaged",
+        f"{setting}: the file was damaged and has been set aside as {Path(aside).name}, in the "
+        "same folder. A new, empty one was started.",
+    )
+    return opened()
 
 
 # Rows added between trims of a capped table: a count over the table on every insert

@@ -540,7 +540,8 @@ class AppSettings(BaseSettings):
     notify_url: str = ""
     # Which events (comma-separated; empty = all): backup_failed, watch_gave_up,
     # reindex_failed, url_refresh_failed, config_warning, import_failed,
-    # import_finished, index_lost, ingest_failed, batch_finished, answer_changed.
+    # import_finished, index_lost, ingest_failed, batch_finished, answer_changed,
+    # store_damaged.
     notify_events: str = ""
     # "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
     notify_format: Literal["json", "text"] = "json"

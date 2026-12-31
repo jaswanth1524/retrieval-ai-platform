@@ -40,6 +40,8 @@ def enabled_store_directories(settings: AppSettings) -> list[tuple[str, Path]]:
         directories.append(
             ("SCHEDULED_QUESTIONS_PATH", Path(settings.scheduled_questions_path).parent)
         )
+    if settings.shares_enabled:
+        directories.append(("SHARE_STORE_PATH", Path(settings.share_store_path).parent))
     if settings.audit_log_path:
         directories.append(("AUDIT_LOG_PATH", Path(settings.audit_log_path).parent))
     if settings.workspace_settings_path:
