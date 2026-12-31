@@ -383,6 +383,17 @@ PARSER_REVISIONS: dict[str, int] = dict.fromkeys(
 )  # fmt: skip
 # Excel: codes with their zeros ("00007"), durations in hours ("30:00:00").
 PARSER_REVISIONS |= {".xlsx": 2, ".xlsm": 2}
+# Pass 54. Table rows and list items stay whole, a Word heading in a style of its own starts
+# a section, a web page's or email's layout table keeps its headings and inner tables. Excel:
+# two tables on a sheet are read as two, numbers show fifteen digits.
+PARSER_REVISIONS |= dict.fromkeys(
+    (
+        ".docx", ".docm", ".odt", ".odp", ".pptx", ".pptm", ".ppsx",
+        ".html", ".htm", ".xhtml", ".epub", ".eml", ".msg", ".mbox",
+    ),
+    2,
+)  # fmt: skip
+PARSER_REVISIONS |= {".xlsx": 3, ".xlsm": 3}
 
 
 # The smallest share of CHUNK_SIZE_TOKENS a window keeps for text, whatever the
