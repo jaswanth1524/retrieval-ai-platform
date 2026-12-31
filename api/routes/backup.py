@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import hashlib
 import logging
 import tempfile
 import threading
@@ -51,7 +52,7 @@ from api.imports import (
 from api.imports import importing_into as background_import_into
 from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
-from api.ingestion import IngestRefusedError
+from api.ingestion import IngestRefusedError, filename_write_lock
 from api.keys import KeyGrant
 from api.notify import TEST_EVENT, NotifyError, current_notifier
 from api.parse_isolation import parse_with_limit
@@ -106,7 +107,7 @@ from api.schemas import (
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
-from api.workspaces import storage_label, workspace_of
+from api.workspaces import document_key, storage_label, workspace_of
 from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
@@ -459,6 +460,28 @@ def _restore(
             return queue.backlog.has_room(size)
         return wait_for_room(queue.backlog.has_spare_room, size, status)
 
+    def add_original(filename: str, read: Callable[[], bytes | None]) -> bool:
+        """Store the backup's original of a document indexed here without one, when it is
+        the file that is indexed: a re-index from another would bring its text back."""
+
+        assert raw_store is not None
+        if raw_store.size(filename) is not None:
+            return False
+        content = read()
+        if content is None:
+            return False
+        digest = hashlib.sha256(content).hexdigest()
+        with filename_write_lock(document_key(settings, filename)):
+            if (
+                raw_store.size(filename) is not None
+                or repository.content_sha256_of(settings, filename) != digest
+            ):
+                return False
+            raw_store.save(filename, content)
+        # Its tags and source are written beside it at the next listing.
+        raw_store.details_backfilled = False
+        return True
+
     # The last step of recovering from an embedding change (export, delete all,
     # import): an emptied collection is rebuilt here; a non-empty one is a 409.
     if not dry_run:
@@ -479,6 +502,7 @@ def _restore(
                 keep_version=raw_store.add_version
                 if raw_store is not None and not dry_run
                 else None,
+                add_original=add_original if raw_store is not None and not dry_run else None,
                 # One of BACKUP_DIR's own (``source`` names it): no upload caps.
                 # A backup this server wrote (BACKUP_DIR) is trusted past the upload caps; one
                 # inside an uploaded migration bundle is an upload like any other.
@@ -526,6 +550,7 @@ def _restore(
         feedback_imported=outcome.feedback_imported,
         feedback_skipped=outcome.feedback_skipped,
         versions_restored=outcome.versions_restored,
+        originals_added=outcome.originals_added,
     )
 
 

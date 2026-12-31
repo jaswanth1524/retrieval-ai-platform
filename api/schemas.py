@@ -2204,6 +2204,9 @@ class ImportResponse(BaseModel):
     # Earlier versions of the restored documents put back (a backup exported with
     # include_versions, restored where RAW_DOCUMENT_VERSIONS keeps versions).
     versions_restored: int = 0
+    # Of `skipped`: how many had no original kept here and got the backup's (the same file
+    # as the one indexed).
+    originals_added: int = 0
     # background=true: the restore's id (GET /documents/imports/{id}); the lists above
     # are empty, and the documents are queued as room frees.
     import_id: str | None = None

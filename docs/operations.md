@@ -161,7 +161,9 @@ palette, or `docrag export backup.zip`) and, to restore, `POST /import` with tha
 backup", or `docrag import backup.zip`). It re-indexes from the stored originals, so it needs `RAW_DOCUMENT_DIR` on
 when the backup was made. A restore skips
 documents already indexed, and one deferred because the indexing queue was full is
-finished by importing the same file again. For a byte-level backup, everything DocRAG
+finished by importing the same file again. So is one whose original wasn't kept the first
+time (`RAW_DOCUMENT_DIR` was off, the disk was full): its original is put back when it is
+the file that is indexed. For a byte-level backup, everything DocRAG
 knows lives in two places:
 
 - **Qdrant** (the `qdrant_storage` volume): the chunks, vectors and tags. Take a snapshot

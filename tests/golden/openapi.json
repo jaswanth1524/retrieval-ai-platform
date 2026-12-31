@@ -3885,6 +3885,11 @@
       "title": "Missing Originals",
       "type": "array"
      },
+     "originals_added": {
+      "default": 0,
+      "title": "Originals Added",
+      "type": "integer"
+     },
      "rejected": {
       "items": {
        "type": "string"

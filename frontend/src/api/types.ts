@@ -152,6 +152,7 @@ export interface ImportResponse {
   feedback_skipped: number;
   /** Earlier versions put back (a backup with versions; absent from older servers). */
   versions_restored?: number;
+  originals_added?: number;
   /** Restored in the background (background=true): follow it in the import list. */
   import_id?: string | null;
   /** A dry run (dry_run=true): nothing changed; ``would_restore`` lists what would be. */

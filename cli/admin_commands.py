@@ -1211,7 +1211,8 @@ def cmd_import(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             f"{len(jobs)} documents queued, {len(report.get('skipped', []))} already "
             f"indexed, {len(rejected)} rejected, {len(deferred)} deferred (indexing queue "
             f"full; import again later), {len(report.get('missing_originals', []))} without "
-            f"an original, {report.get('feedback_imported', 0)} feedback rows",
+            f"an original, {report.get('feedback_imported', 0)} feedback rows, "
+            f"{report.get('originals_added', 0)} missing originals put back",
             file=out,
         )
         for name in rejected:

@@ -111,6 +111,8 @@ export function useBackupActions({
       result.feedback_imported > 0 && `${result.feedback_imported} ratings restored`,
       (result.versions_restored ?? 0) > 0 &&
         `${result.versions_restored} earlier version${result.versions_restored === 1 ? '' : 's'} put back`,
+      (result.originals_added ?? 0) > 0 &&
+        `${result.originals_added} missing original${result.originals_added === 1 ? '' : 's'} put back`,
     ].filter(Boolean);
     pushToast({
       tone: result.deferred.length + result.rejected.length > 0 ? 'warn' : 'good',
