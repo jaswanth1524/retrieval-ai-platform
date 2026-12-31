@@ -3093,6 +3093,22 @@
     "title": "DocumentReindexAllResponse",
     "type": "object"
    },
+   "DocumentRenameRequest": {
+    "description": "POST /documents/{f}/rename.",
+    "properties": {
+     "new_name": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "New Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "new_name"
+    ],
+    "title": "DocumentRenameRequest",
+    "type": "object"
+   },
    "DocumentTagsRequest": {
     "description": "Replace a document's tags. An empty list removes them all.",
     "properties": {
@@ -13363,6 +13379,90 @@
      }
     },
     "summary": "Reindex Document"
+   }
+  },
+  "/documents/{filename}/rename": {
+   "post": {
+    "operationId": "rename_documents__filename__rename_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "filename",
+      "required": true,
+      "schema": {
+       "title": "Filename",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DocumentRenameRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentJobAcceptedResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "409": {
+      "description": "The new name is taken, or differs from another only by letter case; the document is being indexed, or comes from a watched folder; originals aren't kept (RAW_DOCUMENT_DIR), or the stored one is older than what is indexed."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Rename"
    }
   },
   "/documents/{filename}/tags": {

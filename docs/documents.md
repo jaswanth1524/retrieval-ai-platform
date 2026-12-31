@@ -114,6 +114,20 @@ last changed) is never re-indexed, because that would bring the old text back: t
 request answers 409, and `docrag reindex --stale` and `docrag check` name such documents.
 Upload the current file again.
 
+## Renaming a document
+
+`docrag rename OLD NEW`, the pencil on a document's card, or `POST /documents/{name}/rename`
+(`{"new_name": "..."}`) gives a document another name or folder. It needs the stored original
+(`RAW_DOCUMENT_DIR`): a document's name is part of what is searched, so it is indexed again
+under the new name and the old one is deleted last. If that is interrupted, both are there;
+delete the one you don't want.
+
+Its tags, upload time, source address, earlier versions and scheduled questions come along.
+The file type can't change, nor can only the letter case (rename it twice for that). A
+document from a watched folder is renamed there instead. Earlier answers keep citing the old
+name, and those citations no longer open; a conversation limited to the old name says it
+isn't found.
+
 ## Hidden Office content
 
 **Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX and RTF hidden text, hidden

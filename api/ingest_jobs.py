@@ -237,6 +237,12 @@ class IngestRequest:
     # refused as superseded (the re-index's own precondition refuses it instead, when
     # the original it read has been replaced meanwhile).
     ordered: bool = True
+    # Run once it is indexed and its original stored (whether it was is the argument),
+    # before the job is done: a rename's other half. Its warnings join the job's; raising
+    # fails the job.
+    then: Callable[[bool], list[str]] | None = None
+    # Called with the job's own release: what else was held for it.
+    on_release: Callable[[], None] | None = None
 
 
 # Their failures are reported under their own events (watch_gave_up after its retries,
@@ -409,6 +415,17 @@ def run_ingest_job(
         # lock a tag change takes, so neither overwrites the other's with older ones.
         with filename_write_lock(key):
             record_details(ingest_service.repository, ingest_service.settings, raw_store, filename)
+    if request.then is not None:
+        try:
+            unkept = request.then(not unkept)
+        except Exception as exc:  # noqa: BLE001 - as above
+            logger.warning("Job %s for %r failed after indexing: %s", job_id, filename, exc)
+            ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
+            ingest_jobs_total.labels(outcome="failed", error_type="unexpected").inc()
+            ingest_job_failures_total.labels(kind=request.kind).inc()
+            finish(state="failed", error=job_error_message(exc), error_type="unexpected")
+            _report_failure(request, ingest_service.settings, job_error_message(exc))
+            return
     ingest_job_seconds.labels(outcome="done").observe(time.monotonic() - started)
     ingest_jobs_total.labels(outcome="done", error_type=NO_ERROR_TYPE).inc()
     if not outcome.unchanged:  # nothing was indexed
@@ -481,6 +498,8 @@ class IngestQueue:
         absent: Callable[[], bool] | None = None,
         report_failure: bool = True,
         alone: bool = False,
+        then: Callable[[bool], list[str]] | None = None,
+        on_release: Callable[[], None] | None = None,
     ) -> DocumentJobAcceptedResponse:
         """``enqueue_ingest`` with this queue's collaborators (``IngestRequest``'s fields
         as keywords)."""
@@ -506,6 +525,8 @@ class IngestQueue:
                 alone=alone,
                 # A re-index puts back what is already stored: never the newest version.
                 ordered=kind != "reindex",
+                then=then,
+                on_release=on_release,
             ),
         )
 
@@ -554,6 +575,8 @@ def enqueue_ingest(
         if released.acquire(blocking=False):
             backlog.release(size)
             ingest_sequencer.release(key)
+            if request.on_release is not None:
+                request.on_release()
 
     if request.absent is not None:
         try:

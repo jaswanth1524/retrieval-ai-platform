@@ -31,6 +31,7 @@ docrag summarize handbook.pdf [other.pdf ...] --focus "deadlines"   # 2 = compar
 docrag read handbook.pdf [--around CHUNK_ID]   # a document's passages, or around a citation
 docrag tags add handbook.pdf hr          # set / add / remove; --tag on ask and search
 docrag delete old.pdf
+docrag rename old.pdf policies/2026.pdf  # tags, history and source stay; needs RAW_DOCUMENT_DIR
 docrag reindex --stale                   # or one document; needs RAW_DOCUMENT_DIR
 docrag refresh policy.html               # a URL-ingested document, fetched again
 docrag refresh policy.html --accept-redirect   # its address leads to another page: take that one

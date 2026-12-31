@@ -442,6 +442,13 @@ class DocumentVersionTextResponse(BaseModel):
     truncated: bool = False
 
 
+class DocumentRenameRequest(BaseModel):
+    """POST /documents/{f}/rename."""
+
+    # The whole new name, folders and file type included (the type can't change).
+    new_name: str = Field(min_length=1, max_length=1024)
+
+
 class DocumentRefreshRequest(BaseModel):
     """POST /documents/{f}/refresh (the body may be left out)."""
 

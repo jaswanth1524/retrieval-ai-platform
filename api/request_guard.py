@@ -135,7 +135,7 @@ def is_guarded_path(path: str) -> bool:
 
 
 _REINDEX_OR_TAGS = re.compile(
-    r"^/documents/.+/(?:reindex|tags|refresh|refresh-settings|versions/[^/]+/restore)$"
+    r"^/documents/.+/(?:reindex|rename|tags|refresh|refresh-settings|versions/[^/]+/restore)$"
 )
 
 _JOB_RETRY = re.compile(r"^/documents/jobs/[^/]+/retry$")

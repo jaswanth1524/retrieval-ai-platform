@@ -264,6 +264,39 @@ class ScheduleStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
 
+    def rename_document(self, workspace: str, old: str, new: str) -> None:
+        """Questions asked of ``old`` alone are asked of ``new``, and kept answers read
+        from it are held against it: the same document, not one gone and one added."""
+
+        def renamed(name: Any) -> Any:
+            return new if name == old else name
+
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, filenames_json, kept_json FROM schedules WHERE workspace = ?",
+                (workspace,),
+            ).fetchall()
+            for schedule_id, filenames, kept_json in rows:
+                kept = json.loads(kept_json) if kept_json else None
+                if kept is not None:
+                    for source in kept.get("sources") or []:
+                        source["filename"] = renamed(source.get("filename"))
+                    passages = kept.get("passages") or {}
+                    kept["passages"] = {renamed(name): text for name, text in passages.items()}
+                conn.execute(
+                    "UPDATE schedules SET filenames_json = ?, kept_json = ? WHERE id = ?",
+                    (
+                        _json([renamed(name) for name in json.loads(filenames)]),
+                        _json(kept) if kept is not None else None,
+                        schedule_id,
+                    ),
+                )
+            conn.execute(
+                "UPDATE OR REPLACE schedule_documents SET filename = ? "
+                "WHERE workspace = ? AND filename = ?",
+                (whole_text(new), workspace, whole_text(old)),
+            )
+
     def delete_workspace(self, workspace: str) -> int:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM schedule_documents WHERE workspace = ?", (workspace,))

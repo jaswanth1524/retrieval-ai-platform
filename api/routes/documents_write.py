@@ -17,6 +17,8 @@ from fastapi.concurrency import run_in_threadpool
 from api.audit import audit
 from api.corpus import bump_corpus_generation
 from api.dependencies import (
+    get_schedule_store,
+    get_url_refresh_state_store,
     require_full_key,
 )
 from api.document_names import (
@@ -55,6 +57,7 @@ from api.ingestion import filename_write_lock, measured_embed_rate
 from api.original_details import record_details
 from api.parse_isolation import parse_with_limit
 from api.raw_documents import RawDocumentStore
+from api.rename import rename_document
 from api.repository import VectorRepository
 from api.routes.deps import (
     IngestQueueDep,
@@ -64,6 +67,7 @@ from api.routes.deps import (
     VectorRepositoryDep,
 )
 from api.routes.documents_common import _preview_slots
+from api.scheduled_questions import ScheduleStore
 from api.schemas import (
     REQUEST_FILENAME_MAX_CHARS,
     ArchiveSkipResponse,
@@ -74,6 +78,7 @@ from api.schemas import (
     DocumentRefreshSettingsRequest,
     DocumentRefreshSettingsResponse,
     DocumentReindexAllResponse,
+    DocumentRenameRequest,
     DocumentTagsRequest,
     DocumentTagsResponse,
     PreviewChunkResponse,
@@ -81,6 +86,7 @@ from api.schemas import (
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.upload import read_upload_within_limit
+from api.url_refresh_state import RefreshStateStore
 from api.workspaces import document_key, workspace_of
 from api.zip_safety import member_name, open_zip, too_many_entries
 
@@ -759,6 +765,43 @@ def reindex_document(
     raw_store: RawDocumentStoreDep,
 ) -> DocumentJobAcceptedResponse:
     return reindex_from_original(stored_filename(filename), repository, settings, queue, raw_store)
+
+
+# Indexed again under the new name, the old one deleted last (api/rename.py): the job's
+# result names the new document.
+@router.post(
+    "/documents/{filename:path}/rename",
+    response_model=DocumentJobAcceptedResponse,
+    status_code=202,
+    dependencies=[Depends(require_full_key)],
+    responses={
+        409: {
+            "description": "The new name is taken, or differs from another only by letter "
+            "case; the document is being indexed, or comes from a watched folder; originals "
+            "aren't kept (RAW_DOCUMENT_DIR), or the stored one is older than what is indexed."
+        }
+    },
+)
+def rename(
+    filename: str,
+    request: DocumentRenameRequest,
+    repository: VectorRepositoryDep,
+    settings: SettingsDep,
+    queue: IngestQueueDep,
+    raw_store: RawDocumentStoreDep,
+    refresh_state: Annotated[RefreshStateStore, Depends(get_url_refresh_state_store)],
+    schedules: Annotated[ScheduleStore | None, Depends(get_schedule_store)],
+) -> DocumentJobAcceptedResponse:
+    return rename_document(
+        stored_filename(filename),
+        request.new_name,
+        repository,
+        settings,
+        queue,
+        raw_store,
+        refresh_state=refresh_state,
+        schedules=schedules,
+    )
 
 
 @router.delete(

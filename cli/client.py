@@ -1125,6 +1125,14 @@ class DocragClient:
         result: dict[str, Any] = self._json("POST", f"/documents/{_quote_name(filename)}/reindex")
         return result
 
+    def rename(self, filename: str, new_name: str) -> dict[str, Any]:
+        """Index a document again under ``new_name`` and delete the old one; the job."""
+
+        result: dict[str, Any] = self._json(
+            "POST", f"/documents/{_quote_name(filename)}/rename", json={"new_name": new_name}
+        )
+        return result
+
     def reindex_stale(self) -> dict[str, Any]:
         """Re-index every document chunked under older settings: ``jobs`` and ``deferred``."""
 

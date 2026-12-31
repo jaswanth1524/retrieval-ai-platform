@@ -247,6 +247,14 @@ class RawDocumentStore:
             old.unlink(missing_ok=True)
         return (directory / version).is_file()
 
+    def move_versions(self, filename: str, new_name: str) -> None:
+        """Give ``filename``'s earlier versions to the document it was renamed to."""
+
+        target = self._versions_dir(new_name)
+        for path in self._version_paths(filename):
+            target.mkdir(parents=True, exist_ok=True)
+            os.replace(path, target / path.name)
+
     def _details_path(self, filename: str) -> Path:
         # Laid out as the originals are (``.meta/<name>``), so a name that is refused
         # as a file-and-folder clash there can't clash here either.

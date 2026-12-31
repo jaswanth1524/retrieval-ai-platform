@@ -274,6 +274,7 @@ _NOT_RETRYABLE = {
     "import": "Its bytes weren't kept; import the backup again.",
     "watch": "The folder watcher sends the file again when it changes.",
     "restore": "Restore that version again.",
+    "rename": "Rename the document again.",
 }
 
 

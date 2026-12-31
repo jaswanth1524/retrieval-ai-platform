@@ -968,6 +968,10 @@ def cmd_reindex(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     return _follow(client, [client.reindex(args.file)], args, out)
 
 
+def cmd_rename(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    return _follow(client, [client.rename(args.file, args.new_name)], args, out)
+
+
 def cmd_refresh(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     if args.every is not _NOT_GIVEN:
         result = client.set_refresh_interval(args.file, args.every)

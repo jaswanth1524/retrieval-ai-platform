@@ -108,6 +108,7 @@ from cli.document_commands import cmd_preview as cmd_preview
 from cli.document_commands import cmd_read as cmd_read
 from cli.document_commands import cmd_refresh as cmd_refresh
 from cli.document_commands import cmd_reindex as cmd_reindex
+from cli.document_commands import cmd_rename as cmd_rename
 from cli.document_commands import cmd_shares as cmd_shares
 from cli.document_commands import cmd_sync as cmd_sync
 from cli.document_commands import cmd_tags as cmd_tags
@@ -524,6 +525,13 @@ def build_parser() -> argparse.ArgumentParser:
     reindex.add_argument("--stale", action="store_true", help="Every out-of-date document.")
     wait_flag(reindex)
 
+    rename = command(
+        "rename", "Give a document another name (RAW_DOCUMENT_DIR; its tags and history stay)."
+    )
+    rename.add_argument("file")
+    rename.add_argument("new_name", help="The whole new name, with its folders and file type.")
+    wait_flag(rename)
+
     refresh = command("refresh", "Fetch a URL-ingested document again.")
     refresh.add_argument("file")
     either = refresh.add_mutually_exclusive_group()
@@ -910,6 +918,7 @@ COMMANDS = {
     "delete": cmd_delete,
     "tags": cmd_tags,
     "reindex": cmd_reindex,
+    "rename": cmd_rename,
     "refresh": cmd_refresh,
     "versions": cmd_versions,
     "queries": cmd_queries,

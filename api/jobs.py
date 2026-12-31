@@ -66,7 +66,7 @@ class IngestJob:
     # change; the rest are the server's state at the time.
     error_type: str | None = None
     # What started it — upload, url (from-url or a refresh), reindex, restore (a
-    # version), import, watch — and what it was given, so a failed one can be retried
+    # version), import, watch, rename — and what it was given, so a failed one can be retried
     # (POST /documents/jobs/{id}/retry) as it was asked for.
     kind: str = "upload"
     source_url: str | None = None
@@ -75,7 +75,7 @@ class IngestJob:
     refresh_minutes: int | None = None
 
 
-JOB_KINDS = ("upload", "url", "reindex", "restore", "import", "watch", "rebuild")
+JOB_KINDS = ("upload", "url", "reindex", "restore", "import", "watch", "rebuild", "rename")
 
 
 # The share of the indexing queue background imports (a zip, a backup, a rebuild) fill.
