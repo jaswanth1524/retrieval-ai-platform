@@ -46,6 +46,7 @@ from api.documents import (
     normalize_tags,
 )
 from api.imports import spool_directory
+from api.jobs import JobStore
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.routes.deps import (
@@ -105,13 +106,27 @@ def _names_and_sources(
     settings: AppSettings,
     counter_mode: str = "hf",
     raw_store: RawDocumentStore | None = None,
+    jobs: JobStore | None = None,
 ) -> tuple[dict[str, str | None], dict[str, KnownPage]]:
-    """Every name in use, with the URL its document came from (None for an upload and
-    for a name with an upload in flight); and each fetched document by its URL."""
+    """Every name in use, with the URL its document came from (None for an upload, also
+    one in flight); and each fetched document by its URL."""
 
     validators = refresh_validators(settings, counter_mode, raw_store)
     names: dict[str, str | None] = dict.fromkeys(indexing_now(settings))
     pages: dict[str, KnownPage] = {}
+    # A page still being indexed (an import just before this one, a URL just added) is
+    # that page: without its source here it was stored again under a longer name.
+    if names and jobs is not None:
+        coming: dict[str, set[str | None]] = {}
+        for job in jobs.list_active(workspace_of(settings)):
+            url = without_fragment(job.source_url) if job.source_url else None
+            coming.setdefault(job.filename, set()).add(url)
+        for name in names:
+            # One name with an upload in flight too could end as either.
+            if len(sources := coming.get(name, {None})) == 1:
+                (names[name],) = sources
+                if names[name] is not None:
+                    pages[str(names[name])] = KnownPage(None, name=name)
     for name, meta in repository.filename_metadata(settings).items():
         source = without_fragment(meta.source_url) if meta.source_url else None
         names[name] = source
@@ -221,7 +236,12 @@ async def add_from_sitemap(
     finally:
         _url_fetch_slots.release()
     read_index = functools.partial(
-        _names_and_sources, repository, settings, queue.ingest_service.counter_mode, raw_store
+        _names_and_sources,
+        repository,
+        settings,
+        queue.ingest_service.counter_mode,
+        raw_store,
+        queue.job_store,
     )
     known, indexed = await run_in_threadpool(read_index)
     if request.dry_run:
