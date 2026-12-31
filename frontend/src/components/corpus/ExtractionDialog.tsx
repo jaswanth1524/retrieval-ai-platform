@@ -4,6 +4,7 @@ import { api, apiErrorMessage } from '../../api/client';
 import type { ExtractedValueResponse, ExtractionResponse } from '../../api/types';
 import { useDialog } from '../../hooks/useDialog';
 import { useFollowedJob } from '../../hooks/useFollowedJob';
+import { useKeptDraft } from '../../hooks/useKeptDraft';
 import {
   deleteFieldList,
   extractionCsv,
@@ -55,7 +56,7 @@ export default function ExtractionDialog({
   // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
   const [workspace] = useState(openedIn);
   const dialogRef = useDialog(!hidden, onClose);
-  const [text, setText] = useState('');
+  const [text, setText] = useKeptDraft(`extraction\n${workspace ?? ''}`);
   const { job, setJob, running, error, setError, lost, clearErrors, follow, resume, reset, alive } =
     useFollowedJob<ExtractionResponse>({
       read: (id) => api.extraction(id, undefined, workspace),

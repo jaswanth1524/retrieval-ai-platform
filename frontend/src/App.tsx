@@ -1779,6 +1779,7 @@ function App() {
             initialText: verifyText,
             filenames: selectedFilenames,
             onClose: () => setVerifyText(null),
+            workspace,
             onOpenSource: (filename, chunkId, quotes) => {
               setVerifyText(null);
               handleOpenSource(filename, chunkId, quotes);
@@ -1791,6 +1792,7 @@ function App() {
             filenames: summaryFilenames,
             onRun: (instruction, pages) => runSummary(summaryFilenames, instruction, pages),
             onClose: () => setSummaryFilenames(null),
+            workspace,
           }
         }
         settings={

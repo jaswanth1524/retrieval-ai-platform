@@ -3,6 +3,7 @@ import { api, apiErrorMessage } from '../api/client';
 import type { BatchJobResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
 import { useFollowedJob } from '../hooks/useFollowedJob';
+import { useKeptDraft } from '../hooks/useKeptDraft';
 import { batchCsv, batchMarkdown, batchQuestions, MAX_BATCH_QUESTIONS } from '../utils/batch';
 import { downloadFile } from '../utils/exportChat';
 import './SummaryDialog.css';
@@ -39,7 +40,7 @@ export default function BatchDialog({
   // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
   const [workspace] = useState(openedIn);
   const dialogRef = useDialog(true, onClose);
-  const [text, setText] = useState('');
+  const [text, setText] = useKeptDraft(`batch\n${workspace ?? ''}`);
   const [starting, setStarting] = useState(false);
   const { job, setJob, running, error, setError, lost, clearErrors, follow, resume, reset, alive } =
     useFollowedJob<BatchJobResponse>({

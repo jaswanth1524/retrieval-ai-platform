@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, apiErrorMessage } from '../api/client';
 import type { VerifyResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
+import { useKeptDraft } from '../hooks/useKeptDraft';
 import { MAX_QUESTION_CHARS } from '../utils/limits';
 import './SummaryDialog.css';
 import './VerifyDialog.css';
@@ -21,6 +22,8 @@ interface VerifyDialogProps {
   onClose: () => void;
   /** Open a supporting passage in the viewer, its words highlighted. */
   onOpenSource: (filename: string, chunkId: string, quotes?: string[]) => void;
+  /** The workspace in use: text typed in one isn't offered in another. */
+  workspace?: string;
 }
 
 /** "5 sentences checked, 2 not found": what a screen reader hears when a check ends. */
@@ -37,9 +40,15 @@ function verifySummary(result: VerifyResponse): string {
  *  is asked (POST /questions/verify), so it is quick — and since a sentence can match a
  *  passage that says something close but not the same, the passage is always shown to
  *  be read, never only a tick. */
-export default function VerifyDialog({ initialText, filenames, onClose, onOpenSource }: VerifyDialogProps) {
+export default function VerifyDialog({
+  initialText,
+  filenames,
+  onClose,
+  onOpenSource,
+  workspace,
+}: VerifyDialogProps) {
   const dialogRef = useDialog(true, onClose);
-  const [text, setText] = useState(initialText);
+  const [text, setText] = useKeptDraft(`verify\n${workspace ?? ''}`, initialText);
   const [result, setResult] = useState<VerifyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
