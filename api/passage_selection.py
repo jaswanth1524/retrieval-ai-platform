@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from api.diversity import select_diverse
@@ -133,8 +133,8 @@ _ABOUT_THE_PAST_RE = re.compile(
 )
 
 _YEAR_RE = re.compile(r"\b(?:19|20)\d\d\b")
-# Replaced by tests and the eval harness (--today): what is past must not change on them.
-today = datetime.date.today
+# Replaced by tests and the eval harness: what is past must not change on them.
+today: Callable[[], datetime.date] = datetime.date.today
 
 
 # The same words about something else: an age, a receipt, a permission, the clock.

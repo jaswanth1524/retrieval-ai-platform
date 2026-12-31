@@ -293,14 +293,17 @@ jobs:
           uv run python -m eval.harness retrieval eval/datasets/handbook_eval.jsonl \
             --baseline eval/baselines/handbook_reranked.json --max-regression 0.06 \
             --output eval-results.json
-          # In other words than the documents' (8), and in two or three parts (12): one
-          # question of each may slip.
+          # In other words than the documents' (8), in two or three parts (12), and naming
+          # this year or a later one (8): one question of each may slip.
           uv run python -m eval.harness retrieval eval/datasets/paraphrase_eval.jsonl \
             --baseline eval/baselines/paraphrase_reranked.json --max-regression 0.13 \
             --output eval-paraphrase-results.json
           uv run python -m eval.harness retrieval eval/datasets/compound_eval.jsonl \
             --baseline eval/baselines/compound_reranked.json --max-regression 0.09 \
             --output eval-compound-results.json
+          uv run python -m eval.harness retrieval eval/datasets/current_year_eval.jsonl \
+            --baseline eval/baselines/current_year_reranked.json --max-regression 0.13 \
+            --output eval-current-year-results.json
 
       # Answer-level evals with no LLM: every model call is answered from replies
       # recorded with qwen2.5 (eval/baselines/replies/), so condense, prompt fitting,
@@ -390,6 +393,7 @@ jobs:
             eval-results.json
             eval-paraphrase-results.json
             eval-compound-results.json
+            eval-current-year-results.json
             eval-mixed-results.json
             eval-makerspace-results.json
             answers-*.json
