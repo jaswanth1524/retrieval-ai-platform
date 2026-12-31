@@ -4334,6 +4334,11 @@
       "title": "Raw Documents Enabled",
       "type": "boolean"
      },
+     "registers_enabled": {
+      "default": false,
+      "title": "Registers Enabled",
+      "type": "boolean"
+     },
      "rerank_min_score": {
       "title": "Rerank Min Score",
       "type": "number"
@@ -5420,6 +5425,384 @@
      "state"
     ],
     "title": "RecheckSourceResponse",
+    "type": "object"
+   },
+   "RegisterCreateRequest": {
+    "description": "POST /registers: a finished extraction kept as a register. It covers the documents\nthe extraction read, unless told to cover more: each one costs model calls.",
+    "properties": {
+     "all_documents": {
+      "default": false,
+      "title": "All Documents",
+      "type": "boolean"
+     },
+     "extraction_id": {
+      "maxLength": 64,
+      "title": "Extraction Id",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "tags": {
+      "anyOf": [
+       {
+        "items": {
+         "maxLength": 128,
+         "type": "string"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tags"
+     }
+    },
+    "required": [
+     "name",
+     "extraction_id"
+    ],
+    "title": "RegisterCreateRequest",
+    "type": "object"
+   },
+   "RegisterFieldResponse": {
+    "properties": {
+     "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "RegisterFieldResponse",
+    "type": "object"
+   },
+   "RegisterListResponse": {
+    "properties": {
+     "registers": {
+      "items": {
+       "$ref": "#/components/schemas/RegisterResponse"
+      },
+      "title": "Registers",
+      "type": "array"
+     }
+    },
+    "required": [
+     "registers"
+    ],
+    "title": "RegisterListResponse",
+    "type": "object"
+   },
+   "RegisterRenameRequest": {
+    "properties": {
+     "name": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "RegisterRenameRequest",
+    "type": "object"
+   },
+   "RegisterResponse": {
+    "properties": {
+     "all_documents": {
+      "default": false,
+      "title": "All Documents",
+      "type": "boolean"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "number"
+     },
+     "created_by": {
+      "title": "Created By",
+      "type": "string"
+     },
+     "documents": {
+      "title": "Documents",
+      "type": "integer"
+     },
+     "failed": {
+      "title": "Failed",
+      "type": "integer"
+     },
+     "fields": {
+      "items": {
+       "$ref": "#/components/schemas/RegisterFieldResponse"
+      },
+      "title": "Fields",
+      "type": "array"
+     },
+     "filenames": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filenames"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "tags": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     },
+     "updating": {
+      "title": "Updating",
+      "type": "boolean"
+     },
+     "waiting": {
+      "title": "Waiting",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "fields",
+     "created_at",
+     "created_by",
+     "documents",
+     "waiting",
+     "failed",
+     "updating"
+    ],
+    "title": "RegisterResponse",
+    "type": "object"
+   },
+   "RegisterRowResponse": {
+    "description": "One document of a register.",
+    "properties": {
+     "content_sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Content Sha256"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "incomplete": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Incomplete"
+     },
+     "prompt_cut": {
+      "default": false,
+      "title": "Prompt Cut",
+      "type": "boolean"
+     },
+     "read_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Read At"
+     },
+     "state": {
+      "title": "State",
+      "type": "string",
+      "x-extensible-enum": [
+       "read",
+       "changed",
+       "waiting",
+       "failed"
+      ]
+     },
+     "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+     },
+     "uncertain": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Uncertain",
+      "type": "array"
+     },
+     "values": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/RegisterValueResponse"
+      },
+      "title": "Values",
+      "type": "array"
+     }
+    },
+    "required": [
+     "filename",
+     "state"
+    ],
+    "title": "RegisterRowResponse",
+    "type": "object"
+   },
+   "RegisterRowsResponse": {
+    "description": "GET /registers/{id}: a page of its rows, filtered and sorted.",
+    "properties": {
+     "register_info": {
+      "$ref": "#/components/schemas/RegisterResponse"
+     },
+     "rows": {
+      "items": {
+       "$ref": "#/components/schemas/RegisterRowResponse"
+      },
+      "title": "Rows",
+      "type": "array"
+     },
+     "total": {
+      "title": "Total",
+      "type": "integer"
+     },
+     "uncertain": {
+      "title": "Uncertain",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "register_info",
+     "rows",
+     "total",
+     "uncertain"
+    ],
+    "title": "RegisterRowsResponse",
+    "type": "object"
+   },
+   "RegisterSourceResponse": {
+    "description": "The passage a value was read from.",
+    "properties": {
+     "chunk_id": {
+      "title": "Chunk Id",
+      "type": "string"
+     },
+     "page": {
+      "title": "Page",
+      "type": "integer"
+     },
+     "quotes": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Quotes",
+      "type": "array"
+     },
+     "section": {
+      "title": "Section",
+      "type": "string"
+     }
+    },
+    "required": [
+     "page",
+     "section",
+     "chunk_id"
+    ],
+    "title": "RegisterSourceResponse",
+    "type": "object"
+   },
+   "RegisterValueResponse": {
+    "properties": {
+     "field": {
+      "title": "Field",
+      "type": "string"
+     },
+     "sources": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/RegisterSourceResponse"
+      },
+      "title": "Sources",
+      "type": "array"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string",
+      "x-extensible-enum": [
+       "found",
+       "unsupported",
+       "not_in_source",
+       "not_found",
+       "not_read"
+      ]
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "required": [
+     "field",
+     "status"
+    ],
+    "title": "RegisterValueResponse",
     "type": "object"
    },
    "ScheduleCreateRequest": {
@@ -15511,6 +15894,539 @@
      }
     },
     "summary": "Verify"
+   }
+  },
+  "/registers": {
+   "get": {
+    "description": "This workspace's registers, newest first.",
+    "operationId": "list_registers_registers_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegisterListResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Registers"
+   },
+   "post": {
+    "operationId": "create_register_registers_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegisterCreateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegisterResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such extraction in this workspace, or registers are off."
+     },
+     "409": {
+      "description": "The extraction is still running, or the workspace is full."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Register"
+   }
+  },
+  "/registers/{register_id}": {
+   "delete": {
+    "operationId": "delete_register_registers__register_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "register_id",
+      "required": true,
+      "schema": {
+       "title": "Register Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Register"
+   },
+   "get": {
+    "description": "A page of the register's rows, one per document it covers.",
+    "operationId": "read_register_registers__register_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "register_id",
+      "required": true,
+      "schema": {
+       "title": "Register Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 100,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "A field, one of >= <= > < = ~ (contains) and an amount, a date or text: 'value >= 40,000 EUR'. All must fit. A document whose value is missing or can't be compared is kept, and names the field under `uncertain`.",
+      "in": "query",
+      "name": "filter",
+      "required": false,
+      "schema": {
+       "default": [],
+       "description": "A field, one of >= <= > < = ~ (contains) and an amount, a date or text: 'value >= 40,000 EUR'. All must fit. A document whose value is missing or can't be compared is kept, and names the field under `uncertain`.",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 10,
+       "title": "Filter",
+       "type": "array"
+      }
+     },
+     {
+      "description": "A field; by document without one.",
+      "in": "query",
+      "name": "sort",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 64,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A field; by document without one.",
+       "title": "Sort"
+      }
+     },
+     {
+      "in": "query",
+      "name": "descending",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Descending",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegisterRowsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Read Register"
+   },
+   "patch": {
+    "operationId": "rename_register_registers__register_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "register_id",
+      "required": true,
+      "schema": {
+       "title": "Register Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegisterRenameRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegisterResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Rename Register"
+   }
+  },
+  "/registers/{register_id}/csv": {
+   "get": {
+    "description": "Every row the filters leave, as an extraction's CSV: the values, then where each\nwas read, then what to know of the row.",
+    "operationId": "register_csv_registers__register_id__csv_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "register_id",
+      "required": true,
+      "schema": {
+       "title": "Register Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "A field, one of >= <= > < = ~ (contains) and an amount, a date or text: 'value >= 40,000 EUR'. All must fit. A document whose value is missing or can't be compared is kept, and names the field under `uncertain`.",
+      "in": "query",
+      "name": "filter",
+      "required": false,
+      "schema": {
+       "default": [],
+       "description": "A field, one of >= <= > < = ~ (contains) and an amount, a date or text: 'value >= 40,000 EUR'. All must fit. A document whose value is missing or can't be compared is kept, and names the field under `uncertain`.",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 10,
+       "title": "Filter",
+       "type": "array"
+      }
+     },
+     {
+      "description": "A field; by document without one.",
+      "in": "query",
+      "name": "sort",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 64,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A field; by document without one.",
+       "title": "Sort"
+      }
+     },
+     {
+      "in": "query",
+      "name": "descending",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Descending",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/csv": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Register Csv"
    }
   },
   "/schedules": {

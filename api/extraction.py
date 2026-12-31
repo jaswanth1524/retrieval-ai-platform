@@ -18,6 +18,7 @@ import dataclasses
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from api.citation_checks import unsupported_numbers
 from api.citations import (
@@ -40,8 +41,18 @@ from api.prompting import format_context_chunk, weighted_length
 from api.reranking import RerankedChunk
 from api.run_coordination import QuestionAbandoned, drain, wait_for_model
 from api.settings import AppSettings
-from api.summarize import _pack, _packed_size
+from api.summarize import (
+    SUMMARY_MAX_DOCUMENT_CHUNKS,
+    _pack,
+    _packed_size,
+    batch_char_budget,
+    payload_chunk,
+)
 from api.whole_text import loads_whole
+
+if TYPE_CHECKING:
+    from api.pipeline import RagPipeline
+    from api.repository import VectorRepository
 
 # Fields one extraction may ask for, and documents it may read.
 EXTRACTION_MAX_FIELDS = 20
@@ -90,6 +101,9 @@ class ExtractionRow:
     prompt_cut: bool = False
     # Which fields weren't read, and why, when the others were (theirs are ``not_read``).
     incomplete: str | None = None
+    # What the document held as it was read (``content_key``); "" when it was being
+    # replaced meanwhile, or isn't there.
+    content: str = ""
 
 
 def _asked(fields: Sequence[ExtractionField]) -> str:
@@ -532,4 +546,47 @@ def read_row(
             raise failure
         row.incomplete = f"not read: {', '.join(unread)} ({public_error_message(failure)})"
     row.prompt_cut = was_prompt_cut()
+    return row
+
+
+NO_SUCH_DOCUMENT = "No indexed document by that name."
+
+
+def content_key(sha256: object, uploaded_at: object) -> str:
+    """What says a document holds the same as before: its bytes' hash, or, for one indexed
+    before that was kept, when it was uploaded."""
+
+    return sha256 if isinstance(sha256, str) and sha256 else f"uploaded {uploaded_at}"
+
+
+def read_document(
+    filename: str,
+    fields: Sequence[ExtractionField],
+    repository: VectorRepository,
+    pipeline: RagPipeline,
+    generator: ChatGenerator,
+    settings: AppSettings,
+    should_stop: Callable[[], bool],
+) -> ExtractionRow:
+    """``read_row`` over an indexed document: what an extraction and a register's updates
+    both do."""
+
+    payloads = repository.chunks_for_filename(
+        settings, filename, None, limit=SUMMARY_MAX_DOCUMENT_CHUNKS
+    )
+    whole = [chunk for chunk in map(payload_chunk, payloads) if chunk is not None]
+    if not whole:
+        return ExtractionRow(filename, error=NO_SUCH_DOCUMENT)
+
+    def search(query: str) -> list[RerankedChunk]:
+        # Not for_generation: that adds neighbours' text (the budget counts passages)
+        # and, with decomposition, expansion or a hop on, model calls per field.
+        phase = pipeline.retrieve(query, filenames=[filename], for_generation=False)
+        return list(phase.context_chunks)
+
+    budget = batch_char_budget(settings, fields_size(fields))
+    row = read_row(filename, whole, budget, fields, search, generator, settings, should_stop)
+    # From the passages themselves: the listing may already know of a newer version.
+    keys = {content_key(p.get("content_sha256"), p.get("uploaded_at")) for p in payloads}
+    row.content = keys.pop() if len(keys) == 1 else ""
     return row

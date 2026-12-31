@@ -873,6 +873,11 @@ class AppSettings(BaseSettings):
     # of each of up to 50 documents, every value cited: one LLM call per document, or a
     # few for a long document with many fields. Off.
     extraction_enabled: bool = False
+    # Registers: an extraction kept as a table of the workspace (POST /registers, full
+    # key), in this sqlite file, its rows read again as documents are added or change.
+    # That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED
+    # to make or update one; not in backups. Empty = off.
+    register_store_path: str = ""
 
     # /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat
     # clients that know that format (its base URL is http://<this server>/v1, its key

@@ -109,6 +109,8 @@ export interface PublicConfigResponse {
   query_log_enabled?: boolean;
   /** EXTRACTION_ENABLED: POST /extractions (fields read out of each document). */
   extraction_enabled?: boolean;
+  /** REGISTER_STORE_PATH: an extraction can be kept as a register (/registers). */
+  registers_enabled?: boolean;
   /** Replaced originals are kept (RAW_DOCUMENT_VERSIONS): versions can be restored. */
   document_versions_enabled?: boolean;
   /** TRACE_STORE_PATH: traces survive a restart and all of them can be exported. */

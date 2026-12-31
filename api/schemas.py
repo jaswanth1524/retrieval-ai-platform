@@ -255,6 +255,8 @@ class PublicConfigResponse(BaseModel):
     query_log_enabled: bool = False
     # EXTRACTION_ENABLED: POST /extractions (fields read out of each document).
     extraction_enabled: bool = False
+    # REGISTER_STORE_PATH: extractions can be kept as registers (/registers).
+    registers_enabled: bool = False
     # RAW_DOCUMENT_VERSIONS > 0 with RAW_DOCUMENT_DIR: replaced originals are kept, so
     # GET /documents/{f}/versions and their restore are available.
     document_versions_enabled: bool = False
@@ -1376,6 +1378,125 @@ class ExtractionResponse(BaseModel):
     created_at: float
     finished_at: float | None = None
     error: str | None = None
+
+
+RegisterName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+
+
+class RegisterCreateRequest(BaseModel):
+    """POST /registers: a finished extraction kept as a register. It covers the documents
+    the extraction read, unless told to cover more: each one costs model calls."""
+
+    name: RegisterName
+    extraction_id: str = Field(max_length=64)
+    # Every document with any of these tags, now and later.
+    tags: list[RequestTag] | None = Field(
+        default=None, min_length=1, max_length=MAX_TAGS_PER_DOCUMENT
+    )
+    # Every document of the workspace, now and later.
+    all_documents: bool = False
+
+    @model_validator(mode="after")
+    def _validate_one_scope(self) -> RegisterCreateRequest:
+        if self.tags and self.all_documents:
+            raise ValueError("Give tags or all_documents, not both.")
+        return self
+
+
+class RegisterRenameRequest(BaseModel):
+    name: RegisterName
+
+
+class RegisterFieldResponse(BaseModel):
+    name: str
+    description: str = ""
+
+
+class RegisterResponse(BaseModel):
+    id: str
+    name: str
+    fields: list[RegisterFieldResponse]
+    # What it covers: these documents, those with any of the tags, or every one.
+    filenames: list[str] | None = None
+    tags: list[str] = []
+    all_documents: bool = False
+    created_at: float
+    # The name of the key that made it.
+    created_by: str
+    # The indexed documents it covers, and of them those not read (again) yet and those
+    # that couldn't be.
+    documents: int
+    waiting: int
+    failed: int
+    # Whether new and changed documents are read (EXTRACTION_ENABLED).
+    updating: bool
+
+
+class RegisterListResponse(BaseModel):
+    registers: list[RegisterResponse]
+
+
+class RegisterSourceResponse(BaseModel):
+    """The passage a value was read from."""
+
+    page: int
+    section: str
+    chunk_id: str
+    quotes: list[str] = []
+
+
+class RegisterValueResponse(BaseModel):
+    field: str
+    # As an extracted value's (ExtractedValueResponse). Extensible.
+    status: str = Field(
+        json_schema_extra={
+            "x-extensible-enum": [
+                "found",
+                "unsupported",
+                "not_in_source",
+                "not_found",
+                "not_read",
+            ]
+        }
+    )
+    value: str | None = None
+    sources: list[RegisterSourceResponse] = []
+
+
+class RegisterRowResponse(BaseModel):
+    """One document of a register."""
+
+    filename: str
+    # "read"; "changed": its values are of an earlier version, and it is read again;
+    # "waiting": not read yet; "failed": it couldn't be read (``error``). Extensible.
+    state: str = Field(
+        json_schema_extra={"x-extensible-enum": ["read", "changed", "waiting", "failed"]}
+    )
+    values: list[RegisterValueResponse] = []
+    error: str | None = None
+    # As an extraction's row.
+    truncated: bool = False
+    prompt_cut: bool = False
+    incomplete: str | None = None
+    read_at: float | None = None
+    # The version of the document the values were read from.
+    content_sha256: str | None = None
+    # The filtered fields this document can't be held against: no value, one its document
+    # doesn't surely state, another currency, or one that isn't an amount or a date as it
+    # stands. It is shown all the same.
+    uncertain: list[str] = []
+
+
+class RegisterRowsResponse(BaseModel):
+    """GET /registers/{id}: a page of its rows, filtered and sorted."""
+
+    register_info: RegisterResponse
+    rows: list[RegisterRowResponse]
+    # The rows the filters leave, on every page, and how many of them are uncertain.
+    total: int
+    uncertain: int
 
 
 class BatchJobStartedResponse(BaseModel):

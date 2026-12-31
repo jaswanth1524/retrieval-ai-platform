@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from api.audit import audit
 from api.corpus import bump_corpus_generation
+from api.dependencies import get_register_store
 from api.document_names import (
     indexing_now,
 )
@@ -678,6 +679,7 @@ def delete_indexed_document(
                 # Right away, not after the original below: if removing that
                 # raises, cached answers must still stop citing the deleted points.
                 bump_corpus_generation([filename], collection=settings.qdrant_collection)
+                _forget_in_registers(settings, filename)
             # Also when no points remain: an original orphaned by an earlier failed
             # ingest was otherwise undeletable, since the 404 came first.
             removed_original = _delete_original(
@@ -697,6 +699,18 @@ def delete_indexed_document(
         original_removed=removed_original,
     )
     return points_deleted
+
+
+def _forget_in_registers(settings: AppSettings, filename: str) -> None:
+    """Remove the document's rows from its workspace's registers. The document is gone
+    already: a failure is logged, and a register never shows a document not indexed."""
+
+    try:
+        registers = get_register_store(settings)
+        if registers is not None:
+            registers.forget_document(workspace_of(settings), filename)
+    except Exception:  # noqa: BLE001 - the delete itself has happened
+        logger.exception("Could not remove '%s' from the registers.", filename)
 
 
 def _delete_original(

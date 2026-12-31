@@ -105,6 +105,7 @@ from api.routes import migrate as migrate_routes
 from api.routes import openai_compat as openai_compat_routes
 from api.routes import ops as ops_routes
 from api.routes import questions as questions_routes
+from api.routes import registers as registers_routes
 from api.routes import schedules as schedules_routes
 from api.routes import search as search_routes
 from api.routes import shares as shares_routes
@@ -1369,6 +1370,7 @@ def register_routes(app: FastAPI) -> None:
     chats_routes.register(app)
     schedules_routes.register(app)
     extraction_routes.register(app)
+    registers_routes.register(app)
     openai_compat_routes.register(app)
 
 
