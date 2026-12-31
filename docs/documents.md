@@ -157,8 +157,11 @@ Or `docrag calculate sales.xlsx sum Q1 --by Region --where "Status=Paid"`.
   `group_by_period` (`month`, `quarter` or `year`; `--per` in the CLI) a column of dates is
   grouped by "2026-03", "2026-Q1" or "2026"; rows without a date are the group "(no date)".
 - `filters` (at most 5, all must hold): `equals`, `not_equals`, `contains`, `greater`,
-  `greater_or_equal`, `less`, `less_or_equal`. Dates are written `2026-03-01`, in the
-  request and in the sheet; a day includes its times.
+  `greater_or_equal`, `less`, `less_or_equal`. Dates are written `2026-03-01` in the
+  request; the sheet may also have `31/12/2026`, `31.12.2026` or a month's name
+  (`3 March 2026`, `March 3, 2026`, `03-Mar-2026`, also in German, French, Spanish and five
+  other languages). A day includes its times. `03-Mar-26` is read only when the column's
+  other dates say of which century it is.
 - `sheet` may be left out when only one sheet has the columns.
 
 The rows are the ones that are indexed: the same header row, no hidden rows or columns. A

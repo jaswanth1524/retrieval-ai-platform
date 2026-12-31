@@ -180,7 +180,7 @@ def test_dates_are_read_as_their_column_writes_them(dates: tuple[str, ...], marc
         (("31/12/2025", "30.12.2025"), "written in two ways"),
         (("31/12/2025", "05/02/26"), "can't be read as dates: '05/02/26'"),
         (("31/12/2025", "31/02/2026"), "'31/02/2026'"),
-        (("2026-01-05", "12 March 2026"), "'12 March 2026'"),
+        (("2026-01-05", "12 Mrch 2026"), "'12 Mrch 2026'"),
     ],
 )
 def test_dates_that_need_a_guess_are_refused(dates: tuple[str, ...], why: str) -> None:

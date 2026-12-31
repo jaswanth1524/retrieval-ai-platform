@@ -761,6 +761,9 @@ def _made_up(value: str, question: str) -> bool:
     band saw is serviced, llama3.1:8b counted the rows of assets like "M-10" and answered
     15; words are left alone, since "French" is rightly looked for as "France"."""
 
+    if looks_like_a_date(value):
+        return False
+
     def bare(text: str) -> str:
         return re.sub(r"[\W_]+", "", text).casefold()
 

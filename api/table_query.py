@@ -36,6 +36,7 @@ from api.calculation import (
     TableQuery,
 )
 from api.documents import DocumentError, parse_document_bytes
+from api.figure_dates import MONTH_NAME, month_number
 from api.named_rows import HYPHENS
 from api.number_scales import SCALES
 from api.parsers.common import (
@@ -1075,7 +1076,7 @@ def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
 
 
 NO_DATE = "(no date)"
-_NO_DATES = "no dates written YYYY-MM-DD, 31/12/2026 or 31.12.2026"
+_NO_DATES = "no dates written YYYY-MM-DD, 31/12/2026, 31.12.2026 or 3 March 2026"
 
 
 def in_period(at: datetime.date, period: Period) -> str:
@@ -1375,17 +1376,65 @@ _TIME = r"(?:(?:,\s*|[T\s]\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap])\.?m\.?)
 _YEAR_FIRST_RE = re.compile(rf"(\d{{4}})([-/.])(\d{{1,2}})\2(\d{{1,2}}){_TIME}", re.IGNORECASE)
 _YEAR_LAST_RE = re.compile(rf"(\d{{1,2}})([-/.])(\d{{1,2}})\2(\d{{4}}){_TIME}", re.IGNORECASE)
 
+# "3 March 2026", "3. März 2026", "03-Mar-26"; "March 3rd, 2026"; "2026-Mar-03".
+_NAMED_DATE_RES = tuple(
+    re.compile(pattern + _TIME, re.IGNORECASE)
+    for pattern in (
+        rf"(?P<d>\d{{1,2}})(?:st|nd|rd|th|er|º)?[\s./-]+(?:(?:of|de|di)\s+)?(?P<m>{MONTH_NAME})"
+        r"[\s.,/-]+(?:(?:of|de|del|di)\s+)?(?P<y>\d{4}|\d{2})",
+        rf"(?P<m>{MONTH_NAME})[\s./-]+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s,/-]+(?P<y>\d{{4}})",
+        rf"(?P<y>\d{{4}})[\s./-]+(?P<m>{MONTH_NAME})[\s./-]+(?P<d>\d{{1,2}})",
+    )
+)
+
 _MIDNIGHT = (None, None, None, None)
 DateReader = Callable[[str], "datetime.datetime | None"]
 
 
 def looks_like_a_date(text: str) -> bool:
-    return _date(text) is not None or _YEAR_LAST_RE.fullmatch(text) is not None
+    return (
+        _date(text) is not None
+        or _YEAR_LAST_RE.fullmatch(text) is not None
+        or _has_short_year(text)
+    )
 
 
 def _date(text: str) -> datetime.datetime | None:
-    """A date written with its year first, the one way that needs no guess."""
+    """A date that needs no guess: with its year first, or its month's name."""
 
+    return _year_first(text) or _named_date(text)
+
+
+def _named_parts(text: str) -> re.Match[str] | None:
+    return next((f for pattern in _NAMED_DATE_RES if (f := pattern.fullmatch(text))), None)
+
+
+def _named_date(text: str, years: Sequence[int] = ()) -> datetime.datetime | None:
+    """A date with its month's name. One of two digits for a year ("03-Mar-26") is of the
+    century that puts it within fifty years of every one of ``years``, if just one does."""
+
+    found = _named_parts(text)
+    if found is None:
+        return None
+    year = found["y"]
+    if len(year) == 2:
+        near = [
+            each
+            for each in (1900 + int(year), 2000 + int(year))
+            if years and all(abs(each - other) < 50 for other in years)
+        ]
+        if len(near) != 1:
+            return None
+        year = str(near[0])
+    return _moment(year, str(month_number(found["m"])), found["d"], found.groups()[-4:])
+
+
+def _has_short_year(text: str) -> bool:
+    found = _named_parts(text)
+    return found is not None and len(found["y"]) == 2 and 1 <= int(found["d"]) <= 31
+
+
+def _year_first(text: str) -> datetime.datetime | None:
     if re.match(r"\d{4}-\d{2}-\d{2}", text):
         try:
             return datetime.datetime.fromisoformat(text).replace(tzinfo=None)
@@ -1412,11 +1461,20 @@ def _moment(
 
 def _date_reader(cells: Sequence[str], column: str) -> DateReader:
     """How a column writes its dates: 31/12/2026 says the day comes first, 12/31/2026 the
-    month. Refused when no date says, or they are written in two ways."""
+    month. Refused when no date says, or they are written in two ways; and when a year has
+    two digits and no other date says of which century."""
 
     split = [found for cell in cells if (found := _YEAR_LAST_RE.fullmatch(cell))]
+    years = {at.year for cell in cells if (at := _date(cell))} | {int(each[4]) for each in split}
+    # The first and the last say what they all do.
+    span = (min(years), max(years)) if years else ()
+    for cell in cells:
+        if _has_short_year(cell) and _named_date(cell, span) is None:
+            raise TableQueryError(
+                f"'{column}' has dates like {cell}, and nothing says of which century."
+            )
     if not split:
-        return _date
+        return lambda cell: _year_first(cell) or _named_date(cell, span)
     # 31/02/2026 is no day, and says nothing about the others.
     pairs = {
         (int(found[1]), int(found[3]))
@@ -1429,7 +1487,7 @@ def _date_reader(cells: Sequence[str], column: str) -> DateReader:
     if (
         (day_first and month_first)
         or len({found[2] for found in split}) > 1
-        or any(_date(cell) for cell in cells)
+        or any(_year_first(cell) for cell in cells)
     ):
         raise TableQueryError(f"The dates in '{column}' are written in two ways.")
     if not day_first and not month_first and any(one != two for one, two in pairs):
@@ -1441,7 +1499,7 @@ def _date_reader(cells: Sequence[str], column: str) -> DateReader:
     def read(cell: str) -> datetime.datetime | None:
         found = _YEAR_LAST_RE.fullmatch(cell)
         if found is None:
-            return None
+            return _named_date(cell, span)
         day, month = (found[3], found[1]) if month_first else (found[1], found[3])
         return _moment(found[4], month, day, found.groups()[4:])
 

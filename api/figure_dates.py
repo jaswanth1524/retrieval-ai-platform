@@ -40,6 +40,16 @@ _NAMES = {
 }
 _NAME = rf"(?<!\w)(?:{'|'.join(sorted(_NAMES, key=len, reverse=True))})(?!\w)"
 _NAME_RE = re.compile(_NAME, re.IGNORECASE)
+# The same for a spreadsheet's dates (``table_query``).
+MONTH_NAME = _NAME
+
+
+def month_number(name: str) -> int:
+    """3 for "March", "mars" and "Mar"."""
+
+    return _NAMES[name.lower()]
+
+
 _DAY = r"(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|er|º|\.)?"
 _JOINS = (
     r"\s*(?:[-–—,&/]|\b(?:to|and|or|until|bis|und|oder|au|et|ou|al|a|y|e|o|en|tot|och|по|и)\b)\s*"
