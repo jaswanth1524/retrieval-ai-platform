@@ -124,8 +124,8 @@ class Schedule:
     # kept answer was given from.
     documents_at: float | None = None
     baseline_at: float | None = None
-    # The settings the last answer depended on; and, after a "+", those of a later run
-    # whose answer was no use (``NothingToCompare``).
+    # The settings the last answer depended on; and, after a "+", all settings of a later
+    # run whose answer was no use (``NothingToCompare``).
     fingerprint: str = ""
     kept: KeptAnswer | None = None
     changes: tuple[AnswerChange, ...] = field(default=())
@@ -488,14 +488,22 @@ class ScheduledQuestions(BackgroundLoop):
         fingerprint = settings_fingerprint(schedule, settings)
         answered_under, _, useless_under = schedule.fingerprint.partition("+")
         same_settings = fingerprint == answered_under
-        if schedule.documents_at is not None and fingerprint == (useless_under or answered_under):
+        # Any setting may be what cures an answer that was no use (a longer limit, say).
+        everything = f"{fingerprint} {settings.model_dump_json()}"
+        tried = hashlib.sha256(everything.encode("utf-8", "replace")).hexdigest()
+        as_before = tried == useless_under if useless_under else same_settings
+        if schedule.documents_at is not None and as_before:
             changed = self._store.changed_since(schedule.workspace, schedule.documents_at)
             if schedule.filenames:
                 changed &= set(schedule.filenames)
             if not changed:
                 # What was wrong with the last answer still is.
-                still_wrong = schedule.error if useless_under and not schedule.failures else None
-                self._done(schedule, documents_at=moment, error=still_wrong)
+                still_wrong = schedule.error
+                if schedule.failures:  # that of a run that never got to ask
+                    still_wrong = f"The last answer can't be compared. {_NEXT}"
+                self._done(
+                    schedule, documents_at=moment, error=still_wrong if useless_under else None
+                )
                 return None
         try:
             now = self._ask(schedule, pipeline, settings)
@@ -504,7 +512,7 @@ class ScheduledQuestions(BackgroundLoop):
                 schedule,
                 asked_at=self._store.now(),
                 documents_at=moment,
-                fingerprint=f"{answered_under}+{fingerprint}",
+                fingerprint=f"{answered_under}+{tried}",
                 error=str(exc),
             )
             logger.warning("Scheduled question %s got no usable answer: %s", schedule.id, exc)

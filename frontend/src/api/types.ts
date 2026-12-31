@@ -698,6 +698,14 @@ export interface TraceConfigResponse {
   context_neighbor_radius?: number | null;
   /** Closest passages used when none cleared the bar (0 = none). */
   rerank_fallback_count?: number | null;
+  /** The optional searches and calculations, and how much of a passage was reranked. */
+  multi_hop_retrieval?: string | null;
+  query_decomposition_enabled?: boolean | null;
+  query_decomposition_max_parts?: number | null;
+  insufficient_context_second_hop?: boolean | null;
+  spreadsheet_calculations?: boolean | null;
+  rerank_max_passage_chars?: number | null;
+  rerank_passage_window?: string | null;
 }
 
 /** GET /query-log: one logged question (QUERY_LOG_ENABLED). */

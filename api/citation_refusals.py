@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
+from itertools import takewhile
 
 from api.chunking import sentence_spans
 from api.citation_markers import (
@@ -199,13 +200,18 @@ _WHAT_IS_TOLD_RE = re.compile(
     r"indicat|explain|refer|talk|list|give|about|inform|detail|guid|instruct|answer|explicit|"
     r"specific|enough|sufficient|anything|whether|how\b|what\b|which\b|why\b)"
 )
-_NEGATION_RE = re.compile(r"\b(?:no|not|never|none|nor|neither|without|cannot|excluded|excludes)\b")
+# What a passage's "not" has to deny: another one ("not limited to weekdays") is about
+# something else.
+_WORD_RE = re.compile(r"[^\W_]+(?:-[^\W_]+)*")
+_GIVES = frozenset(
+    "provide provides offer offers include includes cover covers get receive".split()
+)
+_IS_GIVEN = frozenset("provided offered included covered available".split())
+_REQUIRES = frozenset("require requires need needs".split())
+_IS_REQUIRED = frozenset("required needed".split())
+_ARTICLES = frozenset("a an any the".split())
 _CLAUSE_RE = re.compile(r"[;:|]|\b(?:but|except|however|although|though|while|whereas)\b")
 _ENDING_RE = re.compile(r"(?:ments?|ings?|ed|es|s|d|e)$")
-
-
-# Content words of a clause that is about little else than the one named.
-_SHORT_CLAUSE = 5
 
 
 def _stems(text: str) -> set[str]:
@@ -237,11 +243,30 @@ def _says_no_as_its_source(answer: str, passages: Sequence[str]) -> bool:
 def _rules_out(passage: str, wanted: set[str]) -> bool:
     for start, end in sentence_spans(passage):
         for clause in _CLAUSE_RE.split(_normalize_negation(_fold(passage[start:end]))):
-            if not _NEGATION_RE.search(clause) or not wanted <= (said := _stems(clause)):
-                continue
-            # One word alone ("a rate") turns up beside a "not" by chance in a long one.
-            if len(wanted) > 1 or len(said) <= _SHORT_CLAUSE or said & {"provid", "includ"}:
+            if wanted <= _stems(clause) and _denies(_WORD_RE.findall(clause), wanted):
                 return True
+    return False
+
+
+def _denies(words: list[str], wanted: set[str]) -> bool:
+    """A "no" or a "not" among ``words`` is about what is ``wanted``: "no parking", "does
+    not provide parking", "parking is not available", not "parking at no extra cost"."""
+
+    required = bool(wanted & {"requir", "need"})
+    gives, given = (_REQUIRES, _IS_REQUIRED) if required else (_GIVES, _IS_GIVEN)
+    for at, word in enumerate(words):
+        after = [each for each in words[at + 1 :] if each not in _ARTICLES]
+        if word == "no":
+            # The whole noun phrase: "no parking fee" and "no free parking" say less.
+            phrase = list(takewhile(_stems, after))
+        elif word in ("not", "never") and after and after[0] in gives:
+            phrase = after[1:2]
+        elif word in ("not", "never") and after and after[0] in given:
+            phrase = [each for each in words[:at] if _stems(each)]
+        else:
+            continue
+        if phrase and all(_stems(each) and _stems(each) <= wanted for each in phrase):
+            return True
     return False
 
 

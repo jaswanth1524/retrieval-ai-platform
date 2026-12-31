@@ -445,6 +445,44 @@ def test_an_answer_that_cannot_be_compared_is_not_asked_for_again(
     assert world.only().error is None and world.asked == 3
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("llm_max_tokens", 2048),
+        ("reasoning_token_headroom", 9000),
+        ("auto_continue_max", 2),
+        ("ollama_num_ctx", 32768),
+        ("prompt_token_budget", 9000),
+        ("citation_retry_mode", "backfill"),
+        ("anthropic_model", "claude-opus-5"),
+    ],
+)
+def test_a_setting_that_may_cure_a_useless_answer_asks_again(
+    world: World, name: str, value: Any
+) -> None:
+    world.add()
+    _useless(world, {"truncated": True}, "answered")
+    world.loop.run_once()
+    world.settings = world.settings.model_copy(update={name: value})
+    _useful(world, NOTICE)
+    world.a_day_later()
+    assert world.asked == 2 and world.only().error is None
+
+
+def test_a_failure_in_between_does_not_clear_what_was_wrong(world: World) -> None:
+    world.add()
+    world.loop.run_once()
+    world.documents["contract.md"] = "A notice period of 60 days."
+    _useless(world, {}, "uncited")
+    world.a_day_later()
+    world.gone = True
+    world.a_day_later()
+    world.gone = False
+    world.a_day_later()
+    assert world.asked == 2
+    assert "can't be compared" in (world.only().error or "")
+
+
 @USELESS
 def test_run_now_asks_it_whatever_came_of_the_last_run(
     world: World, more: dict[str, Any], status: str

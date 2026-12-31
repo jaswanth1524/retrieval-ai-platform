@@ -332,10 +332,10 @@ def _source_number(chunk: RerankedChunk | None, sources: Sequence[SourceCitation
     return next((s.source_number for s in sources if s.chunk_id == chunk.chunk_id), None)
 
 
-def more_than_checked(answer: str, checks: Sequence[object]) -> bool:
-    """The answer had more sentences than its self-check looks at."""
+def more_than_checked(answer: str) -> bool:
+    """A self-checked answer has more sentences than are looked at."""
 
-    return len(checks) >= MAX_SELF_CHECK_SENTENCES and len(sentences_of(answer)) > len(checks)
+    return len(sentences_of(answer)) > MAX_SELF_CHECK_SENTENCES
 
 
 def with_answer_checks(
@@ -357,7 +357,7 @@ def with_answer_checks(
     )
     if checks is not None:
         event["verification"] = checks
-        event["verification_more"] = more_than_checked(event["answer"], checks)
+        event["verification_more"] = more_than_checked(event["answer"])
 
 
 def stream_error_status(exc: BaseException) -> int | None:
@@ -710,7 +710,7 @@ def answered_response(
         followups=grounded.followups,
         usage=usage_response(grounded.usage, grounded.cost_usd),
         verification=[AnswerCheckResponse(**check) for check in checks or []] or None,
-        verification_more=more_than_checked(grounded.answer, checks or []),
+        verification_more=bool(checks) and more_than_checked(grounded.answer),
     )
 
 

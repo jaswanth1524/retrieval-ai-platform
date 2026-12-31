@@ -43,7 +43,26 @@ DENIALS = [
 ]
 
 REFUSALS = [
-    # The passage says no to something else.
+    # The passage says no to something else, though it names all the answer does.
+    *(
+        ("The policy does not provide parking for contractors [1].", passage)
+        for passage in (
+            "Contractors get parking at no extra cost.",
+            "Contractors may use the parking without a permit.",
+            "Parking for contractors is not limited to weekdays.",
+            "There is no limit on parking for contractors.",
+            "Contractors pay no parking fee.",
+            "Contractors get no discount on parking.",
+            "The company does not require contractors to pay for parking.",
+            "Contractors do not have to pay for parking.",
+            "Contractors do not get a discount on parking.",
+            "Parking fees for contractors are not included in the invoice.",
+        )
+    ),
+    (
+        "None of the documents require a permit for small repairs [1].",
+        "Small repairs require a permit, which is not provided on site.",
+    ),
     ("[1] and [2] don't mention parking.", "Pets are not allowed in the office."),
     ("The documents do not mention parking for contractors [1].", NO_PARKING),
     ("The policy does not specify the parking fee for contractors [1].", NO_PARKING),
@@ -88,6 +107,12 @@ def test_a_refusal_that_cites_stays_a_refusal(answer: str, passage: str) -> None
     assert answer_status(answer, 1, 3, [passage, passage, "x"]) == "insufficient_context"
 
 
+def test_an_aside_on_one_source_does_not_make_an_answer_a_refusal() -> None:
+    answer = "Staff get 28 days [1]. [2] does not mention contractors."
+    assert answer_status(answer, 2, 2) == "answered"
+    assert answer_status(answer, 2, 2, ["Staff get 28 days.", "Lunch is at noon."]) == "answered"
+
+
 class _Says:
     def __init__(self, text: str) -> None:
         self.text = text
@@ -101,7 +126,10 @@ class _Says:
 
 @pytest.mark.parametrize(
     ("answer", "status"),
-    [(DENIALS[0][0], "answered"), (REFUSALS[1][0], "insufficient_context")],
+    [
+        (DENIALS[0][0], "answered"),
+        ("The documents do not mention parking for contractors [1].", "insufficient_context"),
+    ],
 )
 def test_every_way_of_asking_says_the_same(answer: str, status: str) -> None:
     clear_dependency_caches()
