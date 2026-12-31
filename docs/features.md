@@ -64,7 +64,11 @@ finishes the question it is on.
 which passage supports it, which states other numbers, and which nothing supports.
 Every answer gets the same check against the passages it cites (`ANSWER_SELF_CHECK`):
 the UI lists the sentences they don't back. The check compares words, so an answer in another
-language than its documents isn't verified (`other_language`): only its figures are compared. A saved answer can be checked again later
+language than its documents isn't verified (`other_language`): only its figures are compared.
+Figures are compared as amounts, not digit by digit: "5 million" isn't found in "5 billion",
+"3.5" in "3 or 5", nor "5 March" in "5 April", while "twenty-five million", "noon" and "a
+quarter of" back 25,000,000, 12:00 and 25%. Not told apart: 9 am and 9 pm, and an amount from
+elsewhere in the same passage. A saved answer can be checked again later
 (**Recheck** in Saved answers, `POST /questions/recheck`): which of its passages changed
 or went, and whether each sentence still holds. When a document a saved answer cites is uploaded
 again or deleted, the UI rechecks those answers itself and says how many no longer hold.

@@ -37,6 +37,7 @@ from api.calculation import (
 )
 from api.documents import DocumentError, parse_document_bytes
 from api.named_rows import HYPHENS
+from api.number_scales import SCALES
 from api.parsers.common import (
     StoredCell,
     Table,
@@ -308,11 +309,7 @@ _ANY_CASE = {
 }
 # "£1.2m", "1.5k": thousands, millions and billions. A bare "5 m" is five metres, and a
 # bare "5M" or "5b" could be anything.
-_THOUSANDS = dict.fromkeys(("k", "thousand", "tsd"), 3)
-_MILLIONS = dict.fromkeys(("mn", "mln", "mio", "million", "millions"), 6)
-_BILLIONS = dict.fromkeys(("bn", "mrd", "billion", "billions"), 9)
-_SCALES = {**_THOUSANDS, **_MILLIONS, **_BILLIONS}
-_MONEY_SCALES = {**_SCALES, "m": 6, "b": 9}
+_MONEY_SCALES = {**SCALES, "m": 6, "b": 9}
 # The word a number ends with.
 _LAST_WORD_RE = re.compile(r"(?<=[\d)\s])(°?[^\W\d_]+(?:[²³]|[23](?!\d))?(?:/[^\W\d_]+)?)\.?$")
 
@@ -351,7 +348,7 @@ def parse_amount(text: str) -> Amount | None:
     if word and not _EXPONENT_RE.fullmatch(unitless):
         said = word.group(1)
         money = bool(unit) and unit != "%" and _measure(unit) is None
-        if found := (_MONEY_SCALES if money else {} if unit else _SCALES).get(said.casefold()):
+        if found := (_MONEY_SCALES if money else {} if unit else SCALES).get(said.casefold()):
             scale = found
         elif not unit and _measure(said):
             unit = said

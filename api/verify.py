@@ -153,7 +153,7 @@ def check_sentence(
     # unspaced read differently with two).
     figures = claim_figures(apart(plain))
 
-    def stated(text: str, chunk: RerankedChunk) -> set[str]:
+    def stated(text: str, chunk: RerankedChunk) -> frozenset[str]:
         # With what the prompt's source line showed (its file name and section): "the
         # archived 2019 policy" of travel_policy_2019_archived.md, as unsupported_numbers
         # already allows. gpt-5-mini names documents that way.
@@ -172,7 +172,7 @@ def check_sentence(
             return SentenceCheck(sentence, "supported", chunk, quote)
         differing.append(SentenceCheck(sentence, "numbers_differ", chunk, quote, missing))
     if together and differing:
-        everywhere = set().union(*(stated(chunk.text, chunk) for chunk in chunks))
+        everywhere = frozenset().union(*(stated(chunk.text, chunk) for chunk in chunks))
         if not figures_missing(figures, everywhere):
             return replace(differing[0], status="supported", missing_numbers=())
     # No passage states the numbers itself: one whose neighbours do still supports it
@@ -307,7 +307,8 @@ def self_check(
             lambda _, c=chosen: c,  # type: ignore[misc]
             widen,
             passages=len(chosen),
-            together=len(cited) > 1,
+            # Uncited, it was held against all of them, and may join what several say.
+            together=len(cited) != 1,
         )
         if check.status == "unsupported" and meaning is not None and meaning_bar > 0:
             check = _by_meaning(check, chosen, widen, meaning, meaning_bar)
@@ -389,7 +390,7 @@ def recheck(
             search,
             widen,
             passages=MAX_RECHECK_PASSAGES,
-            together=len(wanted) > 1,
+            together=len(wanted) != 1,
         )
         checks.append(_across_languages(check, prose, against[:MAX_RECHECK_PASSAGES], widen))
     return checks, len(sentences) > MAX_VERIFY_SENTENCES
