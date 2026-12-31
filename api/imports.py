@@ -6,13 +6,15 @@ default), so a request imported only the first batch and listed the rest as ``de
 for the caller to send again. In the background, the upload is spooled to a temporary
 file and its documents are fed to the queue as room frees — waiting instead of
 deferring — one import at a time. ``GET /documents/imports[/{id}]`` follows one and
-``DELETE`` stops it (documents already queued stay queued). Kept in memory, the newest
+``DELETE`` stops it (documents already queued stay queued). It ends when its jobs have
+(``api/import_feed.py``), waiting out Qdrant or the embedding model being away. Kept in
+memory, the newest
 ``MAX_IMPORTS_KEPT`` of them: a restart forgets them (and stops a running one).
 
 With ``IMPORT_SPOOL_DIR`` set, the spooled file is kept there with a small record of
 what it is (``remember``), and an import a restart cut off runs again at startup
-(``main.resume_imports``): documents it had already queued are indexed or skipped as
-already there, so running it twice is harmless.
+(``main.resume_imports``): what it had finished is written beside the record
+(``ImportProgress``), so it goes on from there, and leaves a document changed since alone.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ _MAX_PROBLEMS = 50
 @dataclass
 class BackgroundImport:
     id: str
-    # "archive" (a zip of documents) or "restore" (a backup).
+    # "archive" (a zip of documents), "restore" (a backup), "rebuild" or "migrate".
     kind: str
     # The zip's or backup's name.
     name: str
@@ -60,6 +62,10 @@ class BackgroundImport:
     queued: int = 0
     skipped: int = 0
     failed: int = 0
+    # Of those queued, whose jobs have ended with the document indexed.
+    indexed: int = 0
+    # What it is waiting for, while Qdrant or the embedding model is away.
+    waiting_for: str | None = None
     finished_at: float | None = None
     problems: list[str] = field(default_factory=list)
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -70,6 +76,8 @@ class BackgroundImport:
     resumed: bool = False
     # Stopped by the server shutting down, not by anyone asking.
     interrupted: bool = False
+    # It gave up waiting for Qdrant or the model: its file is kept for the next start.
+    paused: bool = False
     # Its turn on the import thread has come (one runs at a time).
     began: bool = False
     # What a cancel before its turn runs: its cleanup (a resumable one's spooled file
@@ -87,9 +95,21 @@ class BackgroundImport:
             return "failed"
         return "cancelled" if self.cancel.is_set() else "done"
 
+    @property
+    def shown_problems(self) -> list[str]:
+        """``problems``, and first what it is waiting for now."""
+
+        waiting = self.waiting_for
+        return [*([waiting] if waiting else []), *self.problems]
+
     def note(self, problem: str) -> None:
         if len(self.problems) < _MAX_PROBLEMS:
             self.problems.append(problem[:300])
+
+
+class ImportPausedError(RuntimeError):
+    """Qdrant or the embedding model stayed away for too long: the import stops, and goes
+    on at the next start when its file is kept."""
 
 
 _lock = threading.Lock()
@@ -173,6 +193,15 @@ def start(
             # Cancelled while it waited its turn: nothing to run.
             if not status.cancel.is_set():
                 run(status)
+        except ImportPausedError as exc:
+            status.errored = status.paused = True
+            logger.warning("Background %s import %s stopped waiting: %s.", kind, name, exc)
+            then = (
+                "it goes on from here at the server's next start"
+                if resumable
+                else "send it again: what is indexed already is left as it is"
+            )
+            status.note(f"The import stopped, after waiting too long: {exc}; {then}.")
         except Exception as exc:  # noqa: BLE001 - reported on the import, not raised
             logger.exception("Background %s import %s failed.", kind, name)
             # An HTTPException carries the message a request would have answered with.
@@ -182,7 +211,7 @@ def start(
         finally:
             # Cleaned up first: a finished import's spooled file is gone.
             try:
-                if not (resumable and status.interrupted):
+                if not (resumable and (status.interrupted or status.paused)):
                     cleanup()
             finally:
                 status.finished_at = time.time()
@@ -222,8 +251,9 @@ def _report(status: BackgroundImport) -> None:
     if status.interrupted:
         return
     where = f" in workspace '{status.workspace}'" if status.workspace else ""
-    summary = f"{status.queued} queued, {status.skipped} skipped, {status.failed} failed" + (
-        f"; {status.problems[0]}" if status.problems else ""
+    summary = (
+        f"{status.queued} queued, {status.indexed} indexed, {status.skipped} skipped, "
+        f"{status.failed} failed" + (f"; {status.problems[0]}" if status.problems else "")
     )
     try:
         if status.errored or status.failed:
@@ -266,17 +296,131 @@ def remember(directory: Path, record: dict[str, object], spool: Path | None = No
         if spool is not None
         else directory / f"{uuid.uuid4().hex}{_RECORD_SUFFIX}"
     )
-    stored = {**record, "spool": spool.name if spool is not None else None}
+    stored = {
+        "sent": time.time(),
+        **record,
+        "spool": spool.name if spool is not None else None,
+    }
     partial = path.with_name(path.name + ".part")
     partial.write_text(json.dumps(stored), encoding="utf-8")
     os.replace(partial, path)
     return path
 
 
+_PROGRESS_SUFFIX = ".progress"
+
+
+def forget(record: Path | None) -> None:
+    """Remove an import's record and what it had written down of its progress."""
+
+    if record is not None:
+        record.unlink(missing_ok=True)
+        record.with_name(record.name + _PROGRESS_SUFFIX).unlink(missing_ok=True)
+
+
+class ImportProgress:
+    """What an import had when it began and how each document ended, beside its record: a
+    restart goes on from there. One JSON line per fact, added as it happens; one a kill
+    cut short is left out when it is read again. Without a record it is only kept in
+    memory."""
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+        self._began: dict[str, dict[str, str | None]] = {}
+        self._results: dict[str, dict[str, tuple[str, str | None]]] = {}
+        self._reached: set[tuple[str, str]] = set()
+        # Something was written by an earlier run.
+        self.resumed = False
+        if path is None:
+            return
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):
+            return
+        for line in lines:
+            try:
+                kind, part, *rest = json.loads(line)
+                if kind == "begin":
+                    self._began[part] = dict(rest[0])
+                elif kind == "end":
+                    name, result, problem = rest
+                    self._results.setdefault(part, {})[name] = (result, problem)
+                elif kind == "reached":
+                    self._reached.add((part, rest[0]))
+            except (ValueError, TypeError, IndexError):
+                continue  # cut short
+        self.resumed = bool(lines)
+
+    @classmethod
+    def beside(cls, record: Path | None) -> ImportProgress:
+        if record is None:
+            return cls(None)
+        return cls(record.with_name(record.name + _PROGRESS_SUFFIX))
+
+    def _write(self, *fact: object) -> None:
+        if self.path is None:
+            return
+        try:
+            # The newline first: a line cut short by a kill doesn't take this one along.
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write("\n" + json.dumps(fact))
+        except OSError:  # a full disk: a restart does a little again
+            logger.warning("Could not write an import's progress to %s.", self.path)
+
+    def began(self, part: str) -> dict[str, str | None] | None:
+        """The documents there were when ``part`` (a workspace of a bundle; "" else)
+        began, by name, each with its content hash; None when it hasn't."""
+
+        return self._began.get(part)
+
+    def begin(self, part: str, names: dict[str, str | None]) -> None:
+        self._began[part] = names
+        self._write("begin", part, names)
+
+    def results(self, part: str) -> dict[str, tuple[str, str | None]]:
+        """How each document that ended did: ("indexed", "skipped" or "failed", why)."""
+
+        return self._results.get(part, {})
+
+    def ended(self, part: str, name: str, result: str, problem: str | None = None) -> None:
+        self._results.setdefault(part, {})[name] = (result, problem)
+        self._write("end", part, name, result, problem)
+
+    def reached(self, part: str, step: str) -> bool:
+        return (part, step) in self._reached
+
+    def reach(self, part: str, step: str) -> None:
+        self._reached.add((part, step))
+        self._write("reached", part, step)
+
+    def of(self, part: str) -> ProgressPart:
+        return ProgressPart(self, part)
+
+
+@dataclass(frozen=True)
+class ProgressPart:
+    """``ImportProgress`` of one part."""
+
+    whole: ImportProgress
+    part: str = ""
+
+    def began(self) -> dict[str, str | None] | None:
+        return self.whole.began(self.part)
+
+    def begin(self, names: dict[str, str | None]) -> None:
+        self.whole.begin(self.part, names)
+
+    def results(self) -> dict[str, tuple[str, str | None]]:
+        return self.whole.results(self.part)
+
+    def ended(self, name: str, result: str, problem: str | None = None) -> None:
+        self.whole.ended(self.part, name, result, problem)
+
+
 def leftover(directory: Path) -> list[tuple[Path, dict[str, object], Path | None]]:
-    """The imports a restart cut off: each record's path, its contents and its spooled
-    file (None when it has none). A record whose spooled file is gone, or that can't
-    be read, is removed; so are spooled files with no record, once stale."""
+    """The imports a restart cut off, first sent first: each record's path, its contents
+    and its spooled file (None when it has none). A record whose spooled file is gone, or
+    that can't be read, is removed; so are spooled files with no record, once stale."""
 
     found: list[tuple[Path, dict[str, object], Path | None]] = []
     recorded: set[str] = set()
@@ -286,16 +430,20 @@ def leftover(directory: Path) -> list[tuple[Path, dict[str, object], Path | None
         except (OSError, ValueError):
             record = None
         if not isinstance(record, dict):
-            path.unlink(missing_ok=True)
+            forget(path)
             continue
         spool_name = record.get("spool")
         spool = directory / Path(str(spool_name)).name if spool_name else None
         if spool is not None and not spool.is_file():
-            path.unlink(missing_ok=True)
+            forget(path)
             continue
         if spool is not None:
             recorded.add(spool.name)
         found.append((path, record, spool))
+    found.sort(key=lambda item: _sent_at(item[1]))
+    for progress in directory.glob(f"*{_RECORD_SUFFIX}{_PROGRESS_SUFFIX}"):
+        if not progress.with_name(progress.name[: -len(_PROGRESS_SUFFIX)]).exists():
+            progress.unlink(missing_ok=True)
     cutoff = time.time() - STALE_SPOOL_SECONDS
     for stray in directory.glob("docrag-*.zip"):
         try:
@@ -304,6 +452,11 @@ def leftover(directory: Path) -> list[tuple[Path, dict[str, object], Path | None
         except OSError:
             logger.warning("Could not remove the stale spooled import %s.", stray)
     return found
+
+
+def _sent_at(record: dict[str, object]) -> float:
+    sent = record.get("sent")  # none in a record an older version wrote: before the rest
+    return float(sent) if isinstance(sent, int | float) else 0.0
 
 
 def spool_upload(source: IO[bytes], prefix: str, directory: Path | None = None) -> Path:

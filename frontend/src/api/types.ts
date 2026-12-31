@@ -1126,6 +1126,8 @@ export interface BackgroundImportResponse {
   started_at: number;
   finished_at?: number | null;
   queued?: number;
+  /** Of those queued, indexed by now: the import ends when all their jobs have. */
+  indexed?: number;
   skipped?: number;
   failed?: number;
   problems?: string[];

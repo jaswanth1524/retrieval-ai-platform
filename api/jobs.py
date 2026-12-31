@@ -210,6 +210,8 @@ class JobStore(Protocol):
 
     def delete_finished(self, workspace: str) -> int: ...
 
+    def discard(self, job_id: str) -> None: ...
+
 
 class IngestJobStore:
     """Thread-safe in-memory store for background ingest job status."""
@@ -291,6 +293,12 @@ class IngestJobStore:
                 and (job.state == "failed" or not failed_only)
             ]
         return jobs[:limit]
+
+    def discard(self, job_id: str) -> None:
+        """Forget one job: its import sent the document again, as another."""
+
+        with self._lock:
+            self._jobs.pop(job_id, None)
 
     def delete_finished(self, workspace: str) -> int:
         """Forget ``workspace``'s finished jobs (it was deleted): a workspace created
@@ -527,6 +535,11 @@ class SqliteIngestJobStore:
                 (workspace, *states, limit),
             ).fetchall()
         return [_row_to_job(row) for row in rows]
+
+    def discard(self, job_id: str) -> None:
+        with self._lock, self._connect() as conn:
+            removed = int(conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,)).rowcount)
+            self._rows = None if self._rows is None else self._rows - removed
 
     def delete_finished(self, workspace: str) -> int:
         terminal = ", ".join("?" for _ in TERMINAL_STATES)

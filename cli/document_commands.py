@@ -295,8 +295,8 @@ def _follow_archive_import(
     queued_in_background: list[dict[str, Any]],
     text: TextIO | None,
 ) -> None:
-    """``ingest --background``: wait until the server has queued every document of a
-    zip (as room frees in its indexing queue; nothing is deferred)."""
+    """``ingest --background``: wait until the server is through with a zip (its documents
+    queued as room frees, nothing deferred, and their jobs ended)."""
 
     import_id = started.get("import_id")
     if not import_id:
@@ -316,6 +316,7 @@ def _follow_archive_import(
             "path": str(archive),
             "import_id": import_id,
             "queued": int(status.get("queued", 0)),
+            "indexed": int(status.get("indexed", 0)),
             "skipped": int(status.get("skipped", 0)),
         }
     )

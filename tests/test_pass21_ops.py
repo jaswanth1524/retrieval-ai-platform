@@ -105,10 +105,10 @@ def test_a_lost_index_is_reported_once_and_before_a_rebuild_that_fails_to_start(
     attempts: list[str] = []
 
     def refuses(*args: Any, **kwargs: Any) -> Any:
-        attempts.append(args[0])
+        attempts.append("rebuild")
         raise RuntimeError("the import thread is gone")
 
-    monkeypatch.setattr(main, "start_import", refuses)
+    monkeypatch.setattr(main, "start_rebuild", refuses)
     RawDocumentStore(str(tmp_path)).save("a.txt", b"Intro\nalpha")
     settings = make_test_settings(raw_document_dir=str(tmp_path), auto_rebuild_lost_index=True)
     clear_dependency_caches()

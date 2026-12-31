@@ -1575,7 +1575,7 @@ def test_import_in_the_background_follows_the_server_import(
         zipped.writestr("originals/a.txt", "Intro\nalpha")
     code, out = run(client, "import", str(archive), "--background")
     assert code == 0, out
-    assert "1 queued, 0 skipped, 0 failed (done)" in out
+    assert "1 queued, 1 indexed, 0 skipped, 0 failed (done)" in out
 
 
 def test_ingest_sends_a_zip_in_the_background_and_waits_until_it_is_queued(

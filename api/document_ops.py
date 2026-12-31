@@ -479,6 +479,7 @@ def reindex_stale(
         try:
             if (
                 size is not None
+                and not meta.incomplete
                 and queue.backlog.has_room(size)
                 and original_is_outdated(repository, settings, store, name, meta)
             ):

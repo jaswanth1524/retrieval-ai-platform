@@ -28,6 +28,7 @@ from api.dependencies import (
     get_answer_cache,
     get_app_settings,
     get_audit_log,
+    get_chat_history_store,
     get_embedding_provider,
     get_feedback_store,
     get_generator,
@@ -40,6 +41,7 @@ from api.dependencies import (
     get_raw_document_store,
     get_reranker,
     get_schedule_store,
+    get_share_store,
     get_token_counter,
     get_trace_store,
     get_url_refresh_state_store,
@@ -65,10 +67,10 @@ from api.documents import normalize_tags
 from api.embeddings import EmbeddedText, EmbeddingError
 from api.error_handlers import register_exception_handlers
 from api.http_metrics import HttpMetricsMiddleware
+from api.imports import forget as forget_import
 from api.imports import leftover, spool_directory
 from api.imports import reopen as reopen_background_imports
 from api.imports import shutdown as shutdown_background_imports
-from api.imports import start as start_import
 from api.ingest_jobs import (
     JOB_CANCELLED_ERROR,
     OUTAGE_ERROR_TYPES,
@@ -88,6 +90,7 @@ from api.model_health import ModelHealth, ModelState
 from api.notify import Notifier, notify, set_notifier
 from api.process_lock import acquire_process_lock
 from api.qdrant_schema import check_dense_dimension
+from api.rebuild import originals_to_rebuild, start_rebuild
 from api.repository import VectorRepository
 from api.request_guard import RequestGuardMiddleware
 from api.request_id import RequestIdMiddleware
@@ -98,6 +101,7 @@ from api.routes import documents as documents_routes
 from api.routes import documents_write as documents_write_routes
 from api.routes import extraction as extraction_routes
 from api.routes import feedback as feedback_routes
+from api.routes import migrate as migrate_routes
 from api.routes import openai_compat as openai_compat_routes
 from api.routes import ops as ops_routes
 from api.routes import questions as questions_routes
@@ -826,13 +830,61 @@ def _qdrant_answers(stop: threading.Event | None) -> bool:
 
 def resume_imports(settings: AppSettings, stop: threading.Event | None = None) -> list[str]:
     """Run again each background import a restart cut off (IMPORT_SPOOL_DIR keeps its
-    file and a record of what it was): the new imports' ids. One whose workspace is
-    gone, or whose file is bad, is dropped with its file and logged; while Qdrant doesn't
-    answer they are all kept for the next start."""
+    file and a record of what it was; a rebuild leaves a mark beside the originals): the
+    new imports' ids. One whose workspace is gone, or whose file is bad, is dropped with
+    its file and logged; while Qdrant doesn't answer they are all kept for the next
+    start."""
 
     directory = spool_directory(settings.import_spool_dir)
-    if directory is None:
+    return [
+        *(_resume_spooled(settings, directory, stop) if directory is not None else []),
+        *_resume_rebuilds(settings, stop),
+    ]
+
+
+def _resume_rebuilds(settings: AppSettings, stop: threading.Event | None) -> list[str]:
+    """The rebuilds a restart cut off, started again for what still has no document."""
+
+    if not settings.raw_document_dir:
         return []
+    default = raw_store_for(settings)
+    unfinished = default is not None and default.rebuild_unfinished()
+    if not (unfinished or settings.workspaces_enabled) or not _qdrant_answers(stop):
+        return []
+    started: list[str] = []
+    repository = VectorRepository(get_qdrant_client())
+    candidates = [settings]
+    if settings.workspaces_enabled:
+        candidates += [
+            settings_for(settings, name)
+            for name in list_workspaces(get_qdrant_client(), settings.qdrant_collection)
+        ]
+    for each in candidates:
+        label = workspace_of(each) or "default"
+        try:
+            store = raw_store_for(each)
+            if store is None or not store.rebuild_unfinished():
+                continue
+            names = originals_to_rebuild(repository, each, store)
+            if not names:
+                store.end_rebuild()
+                continue
+            repository.ensure_writable(each)
+            target = workspace_target(each, repository, get_token_counter())
+            assert target.queue is not None
+            started.append(
+                start_rebuild(names, repository, each, store, target.queue, resumed=True).id
+            )
+        except Exception:  # noqa: BLE001 - its mark stays: tried again at the next start
+            logger.warning("Could not resume the rebuild of workspace %r.", label, exc_info=True)
+            continue
+        logger.info("Resumed the rebuild of workspace %r after a restart.", label)
+    return started
+
+
+def _resume_spooled(
+    settings: AppSettings, directory: Path, stop: threading.Event | None
+) -> list[str]:
     started: list[str] = []
     leftovers = leftover(directory)
     if not leftovers:
@@ -851,7 +903,7 @@ def resume_imports(settings: AppSettings, stop: threading.Event | None = None) -
         workspace = str(record.get("workspace") or "")
 
         def drop(record_path: Path = record_path, spool: Path | None = spool) -> None:
-            record_path.unlink(missing_ok=True)
+            forget_import(record_path)
             if spool is not None:
                 spool.unlink(missing_ok=True)
 
@@ -896,13 +948,35 @@ def resume_imports(settings: AppSettings, stop: threading.Event | None = None) -
                         get_feedback_store(),
                         cleanup=drop,
                         source=str(stored) if stored else None,
-                        resumable=True,
+                        record=record_path,
                         resumed=True,
                         # A restore of chosen documents resumes as one.
                         only=_only(record.get("only")),
                     ).import_id
                     or ""
                 )
+            elif kind == "migrate" and spool is not None:
+                status_id = migrate_routes.start_migrate_import(
+                    spool,
+                    name,
+                    migrate_routes.get_server(
+                        settings,
+                        get_qdrant_client(),
+                        repository,
+                        get_embedding_provider(),
+                        token_counter,
+                        get_ingest_job_store(),
+                        get_ingest_executor(),
+                        get_ingest_backlog(),
+                    ),
+                    get_feedback_store(),
+                    get_workspace_settings_store(),
+                    get_share_store(settings),
+                    get_audit_log(),
+                    get_chat_history_store(settings),
+                    record=record_path,
+                    resumed=True,
+                )[0].id
             else:
                 raise ValueError(f"unknown kind {kind!r}")
         except EmbeddingError as exc:
@@ -978,7 +1052,6 @@ def find_lost_indexes(settings: AppSettings, reported: set[str] | None = None) -
     import (a rebuild, a restore) still running is left to it."""
 
     from api.imports import importing_into
-    from api.rebuild import originals_to_rebuild, rebuild
 
     client = get_qdrant_client()
     repository = VectorRepository(client)
@@ -1000,8 +1073,6 @@ def find_lost_indexes(settings: AppSettings, reported: set[str] | None = None) -
                 label,
                 reported,
                 importing_into,
-                originals_to_rebuild,
-                rebuild,
             )
         except Exception:  # noqa: BLE001 - one workspace's check; the rest go on
             logger.warning("Could not check workspace %r for a lost index.", label, exc_info=True)
@@ -1017,8 +1088,6 @@ def _lost_index(
     label: str,
     reported: set[str] | None,
     importing_into: Any,
-    originals_to_rebuild: Any,
-    rebuild: Any,
 ) -> bool:
     store = raw_store_for(workspace_settings)
     if store is None or not store.stored_names():
@@ -1067,15 +1136,7 @@ def _lost_index(
             queue = target.queue
             assert queue is not None
             repository.ensure_writable(workspace_settings)
-            start_import(
-                "rebuild",
-                f"{len(names)} originals",
-                workspace_of(workspace_settings),
-                str(workspace_settings.qdrant_collection),
-                lambda status, w=workspace_settings, n=names, q=queue, r=store: rebuild(  # type: ignore[misc]
-                    n, repository, w, r, q, status
-                ),
-            )
+            start_rebuild(names, repository, workspace_settings, store, queue)
         except Exception:  # noqa: BLE001 - tried again at the next check
             logger.warning(
                 "Could not start rebuilding workspace %r; trying again at the next check.",
@@ -1173,7 +1234,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.url_refresh_interval_minutes and settings.url_ingest_enabled:
             refresher = start_url_refresher(settings)
         imports_resumed = threading.Event()
-        if settings.import_spool_dir:
+        if settings.import_spool_dir or settings.raw_document_dir:
 
             def resume_then_say_so() -> None:
                 try:

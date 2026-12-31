@@ -366,6 +366,11 @@
       "title": "Id",
       "type": "string"
      },
+     "indexed": {
+      "default": 0,
+      "title": "Indexed",
+      "type": "integer"
+     },
      "kind": {
       "title": "Kind",
       "type": "string"

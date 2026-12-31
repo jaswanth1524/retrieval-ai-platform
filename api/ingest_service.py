@@ -24,6 +24,7 @@ from api.documents import (
     normalize_document_name,
     normalize_tags,
 )
+from api.embeddings import EmbeddingError
 from api.ingestion import EmbeddingProvider as IngestEmbeddingProvider
 from api.ingestion import IngestResult, filename_write_lock, ingest_chunks
 from api.language_check import language_warning
@@ -99,6 +100,18 @@ class IngestService:
     @property
     def repository(self) -> VectorRepository:
         return self._repository
+
+    def unavailable(self) -> str | None:
+        """What keeps every document from being indexed now (Qdrant, or the embedding
+        model), or None when both answer."""
+
+        if not self._repository.answers():
+            return "Qdrant can't be reached"
+        try:
+            self._embedding_provider.embed_texts(["ready"])
+        except EmbeddingError:
+            return "the embedding model can't be used"
+        return None
 
     @property
     def counter_mode(self) -> str:

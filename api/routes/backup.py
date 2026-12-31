@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import logging
 import tempfile
@@ -41,24 +42,26 @@ from api.documents import (
 )
 from api.export import build_export
 from api.feedback import FeedbackStore
+from api.import_feed import ImportFeed
 from api.imports import (
-    ENQUEUE_ATTEMPTS,
     BackgroundImport,
+    ImportProgress,
+    ProgressPart,
     adopt_upload,
+    forget,
     remember,
     spool_directory,
     spool_upload,
-    wait_for_room,
 )
 from api.imports import importing_into as background_import_into
 from api.imports import start as start_import
-from api.ingest_jobs import IngestQueue
+from api.ingest_jobs import IngestQueue, backlog_full_error
 from api.ingestion import IngestRefusedError, filename_write_lock
 from api.keys import KeyGrant
 from api.notify import TEST_EVENT, NotifyError, current_notifier
 from api.parse_isolation import parse_with_limit
 from api.raw_documents import RawDocumentStore
-from api.rebuild import originals_to_rebuild, rebuild
+from api.rebuild import originals_to_rebuild, start_rebuild
 from api.repository import VectorRepository
 from api.restore import (
     MAX_MEMBERS,
@@ -246,8 +249,7 @@ def import_backup(
                 spool.unlink(missing_ok=True)
             else:
                 spool.close()
-            if record is not None:
-                record.unlink(missing_ok=True)
+            forget(record)
 
         return _restore_in_background(
             spool,
@@ -258,7 +260,7 @@ def import_backup(
             raw_store,
             feedback_store,
             cleanup=cleanup,
-            resumable=record is not None,
+            record=record,
         )
     return _restore(file.file, repository, settings, queue, raw_store, feedback_store)
 
@@ -317,12 +319,13 @@ def _restore_in_background(
     *,
     cleanup: Callable[[], None] = lambda: None,
     source: str | None = None,
-    resumable: bool = False,
+    record: Path | None = None,
     resumed: bool = False,
     only: frozenset[str] | None = None,
 ) -> ImportResponse:
     """Check the backup's manifest now (a bad one is a 400 here, not a failed import),
-    then restore it on the import thread, waiting for room instead of deferring."""
+    then restore it on the import thread, waiting for room instead of deferring.
+    ``record`` is what lets the next start run it again."""
 
     try:
         with open_zip(path) as archive:
@@ -352,6 +355,7 @@ def _restore_in_background(
                 source=source,
                 status=status,
                 only=only,
+                progress=ImportProgress.beside(record).of(""),
             )
         note_outcome(status, outcome)
 
@@ -362,7 +366,7 @@ def _restore_in_background(
         str(settings.qdrant_collection),
         run,
         cleanup=cleanup,
-        resumable=resumable,
+        resumable=record is not None,
         resumed=resumed,
     )
     return ImportResponse(
@@ -396,10 +400,12 @@ def _restore(
     status: BackgroundImport | None = None,
     only: frozenset[str] | None = None,
     dry_run: bool = False,
+    progress: ProgressPart | None = None,
 ) -> ImportResponse:
     """Restore one backup into ``settings``' workspace: an upload (``/import``) or one
     of BACKUP_DIR's (``source`` names it, for the audit). With ``status`` (a background
-    import) a full queue is waited out instead of deferring, and its count follows.
+    import) a full queue is waited out instead of deferring, and its counts follow to
+    the end of its jobs (``progress``: what an earlier run of it had done).
     ``dry_run``: what it would restore, skip and reject, with nothing queued, stored or
     changed (feedback included)."""
 
@@ -407,6 +413,7 @@ def _restore(
     # read per document, each job finishing mid-import moved the corpus generation
     # and the next document paid for a fresh listing.
     known: set[str] | None = None
+    feed = ImportFeed(queue, status, progress) if status is not None else None
 
     def enqueue(
         filename: str,
@@ -426,46 +433,33 @@ def _restore(
         # After the name checks: a dry run rejects what the restore would.
         if dry_run:
             return DocumentJobAcceptedResponse(job_id="", filename=filename, state="queued")
-        for attempt in range(ENQUEUE_ATTEMPTS):
-            try:
-                accepted = queue.enqueue(
-                    filename=filename,
-                    content=content,
-                    raw_store=raw_store,
-                    uploaded_at=uploaded_at,
-                    # A restore never overwrites: a document uploaded while it waited for
-                    # room (a background restore can wait hours) is newer than the
-                    # backup's copy.
-                    precondition=lambda name=filename: _still_absent(  # type: ignore[misc]
-                        repository, settings, name
-                    ),
-                    tags=tags,
-                    source=source,
-                    watched_from=watched_from,
-                    kind="import",
-                )
-            except HTTPException as exc:
-                # Room went to an upload between the check and the reservation: a
-                # background restore waits for it again (cancelled: deferred).
-                if (
-                    exc.status_code == 503
-                    and status is not None
-                    and attempt < ENQUEUE_ATTEMPTS - 1
-                    and wait_for_room(queue.backlog.has_spare_room, len(content), status)
-                ):
-                    continue
-                raise
-            break
-        if status is not None:
-            status.queued += 1
+        send = functools.partial(
+            queue.enqueue,
+            filename=filename,
+            content=content,
+            raw_store=raw_store,
+            uploaded_at=uploaded_at,
+            # A restore never overwrites: a document uploaded while it waited for room (a
+            # background restore can wait hours) is newer than the backup's copy.
+            precondition=lambda: _still_absent(repository, settings, filename),
+            tags=tags,
+            source=source,
+            watched_from=watched_from,
+            kind="import",
+        )
+        if feed is None:
+            return send()
+        accepted = feed.send(filename, len(content), lambda on_end: send(on_end=on_end))
+        if accepted is None:  # cancelled while it waited: deferred
+            raise backlog_full_error()
         return accepted
 
     def has_room(size: int) -> bool:
         if dry_run:
             return True
-        if status is None:
+        if feed is None:
             return queue.backlog.has_room(size)
-        return wait_for_room(queue.backlog.has_spare_room, size, status)
+        return feed.room(size)
 
     def add_original(filename: str, read: Callable[[], bytes | None]) -> bool:
         """Store the backup's original of a document indexed here without one, when it is
@@ -491,16 +485,30 @@ def _restore(
 
     # The last step of recovering from an embedding change (export, delete all,
     # import): an emptied collection is rebuilt here; a non-empty one is a 409.
-    if not dry_run:
-        repository.ensure_writable(settings)
+    # Indexed, or being indexed: importing the same backup again while the first import's
+    # jobs run must not queue each document a second time.
+    done: set[str] = set()
+
+    def ready() -> set[str]:
+        if not dry_run:
+            repository.ensure_writable(settings)
+        return set(known_filenames(repository, settings))
+
+    existing = feed.steady(ready) if feed is not None else ready()
+    if progress is not None:
+        # After a restart, also what there was when it began and what it had put back: a
+        # document deleted since stays deleted.
+        done = set(progress.results())
+        before = progress.began()
+        if before is None:
+            progress.begin(dict.fromkeys(existing))
+        existing |= done | set(before or {})
     try:
         # A dry run reads every original through, as a verify does: one at a time.
         with _one_verify() if dry_run else contextlib.nullcontext():
             outcome = restore_backup(
                 upload,
-                # Indexed, or being indexed: importing the same backup again while the
-                # first import's jobs run must not queue each document a second time.
-                existing_filenames=set(known_filenames(repository, settings)),
+                existing_filenames=existing,
                 max_original_bytes=int(settings.max_upload_bytes),
                 has_room=has_room,
                 enqueue=enqueue,
@@ -525,6 +533,8 @@ def _restore(
             )
     except BackupImportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if feed is not None:
+        feed.finish()
     if dry_run:
         return ImportResponse(
             jobs=[],
@@ -561,7 +571,8 @@ def _restore(
     return ImportResponse(
         jobs=outcome.jobs,
         deferred=outcome.deferred,
-        skipped=outcome.skipped,
+        # Not those an earlier run of it put back: they are counted as they ended.
+        skipped=[name for name in outcome.skipped if name not in done],
         missing_originals=outcome.missing_originals,
         rejected=outcome.rejected,
         feedback_imported=outcome.feedback_imported,
@@ -887,8 +898,8 @@ def restore_stored_backup(
             raw_store,
             feedback_store,
             source=name,
-            cleanup=(lambda: kept.unlink(missing_ok=True)) if kept is not None else lambda: None,
-            resumable=record is not None,
+            cleanup=lambda: forget(kept),
+            record=record,
             only=chosen,
         )
     with path.open("rb") as handle:
@@ -1050,15 +1061,9 @@ def rebuild_from_originals(
     repository.ensure_writable(settings)
     names = originals_to_rebuild(repository, settings, raw_store)
     if not names:
+        raw_store.end_rebuild()  # one that stopped half way has nothing left to do
         return RebuildResponse(originals=0)
-    store = raw_store
-    started = start_import(
-        "rebuild",
-        f"{len(names)} originals",
-        workspace_of(settings),
-        str(settings.qdrant_collection),
-        lambda status: rebuild(names, repository, settings, store, queue, status),
-    )
+    started = start_rebuild(names, repository, settings, raw_store, queue)
     audit("admin.rebuild", workspace=workspace_of(settings), originals=len(names))
     return RebuildResponse(import_id=started.id, originals=len(names))
 

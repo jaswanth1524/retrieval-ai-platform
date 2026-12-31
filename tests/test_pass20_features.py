@@ -27,7 +27,7 @@ def test_a_lost_index_is_reported_at_startup_and_rebuilt_when_asked(
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(main, "notify", lambda event, text: sent.append((event, text)))
     started: list[str] = []
-    monkeypatch.setattr(main, "start_import", lambda kind, *a, **k: started.append(kind))
+    monkeypatch.setattr(main, "start_rebuild", lambda *a, **k: started.append("rebuild"))
     RawDocumentStore(str(tmp_path)).save("a.txt", b"Intro\nalpha")
 
     from api.dependencies import clear_dependency_caches

@@ -100,6 +100,8 @@ class JobHandle:
         self.future: Future[None] | None = None
         self.cancel_requested = False
         self.writing = False
+        # What the job failed with, for ``IngestRequest.on_end``.
+        self.error: BaseException | None = None
 
     def check_cancelled(self) -> None:
         with self._lock:
@@ -175,6 +177,12 @@ def _qdrant_failed(exc: BaseException | None) -> bool:
     return False
 
 
+def ingest_outage(exc: BaseException) -> bool:
+    """Whether ``exc`` is Qdrant or the embedding model being away (OUTAGE_ERROR_TYPES)."""
+
+    return isinstance(exc, Exception) and ingest_error_type(exc) in OUTAGE_ERROR_TYPES
+
+
 def ingest_error_type(exc: Exception) -> str:
     """Coarse error_type label for docrag_ingest_jobs_total{outcome="failed"}."""
 
@@ -243,6 +251,10 @@ class IngestRequest:
     then: Callable[[bool], list[str]] | None = None
     # Called with the job's own release: what else was held for it.
     on_release: Callable[[], None] | None = None
+    # Told once how the job ended: None, or the error it failed with (an
+    # ``IngestCancelledError`` for one that was cancelled or never ran). Who asks deals
+    # with an outage too, so those aren't reported one by one.
+    on_end: Callable[[BaseException | None], None] | None = None
 
 
 # Their failures are reported under their own events (watch_gave_up after its retries,
@@ -395,6 +407,8 @@ def run_ingest_job(
     except IngestCancelledError as exc:
         # Asked for, not a fault: one line, no traceback.
         logger.info("Ingest job %s for %r cancelled.", job_id, filename)
+        if handle is not None:
+            handle.error = exc
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
         ingest_jobs_total.labels(outcome="failed", error_type="cancelled").inc()
         finish(state="failed", error=job_error_message(exc), error_type="cancelled")
@@ -402,11 +416,14 @@ def run_ingest_job(
     except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         logger.warning("Ingest job %s for %r failed: %s", job_id, filename, exc, exc_info=True)
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
+        if handle is not None:
+            handle.error = exc
         error_type = ingest_error_type(exc)
         ingest_jobs_total.labels(outcome="failed", error_type=error_type).inc()
         ingest_job_failures_total.labels(kind=request.kind).inc()
         finish(state="failed", error=job_error_message(exc), error_type=error_type)
-        if not isinstance(exc, IngestRefusedError):
+        followed = request.on_end is not None and error_type in OUTAGE_ERROR_TYPES
+        if not isinstance(exc, IngestRefusedError) and not followed:
             _report_failure(request, ingest_service.settings, job_error_message(exc))
         return
 
@@ -420,6 +437,8 @@ def run_ingest_job(
             unkept = request.then(not unkept)
         except Exception as exc:  # noqa: BLE001 - as above
             logger.warning("Job %s for %r failed after indexing: %s", job_id, filename, exc)
+            if handle is not None:
+                handle.error = exc
             ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
             ingest_jobs_total.labels(outcome="failed", error_type="unexpected").inc()
             ingest_job_failures_total.labels(kind=request.kind).inc()
@@ -500,6 +519,7 @@ class IngestQueue:
         alone: bool = False,
         then: Callable[[bool], list[str]] | None = None,
         on_release: Callable[[], None] | None = None,
+        on_end: Callable[[BaseException | None], None] | None = None,
     ) -> DocumentJobAcceptedResponse:
         """``enqueue_ingest`` with this queue's collaborators (``IngestRequest``'s fields
         as keywords)."""
@@ -527,6 +547,7 @@ class IngestQueue:
                 ordered=kind != "reindex",
                 then=then,
                 on_release=on_release,
+                on_end=on_end,
             ),
         )
 
@@ -645,6 +666,11 @@ def enqueue_ingest(
     def finished(done: Future[None]) -> None:
         forget()
         finish_ingest_future(done, release, job_store, job.id, cancelled=handle.cancel_requested)
+        if request.on_end is not None:
+            if done.cancelled():
+                request.on_end(IngestCancelledError(JOB_CANCELLED_ERROR))
+            else:
+                request.on_end(done.exception() or handle.error)
 
     future.add_done_callback(finished)
     return DocumentJobAcceptedResponse(job_id=job.id, filename=filename, state="queued")

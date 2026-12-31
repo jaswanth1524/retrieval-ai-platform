@@ -483,7 +483,6 @@ def test_a_document_uploaded_while_a_background_restore_waits_is_kept(
 ) -> None:
     import threading
 
-    import api.routes.backup as backup_routes
     from tests.routes_http.support import upload_and_wait, wait_until
     from tests.test_pass18_migrate import _server
 
@@ -495,7 +494,7 @@ def test_a_document_uploaded_while_a_background_restore_waits_is_kept(
         return room.wait(10)
 
     with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
-        monkeypatch.setattr(backup_routes, "wait_for_room", held_until_released)
+        monkeypatch.setattr("api.import_feed.wait_for_room", held_until_released)
         started = client.post(
             "/import",
             data={"background": "true"},

@@ -46,6 +46,10 @@ VERSIONS_DIR = ".versions"
 DETAILS_DIR = ".meta"
 # Directories of the store's own, never a document's.
 OWN_DIRECTORIES = (VERSIONS_DIR, DETAILS_DIR)
+# There while a rebuild from the originals hasn't been through all of them: a restart goes
+# on with it, and nothing is deleted for having no document. Among the details, where no
+# document's can be (its name has no supported type).
+REBUILD_MARKER = "rebuild-unfinished"
 _DETAILS_MAX_BYTES = 64 * 1024
 _VERSION_ID = re.compile(r"\d{1,20}")
 
@@ -292,6 +296,17 @@ class RawDocumentStore:
         """Whether details are kept for ``filename`` (one stat)."""
 
         return self._details_path(filename).is_file()
+
+    def begin_rebuild(self) -> None:
+        marker = self._directory / DETAILS_DIR / REBUILD_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+
+    def end_rebuild(self) -> None:
+        (self._directory / DETAILS_DIR / REBUILD_MARKER).unlink(missing_ok=True)
+
+    def rebuild_unfinished(self) -> bool:
+        return (self._directory / DETAILS_DIR / REBUILD_MARKER).exists()
 
     def names_with_details(self) -> set[str]:
         """Names whose details are kept (one walk of their directory)."""

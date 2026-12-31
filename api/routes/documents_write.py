@@ -3,6 +3,8 @@ delete, tags and refresh settings."""
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import logging
 import lzma
 import tempfile
@@ -23,6 +25,7 @@ from api.dependencies import (
 )
 from api.document_names import (
     FilenameConflictError,
+    indexing_now,
     known_filenames,
     refuse_near_duplicate_name,
     stored_filename,
@@ -44,16 +47,19 @@ from api.documents import (
     validate_document_name,
     validate_upload_filename,
 )
+from api.import_feed import ImportFeed
 from api.imports import (
     BackgroundImport,
+    ImportProgress,
+    ProgressPart,
+    forget,
     remember,
     spool_directory,
     spool_upload,
-    wait_for_room,
 )
 from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue, backlog_full_error
-from api.ingestion import filename_write_lock, measured_embed_rate
+from api.ingestion import IngestRefusedError, filename_write_lock, measured_embed_rate
 from api.original_details import record_details
 from api.parse_isolation import parse_with_limit
 from api.raw_documents import RawDocumentStore
@@ -322,10 +328,12 @@ def _queue_archive_members(
     status: BackgroundImport | None = None,
     *,
     keep_paths: bool = False,
+    progress: ProgressPart | None = None,
 ) -> tuple[list[DocumentJobAcceptedResponse], list[ArchiveSkipResponse], list[str]]:
     """Queue ``members``: (jobs, skipped, deferred). With ``status`` (a background
     import) a full queue is waited out instead of deferring the rest, the import's
-    counts follow along, and a cancel stops it between documents."""
+    counts follow along to the end of its jobs, and a cancel stops it between
+    documents. ``progress`` is what an earlier run of it had done."""
 
     limit = int(settings.max_upload_bytes)
     budget = int(settings.max_import_bytes)
@@ -339,15 +347,25 @@ def _queue_archive_members(
             status.skipped += 1
             status.note(f"{name}: {reason}")
 
-    known = set(known_filenames(repository, settings)) if raw_store is not None else set()
+    # No end to the tries at queueing a document: a zip waits for as long as it takes.
+    feed = ImportFeed(queue, status, progress, attempts=None) if status is not None else None
+
+    def listed() -> set[str]:
+        return set(known_filenames(repository, settings)) if raw_store is not None else set()
+
+    known = feed.steady(listed) if feed is not None else listed()
+    done = progress.results() if progress is not None else {}
+    # Only after a restart: hours may lie between, and what was uploaded or deleted in
+    # them is newer than the zip.
+    before = progress.began() if progress is not None else None
+    if feed is not None and progress is not None and before is None:
+        names = {_member_base(info, keep_paths)[1] for info in members}
+        progress.begin(feed.steady(lambda: _indexed_hashes(names, repository, settings)))
     seen: set[str] = set()
     for info in members:
         if status is not None and status.cancel.is_set():
             break
-        shown = member_name(info)
-        member_path = shown.replace("\\", "/").lstrip("/")
-        # Its base name, or with keep_paths its whole path in the zip.
-        base = member_path if keep_paths else PurePosixPath(member_path).name
+        shown, base = _member_base(info, keep_paths)
         reason = _archive_skip_reason(info, base, seen, limit)
         if reason is None:
             try:
@@ -357,6 +375,9 @@ def _queue_archive_members(
             except DocumentError as exc:
                 reason = str(exc)
             else:
+                if name in done:
+                    seen.add(base.casefold())
+                    continue
                 try:
                     if raw_store is not None:
                         refuse_near_duplicate_name(name, known)
@@ -367,8 +388,8 @@ def _queue_archive_members(
                 skip(shown, reason)
             continue
         seen.add(base.casefold())
-        if status is not None:
-            if not wait_for_room(queue.backlog.has_spare_room, info.file_size, status):
+        if feed is not None:
+            if not feed.room(info.file_size):
                 break
         elif deferred or not queue.backlog.has_room(info.file_size):
             deferred.append(name)
@@ -394,35 +415,80 @@ def _queue_archive_members(
         if len(content) > limit or budget < 0:
             skip(shown, "Too large (MAX_UPLOAD_BYTES, or the zip past MAX_IMPORT_BYTES).")
             continue
-        while True:
-            try:
-                accepted = queue.enqueue(
-                    filename=name,
-                    content=content,
-                    raw_store=raw_store,
-                    tags=given_tags,
-                    dedupe=True,
-                )
-            except HTTPException as exc:
-                if exc.status_code == 503 and status is not None:
-                    # Room went to an upload meanwhile: wait for it again.
-                    if wait_for_room(queue.backlog.has_spare_room, len(content), status):
-                        continue
-                    accepted = None
-                elif exc.status_code == 503:
-                    deferred.append(name)
-                    accepted = None
-                else:
-                    skip(shown, str(exc.detail))
-                    accepted = None
-            break
-        if accepted is None:
+        send = functools.partial(
+            queue.enqueue,
+            filename=name,
+            content=content,
+            raw_store=raw_store,
+            tags=given_tags,
+            dedupe=True,
+        )
+        try:
+            if feed is None:
+                accepted = send()
+            else:
+                if before is not None and name in before:
+                    send.keywords["precondition"] = functools.partial(
+                        _refuse_if_changed, repository, settings, name, before[name], content
+                    )
+                sent = feed.send(name, len(content), lambda on_end, send=send: send(on_end=on_end))  # type: ignore[misc]
+                if sent is None:  # cancelled
+                    break
+                accepted = sent
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                deferred.append(name)
+            else:
+                skip(shown, str(exc.detail))
             continue
         known.add(name)
         jobs.append(accepted)
-        if status is not None:
-            status.queued += 1
+    if feed is not None:
+        feed.finish()
     return jobs, skipped, deferred
+
+
+def _member_base(info: zipfile.ZipInfo, keep_paths: bool) -> tuple[str, str]:
+    """A member's name as shown, and what its document would be named: its base name, or
+    with ``keep_paths`` its whole path in the zip."""
+
+    shown = member_name(info)
+    path = shown.replace("\\", "/").lstrip("/")
+    return shown, path if keep_paths else PurePosixPath(path).name
+
+
+def _indexed_hashes(
+    names: set[str], repository: VectorRepository, settings: AppSettings
+) -> dict[str, str | None]:
+    """The content hash each of ``names`` is indexed with (None: not indexed). Left out:
+    one being indexed now, and one whose passages don't agree on a hash."""
+
+    busy = indexing_now(settings)
+    indexed = repository.filename_metadata(settings)
+    return {
+        name: indexed[name].content_sha256 if name in indexed else None
+        for name in names - busy
+        if name not in indexed or indexed[name].content_sha256 is not None
+    }
+
+
+def _refuse_if_changed(
+    repository: VectorRepository,
+    settings: AppSettings,
+    name: str,
+    before: str | None,
+    content: bytes,
+) -> None:
+    """Checked under the document's lock, for an import that goes on after a restart: a
+    document uploaded or deleted since the import began stays as it is now."""
+
+    found = repository.content_identity(settings, name)
+    now = found[0] if found is not None else None
+    if now == before or now == hashlib.sha256(content).hexdigest():
+        return
+    raise IngestRefusedError(
+        f"'{name}' was changed since the import of the zip began; left as it is."
+    )
 
 
 def _archive_in_background(
@@ -519,8 +585,7 @@ def start_archive_import(
 
     def cleanup() -> None:
         spool.unlink(missing_ok=True)
-        if record is not None:
-            record.unlink(missing_ok=True)
+        forget(record)
 
     try:
         with open_zip(spool) as archive:
@@ -545,6 +610,7 @@ def start_archive_import(
                 given_tags,
                 status,
                 keep_paths=keep_paths,
+                progress=ImportProgress.beside(record).of(""),
             )
         _audit_archive(settings, name, given_tags, len(jobs), len(skipped), 0, import_id=status.id)
 

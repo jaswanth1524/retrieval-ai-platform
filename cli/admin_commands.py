@@ -898,7 +898,8 @@ def cmd_imports(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     for item in imports:
         print(
             f"{item.get('id')}  {item.get('kind'):8} {item.get('state'):10} "
-            f"queued {item.get('queued', 0)}, skipped {item.get('skipped', 0)}, "
+            f"queued {item.get('queued', 0)}, indexed {item.get('indexed', 0)}, "
+            f"skipped {item.get('skipped', 0)}, "
             f"failed {item.get('failed', 0)}  {item.get('name')}"
             + ("  (resumed)" if item.get("resumed") else ""),
             file=out,

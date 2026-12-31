@@ -210,9 +210,13 @@ documents named; `--dry-run` lists what a restore would bring back and changes n
 and `--background` restores on the server's import thread and follows it.
 
 **Background imports that survive a restart:** with `IMPORT_SPOOL_DIR` set (e.g.
-`./data/imports`), a zip or backup imported in the background keeps its file there, and
-one a restart or crash cut off runs again at the next start. `MIN_FREE_BYTES` refuses
-uploads, imports and backups (507) before they fill the disk.
+`./data/imports`), a zip, a backup or a server bundle imported in the background keeps its
+file there, and one a restart or crash cut off goes on at the next start. It leaves alone
+what was uploaded or deleted since it began. A rebuild from the originals goes on too, with
+or without that setting. While Qdrant or the embedding model is away, a background import
+waits (it says so in its problems) and then sends again what failed; after an hour it
+stops, and goes on at the next start. It ends once the indexing jobs it queued have.
+`MIN_FREE_BYTES` refuses uploads, imports and backups (507) before they fill the disk.
 
 **When an original can't be kept** (a full disk, `RAW_DOCUMENT_DIR` on): the document is
 indexed, its job carries a warning and `NOTIFY_URL` gets `original_not_kept`. The same

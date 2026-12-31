@@ -292,9 +292,10 @@ def _background_response(status: BackgroundImport) -> BackgroundImportResponse:
         started_at=status.started_at,
         finished_at=status.finished_at,
         queued=status.queued,
+        indexed=status.indexed,
         skipped=status.skipped,
         failed=status.failed,
-        problems=list(status.problems),
+        problems=status.shown_problems,
         resumed=status.resumed,
     )
 

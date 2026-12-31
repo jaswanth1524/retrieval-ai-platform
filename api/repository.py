@@ -24,6 +24,7 @@ from qdrant_client.http.models.models import QueryResponse
 from api.corpus import changed_since, corpus_generation
 from api.documents import CHUNKER_VERSION, CarriedDetails, DocumentChunk
 from api.embeddings import EmbeddedText
+from api.provider_health import check_qdrant_reachable
 from api.qdrant_schema import (
     VectorStoreUnavailableError,
     ensure_collection,
@@ -957,6 +958,11 @@ class VectorRepository:
             digest if isinstance(digest, str) else None,
             url if isinstance(url, str) else None,
         )
+
+    def answers(self) -> bool:
+        """Whether Qdrant answers at all."""
+
+        return check_qdrant_reachable(self._client)
 
     def index_size(self, settings: AppSettings) -> IndexSize | None:
         """How large ``settings``' collection is, as Qdrant reports it; None when it

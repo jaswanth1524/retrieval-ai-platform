@@ -1659,8 +1659,11 @@ class BackgroundImportResponse(BaseModel):
     state: str
     started_at: float
     finished_at: float | None = None
-    # Documents queued for indexing so far, and skipped (with why, in problems).
+    # Documents queued for indexing so far, how many of those are indexed (the import ends
+    # when all their jobs have), and those skipped or failed (with why, in problems; also
+    # what it is waiting for, while Qdrant or the embedding model is away).
     queued: int = 0
+    indexed: int = 0
     skipped: int = 0
     failed: int = 0
     problems: list[str] = []

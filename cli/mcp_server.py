@@ -1245,7 +1245,7 @@ def index_status_text(client: DocragClient) -> str:
     for item in imports:
         lines.append(
             f"Import {item.get('kind')} '{item.get('name')}': {item.get('state')}, "
-            f"{item.get('queued', 0)} queued so far"
+            f"{item.get('queued', 0)} queued and {item.get('indexed', 0)} indexed so far"
         )
     lines.extend(_sitemap_lines(client.sitemap_imports()))
     return "\n".join(lines)

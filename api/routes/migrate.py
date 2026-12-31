@@ -38,8 +38,18 @@ from api.dependencies import (
     require_full_key,
 )
 from api.embeddings import LocalEmbeddingProvider
+from api.feedback import FeedbackStore
 from api.glossary import glossary_store
-from api.imports import BackgroundImport, adopt_upload, spool_directory, spool_upload
+from api.imports import (
+    BackgroundImport,
+    ImportPausedError,
+    ImportProgress,
+    adopt_upload,
+    forget,
+    remember,
+    spool_directory,
+    spool_upload,
+)
 from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
 from api.ingestion import ingest_sequencer
@@ -603,19 +613,53 @@ def migrate_import(
     require_import_room(settings)
     require_free_space(settings, directory or tempfile.gettempdir())
     # With IMPORT_SPOOL_DIR, copied onto the data volume (the temp copy goes with the
-    # request). Without it, the file the web server already received is kept as it is:
-    # copying it into the same temp directory needed room for the bundle twice.
+    # request), and remembered, to go on after a restart. Without it, the file the web
+    # server already received is kept as it is: copying it into the same temp directory
+    # needed room for the bundle twice.
     spool: Path | IO[bytes] = (
         spool_upload(file.file, "docrag-migrate-", directory)
         if directory is not None
         else adopt_upload(file)
     )
 
+    name = file.filename or "bundle.zip"
+    record = None
+    if directory is not None and isinstance(spool, Path):
+        try:
+            record = remember(directory, {"kind": "migrate", "name": name, "workspace": ""}, spool)
+        except BaseException:
+            spool.unlink(missing_ok=True)
+            raise
+    started, workspaces = start_migrate_import(
+        spool, name, server, feedback_store, own_settings, shares, audit_log, chats, record=record
+    )
+    audit("admin.migrate_import", workspace="", bundle=name, import_id=started.id)
+    return MigrateImportResponse(import_id=started.id, workspaces=workspaces)
+
+
+def start_migrate_import(
+    spool: Path | IO[bytes],
+    name: str,
+    server: _Server,
+    feedback_store: FeedbackStore | None,
+    own_settings: WorkspaceSettingsStore,
+    shares: ShareStore | None,
+    audit_log: AuditLog | None,
+    chats: ChatHistoryStore | None,
+    *,
+    record: Path | None = None,
+    resumed: bool = False,
+) -> tuple[BackgroundImport, list[str]]:
+    """Unpack a bundle on the import thread (a request's, or one a restart cut off:
+    ``record`` is what lets the next start run it again), and the workspaces it lists. A
+    file that isn't a bundle is a 400, with the file removed."""
+
     def discard() -> None:
         if isinstance(spool, Path):
             spool.unlink(missing_ok=True)
         else:
             spool.close()
+        forget(record)
 
     try:
         with open_zip(spool) as bundle:
@@ -626,16 +670,23 @@ def migrate_import(
     except MigrateError as exc:
         discard()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    name = file.filename or "bundle.zip"
 
     def run(status: BackgroundImport) -> None:
+        progress = ImportProgress.beside(record)
         with zipfile.ZipFile(spool) as bundle:
             for entry in manifest["workspaces"]:
                 if status.cancel.is_set():
                     return
                 if isinstance(entry, dict):
                     _unpack_workspace(
-                        bundle, manifest, entry, server, feedback_store, own_settings, status
+                        bundle,
+                        manifest,
+                        entry,
+                        server,
+                        feedback_store,
+                        own_settings,
+                        status,
+                        progress,
                     )
             if not status.cancel.is_set():
                 _import_extras(bundle, server, shares, audit_log, chats, status)
@@ -644,15 +695,13 @@ def migrate_import(
         "migrate",
         name,
         "",
-        str(settings.qdrant_collection),
+        str(server.settings.qdrant_collection),
         run,
         cleanup=discard,
+        resumable=record is not None,
+        resumed=resumed,
     )
-    audit("admin.migrate_import", workspace="", bundle=name, import_id=started.id)
-    return MigrateImportResponse(
-        import_id=started.id,
-        workspaces=[str(e.get("name")) for e in manifest["workspaces"] if isinstance(e, dict)],
-    )
+    return started, [str(e.get("name")) for e in manifest["workspaces"] if isinstance(e, dict)]
 
 
 def _recover_closed(
@@ -700,11 +749,16 @@ def _unpack_workspace(
     feedback_store: FeedbackStoreDep,
     own_settings: WorkspaceSettingsStore,
     status: BackgroundImport,
+    progress: ImportProgress | None = None,
 ) -> None:
     """One workspace of the bundle, by its snapshot when that fits here, else from its
-    originals. A workspace that can't be unpacked is noted and the rest go on."""
+    originals. A workspace that can't be unpacked is noted and the rest go on.
+    ``progress`` is what an earlier run of the import, cut off by a restart, had done."""
 
     label = str(entry.get("name") or "")
+    progress = progress or ImportProgress(None)
+    if progress.reached(label, "done"):
+        return
     base = server.settings
     try:
         name = "" if label == "default" else validate_name(label, new=True)
@@ -743,8 +797,13 @@ def _unpack_workspace(
             if entry.get("snapshot")
             else "the bundle holds no snapshot of it"
         )
+        # Cut off after its index was put back and before its originals were: those next.
+        recovered = points > 0 and progress.reached(label, "recovering")
         if reason is None:
+            progress.reach(label, "recovering")
             reason = _recover_closed(bundle, entry, server, target, name, points)
+        elif recovered:
+            reason = None
         if reason is None:
             # Now, not after the originals: an answer cached while the workspace was
             # empty was served until its TTL when storing them failed (or meanwhile).
@@ -772,6 +831,7 @@ def _unpack_workspace(
             )
             for filename in refused:
                 status.note(f"{label}: {filename}: indexed, but its original was refused here")
+            progress.reach(label, "done")
             return
         status.note(f"{label}: indexed from its originals ({reason})")
         with backup.open("rb") as handle:
@@ -784,8 +844,13 @@ def _unpack_workspace(
                 feedback_store,
                 source=f"bundle:{label}",
                 status=status,
+                progress=progress.of(label),
             )
         backup_routes.note_outcome(status, outcome, label, missing_is_failure=True)
+        if not status.cancel.is_set():
+            progress.reach(label, "done")
+    except ImportPausedError:
+        raise
     except HTTPException as exc:
         status.failed += 1
         status.note(f"{label}: {exc.detail}")
