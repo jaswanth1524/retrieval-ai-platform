@@ -97,7 +97,6 @@ from api.llm import (
     was_prompt_cut,
 )
 from api.multi_hop import entity_bridge_query, model_bridge_query
-from api.parse_isolation import read_with_limit
 from api.passage_selection import (
     _select_passages,
     recency_ordered,
@@ -152,10 +151,11 @@ from api.settings import AppSettings
 from api.table_query import (
     MAX_GROUPS_ASKED,
     as_calculation,
-    calculate,
-    describe_tables,
+    calculate_over,
+    describe_over,
     is_spreadsheet,
 )
+from api.tables_kept import over_tables
 from api.tracing import (
     QueryTrace,
     TraceMode,
@@ -2006,7 +2006,7 @@ class PipelineCore(TraceRecording):
             if content is None:
                 return
             yield {"type": "stage", "stage": "calculating"}
-            sheets = read_with_limit(describe_tables, chunk.filename, content, settings)
+            sheets = over_tables(describe_over, chunk.filename, content, settings)
             slot = yield from wait_for_model(settings, should_stop)
             try:
                 query = plan_calculation(
@@ -2016,8 +2016,8 @@ class PipelineCore(TraceRecording):
                 slot.release()
             if query is None:
                 return
-            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
-            result = read_with_limit(work_out, chunk.filename, content, settings)
+            work_out = partial(calculate_over, query, max_groups=MAX_GROUPS_ASKED)
+            result = over_tables(work_out, chunk.filename, content, settings)
         except QuestionAbandoned:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -2062,8 +2062,8 @@ class PipelineCore(TraceRecording):
             content = self._original_now(None, filename)
             if content is None:
                 return None
-            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
-            result = read_with_limit(work_out, filename, content, self._settings)
+            work_out = partial(calculate_over, query, max_groups=MAX_GROUPS_ASKED)
+            result = over_tables(work_out, filename, content, self._settings)
         except (DocumentError, OSError) as exc:
             logger.info("The calculation can't be repeated: %s", exc)
             return None

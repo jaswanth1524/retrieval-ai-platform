@@ -137,10 +137,11 @@ class SheetColumns:
 
 # --- Reading ---------------------------------------------------------------------------
 
+# A file's tables, and what the parser said it left out.
+ParsedTables = tuple[list[Table], list[str]]
 
-def read_tables(
-    filename: str, content: bytes, settings: AppSettings
-) -> tuple[list[Table], list[str]]:
+
+def read_tables(filename: str, content: bytes, settings: AppSettings) -> ParsedTables:
     """The file's tables as the parser reads them, and what it said it left out."""
 
     if not is_spreadsheet(filename):
@@ -182,9 +183,15 @@ _SAMPLE_CHARS = 40
 def describe_tables(
     filename: str, content: bytes, settings: AppSettings
 ) -> tuple[SheetColumns, ...]:
-    """What each sheet's columns are called and hold (runs in the parse process)."""
+    """What each sheet's columns are called and hold."""
 
-    tables, _ = read_tables(filename, content, settings)
+    return describe_over(filename, read_tables(filename, content, settings))
+
+
+def describe_over(filename: str, parsed: ParsedTables) -> tuple[SheetColumns, ...]:
+    """The same of tables read before (runs in the parse process, see ``tables_kept``)."""
+
+    tables, _ = parsed
     described = []
     for table in tables:
         columns = []
@@ -865,15 +872,30 @@ def calculate(
     *,
     max_groups: int = MAX_GROUPS,
 ) -> TableResult:
-    """Work ``query`` out over ``filename`` (runs in the parse process)."""
+    """Work ``query`` out over ``filename``."""
 
+    _check(query)
+    parsed = read_tables(filename, content, settings)
+    return calculate_over(query, filename, parsed, max_groups=max_groups)
+
+
+def _check(query: TableQuery) -> None:
     if len(query.filters) > MAX_FILTERS:
         raise TableQueryError(f"At most {MAX_FILTERS} filters.")
     if query.column is None and query.operation != "count":
         raise TableQueryError(f"Name the column to take the {query.operation} of.")
     if query.group_by_period is not None and query.group_by is None:
         raise TableQueryError(f"Name the column of dates to group by {query.group_by_period}.")
-    tables, notes = read_tables(filename, content, settings)
+
+
+def calculate_over(
+    query: TableQuery, filename: str, parsed: ParsedTables, *, max_groups: int = MAX_GROUPS
+) -> TableResult:
+    """``calculate`` over tables read before (runs in the parse process, see
+    ``tables_kept``)."""
+
+    _check(query)
+    tables, notes = parsed
     table = _table_for(query, tables, filename)
     names = _column_names(table)
     _refuse_two_tables(table)

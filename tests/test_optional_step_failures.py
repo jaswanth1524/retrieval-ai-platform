@@ -118,6 +118,6 @@ def test_a_sheet_that_cannot_be_read_is_no_passing_failure(
 
     with _asking(tmp_path, PlanningGenerator(), answer_cache_ttl_seconds=600) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
-        monkeypatch.setattr("api.pipeline_core.read_with_limit", unreadable)
+        monkeypatch.setattr("api.pipeline_core.over_tables", unreadable)
         assert _ask(client)["cached"] is False
         assert _ask(client)["cached"] is True

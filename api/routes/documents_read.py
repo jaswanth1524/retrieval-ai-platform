@@ -32,7 +32,7 @@ from api.documents import (
 )
 from api.metrics import corpus_documents
 from api.original_details import record_missing_details
-from api.parse_isolation import parse_with_limit, read_with_limit
+from api.parse_isolation import parse_with_limit
 from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.routes.deps import (
@@ -65,7 +65,8 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.streaming import ClosingStreamingResponse
-from api.table_query import calculate
+from api.table_query import calculate_over
+from api.tables_kept import over_tables
 from api.url_fetch import (
     loggable_url,
 )
@@ -431,7 +432,7 @@ async def calculate_over_document(
         )
     try:
         result = await run_in_threadpool(
-            read_with_limit, partial(calculate, table_query(request)), name, content, settings
+            over_tables, partial(calculate_over, table_query(request)), name, content, settings
         )
     finally:
         _preview_slots.release()

@@ -49,6 +49,7 @@ from api.settings import AppSettings
 from api.shares import ShareStore
 from api.sqlite_store import open_or_set_aside
 from api.summarize import DocumentSummarizer
+from api.tables_kept import forget_tables
 from api.trace_archive import TraceArchive
 from api.tracing import TraceSink, TraceStore
 from api.url_refresh_state import (
@@ -937,6 +938,7 @@ def clear_dependency_caches() -> None:
     _question_slots_for.cache_clear()
     get_workspace_settings_store.cache_clear()
     forget_glossary_stores()
+    forget_tables()
     clear_readiness_cache()
     clear_ollama_reachability_cache()
     clear_hybrid_fallback_cache()
