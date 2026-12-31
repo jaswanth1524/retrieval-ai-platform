@@ -1627,7 +1627,7 @@ class SitemapIngestResponse(BaseModel):
     (each a ``url`` job in GET /documents/jobs?state=active as it goes)."""
 
     urls: list[str]
-    # Listed but not added: another host, a duplicate, not http(s), or past the cap.
+    # Listed but not added: another host, a duplicate, no usable address, or past the cap.
     left_out: int
     # Sitemaps of a sitemap index that were read for pages.
     child_sitemaps: int
@@ -1635,6 +1635,9 @@ class SitemapIngestResponse(BaseModel):
     import_id: str | None = None
     # dry_run: what each page would be (no import_id then).
     pages: list[SitemapPageResponse] | None = None
+    # What wasn't read ("url: why"): sitemaps of an index that failed, or that a limit
+    # left out.
+    notes: list[str] = []
 
 
 class BackgroundImportResponse(BaseModel):

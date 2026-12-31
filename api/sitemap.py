@@ -38,6 +38,7 @@ from api.raw_documents import RawDocumentStore
 from api.url_fetch import (
     BacklogFullError,
     FetchedDocument,
+    can_be_fetched,
     fetch_slots,
     final_address,
     loggable_url,
@@ -86,14 +87,14 @@ class SitemapError(DocumentError):
 @dataclass(frozen=True)
 class SitemapPages:
     urls: list[str]
-    # Listed but left out: another host, not http(s), a duplicate, or past the cap.
+    # Listed but left out: another host, no usable address, a duplicate, or past the cap.
     left_out: int
     # The listing was a sitemap index; these are its sitemaps, read for pages.
     child_sitemaps: list[str]
     # Each page's last change as the listing gives it (pages without one are absent).
     lastmods: dict[str, float] = field(default_factory=dict)
-    # What wasn't read, as (url, why) for the import's status: child sitemaps that
-    # failed, or the ones left when the read ran out of time. Logged too.
+    # What wasn't read, as (url, why) for the answer and the import's status: child
+    # sitemaps that failed, or that a limit left out.
     problems: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -244,23 +245,56 @@ def listed_entries(xml: bytes, base_url: str) -> tuple[list[tuple[str, float | N
 
 
 def select_pages(
-    urls: list[str], base_url: str, *, same_host: bool, limit: int
+    urls: list[str],
+    base_url: str,
+    *,
+    same_host: bool,
+    limit: int,
+    rank: Callable[[str], tuple[int, float]] | None = None,
 ) -> tuple[list[str], int]:
     """The pages to fetch: http(s), on the sitemap's host when ``same_host``, each once,
-    at most ``limit``; and how many were left out."""
+    at most ``limit`` (the lowest by ``rank``, else the first), in the listing's order;
+    and how many were left out."""
 
-    host = (urlsplit(base_url).hostname or "").lower()
-    kept: list[str] = []
-    seen: set[str] = set()
-    for url in urls:
-        parts = _split(url)
-        if parts is None or parts.scheme not in ("http", "https") or url in seen:
-            continue
-        if same_host and (parts.hostname or "").lower() != host:
-            continue
-        seen.add(url)
-        kept.append(url)
+    host = _host_of(base_url)
+    kept = [url for url in dict.fromkeys(urls) if _usable(url, host if same_host else None)]
+    if rank is not None and len(kept) > limit:
+        chosen = set(sorted(kept, key=rank)[:limit])
+        kept = [url for url in kept if url in chosen]
     return kept[:limit], len(urls) - len(kept[:limit])
+
+
+def _host_of(url: str) -> str | None:
+    parts = _split(url)
+    return None if parts is None else (parts.hostname or "").lower()
+
+
+def _usable(url: str, host: str | None) -> bool:
+    """A page the fetcher would try, on ``host`` (any when None)."""
+
+    return (host is None or _host_of(url) == host) and can_be_fetched(url)
+
+
+def _ranked(
+    indexed: Mapping[str, KnownPage],
+    tried: Mapping[str, float],
+    changed: Mapping[str, float | None],
+) -> Callable[[str], tuple[int, float]]:
+    """Which pages the limit goes to first: those not indexed yet; then the ones to look
+    at again, the longest unread first (a page that can't be read is one of them, not
+    first at every run); last, those the listing itself says haven't changed."""
+
+    def rank(url: str) -> tuple[int, float]:
+        page, last = indexed.get(url), tried.get(url)
+        if page is None:
+            return (0, 0.0) if last is None else (1, last)
+        at = page.uploaded_at
+        listed = changed.get(url)
+        if at is not None and listed is not None and listed <= at:
+            return 2, 0.0
+        return 1, max(at or 0.0, last or 0.0)
+
+    return rank
 
 
 def read_sitemap(
@@ -270,6 +304,8 @@ def read_sitemap(
     same_host: bool,
     limit: int,
     budget_seconds: float | None = None,
+    indexed: Mapping[str, KnownPage] | None = None,
+    tried: Mapping[str, float] | None = None,
 ) -> SitemapPages:
     """The pages ``url`` lists (one level of a sitemap index followed). A gzipped
     sitemap (``.xml.gz``) is read; a site's ``robots.txt`` — named, or found at the
@@ -277,8 +313,12 @@ def read_sitemap(
 
     ``budget_seconds`` bounds the whole read: each fetch has its own timeout, and an
     index of slow child sitemaps held a URL fetch slot for minutes. Children not
-    started in time are skipped (the pages already listed are kept)."""
+    started in time are skipped (the pages already listed are kept).
 
+    ``indexed`` and ``tried`` (``tried_pages``) say which pages the limit is spent on
+    first (``_ranked``): a site larger than the limit is complete after a few runs."""
+
+    indexed, tried = indexed or {}, tried or {}
     deadline = None if budget_seconds is None else time.monotonic() + budget_seconds
     listing = fetch(url)
     if _is_robots(listing.final_url):
@@ -298,36 +338,65 @@ def read_sitemap(
             children = _robots_sitemaps(_gunzipped(robots.content), robots.final_url)
             if not children:
                 raise
+    problems: list[tuple[str, str]] = []
+
+    def not_read(count: int, why: str) -> None:
+        logger.warning(
+            "Sitemap %s: %d child sitemap(s) not read: %s.",
+            loggable_url(listing.final_url),
+            count,
+            why,
+        )
+        problems.append((listing.final_url, f"{count} of its sitemaps not read: {why}"))
+
+    host = _host_of(listing.final_url)
     if same_host:
         # As for pages: a sitemap index (or robots.txt) on one site naming sitemaps on
         # others would have this server fetch whatever hosts it lists.
-        host = (urlsplit(listing.final_url).hostname or "").lower()
-        children = [
-            child
-            for child in children
-            if (parts := _split(child)) is not None and (parts.hostname or "").lower() == host
-        ]
-    problems: list[tuple[str, str]] = []
+        own = [child for child in children if _host_of(child) == host]
+        if len(own) < len(children):
+            not_read(len(children) - len(own), "on another site")
+        children = own
+    # Usable pages nobody has asked for yet: enough of them end the reading. Counting
+    # every entry instead, a first sitemap of known pages hid the new ones in the next.
+    unseen: set[str] = set()
+
+    def count_unseen(listed: list[tuple[str, float | None]]) -> None:
+        for address, _ in listed:
+            page = without_fragment(address)
+            if page not in indexed and page not in tried:
+                if page not in unseen and _usable(page, host if same_host else None):
+                    unseen.add(page)
+
+    count_unseen(entries)
     for position, child in enumerate(children[:MAX_CHILD_SITEMAPS]):
-        if len(entries) >= limit:
+        unread = len(children[:MAX_CHILD_SITEMAPS]) - position
+        if len(unseen) >= limit:
+            not_read(unread, f"the limit of {limit} pages was reached; add it again for the rest")
+            break
+        if len(entries) >= MAX_LISTED_ENTRIES:
+            not_read(unread, "too many pages are listed; add them by their own address")
             break
         if deadline is not None and time.monotonic() >= deadline:
-            unread = len(children[:MAX_CHILD_SITEMAPS]) - position
-            logger.warning(
-                "Sitemap %s: %d child sitemap(s) not read, out of time.",
-                loggable_url(listing.final_url),
-                unread,
-            )
-            problems.append((listing.final_url, f"{unread} of its sitemaps not read: out of time"))
+            not_read(unread, "out of time")
             break
         try:
-            more, _ = listed_entries(_gunzipped(fetch(child).content), child)
+            more, deeper = listed_entries(_gunzipped(fetch(child).content), child)
         except (DocumentError, OSError) as exc:
             logger.warning("Sitemap %s could not be read: %s", loggable_url(child), exc)
             # Not the error's text: the import status is shown to read-only keys.
             problems.append((child, "this sitemap could not be read"))
             continue
+        if deeper:
+            problems.append((child, "it lists sitemaps of its own, which were not read"))
+        more = more[: MAX_LISTED_ENTRIES - len(entries)]
         entries.extend(more)
+        count_unseen(more)
+    if len(children) > MAX_CHILD_SITEMAPS:
+        not_read(
+            len(children) - MAX_CHILD_SITEMAPS,
+            f"at most {MAX_CHILD_SITEMAPS} are; add them by their own address",
+        )
     # "/changelog#v2" and "/changelog#v1" are one page, changed when the later of them was.
     changed: dict[str, float | None] = {}
     for listed, when in entries:
@@ -335,7 +404,13 @@ def read_sitemap(
         changed[page] = max(filter(None, (when, changed.get(page))), default=None)
     # A page listed again counts as left out.
     pages = [without_fragment(listed) for listed, _ in entries]
-    selected, left_out = select_pages(pages, listing.final_url, same_host=same_host, limit=limit)
+    selected, left_out = select_pages(
+        pages,
+        listing.final_url,
+        same_host=same_host,
+        limit=limit,
+        rank=_ranked(indexed, tried, changed),
+    )
     chosen = set(selected)
     lastmods = {page: at for page, at in changed.items() if page in chosen and at is not None}
     return SitemapPages(selected, left_out, children[:MAX_CHILD_SITEMAPS], lastmods, problems)
@@ -492,6 +567,9 @@ class ImportStatus:
     begun: bool = False
     # The collection it imports into (counted in ``_pending`` until it finishes).
     collection: str = field(default="", repr=False)
+    # The pages it was given, and when each was asked for (``tried_pages``).
+    pages: Sequence[str] = field(default=(), repr=False)
+    tried: dict[str, float] = field(default_factory=dict, repr=False)
 
     @property
     def done(self) -> int:
@@ -524,6 +602,20 @@ def imports_of(workspace: str) -> list[ImportStatus]:
 
     with _pending_lock:
         return [status for status in reversed(_imports.values()) if status.workspace == workspace]
+
+
+def tried_pages(workspace: str) -> dict[str, float]:
+    """When ``workspace``'s remembered imports last asked for each page, indexed since or
+    not; one still going counts for all of its pages, which it is about to ask for."""
+
+    tried: dict[str, float] = {}
+    for status in reversed(imports_of(workspace)):
+        asked = dict(status.tried)
+        if status.finished_at is None:
+            asked = dict.fromkeys(status.pages, status.started_at) | asked
+        for page, at in asked.items():
+            tried[page] = max(at, tried.get(page, 0.0))
+    return tried
 
 
 def _remember(status: ImportStatus) -> None:
@@ -604,6 +696,7 @@ def start_page_import(
         total=len(pages),
         started_at=time.time(),
         collection=collection,
+        pages=tuple(pages),
     )
     for where, why in problems:
         status.note(where, why)
@@ -741,6 +834,7 @@ def _import_pages(
             except Exception as exc:  # noqa: BLE001 - one page's failure is its own
                 logger.warning("Sitemap page %s was not fetched: %s", loggable_url(url), exc)
                 status.note(url, str(exc)[:200] or type(exc).__name__)
+                status.tried[url] = time.time()
                 break
         else:  # every try found the indexing queue full: say so, like other failures
             status.note(url, "The indexing queue stayed full.")
@@ -750,6 +844,7 @@ def _import_pages(
                 break
             status.failed += 1
             continue
+        status.tried[url] = time.time()
         if before is not None and redirected_elsewhere(url, before.final_url, fetched.final_url):
             status.note(
                 url,

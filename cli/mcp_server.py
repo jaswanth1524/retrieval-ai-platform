@@ -1367,6 +1367,7 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
             if dry_run:
                 pages = found.get("pages") or []
                 lines = [f"{page.get('state')}  {page.get('url')}" for page in pages]
+                lines += found.get("notes") or []
                 return "\n".join([f"{len(urls)} page(s) listed:", *lines])
             return (
                 f"Adding {len(urls)} page(s) ({found.get('left_out', 0)} left out) as import "

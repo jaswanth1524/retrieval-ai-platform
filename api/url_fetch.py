@@ -279,6 +279,16 @@ def _validated(url: str) -> tuple[str, str, int]:
     return parts.scheme, host, port
 
 
+def can_be_fetched(url: str) -> bool:
+    """Whether the fetcher would try ``url`` at all (its form, not its host's address)."""
+
+    try:
+        _validated(url)
+    except UrlFetchError:
+        return False
+    return True
+
+
 class _Watchdog:
     """Shuts the fetch's connections down when the deadline passes.
 

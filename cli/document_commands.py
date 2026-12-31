@@ -775,6 +775,8 @@ def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                 print(json.dumps(added), file=out)
                 return 0
             pages = added.get("pages") or []
+            for note in added.get("notes") or []:
+                print(f"  {note}", file=out)
             for page in pages:
                 print(f"{page.get('state'):9} {page.get('url')}", file=out)
             counts = {
@@ -812,6 +814,8 @@ def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
             return 0
         for url in added.get("urls", []):
             print(f"queue {url}", file=out)
+        for note in added.get("notes") or []:
+            print(f"  {note}", file=out)
         print(
             f"{len(added.get('urls', []))} page(s) being added in the background "
             f"({added.get('left_out', 0)} left out); `docrag jobs` shows them",

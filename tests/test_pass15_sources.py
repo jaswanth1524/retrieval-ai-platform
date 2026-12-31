@@ -165,6 +165,7 @@ def test_a_sitemaps_pages_are_fetched_and_queued_in_the_background(
         "urls": ["https://example.com/a.txt", "https://example.com/b.txt"],
         "left_out": 2,
         "child_sitemaps": 0,
+        "notes": [],
     }
     wait_until(lambda: sorted(_listed(client)["filenames"]) == ["a.txt", "b.txt"])
     listing = _listed(client)

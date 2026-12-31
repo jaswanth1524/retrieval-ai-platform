@@ -77,6 +77,7 @@ from api.sitemap import (
     PageImport,
     read_sitemap,
     start_page_import,
+    tried_pages,
     without_fragment,
 )
 from api.storage import require_free_space, require_import_room
@@ -218,6 +219,16 @@ async def add_from_sitemap(
             same_host_redirects=request.same_host_redirects,
         )
 
+    read_index = functools.partial(
+        _names_and_sources,
+        repository,
+        settings,
+        queue.ingest_service.counter_mode,
+        raw_store,
+        queue.job_store,
+    )
+    # Which pages the limit goes to; read again below, as the listing can take a minute.
+    _, indexed = await run_in_threadpool(read_index)
     if not _url_fetch_slots.acquire(blocking=False):
         raise HTTPException(
             status_code=429,
@@ -232,17 +243,12 @@ async def add_from_sitemap(
             same_host=request.same_host,
             limit=limit,
             budget_seconds=SITEMAP_READ_BUDGET_FETCHES * float(settings.url_ingest_timeout_seconds),
+            indexed=indexed,
+            tried=tried_pages(workspace_of(settings)),
         )
     finally:
         _url_fetch_slots.release()
-    read_index = functools.partial(
-        _names_and_sources,
-        repository,
-        settings,
-        queue.ingest_service.counter_mode,
-        raw_store,
-        queue.job_store,
-    )
+    notes = [f"{loggable_url(where)}: {why}" for where, why in found.problems]
     known, indexed = await run_in_threadpool(read_index)
     if request.dry_run:
         return SitemapIngestResponse(
@@ -255,6 +261,7 @@ async def add_from_sitemap(
                 )
                 for url in found.urls
             ],
+            notes=notes,
         )
 
     def fetch_page(
@@ -298,6 +305,7 @@ async def add_from_sitemap(
         left_out=found.left_out,
         child_sitemaps=len(found.child_sitemaps),
         import_id=status.id,
+        notes=notes,
     )
 
 

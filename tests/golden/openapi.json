@@ -6711,6 +6711,14 @@
       "title": "Left Out",
       "type": "integer"
      },
+     "notes": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     },
      "pages": {
       "anyOf": [
        {

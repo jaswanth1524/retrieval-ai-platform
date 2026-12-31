@@ -1038,6 +1038,8 @@ export interface SitemapIngestResponse {
   urls: string[];
   left_out: number;
   child_sitemaps: number;
+  /** What wasn't read ("url: why"): sitemaps of an index that failed or were left out. */
+  notes?: string[];
   /** Follow it at GET /documents/sitemap-imports/{import_id}. */
   import_id?: string | null;
 }
