@@ -911,6 +911,16 @@ export const api = {
       workspace,
     }),
 
+  // Indexed again under the new name, the old one deleted last; the job names the new one.
+  renameDocument: (filename: string, newName: string, signal?: AbortSignal, workspace?: string) =>
+    request<DocumentJobAcceptedResponse>(`/documents/${documentPath(filename)}/rename`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson({ new_name: newName }),
+      signal,
+      workspace,
+    }),
+
   // Stops an ingest job that is still queued or hasn't written to the index yet (409 once
   // it has: point ids are deterministic, so a half-written document can't be rolled
   // back). The job then ends `failed` with `cancelled: true`; keep polling to see it.

@@ -74,6 +74,8 @@ interface CorpusPanelProps {
   /** Stop an upload or re-index that is waiting or hasn't started writing yet. */
   onCancelUpload?: (uploadId: string) => void;
   onReindex?: (filename: string) => void;
+  /** Another name for a document whose original is stored. */
+  onRename?: (filename: string, newName: string) => void;
   /** Re-index several documents at once (the bulk bar): one listing refresh at the end.
    *  Without it the bulk bar calls `onReindex` per document. */
   onReindexMany?: (filenames: string[]) => void;
@@ -189,6 +191,7 @@ function CorpusPanel({
   onDismissUpload,
   onCancelUpload,
   onReindex,
+  onRename,
   onReindexMany,
   onReindexAllStale,
   onSetTags,
@@ -877,6 +880,7 @@ function CorpusPanel({
             summarizeDisabled={summarizeDisabled}
             onOpenOriginal={onOpenOriginal}
             onReindex={onReindex}
+            onRename={onRename}
             onCancelUpload={onCancelUpload}
             onRetryUpload={onRetryUpload}
             onDismissUpload={onDismissUpload}

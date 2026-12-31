@@ -120,6 +120,16 @@ export function documentMutations({
     await refreshAfterIngest(workspace);
   };
 
+  // Its card carries the new name; the old one's goes with the listing read at the end.
+  const handleRename = async (filename: string, newName: string, workspace = getWorkspace()) => {
+    const id = newId();
+    setUploads((prev) => [...prev, { id, filename: newName, status: 'uploading', workspace }]);
+    await runIngestJob(id, newName, workspace, (signal) =>
+      api.renameDocument(filename, newName, signal, workspace),
+    );
+    await refreshAfterIngest(workspace);
+  };
+
   // An earlier original put back (RAW_DOCUMENT_VERSIONS): indexed like an upload of
   // those bytes, and the version it replaces is kept in its turn.
   const handleRestoreVersion = async (
@@ -306,6 +316,7 @@ export function documentMutations({
     handleAddSitemap,
     handleAddArchiveUrl,
     handleReindex,
+    handleRename,
     handleRestoreVersion,
     handleRefreshFromUrl,
     handleSetRefreshInterval,

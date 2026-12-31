@@ -3,6 +3,7 @@ import ConfirmInline from '../ConfirmInline';
 import OverflowMenu from '../OverflowMenu';
 import { useCompactActions } from '../../hooks/useCompactActions';
 import TagEditor from './TagEditor';
+import RenameForm from './RenameForm';
 import DocumentUsage from './DocumentUsage';
 import VersionHistory from './VersionHistory';
 import type { SavedAnswer } from '../../hooks/useChat';
@@ -33,6 +34,7 @@ interface DocumentCardProps {
   summarizeDisabled?: boolean;
   onOpenOriginal?: (filename: string) => void;
   onReindex?: (filename: string) => void;
+  onRename?: (filename: string, newName: string) => void;
   onCancelUpload?: (uploadId: string) => void;
   onRetryUpload?: (uploadId: string) => void;
   onDismissUpload?: (uploadId: string) => void;
@@ -89,6 +91,7 @@ const DocumentCard = memo(function DocumentCard({
   summarizeDisabled,
   onOpenOriginal,
   onReindex,
+  onRename,
   onCancelUpload,
   onRetryUpload,
   onDismissUpload,
@@ -103,6 +106,7 @@ const DocumentCard = memo(function DocumentCard({
 }: DocumentCardProps) {
   const compactActions = useCompactActions();
   const [showVersions, setShowVersions] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [resolving, setResolving] = useState<'confirm' | 'busy' | null>(null);
   // Read when opened: the answers citing it, as they were then.
   const [usage, setUsage] = useState<SavedAnswer[] | null>(null);
@@ -118,6 +122,15 @@ const DocumentCard = memo(function DocumentCard({
       ?.querySelector<HTMLElement>('.corpus-panel__remove, .overflow-menu__toggle')
       ?.focus();
   }, [confirming]);
+  const renamingBefore = useRef(false);
+  useEffect(() => {
+    if (renamingBefore.current && !renaming) {
+      cardRef.current
+        ?.querySelector<HTMLElement>('.corpus-panel__rename, .overflow-menu__toggle')
+        ?.focus();
+    }
+    renamingBefore.current = renaming;
+  }, [renaming]);
   return (
     <article
       ref={cardRef}
@@ -222,6 +235,16 @@ const DocumentCard = memo(function DocumentCard({
                         },
                       ]
                     : []),
+                  ...(card.hasOriginal && onRename
+                    ? [
+                        {
+                          label: 'Rename',
+                          onSelect: () => setRenaming(true),
+                          disabled,
+                          testId: 'corpus-menu-rename',
+                        },
+                      ]
+                    : []),
                   ...(!readOnly
                     ? [
                         {
@@ -305,6 +328,20 @@ const DocumentCard = memo(function DocumentCard({
                   }
                 >
                   ↻
+                </button>
+              )}
+              {card.hasOriginal && onRename && (
+                <button
+                  type="button"
+                  className="corpus-panel__read corpus-panel__rename"
+                  onClick={() => setRenaming((open) => !open)}
+                  disabled={disabled}
+                  aria-expanded={renaming}
+                  aria-label={`Rename ${card.filename}`}
+                  title="Give it another name"
+                  data-testid="corpus-rename"
+                >
+                  ✎
                 </button>
               )}
               {!readOnly && (
@@ -476,6 +513,14 @@ const DocumentCard = memo(function DocumentCard({
             style={card.pct > 0 ? { width: `${card.pct}%` } : undefined}
           />
         </div>
+      )}
+      {renaming && card.status === 'indexed' && onRename && (
+        <RenameForm
+          filename={card.filename}
+          disabled={disabled}
+          onRename={onRename}
+          onClose={() => setRenaming(false)}
+        />
       )}
       {showVersions && card.status === 'indexed' && onRestoreVersion && (
         <VersionHistory

@@ -630,7 +630,7 @@ export class MockApi {
     }
 
     // A name may have folders ("reports/q1.pdf", sent a segment at a time).
-    const documentRoute = /^\/documents\/(.+?)(?:\/(content|outline|reindex|tags|original|refresh-settings))?$/.exec(
+    const documentRoute = /^\/documents\/(.+?)(?:\/(content|outline|reindex|rename|tags|original|refresh-settings))?$/.exec(
       path,
     );
     if (documentRoute) {
@@ -703,6 +703,16 @@ export class MockApi {
       }
       if (action === 'reindex' && method === 'POST') {
         return this.json(route, 202, this.startJob(filename));
+      }
+      if (action === 'rename' && method === 'POST') {
+        const { new_name: newName } = JSON.parse(request.postData() ?? '{}') as { new_name: string };
+        if (this.documents.includes(newName)) {
+          return this.configured(route, 409, {
+            detail: `There is already a document named '${newName}'; nothing changed.`,
+          });
+        }
+        this.documents = this.documents.filter((name) => name !== filename);
+        return this.json(route, 202, this.startJob(newName));
       }
       if (action === 'original' && method === 'GET') {
         const original = this.originals[filename];

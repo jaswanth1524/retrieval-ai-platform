@@ -269,6 +269,7 @@ function App() {
     handleDismissUpload,
     handleCancelUpload,
     handleReindex,
+    handleRename,
     handleRefreshFromUrl,
     handleSetRefreshInterval,
     handleRestoreVersion,
@@ -396,6 +397,7 @@ function App() {
       restoreVersion: (filename: string, version: string) =>
         void handleRestoreVersion(filename, version, workspace),
       reindex: (filename: string) => void handleReindex(filename, workspace),
+      rename: (filename: string, newName: string) => void handleRename(filename, newName, workspace),
       reindexMany: (filenames: string[]) => void handleReindexMany(filenames, workspace),
     }),
     [
@@ -405,6 +407,7 @@ function App() {
       handleSetRefreshInterval,
       handleRestoreVersion,
       handleReindex,
+      handleRename,
       handleReindexMany,
       workspace,
     ],
@@ -1467,6 +1470,7 @@ function App() {
             onDismissUpload: handleDismissUpload,
             onCancelUpload: readOnly ? undefined : handleCancelUpload,
             onReindex: config?.raw_documents_enabled && !readOnly ? here.reindex : undefined,
+            onRename: config?.raw_documents_enabled && !readOnly ? here.rename : undefined,
             onReindexMany: config?.raw_documents_enabled && !readOnly ? here.reindexMany : undefined,
             onReindexAllStale:
               config?.raw_documents_enabled && !readOnly ? handleReindexAllStale : undefined,
