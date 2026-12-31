@@ -11,6 +11,7 @@ export interface ReadinessResponse {
   status: 'ok' | 'degraded' | 'warming';
   qdrant: boolean;
   generation_provider: boolean;
+  llm_model_missing?: string | null;
   llm_provider: string;
   /** False when the index was built for another embedding setup (questions get 409). */
   index_compatible?: boolean;

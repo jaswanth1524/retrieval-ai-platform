@@ -6,7 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from qdrant_client import QdrantClient
 
 from api.admission import QuestionSlots
@@ -41,8 +41,10 @@ from api.jobs import IngestBacklog, JobStore
 from api.keys import KeyGrant
 from api.pipeline import IngestService, RagPipeline
 from api.query_log import QueryLogStore
+from api.rate_limit import retry_after_seconds
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
+from api.request_guard import charge_rate_limit
 from api.settings import AppSettings
 from api.summarize import DocumentSummarizer
 from api.tracing import TraceStore
@@ -166,10 +168,24 @@ def _workspace_settings(
     return chosen
 
 
+def charge_runs(http_request: Request, runs: int, counted: str) -> None:
+    """429 unless RATE_LIMIT_PER_MINUTE has room for ``runs`` searches or model calls
+    (the guard charged one already); ``counted`` says what was counted."""
+
+    wait = charge_rate_limit(http_request.scope, runs - 1)
+    if wait > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many requests: {counted}.",
+            headers={"Retry-After": str(retry_after_seconds(wait))},
+        )
+
+
 WorkspaceSpanner = Callable[[list[str]], list[tuple[str, AppSettings]]]
 
 
 def workspace_spanner(
+    http_request: Request,
     settings: Annotated[AppSettings, Depends(get_app_settings)],
     client: Annotated[QdrantClient, Depends(get_qdrant_client)],
     store: Annotated[WorkspaceSettingsStore, Depends(get_workspace_settings_store)],
@@ -178,7 +194,13 @@ def workspace_spanner(
     """What checks a request's ``workspaces`` (search or answer across workspaces) and
     gives each with its settings; called only when the request names some."""
 
-    return lambda names: _workspace_settings(names, settings, client, store, grant)
+    def span(names: list[str]) -> list[tuple[str, AppSettings]]:
+        found = _workspace_settings(names, settings, client, store, grant)
+        # Each is a search of its own; ten of them counted as one request.
+        charge_runs(http_request, len(found), "a question counts each workspace it searches")
+        return found
+
+    return span
 
 
 WorkspaceSpannerDep = Annotated[WorkspaceSpanner, Depends(workspace_spanner)]

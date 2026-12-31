@@ -50,9 +50,7 @@ from api.pipeline import (
     timings_dict,
 )
 from api.qdrant_schema import WorkspaceGoneError
-from api.rate_limit import retry_after_seconds
 from api.repository import PassageFilter
-from api.request_guard import charge_rate_limit
 from api.reranking import RerankedChunk
 from api.routes.deps import (
     DocumentSummarizerDep,
@@ -62,6 +60,7 @@ from api.routes.deps import (
     TraceOwnerDep,
     TraceStoreDep,
     WorkspaceSpannerDep,
+    charge_runs,
 )
 from api.routes.responses import (
     history_messages,
@@ -370,19 +369,6 @@ def charge_batch(http_request: Request, questions: Sequence[str]) -> None:
     guard charged the request one token, and a batch of 20 is 20 model calls."""
 
     charge_runs(http_request, len(questions), "a batch counts each of its questions")
-
-
-def charge_runs(http_request: Request, runs: int, counted: str) -> None:
-    """429 unless RATE_LIMIT_PER_MINUTE has room for ``runs`` searches or model calls
-    (the guard charged one already); ``counted`` says what was counted."""
-
-    wait = charge_rate_limit(http_request.scope, runs - 1)
-    if wait > 0:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Too many requests: {counted}.",
-            headers={"Retry-After": str(retry_after_seconds(wait))},
-        )
 
 
 def check_question_text(question: str) -> None:

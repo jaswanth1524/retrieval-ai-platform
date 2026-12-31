@@ -20,10 +20,9 @@ from api.passage_selection import recency_ordered, without_recency_for_the_past
 from api.pipeline import AnswerOverrides, RagPipeline
 from api.qdrant_schema import EmbeddingModelMismatchError
 from api.reranking import RerankedChunk
-from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep
+from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep, charge_runs
 from api.routes.questions import (
     _watch_disconnect,
-    charge_runs,
     check_question_text,
     passage_narrowing,
     question_slot,

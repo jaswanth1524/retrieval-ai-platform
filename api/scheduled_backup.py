@@ -275,6 +275,32 @@ def _modified_at(backups: list[Path]) -> float | None:
     return None
 
 
+def _no_room(target: WorkspaceTarget, directory: Path) -> str | None:
+    """Why the next backup won't fit, or None: one that didn't filled the disk for
+    everything else, then tried again every pass. Judged by the originals' size, or by
+    the backup before it (originals compress) with a quarter to spare."""
+
+    free = free_bytes(directory)
+    if free is None or target.raw_store is None:
+        return None
+    store = target.raw_store
+    needed = sum(
+        (store.size(name) or 0) + sum(version.size for version in store.versions(name))
+        for name in store.stored_names()
+    )
+    earlier = backups_in(directory)
+    if earlier:
+        with contextlib.suppress(OSError):
+            needed = min(needed, earlier[-1].stat().st_size * 5 // 4)
+    room = free - int(target.settings.min_free_bytes)
+    if room >= needed:
+        return None
+    return (
+        f"the backup needs about {needed / 1e6:,.0f} MB and {max(room, 0) / 1e6:,.0f} MB "
+        f"can be used in {directory}"
+    )
+
+
 class ScheduledBackup(BackgroundLoop):
     """The background loop; ``run_once`` is one pass (tests call it directly)."""
 
@@ -540,7 +566,7 @@ class ScheduledBackup(BackgroundLoop):
         low = low_on_space(target.settings, directory)
         if low is not None:
             raise OSError(low)
-        short = self._no_room(target, directory)
+        short = _no_room(target, directory)
         if short is not None:
             raise OSError(short)
         # What is indexed now: a listing cached from before a wiped collection showed
@@ -607,31 +633,6 @@ class ScheduledBackup(BackgroundLoop):
             check,
         )
         return final
-
-    def _no_room(self, target: WorkspaceTarget, directory: Path) -> str | None:
-        """Why the next backup won't fit, or None: one that didn't filled the disk for
-        everything else, then tried again every pass. Judged by the originals' size, or by
-        the backup before it (originals compress) with a quarter to spare."""
-
-        free = free_bytes(directory)
-        if free is None or target.raw_store is None:
-            return None
-        store = target.raw_store
-        needed = sum(
-            (store.size(name) or 0) + sum(version.size for version in store.versions(name))
-            for name in store.stored_names()
-        )
-        earlier = backups_in(directory)
-        if earlier:
-            with contextlib.suppress(OSError):
-                needed = min(needed, earlier[-1].stat().st_size * 5 // 4)
-        room = free - int(target.settings.min_free_bytes)
-        if room >= needed:
-            return None
-        return (
-            f"the backup needs about {needed / 1e6:,.0f} MB and {max(room, 0) / 1e6:,.0f} MB "
-            f"can be used in {directory}"
-        )
 
     def _finish(self, target: WorkspaceTarget, name: str, backup: Path) -> None:
         """Drill a backup that otherwise checked out, then note how this attempt went.

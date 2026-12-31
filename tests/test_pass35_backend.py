@@ -110,6 +110,7 @@ def test_two_backups_in_one_second_both_survive(
         _clock=lambda: 1_700_000_000.0,
         _repository=SimpleNamespace(forget_listing=lambda settings: None),
         _feedback_store=None,
+        _own_settings=None,
     )
     target = SimpleNamespace(settings=make_test_settings(), raw_store=None)
     for _ in range(2):

@@ -20,6 +20,7 @@ from api.dependencies import (
 )
 from api.documents import SUPPORTED_EXTENSIONS
 from api.model_health import ModelHealth
+from api.provider_health import missing_ollama_model
 from api.qdrant_schema import index_compatibility
 from api.routes.deps import OllamaCheckDep, QdrantCheckDep, QdrantClientDep
 from api.routes.questions import allowed_request_providers
@@ -140,6 +141,9 @@ def register(app: FastAPI) -> None:
     # token — so a burst of slow questions holding every token failed the healthcheck.
     _readiness: dict[tuple[int, ...], tuple[float, int, dict[str, Any]]] = {}
     _readiness_lock = threading.Lock()
+    # Held while probing: callers arriving meanwhile wait for that answer instead of each
+    # asking Qdrant and Ollama themselves (40 at once, with a slow one).
+    _probing = threading.Lock()
 
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
@@ -175,10 +179,17 @@ def register(app: FastAPI) -> None:
             cached = _readiness.get(key)
             if cached is not None and time.monotonic() - cached[0] < READINESS_CACHE_SECONDS:
                 return JSONResponse(status_code=cached[1], content=cached[2])
-        response = _readiness_now(settings, check_qdrant, qdrant_client, check_ollama)
-        with _readiness_lock:
-            _readiness.clear()  # one app's settings and probes: only the latest matters
-            _readiness[key] = (time.monotonic(), response[0], response[1])
+        asked = time.monotonic()
+        with _probing:
+            with _readiness_lock:
+                cached = _readiness.get(key)
+            # Finished after this request came in, however long ago its own turn is.
+            if cached is not None and cached[0] >= asked:
+                return JSONResponse(status_code=cached[1], content=cached[2])
+            response = _readiness_now(settings, check_qdrant, qdrant_client, check_ollama)
+            with _readiness_lock:
+                _readiness.clear()  # one app's settings and probes: only the latest matters
+                _readiness[key] = (time.monotonic(), response[0], response[1])
         return JSONResponse(status_code=response[0], content=response[1])
 
     def _readiness_now(
@@ -214,6 +225,9 @@ def register(app: FastAPI) -> None:
             status="ok" if ready else ("degraded" if problem else "warming"),
             qdrant=qdrant_ok,
             generation_provider=provider_ok,
+            llm_model_missing=(
+                missing_ollama_model(settings) if provider == "ollama" and provider_ok else None
+            ),
             llm_provider=settings.llm_provider,
             index_compatible=index_detail is None,
             index_detail=index_detail,

@@ -12,6 +12,8 @@ interface ServerNoticesProps {
   servicesDown?: ServiceDown[];
   /** The generation provider's name ("ollama"), for the notice. */
   llmProvider?: string;
+  /** The language model Ollama is up without. */
+  missingModel?: string | null;
   updatedTo: string | null;
   /** Workspaces are on: the index check covers the default workspace only. */
   workspacesEnabled?: boolean;
@@ -32,6 +34,7 @@ function ServerNotices({
   warmingModels = [],
   servicesDown = [],
   llmProvider,
+  missingModel,
   updatedTo,
   workspacesEnabled,
   onReload,
@@ -41,6 +44,7 @@ function ServerNotices({
   if (
     !indexProblem &&
     !updatedTo &&
+    !missingModel &&
     failedModels.length === 0 &&
     loading.length === 0 &&
     servicesDown.length === 0
@@ -64,6 +68,17 @@ function ServerNotices({
           <p className="server-notice__title">
             The server can’t reach its language model{llmProvider ? ` (${llmProvider})` : ''}:
             answers fail, but passage search still works.
+          </p>
+        </div>
+      )}
+      {missingModel && (
+        <div className="server-notice server-notice--bad" role="alert" data-testid="llm-missing">
+          <p className="server-notice__title">
+            Ollama has no {missingModel}: answers fail until it is downloaded.
+          </p>
+          <p className="server-notice__body">
+            On the machine Ollama runs on: <code>ollama pull {missingModel}</code>. With Docker
+            Compose’s own Ollama: <code>docker compose exec ollama ollama pull {missingModel}</code>
           </p>
         </div>
       )}

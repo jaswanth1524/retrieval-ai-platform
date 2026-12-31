@@ -1584,6 +1584,7 @@ function App() {
           warmingModels,
           servicesDown,
           llmProvider: readiness?.llm_provider,
+          missingModel: readiness?.llm_model_missing ?? null,
           updatedTo,
           workspacesEnabled,
           onReload: reloadPage,

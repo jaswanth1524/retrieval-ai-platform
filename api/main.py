@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import mimetypes
 import threading
@@ -20,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api import otel
 from api.audit import audit, set_audit_store
 from api.auto_reindex import StaleReindexer
+from api.background import BackgroundLoop
 from api.batch_jobs import batch_job_store
 from api.chunking import TokenCounter
 from api.dependencies import (
@@ -496,13 +498,18 @@ def start_folder_watcher(settings: AppSettings, source: WatchSource | None = Non
     settings = target
     # What its documents are marked as indexed from: only those are its to delete.
     folder = source.label if source is not None else str(Path(settings.watch_dir).resolve())
-    service = IngestService(
-        repository,
-        get_embedding_provider(),
-        settings,
-        get_token_counter(),
-        watched_from=folder,
-    )
+
+    @functools.cache
+    def service() -> IngestService:
+        # Made for the first file, on the watcher's thread: it needs the embedding models,
+        # and loading them here kept the whole server from answering meanwhile.
+        return IngestService(
+            repository,
+            get_embedding_provider(),
+            settings,
+            get_token_counter(),
+            watched_from=folder,
+        )
 
     def list_indexed() -> dict[str, float | None]:
         metadata = repository.filename_metadata(settings)
@@ -531,7 +538,7 @@ def start_folder_watcher(settings: AppSettings, source: WatchSource | None = Non
             # FilenameConflictError is logged by the watcher and the file skipped.
             refuse_near_duplicate_name(filename, known_filenames(repository, settings))
         queue = IngestQueue(
-            get_ingest_job_store(), get_ingest_executor(), get_ingest_backlog(), service
+            get_ingest_job_store(), get_ingest_executor(), get_ingest_backlog(), service()
         )
         accepted = queue.enqueue(
             filename=filename,
@@ -1198,6 +1205,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Their threads would go on calling the model while the executors shut down.
         batch_job_store().abort()
         extraction_store().abort()
+        # All told first, then waited for: each may take its join timeout to finish what
+        # it is doing, and one after another they outlasted Docker's ten seconds.
+        loops: list[BackgroundLoop | None] = [backup, schedules, refresher, reindexer, *watchers]
+        for loop in loops:
+            if loop is not None:
+                loop.request_stop()
         if backup is not None:
             backup.stop()
             backup_enabled.set(0)

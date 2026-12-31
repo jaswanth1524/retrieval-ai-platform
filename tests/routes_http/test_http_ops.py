@@ -65,6 +65,7 @@ def test_health_ready_returns_ok_when_qdrant_and_provider_are_reachable(
         "status": "ok",
         "qdrant": True,
         "generation_provider": True,
+        "llm_model_missing": None,
         "llm_provider": "ollama",
         "index_compatible": True,
         "index_detail": None,

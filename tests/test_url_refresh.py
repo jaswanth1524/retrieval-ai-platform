@@ -186,6 +186,9 @@ def test_the_app_starts_the_refresher_only_when_url_ingest_is_on(
     started: list[AppSettings] = []
 
     class Recorded:
+        def request_stop(self) -> None:
+            pass
+
         def stop(self) -> None:
             started.append(None)  # type: ignore[arg-type]
 

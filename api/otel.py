@@ -118,6 +118,20 @@ def keep_query_names(span: Any) -> None:
         span.set_attribute("url.query", "&".join(dict.fromkeys(names)))
 
 
+@contextlib.contextmanager
+def untraced() -> Iterator[None]:
+    """No span for the HTTP requests inside: for an address that is a secret itself (a
+    webhook's path), which the span would carry to the collector."""
+
+    if _tracer is None:
+        yield
+        return
+    from opentelemetry.instrumentation.utils import suppress_http_instrumentation
+
+    with suppress_http_instrumentation():
+        yield
+
+
 def _without_query(span: Any, request: Any) -> None:
     """The httpx span's URL without its query string or credentials."""
 

@@ -1125,6 +1125,8 @@ def index_status_text(client: DocragClient) -> str:
         f"model {ready.get('llm_provider')} "
         f"{'reachable' if ready.get('generation_provider') else 'NOT reachable'})"
     ]
+    if missing := ready.get("llm_model_missing"):
+        lines.append(f"Ollama has no {missing}: answers fail until it is pulled.")
     if not ready.get("index_compatible", True):
         lines.append(f"Index: incompatible — {ready.get('index_detail') or 're-ingest needed'}")
     failed_models = [

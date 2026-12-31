@@ -160,6 +160,9 @@ class ReadinessResponse(BaseModel):
     qdrant: bool
     generation_provider: bool
     llm_provider: str
+    # LLM_MODEL when Ollama is up but hasn't pulled it: questions fail until it is.
+    # `status` leaves it out, as another provider may still be picked per question.
+    llm_model_missing: str | None = None
     # False when the collection was built for another embedding setup: questions and
     # uploads are refused (409) while listing, export and delete still work. Not part
     # of `status` — the app is up, and the UI is how the operator recovers.

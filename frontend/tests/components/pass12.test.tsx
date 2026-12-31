@@ -182,6 +182,19 @@ describe('server notices', () => {
     expect(screen.getByTestId('qdrant-down')).toHaveTextContent('vector store');
     expect(screen.getByTestId('llm-down')).toHaveTextContent('(ollama)');
   });
+
+  it('say which model Ollama has yet to download, and how', () => {
+    render(
+      <ServerNotices
+        indexProblem={null}
+        missingModel="llama3.1:8b"
+        updatedTo={null}
+        onReload={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('llm-missing')).toHaveTextContent('Ollama has no llama3.1:8b');
+    expect(screen.getByTestId('llm-missing')).toHaveTextContent('ollama pull llama3.1:8b');
+  });
 });
 
 describe('server activity', () => {

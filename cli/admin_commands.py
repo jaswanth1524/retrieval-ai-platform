@@ -81,6 +81,8 @@ def cmd_status(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             "models: " + ", ".join(f"{name} {state}" for name, state in sorted(models.items())),
             file=out,
         )
+    if missing := ready.get("llm_model_missing"):
+        print(f"Ollama has no {missing}: run `ollama pull {missing}`", file=out)
     if ready.get("index_detail"):
         print(f"index: {ready['index_detail']}", file=out)
     print(f"documents: {len(listing.get('filenames', []))}", file=out)

@@ -23,12 +23,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from api.keys import KeyGrant
-from api.llm import is_ollama_model, loaded_ollama_model
+from api.llm import loaded_ollama_model
 from api.parse_isolation import OCR_PARSE_MEMORY_MB
 from api.parsers.image import ocr_available
 from api.parsers.ocr_text import ocr_install_hint
+from api.provider_health import is_pulled
 from api.repository import IndexSize
 from api.settings import AppSettings
+from api.settings_unused import unused_settings
 from api.storage import enabled_store_directories
 
 # What the models hold resident, measured (docs/history/PASSES.md: the int8 reranker peaks around
@@ -137,10 +139,6 @@ def _capped_finding(context: int, asked: int) -> Finding | None:
     )
 
 
-def _is_pulled(wanted: str, pulled: list[str]) -> bool:
-    return any(is_ollama_model(wanted, name) for name in pulled)
-
-
 def _device(path: Path) -> int | None:
     for candidate in (path, *path.parents):
         try:
@@ -210,6 +208,7 @@ def diagnose(
             )
         )
 
+    found += [Finding("note", each.setting, each.message) for each in unused_settings(settings)]
     if settings.backup_dir and not settings.raw_document_dir:
         found.append(
             Finding(
@@ -391,7 +390,7 @@ def diagnose(
     if settings.llm_provider == "ollama":
         pulled = (ollama_models or _ollama_models)(settings)
         wanted = settings.llm_model.strip()
-        if pulled is not None and wanted and not _is_pulled(wanted, pulled):
+        if pulled is not None and wanted and not is_pulled(wanted, pulled):
             found.append(
                 Finding(
                     "warning",

@@ -42,8 +42,8 @@ from api.routes.deps import (
     SettingsDep,
     TraceOwnerDep,
     VectorRepositoryDep,
+    charge_runs,
 )
-from api.routes.questions import charge_runs
 from api.schemas import (
     CitationResponse,
     ExtractedValueResponse,

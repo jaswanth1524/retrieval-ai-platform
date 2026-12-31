@@ -5118,6 +5118,17 @@
        }
       ]
      },
+     "llm_model_missing": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Llm Model Missing"
+     },
      "llm_provider": {
       "title": "Llm Provider",
       "type": "string"

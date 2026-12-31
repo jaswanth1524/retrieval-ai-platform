@@ -15,6 +15,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from api.settings_unused import unused_settings
+
 # The schema's cap on documents per summary request (api/schemas.py imports it).
 SUMMARY_DOCUMENTS_LIMIT = 10
 
@@ -1153,22 +1155,14 @@ class AppSettings(BaseSettings):
                 limit,
                 self.dense_embedding_model,
             )
-        if self.raw_document_versions and not self.raw_document_dir:
-            log.warning(
-                "RAW_DOCUMENT_VERSIONS=%d has no effect without RAW_DOCUMENT_DIR.",
-                self.raw_document_versions,
-            )
+        for unused in unused_settings(self):
+            log.warning("%s", unused.message)
         if self.backup_dir and not self.raw_document_dir:
             # A backup carries the originals; without them it holds only the manifest
             # and feedback, and a restore has nothing to index.
             log.warning(
                 "BACKUP_DIR without RAW_DOCUMENT_DIR: backups hold no documents to restore."
             )
-        if self.auto_reindex_stale and not self.raw_document_dir:
-            # Re-indexing reads each document's stored original.
-            log.warning("AUTO_REINDEX_STALE has no effect without RAW_DOCUMENT_DIR.")
-        if self.url_refresh_interval_minutes and not self.url_ingest_enabled:
-            log.warning("URL_REFRESH_INTERVAL_MINUTES has no effect without URL_INGEST_ENABLED.")
         return self
 
     @property
