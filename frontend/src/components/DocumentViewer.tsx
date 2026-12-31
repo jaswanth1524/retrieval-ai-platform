@@ -157,6 +157,8 @@ function DocumentViewer({
   const original = useOriginalPreview(filename, mode === 'original', workspace);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Counts "Try again" presses: a failed load used to leave only closing the viewer.
+  const [attempt, setAttempt] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const targetRef = useRef<HTMLDivElement>(null);
   // Which chunkId the viewer last auto-scrolled to. Compared against the current
@@ -245,7 +247,7 @@ function DocumentViewer({
     const started = controllerRef.current;
     return () => started?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filename, chunkId, workspace]);
+  }, [filename, chunkId, workspace, attempt]);
 
   // Same hook the command palette and settings modal use. This component declared
   // role="dialog" aria-modal="true" while only handling Escape — no focus moved in on
@@ -747,7 +749,29 @@ function DocumentViewer({
           hidden={mode === 'original'}
           onScroll={rememberPlace}
         >
-          {error && <p className="document-viewer__error" role="alert">{error}</p>}
+          {error && (
+            <p className="document-viewer__error" role="alert">
+              {error}{' '}
+              {/* With passages on screen, the button that failed is the one to press. */}
+              {chunks === null && (
+                <button
+                  type="button"
+                  className="document-viewer__pdf-keys-back"
+                  onClick={() => {
+                    // The button goes with its message: the focus stays in the viewer.
+                    if (bodyRef.current) {
+                      bodyRef.current.tabIndex = -1;
+                      bodyRef.current.focus();
+                    }
+                    setAttempt((count) => count + 1);
+                  }}
+                  data-testid="viewer-retry"
+                >
+                  Try again
+                </button>
+              )}
+            </p>
+          )}
           {!error && chunks === null && <SkeletonRows rows={6} />}
           {/* Chunk ids hash the chunk text, so a re-index or re-upload since the answer
               leaves the citation pointing at a passage that no longer exists. Opening at

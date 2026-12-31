@@ -138,6 +138,22 @@ describe('DocumentViewer', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('nope');
   });
 
+  it('tries again after a failed load, at the same passage, keeping the keyboard inside', async () => {
+    getContentMock.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+    getContentMock.mockResolvedValue(CONTENT);
+    render(<DocumentViewer filename="guide.md" chunkId="c2" onClose={vi.fn()} />);
+    await userEvent.click(await screen.findByTestId('viewer-retry'));
+    // Still down: said again, with the button again.
+    await userEvent.click(await screen.findByTestId('viewer-retry'));
+
+    await waitFor(() => expect(screen.getAllByTestId('viewer-chunk')).toHaveLength(2));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('viewer-retry')).toBeNull();
+    expect(getContentMock).toHaveBeenCalledTimes(3);
+    expect(getContentMock.mock.calls[2][2]).toEqual(getContentMock.mock.calls[0][2]);
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+  });
+
   describe('windowing on a large document', { timeout: 15_000 }, () => {
     const BIG_CONTENT = {
       filename: 'big.md',
@@ -204,6 +220,8 @@ describe('DocumentViewer', () => {
       failNext = true;
       await userEvent.click(screen.getByTestId('viewer-load-earlier'));
       await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+      // Its own button is the retry; one that loads the document again would lose the place.
+      expect(screen.queryByTestId('viewer-retry')).toBeNull();
       await userEvent.click(screen.getByTestId('viewer-load-earlier'));
       await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     });
