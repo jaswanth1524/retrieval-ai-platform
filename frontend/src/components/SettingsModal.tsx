@@ -577,7 +577,7 @@ function SettingsModal({
               <summary className="mono">Administration</summary>
               {adminOpen && (
                 <SettingsDrafts value={drafts}>
-                  <AdminTools onRestored={onRestored} />
+                  <AdminTools config={config} onRestored={onRestored} />
                 </SettingsDrafts>
               )}
             </details>

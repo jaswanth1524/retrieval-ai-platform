@@ -277,6 +277,35 @@
   font-weight: 600;
 }
 
+.settings__features {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings__features li {
+  display: grid;
+  gap: 2px;
+}
+
+.settings__feature-needs {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.settings__features code {
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--sunk);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .settings__admin-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

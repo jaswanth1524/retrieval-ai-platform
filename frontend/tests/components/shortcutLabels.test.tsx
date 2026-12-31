@@ -17,7 +17,7 @@ it('the index notice names Ctrl off Apple devices, and ⌘ on them', async () =>
     vi.resetModules();
     const { default: ServerNotices } = await import('../../src/components/ServerNotices');
     const { unmount } = render(
-      <ServerNotices indexProblem={{ detail: 'Another model.', originalsKept: true }} onReload={vi.fn()} />,
+      <ServerNotices indexProblem={{ detail: 'Another model.', originalsKept: true }} updatedTo={null} onReload={vi.fn()} />,
     );
     expect(screen.getByText(/In this app:/)).toHaveTextContent(
       `In this app: ${key} → “Download a backup of all documents”, delete every document, then ${key} →`,
