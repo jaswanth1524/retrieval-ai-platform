@@ -180,6 +180,22 @@
   white-space: nowrap;
 }
 
+.composer__popover-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer__popover-more {
+  flex-shrink: 0;
+  margin: 4px 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--ink);
+}
+
 .composer__popover-note {
   margin: 2px 8px 4px;
   font-size: 11px;

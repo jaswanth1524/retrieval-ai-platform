@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { endOfDayFromDateInput, fromDateInput, toDateInput } from '../utils/dates';
 import { MAX_SCOPE_FILENAMES } from '../utils/limits';
 import { SCOPE_PRESET_NAME_MAX_CHARS, type ScopePreset } from '../utils/scopePresets';
@@ -8,6 +8,9 @@ import Icon from './Icon';
 // MAX_TAGS_PER_DOCUMENT and REQUEST_FILENAMES_MAX): one more was a 422 on every
 // question and every passage search, with nothing saying why.
 const MAX_SCOPE_TAGS = 20;
+
+// Files drawn at a time: with thousands, opening the list and every tick redrew them all.
+const FILES_AT_A_TIME = 200;
 
 function pageInput(value: string): number | undefined {
   const parsed = Number.parseInt(value, 10);
@@ -99,7 +102,7 @@ export default function ScopePopover({
   // unselectable (the checkbox list is the only way to remove it from scope), so a
   // selected filename always stays visible regardless of match.
   const trimmedScopeQuery = scopeQuery.trim().toLowerCase();
-  const visibleFilenames =
+  const matchingFilenames =
     trimmedScopeQuery === ''
       ? indexedFilenames
       : indexedFilenames.filter(
@@ -107,6 +110,38 @@ export default function ScopePopover({
             filename.toLowerCase().includes(trimmedScopeQuery) ||
             selectedFileSet.has(filename),
         );
+  // The files selected when the list was opened (or filtered) lead it. Not as they are
+  // ticked: the rows would move under the pointer.
+  const [leading, setLeading] = useState(selectedFileSet);
+  const [fileLimit, setFileLimit] = useState(FILES_AT_A_TIME);
+  const orderedFilenames = [
+    ...matchingFilenames.filter((filename) => leading.has(filename)),
+    ...matchingFilenames.filter((filename) => !leading.has(filename)),
+  ];
+  const visibleFilenames = orderedFilenames.filter(
+    (filename, index) => index < leading.size + fileLimit || selectedFileSet.has(filename),
+  );
+  const notShown = orderedFilenames.length - visibleFilenames.length;
+  const filter = (query: string) => {
+    setScopeQuery(query);
+    setLeading(selectedFileSet);
+    setFileLimit(FILES_AT_A_TIME);
+  };
+  // After "Show more": on from the first new file (the button moves down, or goes).
+  const goOnFromRef = useRef<string | null>(null);
+  const filesRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const name = goOnFromRef.current;
+    goOnFromRef.current = null;
+    if (name === null) return;
+    const row = [...(filesRef.current?.children ?? [])].find((each) => each.textContent === name);
+    row?.querySelector('input')?.focus();
+  }, [fileLimit]);
+  const showMore = () => {
+    const drawn = new Set(visibleFilenames);
+    goOnFromRef.current = orderedFilenames.find((filename) => !drawn.has(filename)) ?? null;
+    setFileLimit((limit) => limit + FILES_AT_A_TIME);
+  };
 
   const tagsFull = selectedTags.length >= MAX_SCOPE_TAGS;
   const filenamesFull = selectedFilenames.length >= MAX_SCOPE_FILENAMES;
@@ -208,7 +243,7 @@ export default function ScopePopover({
           placeholder="Filter documents…"
           aria-label="Filter documents"
           value={scopeQuery}
-          onChange={(event) => setScopeQuery(event.target.value)}
+          onChange={(event) => filter(event.target.value)}
           data-testid="composer-scope-search"
         />
       )}
@@ -326,17 +361,24 @@ export default function ScopePopover({
           />
         </label>
       )}
-      {visibleFilenames.map((filename) => (
-        <label key={filename} className="composer__popover-item" data-testid="scope-item">
-          <input
-            type="checkbox"
-            checked={selectedFileSet.has(filename)}
-            disabled={filenamesFull && !selectedFileSet.has(filename)}
-            onChange={() => toggleFilename(filename)}
-          />
-          <span className="composer__popover-filename mono">{filename}</span>
-        </label>
-      ))}
+      <div className="composer__popover-files" ref={filesRef}>
+        {visibleFilenames.map((filename) => (
+          <label key={filename} className="composer__popover-item" data-testid="scope-item">
+            <input
+              type="checkbox"
+              checked={selectedFileSet.has(filename)}
+              disabled={filenamesFull && !selectedFileSet.has(filename)}
+              onChange={() => toggleFilename(filename)}
+            />
+            <span className="composer__popover-filename mono">{filename}</span>
+          </label>
+        ))}
+      </div>
+      {notShown > 0 && (
+        <button type="button" className="composer__popover-more" onClick={showMore} data-testid="scope-more">
+          Show {Math.min(FILES_AT_A_TIME, notShown)} more ({notShown} not shown)
+        </button>
+      )}
     </div>
   );
 }
