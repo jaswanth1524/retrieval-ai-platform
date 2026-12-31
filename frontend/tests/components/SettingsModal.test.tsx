@@ -218,4 +218,16 @@ describe('SettingsModal', () => {
 
     expect(screen.getByTestId('settings-modal').contains(document.activeElement)).toBe(true);
   });
+
+  it('shows a key set in another tab, and does not put the old one back on Save', async () => {
+    const { setApiKey, getApiKey } = await import('../../src/api/client');
+    setApiKey('old');
+    setup();
+    localStorage.setItem('docrag-api-key', 'new');
+    fireEvent(window, new StorageEvent('storage', { key: 'docrag-api-key', newValue: 'new' }));
+    expect(screen.getByTestId('settings-api-key')).toHaveValue('new');
+    await userEvent.click(screen.getByTestId('settings-save'));
+    expect(getApiKey()).toBe('new');
+    setApiKey('');
+  });
 });

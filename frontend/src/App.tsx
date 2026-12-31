@@ -368,7 +368,23 @@ function App() {
     },
   });
   // Search results found under one API key stay off screen under the next.
-  useEffect(() => onApiKeyChange(() => setSearchResetKey((key) => key + 1)), []);
+  const refreshForKey = useStableHandler(() => {
+    refreshDocuments().catch((err) => {
+      noteAuthFailure(err);
+    });
+    // A different key may unlock more (or less), workspaces included.
+    void refreshAccess();
+    if (workspacesEnabled) void reloadWorkspaces();
+  });
+  useEffect(
+    () =>
+      onApiKeyChange((elsewhere) => {
+        setSearchResetKey((key) => key + 1);
+        // Set in this tab, Settings asks for these once it has saved everything.
+        if (elsewhere) refreshForKey();
+      }),
+    [refreshForKey],
+  );
   // Read by the key-workspace effect below (it outlives one render's handler).
   const chooseWorkspaceRef = useRef(chooseWorkspace);
   chooseWorkspaceRef.current = chooseWorkspace;
@@ -1296,12 +1312,7 @@ function App() {
     pushToast({ tone: 'good', title: 'Settings saved' });
     // A newly entered API key only takes effect on the next request; without this
     // refetch the "API key required" state and empty corpus stayed until a manual reload.
-    refreshDocuments().catch((err) => {
-      noteAuthFailure(err);
-    });
-    // A different key may unlock more (or less), workspaces included.
-    void refreshAccess();
-    if (workspacesEnabled) void reloadWorkspaces();
+    refreshForKey();
   };
   const changeNotifyOnAnswer = (value: boolean) => {
     setNotifyOnAnswer(value);

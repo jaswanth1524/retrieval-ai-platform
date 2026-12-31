@@ -7,6 +7,7 @@ import type {
   QuestionOverrides,
   ReadinessResponse,
 } from '../api/types';
+import { useApiKeyVersion } from '../hooks/useApiKeyVersion';
 import { useDialog } from '../hooks/useDialog';
 import type { ServerHistory } from '../hooks/useServerHistory';
 import { describeKey } from '../utils/keyAccess';
@@ -126,7 +127,11 @@ function SettingsModal({
 }: SettingsModalProps) {
   const dialogRef = useDialog(true, onClose);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [apiKeyDraft, setApiKeyDraft] = useState(getApiKey);
+  // Null until it is typed in: a key set in another tab meanwhile is shown, and Save
+  // doesn't put the old one back.
+  const [typedKey, setApiKeyDraft] = useState<string | null>(null);
+  useApiKeyVersion();
+  const apiKeyDraft = typedKey ?? getApiKey();
   // Staged like the API key: sliders only touch this draft, never onOverridesChange
   // directly, so a drag doesn't localStorage-write on every tick and Cancel (unmount,
   // since the modal is only ever conditionally rendered) discards it for free.

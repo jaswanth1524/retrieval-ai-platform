@@ -131,7 +131,8 @@ export function getApiKey(): string {
   return sessionKey ?? readStored(API_KEY_STORAGE_KEY) ?? '';
 }
 
-const apiKeyListeners = new Set<() => void>();
+type ApiKeyListener = (elsewhere: boolean) => void;
+const apiKeyListeners = new Set<ApiKeyListener>();
 // Bumped on every setApiKey: what was read under one key is stale under the next.
 let apiKeyVersion = 0;
 
@@ -141,21 +142,39 @@ export function getApiKeyVersion(): number {
   return apiKeyVersion;
 }
 
-/** ``listener`` runs whenever the API key is set (caches of what one key may read);
- *  returns the unsubscribe. */
-export function onApiKeyChange(listener: () => void): () => void {
+/** ``listener`` runs whenever the API key is set (caches of what one key may read), told
+ *  whether that was in another tab; returns the unsubscribe. */
+export function onApiKeyChange(listener: ApiKeyListener): () => void {
   apiKeyListeners.add(listener);
   return () => apiKeyListeners.delete(listener);
 }
 
 export function setApiKey(key: string): void {
   sessionKey = writeStored(API_KEY_STORAGE_KEY, key || null) ? null : key;
+  keyChanged(false);
+}
+
+// The key in use, as last seen here.
+let keyInUse = getApiKey();
+
+function keyChanged(elsewhere: boolean): void {
+  keyInUse = getApiKey();
   // Another key may see other documents (or a key that failed saw none): every next
   // listing comes in full.
   forgetListing();
   apiKeyVersion += 1;
-  apiKeyListeners.forEach((listener) => listener());
+  apiKeyListeners.forEach((listener) => listener(elsewhere));
 }
+
+// Set or cleared in another tab: this one went on with the new key on what the old one
+// read, or with "key required" on screen until a reload. ``key`` is null when all of the
+// storage was cleared.
+window.addEventListener('storage', (event) => {
+  if (event.key !== API_KEY_STORAGE_KEY && event.key !== null) return;
+  // One this tab could only keep for itself (setApiKey) gives way to a key set since.
+  if (event.key !== null) sessionKey = null;
+  if (getApiKey() !== keyInUse) keyChanged(true);
+});
 
 // The workspace this browser works in (WORKSPACES_ENABLED); '' is the default one,
 // which needs no header — so a server without workspaces never sees it.
