@@ -251,8 +251,8 @@ from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too.
 of workspaces, while their originals stay under `RAW_DOCUMENT_DIR/workspaces/`. They are
 reported the same way, and come back only when you name them: `docrag rebuild legal`, or
 `POST /admin/rebuild` with `{"workspace": "legal"}`, by a key for every workspace
-(`AUTO_REBUILD_LOST_INDEX` rebuilds them too). A workspace's settings and word list are
-kept elsewhere and apply again.
+(`AUTO_REBUILD_LOST_INDEX` rebuilds them too). Its settings and word list apply
+again when `WORKSPACE_SETTINGS_PATH` and `GLOSSARY_PATH` are set.
 
 Scheduled backups include originals with no indexed document, a backup
 holding far fewer documents than the one before is reported as failed, and the newest

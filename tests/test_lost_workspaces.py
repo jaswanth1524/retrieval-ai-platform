@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api import lost_index, main
-from api.dependencies import clear_dependency_caches
+from api.dependencies import clear_dependency_caches, get_workspace_settings_store
+from api.glossary import forget_glossary_stores
 from api.keys import key_table
 from api.raw_documents import RawDocumentStore
 from api.workspaces import list_workspaces, settings_for
@@ -23,6 +24,8 @@ from tests.test_cli import run
 from tests.test_import_feed import Server
 
 LEGAL = {"X-Workspace": "legal"}
+PARTS = ("settings", "glossary")
+OWN_SETTINGS = {"max_context_chunks": 3}
 
 
 @pytest.fixture
@@ -85,6 +88,30 @@ def test_a_wiped_workspace_is_reported_and_rebuilt_when_asked(
         started = client.post("/admin/rebuild")
         assert _wait_for(client, started.json()["import_id"], {})["indexed"] == 1
         assert lost_index.still_lost(server.qdrant, server.settings) == []
+
+
+def test_a_rebuilt_workspace_has_its_settings_and_word_list_again(
+    server: Server, tmp_path: Path
+) -> None:
+    server.settings = server.settings.model_copy(
+        update={
+            "workspace_settings_path": str(tmp_path / "settings.sqlite3"),
+            "glossary_path": str(tmp_path / "words.sqlite3"),
+        }
+    )
+    words = {"entries": [{"term": "NDA", "meaning": "non-disclosure agreement"}]}
+    with server.start() as client:
+        _fill(client)
+        assert client.put("/workspaces/legal/settings", json=OWN_SETTINGS).status_code == 200
+        assert client.put("/workspaces/legal/glossary", json=words).status_code == 200
+        kept = [client.get(f"/workspaces/legal/{part}").json() for part in PARTS]
+    _wipe(server)
+    forget_glossary_stores()  # as after a restart: read from their files again
+    get_workspace_settings_store.cache_clear()
+    with server.start() as client:
+        started = client.post("/admin/rebuild", json={"workspace": "legal"}).json()
+        _wait_for(client, started["import_id"], LEGAL)
+        assert [client.get(f"/workspaces/legal/{part}").json() for part in PARTS] == kept
 
 
 def test_a_name_with_nothing_kept_is_not_made_into_a_workspace(server: Server) -> None:
