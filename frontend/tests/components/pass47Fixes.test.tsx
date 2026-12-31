@@ -122,7 +122,7 @@ describe('pass 47: work started in a dialog', () => {
     await userEvent.click(screen.getByTestId('extraction-start'));
     unmount();
     await act(async () => reply.resolve({ extraction_id: 'x1', total: 1 }));
-    expect(onStarted).toHaveBeenCalledWith('x1');
+    expect(onStarted).toHaveBeenCalledWith('x1', undefined);
   });
 
   it('the server bundle is downloaded after Settings was closed and a poll failed', async () => {

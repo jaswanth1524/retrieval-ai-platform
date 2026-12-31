@@ -32,7 +32,9 @@ export interface ExtractionDialogProps {
   resumeId?: string | null;
   /** An extraction was started (its id, for ``resumeId`` next time), or the one kept
    *  is done with (null: New extraction, or the server no longer has it). */
-  onStarted?: (extractionId: string | null) => void;
+  onStarted?: (extractionId: string | null, workspace?: string) => void;
+  /** Its end has been shown here. */
+  onEnded?: (extractionId: string) => void;
   /** Opens the document viewer at a cited passage (a value's page). */
   onOpenSource?: (filename: string, chunkId: string, highlights?: string[], workspace?: string) => void;
   /** Hidden, not closed, while the viewer it opened shows: the table is kept. */
@@ -50,6 +52,7 @@ export default function ExtractionDialog({
   onClose,
   resumeId,
   onStarted,
+  onEnded,
   onOpenSource,
   hidden = false,
 }: ExtractionDialogProps) {
@@ -63,6 +66,7 @@ export default function ExtractionDialog({
       pollMs: POLL_MS,
       resumeId,
       onGone: () => onStarted?.(null),
+      onEnded,
       lostMessage: 'Lost track of the extraction.',
     });
   const [starting, setStarting] = useState(false);
@@ -77,7 +81,7 @@ export default function ExtractionDialog({
       .startExtraction({ fields, filenames }, workspace)
       .then(({ extraction_id, total }) => {
         // Noted even when the dialog was closed meanwhile: it runs, and reopening shows it.
-        onStarted?.(extraction_id);
+        onStarted?.(extraction_id, workspace);
         if (!alive.current) return;
         setJob({
           extraction_id,
@@ -125,13 +129,17 @@ export default function ExtractionDialog({
         data-testid="extraction-dialog"
       >
         <h2 className="summary-dialog__title">
-          {job === null ? `Extract fields from ${filenames.length} document(s)` : 'Extract fields'}
+          {job === null && filenames.length > 0
+            ? `Extract fields from ${filenames.length} document(s)`
+            : 'Extract fields'}
         </h2>
         {job === null ? (
           <>
             <p className="verify-dialog__hint">
               One field per line, as <code>name: what to look for</code>, up to {MAX_EXTRACTION_FIELDS}. Each
               document is read once, in the background.
+              {/* Opened for the last one's results, which are gone or done with. */}
+              {filenames.length === 0 && ' Select documents in the corpus panel to read them from.'}
             </p>
             {lists.length > 0 && (
               <div className="extraction-dialog__lists">

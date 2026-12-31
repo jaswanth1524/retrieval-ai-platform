@@ -83,3 +83,20 @@ test('a sitemap import shows its progress and can be cancelled', async ({ page, 
   await page.getByTestId('sitemap-import-cancel').click();
   await expect.poll(() => api.sitemapCancels).toEqual(['imp1']);
 });
+
+test('a batch that ends with its dialog closed is said, and its answers open from there', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('option', { name: /Ask a batch of questions/ }).click();
+  const dialog = page.getByTestId('batch-dialog');
+  await dialog.getByTestId('batch-questions').fill('How many days of leave?\nWho approves travel?');
+  await dialog.getByTestId('batch-start').click();
+  await expect(dialog.getByTestId('batch-progress')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  const toast = page.getByTestId('toast').filter({ hasText: 'The batch is done' });
+  await expect(toast).toContainText('2 questions answered.');
+  await toast.getByRole('button', { name: 'Show' }).click();
+  await expect(dialog.getByTestId('batch-answer')).toHaveCount(2);
+});

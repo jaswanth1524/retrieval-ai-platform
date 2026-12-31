@@ -22,6 +22,8 @@ interface BatchDialogProps {
   /** A batch was started (its id, for ``resumeBatchId`` next time), or the one kept
    *  is done with (null: New batch, or the server no longer has it). */
   onStarted?: (batchId: string | null, workspace?: string) => void;
+  /** Its end has been shown here. */
+  onEnded?: (batchId: string) => void;
   /** The workspace the dialog was opened in: the batch is started, read and stopped
    *  there, whatever the app switches to meanwhile. */
   workspace?: string;
@@ -35,6 +37,7 @@ export default function BatchDialog({
   onClose,
   resumeBatchId,
   onStarted,
+  onEnded,
   workspace: openedIn,
 }: BatchDialogProps) {
   // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
@@ -48,6 +51,7 @@ export default function BatchDialog({
       pollMs: POLL_MS,
       resumeId: resumeBatchId,
       onGone: () => onStarted?.(null),
+      onEnded,
       lostMessage: 'Lost track of the batch.',
     });
   const questions = batchQuestions(text);

@@ -33,6 +33,7 @@ import { MAX_CONVERSATIONS, MAX_PINNED_CONVERSATIONS } from './hooks/chatPersist
 import { useChat, type SavedAnswer } from './hooks/useChat';
 import { useScopePresets } from './hooks/useScopePresets';
 import { useCollected } from './hooks/useCollected';
+import { useLastJobs } from './hooks/useLastJobs';
 import { useConversationLifecycle } from './hooks/useConversationLifecycle';
 import { useLinks, type SourceView } from './hooks/useLinks';
 import { useShares } from './hooks/useShares';
@@ -968,10 +969,32 @@ function App() {
   // "Check text against the documents": the text it opens with (null: closed).
   const [verifyText, setVerifyText] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
-  // The batch last started (it runs on after its dialog closes): reopening follows it.
-  // With its workspace: a batch is found only there, and following it from another
-  // got a 404 that forgot it for good.
-  const [lastBatch, setLastBatch] = useState<{ id: string; workspace: string } | null>(null);
+  // The documents the extraction dialog reads (null: closed; none: the last one's results).
+  const [extracting, setExtracting] = useState<string[] | null>(null);
+  const extractingOpen = extracting !== null;
+  // The dialog opened the viewer at a value's passage: hidden (kept) until it closes.
+  const [extractionAway, setExtractionAway] = useState(false);
+  useEffect(() => {
+    if (sourceView === null) setExtractionAway(false);
+  }, [sourceView]);
+  const {
+    lastBatch,
+    lastExtraction,
+    started: jobStarted,
+    seen: jobSeen,
+    forget: forgetJob,
+  } = useLastJobs({
+    workspace,
+    open: useMemo(() => ({ batch: batchOpen, extraction: extractingOpen }), [batchOpen, extractingOpen]),
+    push: pushToast,
+    dismiss: dismissToast,
+    show: (kind) => {
+      setPaletteOpen(false);
+      if (kind === 'batch') setBatchOpen(true);
+      else setExtracting([]);
+    },
+  });
+  const openLastExtraction = useStableHandler(() => setExtracting([]));
   const unsaveAnswer = useCallback(
     (conversationId: string, turnId: string) => setTurnSaved(turnId, false, conversationId),
     [setTurnSaved],
@@ -1159,6 +1182,7 @@ function App() {
         shortcutsOpen ||
         verifyText !== null ||
         batchOpen ||
+        (extractingOpen && !extractionAway) ||
         summaryFilenames !== null,
       togglePalette: () => setPaletteOpen((prev) => !prev),
       closePalette: () => setPaletteOpen(false),
@@ -1503,9 +1527,9 @@ function App() {
             onSummarize: summarizeDocuments,
             onAskAbout: askAbout,
             summaryMaxDocuments: config?.summary_max_documents,
-            canExtract: Boolean(config?.extraction_enabled),
-            onOpenSource: handleOpenSource,
-            viewerOpen: sourceView !== null,
+            onExtract: config?.extraction_enabled ? setExtracting : undefined,
+            onOpenLastExtraction:
+              config?.extraction_enabled && lastExtraction ? openLastExtraction : undefined,
             onRefreshFromUrl: config?.url_ingest_enabled && !readOnly ? here.refresh : undefined,
             onSetRefreshInterval: readOnly ? undefined : here.setRefreshInterval,
             onRestoreVersion:
@@ -1746,6 +1770,7 @@ function App() {
           setSourceView(null);
           setShortcutsOpen(false);
           setBatchOpen(false);
+          setExtracting(null);
           setVerifyText(null);
           setSummaryFilenames(null);
           closeShare();
@@ -1775,10 +1800,31 @@ function App() {
           batchOpen && {
             filenames: selectedFilenames,
             onClose: () => setBatchOpen(false),
-            resumeBatchId: lastBatch?.workspace === workspace ? lastBatch.id : null,
-            onStarted: (id: string | null, startedIn?: string) =>
-              setLastBatch(id ? { id, workspace: startedIn ?? workspace } : null),
+            resumeBatchId: lastBatch,
+            onStarted: (id: string | null, startedIn?: string) => {
+              if (id) jobStarted('batch', id, startedIn ?? workspace);
+              else if (lastBatch) forgetJob('batch', lastBatch);
+            },
+            onEnded: (id: string) => jobSeen('batch', id),
             workspace,
+          }
+        }
+        extraction={
+          extracting && {
+            filenames: extracting,
+            onClose: () => setExtracting(null),
+            resumeId: lastExtraction,
+            onStarted: (id: string | null, startedIn?: string) => {
+              if (id) jobStarted('extraction', id, startedIn ?? workspace);
+              else if (lastExtraction) forgetJob('extraction', lastExtraction);
+            },
+            onEnded: (id: string) => jobSeen('extraction', id),
+            workspace,
+            onOpenSource: (filename, chunkId, highlights, where) => {
+              setExtractionAway(true);
+              handleOpenSource(filename, chunkId, highlights, where);
+            },
+            hidden: extractionAway && sourceView !== null,
           }
         }
         verify={

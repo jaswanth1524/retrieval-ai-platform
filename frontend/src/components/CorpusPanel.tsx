@@ -1,6 +1,4 @@
 import {
-  Suspense,
-  lazy,
   memo,
   useCallback,
   useDeferredValue,
@@ -26,7 +24,6 @@ import {
 import type { RejectedFile } from '../utils/uploadValidation';
 import BulkBar from './corpus/BulkBar';
 // Loaded when first opened: most sessions never extract.
-const ExtractionDialog = lazy(() => import('./corpus/ExtractionDialog'));
 import ConfirmInline from './ConfirmInline';
 import { progressPercent } from './corpus/cardHelpers';
 import DocumentCard from './corpus/DocumentCard';
@@ -95,12 +92,11 @@ interface CorpusPanelProps {
   onAskAbout?: (filenames: string[]) => void;
   /** The most documents one brief covers (the server's SUMMARY_MAX_DOCUMENTS). */
   summaryMaxDocuments?: number;
-  /** The server reads fields out of documents (EXTRACTION_ENABLED). */
-  canExtract?: boolean;
-  /** Open the viewer at a passage (an extracted value's source). */
-  onOpenSource?: (filename: string, chunkId: string, highlights?: string[], workspace?: string) => void;
-  /** The document viewer is open: an extraction dialog that opened it waits hidden. */
-  viewerOpen?: boolean;
+  /** Read fields out of the selected documents; absent when the server doesn't
+   *  (EXTRACTION_ENABLED). */
+  onExtract?: (filenames: string[]) => void;
+  /** The results of the extraction last started here; absent when there is none. */
+  onOpenLastExtraction?: () => void;
   /** Fetch a URL-ingested document again; absent when URL ingest is off. */
   onRefreshFromUrl?: (filename: string) => void;
   /** Set how often a fetched document is checked again (null = the server's). */
@@ -201,9 +197,8 @@ function CorpusPanel({
   onSummarize,
   onAskAbout,
   summaryMaxDocuments,
-  canExtract = false,
-  onOpenSource,
-  viewerOpen = false,
+  onExtract,
+  onOpenLastExtraction,
   onRefreshFromUrl,
   onSetRefreshInterval,
   onRestoreVersion,
@@ -470,15 +465,6 @@ function CorpusPanel({
     [indexedCards],
   );
   const [deletingCopies, setDeletingCopies] = useState<'confirm' | 'busy' | null>(null);
-  // The documents the extraction dialog reads (open while set).
-  const [extracting, setExtracting] = useState<string[] | null>(null);
-  // The extraction last started in this workspace: reopening the dialog follows it.
-  const [lastExtraction, setLastExtraction] = useState<{ id: string; workspace?: string } | null>(null);
-  // The dialog opened the viewer at a value's passage: hidden (kept) until it closes.
-  const [extractionAway, setExtractionAway] = useState(false);
-  useEffect(() => {
-    if (!viewerOpen) setExtractionAway(false);
-  }, [viewerOpen]);
   // Cards mounted so far: CARD_BATCH more each time the end of the list nears the view,
   // from CARD_BATCH again when the filter or the order changes. A large corpus mounted
   // every card at once (seconds for 5,000) before the panel answered.
@@ -638,6 +624,18 @@ function CorpusPanel({
             tabIndex={-1}
             data-testid="upload-folder-input"
           />
+        </div>
+      )}
+      {onOpenLastExtraction && (
+        <div className="corpus-panel__folder">
+          <button
+            type="button"
+            className="corpus-panel__folder-button"
+            onClick={onOpenLastExtraction}
+            data-testid="last-extraction"
+          >
+            Last extraction…
+          </button>
         </div>
       )}
       {folderNote && (
@@ -842,7 +840,7 @@ function CorpusPanel({
           onAddTag={onSetTags && !readOnly ? bulkAddTag : undefined}
           onCompare={onSummarize}
           onAskAbout={onAskAbout}
-          onExtract={canExtract ? setExtracting : undefined}
+          onExtract={onExtract}
           maxBrief={summaryMaxDocuments}
           compareDisabled={summarizeDisabled}
           onDelete={readOnly ? undefined : bulkDelete}
@@ -896,26 +894,6 @@ function CorpusPanel({
         ))}
       </div>
       {hasMore && <div ref={moreRef} className="corpus-panel__more" aria-hidden="true" />}
-      {extracting && (
-        <Suspense fallback={null}>
-          <ExtractionDialog
-            filenames={extracting}
-            workspace={workspace}
-            onClose={() => setExtracting(null)}
-            resumeId={lastExtraction && lastExtraction.workspace === workspace ? lastExtraction.id : null}
-            onStarted={(id) => setLastExtraction(id ? { id, workspace } : null)}
-            onOpenSource={
-              onOpenSource
-                ? (filename, chunkId, highlights, where) => {
-                    setExtractionAway(true);
-                    onOpenSource(filename, chunkId, highlights, where);
-                  }
-                : undefined
-            }
-            hidden={extractionAway && viewerOpen}
-          />
-        </Suspense>
-      )}
     </>
   );
 }
