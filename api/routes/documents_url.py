@@ -33,6 +33,7 @@ from api.document_ops import (
     enqueue_refreshed,
     free_or_from,
     held_by_another_source,
+    refresh_validators,
 )
 from api.documents import (
     DocumentError,
@@ -42,6 +43,7 @@ from api.documents import (
     normalize_tags,
 )
 from api.imports import spool_directory
+from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.routes.deps import (
     IngestQueueDep,
@@ -94,23 +96,25 @@ SITEMAP_READ_BUDGET_FETCHES = 3
 
 
 def _names_and_sources(
-    repository: VectorRepository, settings: AppSettings
+    repository: VectorRepository,
+    settings: AppSettings,
+    counter_mode: str = "hf",
+    raw_store: RawDocumentStore | None = None,
 ) -> tuple[dict[str, str | None], dict[str, KnownPage]]:
     """Every name in use, with the URL its document came from (None for an upload and
     for a name with an upload in flight); and each fetched document by its URL."""
 
+    validators = refresh_validators(settings, counter_mode, raw_store)
     names: dict[str, str | None] = dict.fromkeys(indexing_now(settings))
     pages: dict[str, KnownPage] = {}
     for name, meta in repository.filename_metadata(settings).items():
         source = without_fragment(meta.source_url) if meta.source_url else None
         names[name] = source
         if source:
-            pages[source] = KnownPage(
-                # One cut off part way is fetched again, whatever the sitemap's lastmod.
-                None if meta.incomplete else meta.uploaded_at,
-                meta.source_etag,
-                meta.source_last_modified,
-            )
+            # One cut off part way, out of date here or without its original is fetched
+            # again, whatever the sitemap's lastmod.
+            sent = None if meta.incomplete else validators(name, meta)
+            pages[source] = KnownPage(None) if sent is None else KnownPage(meta.uploaded_at, *sent)
     return names, pages
 
 
@@ -210,7 +214,10 @@ async def add_from_sitemap(
         )
     finally:
         _url_fetch_slots.release()
-    known, indexed = await run_in_threadpool(_names_and_sources, repository, settings)
+    read_index = functools.partial(
+        _names_and_sources, repository, settings, queue.ingest_service.counter_mode, raw_store
+    )
+    known, indexed = await run_in_threadpool(read_index)
     if request.dry_run:
         return SitemapIngestResponse(
             urls=found.urls,
@@ -251,7 +258,7 @@ async def add_from_sitemap(
             indexed=indexed,
             lastmods=found.lastmods,
             still_ours=functools.partial(free_or_from, repository, settings),
-            reread=functools.partial(_names_and_sources, repository, settings),
+            reread=read_index,
         ),
         url=request.url,
         problems=found.problems,
@@ -505,6 +512,9 @@ async def refresh_document_from_url(
             status_code=409, detail=f"'{name}' is being indexed; refresh it once that finishes."
         )
     await run_in_threadpool(repository.ensure_writable, settings)
+    validators = refresh_validators(settings, queue.ingest_service.counter_mode, raw_store)
+    sent = await run_in_threadpool(lambda: validators(name, meta))
+    etag, last_modified = sent or (None, None)
     fetched = await _fetch_for_ingest(
         queue,
         functools.partial(
@@ -515,8 +525,8 @@ async def refresh_document_from_url(
             # a fetched name can't carry (a long one was refused).
             filename=name.rpartition("/")[2],
             has_room=queue.backlog.has_room,
-            etag=meta.source_etag,
-            last_modified=meta.source_last_modified,
+            etag=etag,
+            last_modified=last_modified,
         ),
     )
     if fetched.not_modified:

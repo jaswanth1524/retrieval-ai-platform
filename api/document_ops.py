@@ -105,7 +105,10 @@ def staleness(
     """The one staleness rule the listing, bulk re-index and AUTO_REINDEX_STALE share:
     of a document's name (its type has a revision of its own) and metadata."""
 
-    counter_mode = str(getattr(token_counter, "mode", "unknown"))
+    return _staleness(settings, str(getattr(token_counter, "mode", "unknown")))
+
+
+def _staleness(settings: AppSettings, counter_mode: str) -> Callable[[str, DocumentMetadata], bool]:
     # One hash per type, not one per document: a listing asks for every one of them.
     by_type: dict[str, str] = {}
 
@@ -116,6 +119,25 @@ def staleness(
         return meta.is_stale(by_type[suffix], counter_mode)
 
     return is_stale
+
+
+def refresh_validators(
+    settings: AppSettings, counter_mode: str, raw_store: RawDocumentStore | None
+) -> Callable[[str, DocumentMetadata], tuple[str | None, str | None] | None]:
+    """What a refresh of a fetched document (its name, its metadata) sends its site: the
+    ETag and Last-Modified stored, or None to fetch it whole. A "not modified" is no use
+    for a document this server has to index again (chunked under other settings,
+    ``IngestService.counter_mode``) or keep the original of: it stayed that way for as
+    long as the page didn't change."""
+
+    is_stale = _staleness(settings, counter_mode)
+
+    def validators(name: str, meta: DocumentMetadata) -> tuple[str | None, str | None] | None:
+        if is_stale(name, meta) or (raw_store is not None and raw_store.size(name) is None):
+            return None
+        return meta.source_etag, meta.source_last_modified
+
+    return validators
 
 
 def unchanged_since_fetch(

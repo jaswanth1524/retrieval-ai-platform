@@ -5,8 +5,9 @@ A document added from a URL (POST /documents/from-url) keeps where it came from 
 server's validators (ETag, Last-Modified). Once a minute this checks every workspace for
 such documents whose last check is URL_REFRESH_INTERVAL_MINUTES old and fetches each
 again the way POST /documents/{f}/refresh does: conditionally, so an unchanged page is
-a 304 and nothing is downloaded, and through the same fetch slots and backlog as the
-routes. At most URL_REFRESH_BATCH are fetched per pass.
+a 304 and nothing is downloaded (whole when the document is out of date here or its
+original is missing: ``document_ops.refresh_validators``), and through the same fetch
+slots and backlog as the routes. At most URL_REFRESH_BATCH are fetched per pass.
 
 When each document was last checked, and how, is kept by a ``RefreshStateStore``
 (api/url_refresh_state.py): in memory, or in URL_REFRESH_STATE_PATH to survive a
@@ -30,7 +31,7 @@ from api.audit import audit
 from api.background import BackgroundLoop, OwnedJobs
 from api.backoff import doubled_wait
 from api.document_names import indexing_now
-from api.document_ops import enqueue_refreshed
+from api.document_ops import enqueue_refreshed, refresh_validators
 from api.documents import CHUNKER_VERSION, chunking_fingerprint
 from api.ingest_jobs import IngestQueue
 from api.jobs import IngestJob
@@ -303,6 +304,10 @@ class UrlRefresher(BackgroundLoop):
             # Until there is room: a refresh whose original can't be saved lost it.
             fetch_slots.release()
             return "deferred"
+        validators = refresh_validators(
+            target.settings, queue.ingest_service.counter_mode, target.raw_store
+        )
+        etag, last_modified = validators(name, meta) or (None, None)
         try:
             fetched = self._fetch(
                 url,
@@ -310,8 +315,8 @@ class UrlRefresher(BackgroundLoop):
                 # Only its type is used: it is queued under ``name``.
                 filename=name.rpartition("/")[2],
                 has_room=queue.backlog.has_room,
-                etag=meta.source_etag,
-                last_modified=meta.source_last_modified,
+                etag=etag,
+                last_modified=last_modified,
             )
         except BacklogFullError:
             return "deferred"
