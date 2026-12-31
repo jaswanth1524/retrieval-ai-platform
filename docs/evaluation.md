@@ -114,7 +114,7 @@ uv run python -m eval.ragas_runner answers.json
 make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS=--resume
 make eval-retrieval      # handbook corpus vs its baseline, as CI runs it
 make eval-retrieval-prod # default chunk size, ~675 passages with distractors, 3 sets; then multi-hop, multilingual
-make eval-gates EVAL_JOBS=3 # the eleven sets a pull request has to pass, three at a time
+make eval-gates EVAL_JOBS=3 # the twelve sets a pull request has to pass, three at a time
 make eval-ragas LLM=ollama_chat/qwen2.5
 ```
 
