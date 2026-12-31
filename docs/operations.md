@@ -230,7 +230,8 @@ hand) with originals kept: Settings → Administration → Rebuild, `docrag rebu
 /admin/rebuild` indexes every stored original again, with its tags, upload time and
 source (kept beside it in `RAW_DOCUMENT_DIR/.meta/`). The consistency check refuses to
 delete "orphaned" originals while most of them have no document — that is a lost index,
-and they are the only copies.
+and they are the only copies. Nor does it delete anything while an import runs in the
+workspace, or while a rebuild that stopped half way hasn't been run again.
 
 **A lost index:** at startup, and every 15 minutes after, a workspace whose index holds
 no document while its originals are kept (a wiped Qdrant volume) is logged and reported

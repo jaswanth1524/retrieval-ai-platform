@@ -9618,6 +9618,9 @@
       },
       "description": "Successful Response"
      },
+     "409": {
+      "description": "Nothing is deleted: the index looks lost, an import is running in this workspace, or a rebuild is unfinished."
+     },
      "422": {
       "content": {
        "application/json": {

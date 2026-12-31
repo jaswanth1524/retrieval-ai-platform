@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from api.audit import audit
 from api.audit_log import AuditLog
 from api.chunking import TokenCounter
-from api.consistency import LostIndexError, consistency_report, repair
+from api.consistency import LostIndexError, RepairBlockedError, consistency_report, repair
 from api.dependencies import (
     ALL_WORKSPACES_ERROR,
     get_audit_log,
@@ -995,6 +995,12 @@ def check_consistency(
     "/admin/consistency/repair",
     response_model=ConsistencyRepairResponse,
     dependencies=[Depends(require_full_key)],
+    responses={
+        409: {
+            "description": "Nothing is deleted: the index looks lost, an import is running "
+            "in this workspace, or a rebuild is unfinished."
+        }
+    },
 )
 def repair_consistency(
     request: ConsistencyRepairRequest,
@@ -1016,7 +1022,7 @@ def repair_consistency(
             reindex_incomplete=request.reindex_incomplete,
             delete_despite_lost_index=request.delete_despite_lost_index,
         )
-    except LostIndexError as exc:
+    except (LostIndexError, RepairBlockedError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit(
         "admin.repair",
