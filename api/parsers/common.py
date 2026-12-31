@@ -539,6 +539,9 @@ class Table:
     # is only likely (``sheet_tables``).
     is_list: bool = False
     unsure: bool = False
+    # The numbers of the rows under a blank one. None: every gap in the numbers is one (a
+    # text file has no hidden rows).
+    after_blank: frozenset[int] | None = None
 
 
 class StoredCell(str):

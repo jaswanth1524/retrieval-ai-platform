@@ -7,8 +7,8 @@ import io
 from typing import Any
 
 import pytest
-from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
 from openpyxl.worksheet.table import Table as ExcelTable
 
 from api.calculation import TableQuery
@@ -170,3 +170,49 @@ def test_lines_above_an_excel_table_are_not_its_names() -> None:
 def test_an_excel_table_with_a_blank_row_and_words_in_it_is_one() -> None:
     rows = [*FIRST, [], ["West", "closed for repairs"], ["East", 3]]
     assert _figure("a.xlsx", _xlsx(rows, tables=("A1:B6",)), "Q1") == "25"
+
+
+REMARKS: Rows = [[], ["West", "closed for repairs"], ["East", 3]]
+
+
+def _yellow_or_bold(rows: Rows, *, bold: bool) -> bytes:
+    book = load_workbook(io.BytesIO(_xlsx(rows)))
+    for cell in book.active[5]:
+        cell.font = Font(bold=bold)
+        cell.fill = PatternFill("solid", fgColor="FFFF00")
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def test_a_marked_row_with_a_remark_never_ends_a_sum_early() -> None:
+    # A figure of the rows above it would be 22, and wrong: 25, or none.
+    for bold in (False, True):
+        with pytest.raises(TableQueryError, match="another table"):
+            _figure("a.xlsx", _yellow_or_bold([*FIRST, *REMARKS], bold=bold), "Q1")
+
+
+def test_two_remarks_in_a_row_never_end_a_sum_early() -> None:
+    rows: Rows = [["Region", "Q1", "Q2"], ["North", 10, 1], ["South", 12, 2], []]
+    more: Rows = [["West", "closed for repairs", "not counted yet"], ["East", 3, 4]]
+    with pytest.raises(TableQueryError, match="another table"):
+        _figure("a.xlsx", _xlsx([*rows, *more]), "Q1")
+
+
+def test_a_hidden_row_is_no_blank_row() -> None:
+    rows: Rows = [*FIRST, ["Hidden", 99], *REMARKS[1:]]
+    book = load_workbook(io.BytesIO(_xlsx(rows)))
+    book.active.row_dimensions[4].hidden = True
+    out = io.BytesIO()
+    book.save(out)
+    assert _figure("a.xlsx", out.getvalue(), "Q1") == "25"
+    body = [ods_row(*map(str, row)) for row in rows]
+    body[3] = body[3].replace("<table:table-row", '<table:table-row table:visibility="collapse"', 1)
+    table = f'<table:table table:name="Data">{"".join(body)}</table:table>'
+    assert _figure("a.ods", odf_bytes("spreadsheet", table), "Q1") == "25"
+
+
+def test_a_column_of_gaps_does_not_take_another_tables_numbers() -> None:
+    rows: Rows = [["Region", "Price", "Hours"], ["Lamp", "-", 4], [], ["Customer", "Q1", "Owner"]]
+    with pytest.raises(TableQueryError, match="second table"):
+        _figure("a.csv", _csv([*rows, ["North", 199, "open"]]), "Price")

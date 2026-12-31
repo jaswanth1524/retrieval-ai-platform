@@ -1198,12 +1198,18 @@ def _refuse_two_tables(table: Table) -> None:
     if table.is_list:
         return
     rows = [(0, table.header), *table.rows]
+
+    def after_blank(at: int) -> bool:
+        if table.after_blank is None:
+            return rows[at][0] > rows[at - 1][0] + 1
+        return rows[at][0] in table.after_blank
+
     for at in range(2, len(rows)):
-        if rows[at][0] <= rows[at - 1][0] + 1:
+        if not after_blank(at):
             continue
         below = rows[at : at + _LOOKED_AT]
         # Up to the next blank row.
-        end = next((i for i in range(1, len(below)) if below[i][0] > below[i - 1][0] + 1), None)
+        end = next((i for i in range(1, len(below)) if after_blank(at + i)), None)
         found = names_under(rows[: min(at, _LOOKED_AT)], below[:end], _is_value)
         if found is not None:
             number, names = below[found[0]]

@@ -176,7 +176,7 @@ their value. It needs the stored originals (`RAW_DOCUMENT_DIR`).
 
 **Two tables on one sheet.** An Excel sheet's second table is read under its own column names
 when Excel says where it is ("Format as table") or when it starts after a blank row with a
-row of names; it is then called "Data (rows 5-6)". Where only the blank row and the look of
+row of names, for sure where both rows of names are bold; it is then called "Data (rows 5-6)". Where only the blank row and the look of
 the cells tell the tables apart, and in ODS, CSV and TSV files, no figure is given: put each
 table on a sheet of its own. Notes, a source or a total after a blank row are no table. Two
 tables that hold words only are not told apart.

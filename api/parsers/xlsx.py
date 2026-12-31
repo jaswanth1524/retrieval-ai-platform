@@ -105,10 +105,10 @@ def parse_xlsx_document(
             # The first rows again, their merges across columns filled in: which of them
             # is the header is known only once any title rows above it are.
             heads: list[tuple[int, list[str]]] = []
-            # The rows under a blank one, and how the few from there on look.
+            # The rows under a blank one, and how the few from there on look (and the first).
             after_blank: set[int] = set()
             looks: list[tuple[int, bool]] = []
-            blank, looked_at = False, 0
+            blank, looked_at = False, MAX_TITLE_ROWS + 2
 
             def shown_values(texts: list[str], hide: frozenset[int] = hidden_columns) -> list[str]:
                 return [text for column, text in enumerate(texts, start=1) if column not in hide]
@@ -164,6 +164,7 @@ def parse_xlsx_document(
                         frozenset(at - block.left for at in without_value if at >= block.left),
                         block if len(blocks) > 1 or block.is_list else None,
                         alone=len(blocks) == 1,
+                        after_blank=frozenset(after_blank),
                     )
                 )
     except DocumentParseError:
@@ -443,6 +444,7 @@ def _sheet_sections(
     block: Block | None = None,
     *,
     alone: bool = True,
+    after_blank: frozenset[int] | None = None,
 ) -> list[DocumentSection]:
     if not records:
         return []
@@ -473,6 +475,7 @@ def _sheet_sections(
             sheet=sheet,
             is_list=block is not None and block.is_list,
             unsure=block is not None and block.unsure,
+            after_blank=after_blank,
         )
     )
     sections: list[DocumentSection] = []
@@ -505,12 +508,11 @@ def _sheet_sections(
 
 
 def _stands_out(row: Sequence[Any]) -> bool:
-    """Whether every filled cell of a row is in bold or on a colour, as names mostly are."""
+    """Whether every filled cell of a row is in bold, as names mostly are. Not a colour:
+    that marks rows of data too."""
 
     filled = [cell for cell in row if cell.value not in (None, "")]
-    return bool(filled) and all(
-        cell.font.b or (cell.fill is not None and cell.fill.fill_type == "solid") for cell in filled
-    )
+    return bool(filled) and all(cell.font.b for cell in filled)
 
 
 def _shown(cell: Any) -> str:

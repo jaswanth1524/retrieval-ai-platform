@@ -2,9 +2,9 @@
 
 A second table under a blank row was read under the first one's names ("Region: Pump; Q1:
 5") and added to its figures. Excel's own table ranges say for sure where one starts, and so
-does a row of names in bold after a blank row. Without either, words over a column of numbers
-after a blank row are most likely names: the text is read so, and ``table_query`` gives no
-figure (``Table.unsure``).
+does a row of names after a blank row that is in bold as the first names are. Without either,
+words over a column of numbers after a blank row are most likely names: the text is read so,
+and ``table_query`` gives no figure (``Table.unsure``).
 """
 
 from __future__ import annotations
@@ -127,10 +127,10 @@ def names_under(
         # words.
         if (numbers and sum(numbers) * 2 >= len(numbers)) or (not any(numbers) and len(after) > 1):
             signs += 1
-        elif not over and not _at(header, column):
-            signs += 1  # a column the table above doesn't have
+        elif not numbers:
+            signs += 1  # a column without a value above, or one the table above doesn't have
     if signs:
-        return lead, SURE if signs > 1 else LIKELY
+        return lead, LIKELY
     # "Site | 2025" under "Region | Amount": names, or a region with an amount of 2025?
     return (lead, POSSIBLE) if years else None
 
@@ -199,8 +199,8 @@ def split_tables(
     stand_out: Collection[int],
 ) -> list[Block]:
     """A sheet's rows as its tables, one below the other or side by side. ``after_blank``:
-    the numbers of the rows under a blank one; ``stand_out``: those of them, or of the few
-    under them, in bold or on a colour where the next row isn't."""
+    the numbers of the rows under a blank one; ``stand_out``: the first rows, those and the
+    few under them, where they are in bold and the next row isn't."""
 
     def position(column: int) -> int:
         return column - 1 - sum(1 for each in hidden_columns if each < column)
@@ -288,7 +288,9 @@ def _down(
             found = names_under(records[start : min(at, start + _ROWS_ABOVE)], records[at:end])
             if found is None:
                 continue
-            sure = found[1] == SURE or records[at + found[0]][0] in stand_out
+            # Bold alone may mark a row of data: only where the first names are bold too.
+            header = _titled(records[start : start + MAX_TITLE_ROWS + 2])[0][0][0]
+            sure = found[1] == SURE or {header, records[at + found[0]][0]} <= set(stand_out)
             if found[1] == POSSIBLE and not sure:
                 continue
         else:
