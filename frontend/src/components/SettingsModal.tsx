@@ -18,6 +18,7 @@ import AdminTools from './settings/AdminTools';
 import ConfirmInline from './ConfirmInline';
 import { type SettingsDraft, SettingsDrafts } from './settings/drafts';
 import ServerHistoryChoice from './settings/ServerHistoryChoice';
+import { shortcutLabel } from '../utils/platform';
 import ScheduledQuestions, { type ScheduleDraft } from './settings/ScheduledQuestions';
 import SharedLinks from './settings/SharedLinks';
 import { ANSWER_FORMATS, EMPTY_OVERRIDES, isAnswerFormat, isAnswerLanguage } from '../utils/overrides';
@@ -529,7 +530,8 @@ function SettingsModal({
               Single-key shortcuts (/ ? [ ] j k 1-9)
             </label>
             <p className="settings__hint">
-              Off if speech input or a switch sets them off by accident; the ⌘ shortcuts stay.
+              Off if speech input or a switch sets them off by accident; {shortcutLabel('⌘K')} and
+              the others like it stay.
             </p>
           </section>
 

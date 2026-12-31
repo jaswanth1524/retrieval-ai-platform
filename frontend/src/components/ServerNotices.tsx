@@ -1,3 +1,4 @@
+import { shortcutLabel } from '../utils/platform';
 import { memo } from 'react';
 import type { IndexProblem, ServiceDown } from '../hooks/useServerHealth';
 import './ServerNotices.css';
@@ -124,8 +125,8 @@ function ServerNotices({
               says where its steps are in the app. */}
           {indexProblem.originalsKept && (
             <p className="server-notice__body">
-              In this app: ⌘K → “Download a backup of all documents”, delete every document, then
-              ⌘K → “Restore documents from a backup”.
+              In this app: {shortcutLabel('⌘K')} → “Download a backup of all documents”, delete every
+              document, then {shortcutLabel('⌘K')} → “Restore documents from a backup”.
             </p>
           )}
         </div>
