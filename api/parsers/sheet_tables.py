@@ -121,7 +121,7 @@ def names_under(
         if name.casefold() == _at(header, column).casefold():
             signs += 1  # the column's own name again
             continue
-        if sum(after) * 2 <= len(after):
+        if not after or sum(after) * 2 < len(after):
             continue
         # Words where (mostly) numbers were, over numbers; or the first numbers of a column of
         # words.
@@ -290,9 +290,10 @@ def _down(
                 continue
             # Bold alone may mark a row of data: only where the first names are bold too.
             header = _titled(records[start : start + MAX_TITLE_ROWS + 2])[0][0][0]
-            sure = found[1] == SURE or {header, records[at + found[0]][0]} <= set(stand_out)
-            if found[1] == POSSIBLE and not sure:
+            bold = {header, records[at + found[0]][0]} <= set(stand_out)
+            if found[1] == POSSIBLE and not bold:
                 continue
+            sure = found[1] == SURE or (found[1] == LIKELY and bold)
         else:
             continue
         if cut > start:

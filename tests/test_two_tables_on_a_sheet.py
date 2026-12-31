@@ -216,3 +216,15 @@ def test_a_column_of_gaps_does_not_take_another_tables_numbers() -> None:
     rows: Rows = [["Region", "Price", "Hours"], ["Lamp", "-", 4], [], ["Customer", "Q1", "Owner"]]
     with pytest.raises(TableQueryError, match="second table"):
         _figure("a.csv", _csv([*rows, ["North", 199, "open"]]), "Price")
+
+
+def test_a_bold_row_with_an_amount_like_a_year_never_ends_a_sum_early() -> None:
+    content = _xlsx([*FIRST, [], ["Oslo", 2041], ["Lamp", 7]], bold=(1, 5))
+    with pytest.raises(TableQueryError, match="another table"):
+        _figure("a.xlsx", content, "Q1")
+
+
+def test_a_second_table_with_as_many_remarks_as_numbers_is_seen() -> None:
+    more: Rows = [["Site", "Hours"], ["West", "see note 3"], ["Desk", 166]]
+    with pytest.raises(TableQueryError, match="second table"):
+        _figure("a.csv", _csv([*FIRST, [], *more]), "Q1")
