@@ -26,9 +26,9 @@ from typing import Any, Literal
 
 from api import glossary
 from api.answer_cache import AnswerCache, CachedAnswer, CacheKey, corpus_state
+from api.answer_run import status_of
 from api.audit import actor_name
 from api.citations import (
-    answer_status,
     citation_from_dict,
     source_citations,
     will_call_llm_for_citations,
@@ -1362,7 +1362,7 @@ class DocumentSummarizer:
             citation_retry_ms=outcome.retry_ms,
             first_token_ms=written.first_token_ms,
         )
-        status = answer_status(answer, len(cited), len(reading.selected))
+        status = status_of(answer, cited, reading.selected)
         # A summary the documents couldn't support is "insufficient_context" in its
         # trace too, so the query log lists it as uncovered.
         self._store_trace(

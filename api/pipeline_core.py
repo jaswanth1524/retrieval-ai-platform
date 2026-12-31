@@ -43,13 +43,13 @@ from api.answer_run import (
     filter_from_record,
     narrowing_record,
     served_query,
+    status_of,
     trace_status,
 )
 from api.answer_traces import TraceRecording
 from api.calculation import Calculation, TableQuery
 from api.citations import (
     SourceCitation,
-    answer_status,
     opens_with_a_refusal,
     strip_citation_markers,
 )
@@ -1733,8 +1733,7 @@ class PipelineCore(TraceRecording):
                 if effective_settings.insufficient_context_second_hop
                 and selected
                 and not (run.narrow is not None and run.narrow.chunk_ids)
-                and answer_status(grounded.answer, len(grounded.sources), len(selected))
-                == "insufficient_context"
+                and status_of(grounded.answer, grounded.sources, selected) == "insufficient_context"
                 else None
             )
             if hop_query is not None:
@@ -1765,9 +1764,7 @@ class PipelineCore(TraceRecording):
                             history=hop_fitted.history or None,
                             weak_matches=hop_phase.below_min_score,
                         )
-                        hop_status = answer_status(
-                            hop.answer, len(hop.sources), len(hop_fitted.context_chunks)
-                        )
+                        hop_status = status_of(hop.answer, hop.sources, hop_fitted.context_chunks)
                         logger.info("Second hop for an uncovered question: %s", hop_status)
                         if hop_status == "answered":
                             phase, fitted, selected, grounded = (
@@ -1810,7 +1807,7 @@ class PipelineCore(TraceRecording):
         cost_usd = answer_cost_usd(effective_settings, usage)
         try:
             status = self._scoped_status(
-                answer_status(grounded.answer, len(grounded.sources), len(selected)),
+                status_of(grounded.answer, grounded.sources, selected),
                 run,
                 effective_settings,
             )

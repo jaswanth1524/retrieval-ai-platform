@@ -20,6 +20,7 @@ from api.answer_events import (
     StreamEvent,
 )
 from api.calculation import Calculation
+from api.citation_refusals import answer_status
 from api.generation import (
     ChatGenerator,
     ChatMessage,
@@ -199,6 +200,13 @@ def _reply_known(
         isinstance(generator, CachingGenerator)
         and generator.cached_reply(messages, settings) is not None
     )
+
+
+def status_of(answer: str, cited: Sequence[SourceCitation], chunks: Sequence[RerankedChunk]) -> str:
+    """``answer_status`` of an answer over the passages its prompt had (``chunks``)."""
+
+    passages = [chunk.prompt_text for chunk in chunks]
+    return answer_status(answer, len(cited), len(chunks), passages)
 
 
 def trace_status(status: str) -> TraceStatus:
