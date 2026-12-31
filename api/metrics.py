@@ -35,8 +35,8 @@ http_request_seconds = Histogram(
 auth_failures_total = Counter(
     "docrag_auth_failures_total",
     "Requests refused for their key: reason=missing, invalid (wrong, expired or "
-    "disabled), read_only (a read key on a route that changes things) or workspace "
-    "(a key not allowed there).",
+    "disabled), read_only (a read key on a route that changes things), workspace "
+    "(a key not allowed there) or unlisted (signed in, but not a [[user]] of API_KEYS_FILE).",
     labelnames=("reason",),
 )
 

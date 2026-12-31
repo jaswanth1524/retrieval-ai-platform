@@ -660,11 +660,22 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
                 "keys, but says who may use what): chmod 600 it.",
             )
         )
-    found.extend(_key_use_findings(key_ring(path, shared).entries))
+    ring = key_ring(path, shared)
+    found.extend(_key_use_findings(ring.entries))
+    people = [grant for grant in (ring.users or {}).values() if grant is not None]
+    if ring.users and not settings.trusted_header_user:
+        found.append(
+            Finding(
+                "warning",
+                "API_KEYS_FILE",
+                "Its [[user]] tables do nothing: people are signed in by a proxy, which "
+                "needs TRUSTED_HEADER_USER.",
+            )
+        )
     if not settings.workspaces_enabled:
         limited = [
             grant.name
-            for _, grant in key_ring(path, shared).entries
+            for grant in [*(grant for _, grant in ring.entries), *people]
             if grant.workspaces is not None and grant.workspaces != frozenset({"default"})
         ]
         if limited:
@@ -672,7 +683,7 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
                 Finding(
                     "note",
                     "API_KEYS_FILE",
-                    "Key(s) limited to named workspaces while WORKSPACES_ENABLED is off: "
+                    "Limited to named workspaces while WORKSPACES_ENABLED is off: "
                     + ", ".join(limited[:10]),
                 )
             )

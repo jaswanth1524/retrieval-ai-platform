@@ -4,7 +4,13 @@ import type { AccessResponse } from '../api/types';
 /** A 403 for a read-only key (its message says so), not a named key kept out of a
  *  workspace ("This API key can't use the workspace …"). */
 export function isReadOnlyRefusal(err: ApiClientError): boolean {
-  return !/can't use the workspace|every workspace/i.test(err.message);
+  return !isNotListed(err) && !/can't use the workspace|every workspace/i.test(err.message);
+}
+
+/** A 403 for somebody the proxy signed in whom the server's list ([[user]] in
+ *  API_KEYS_FILE) doesn't have: every request is refused, and no key is missing. */
+export function isNotListed(err: ApiClientError): boolean {
+  return /not on this server's list of people/i.test(err.message);
 }
 
 function workspaceList(names: string[]): string {

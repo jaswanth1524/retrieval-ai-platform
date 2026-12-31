@@ -28,11 +28,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api.audit import set_actor
 from api.dependencies import (
+    NOT_LISTED_ERROR,
     READ_ONLY_KEY_ERROR,
     _same_key,
     get_app_settings,
     key_grant,
     metrics_key_matches,
+    person_grant,
     remember_grant,
 )
 from api.keys import RESERVED_NAMES, KeyGrant, note_used
@@ -579,10 +581,16 @@ class RequestGuardMiddleware:
             else:
                 user = signed_in_user(settings, headers)
                 grant = (
-                    KeyGrant(f"user:{user}", settings.trusted_header_level)
+                    person_grant(settings, user)
                     if user is not None
                     else key_grant(settings, headers.get(b"x-api-key"))
                 )
+                if grant is None and user is not None:
+                    # Known to the proxy, not to this server's list: no key to guess, so
+                    # nothing to lock out, and a 401 would ask them for one.
+                    self._refused(scope, "unlisted")
+                    await _reject(send, 403, NOT_LISTED_ERROR)
+                    return
                 if grant is None:
                     reason = "invalid" if headers.get(b"x-api-key") else "missing"
                     if (

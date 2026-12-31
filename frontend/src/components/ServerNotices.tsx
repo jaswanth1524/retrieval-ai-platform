@@ -14,6 +14,8 @@ interface ServerNoticesProps {
   llmProvider?: string;
   /** The language model Ollama is up without. */
   missingModel?: string | null;
+  /** Signed in through a proxy, but not a person this server lets in. */
+  notListed?: boolean;
   updatedTo: string | null;
   /** Workspaces are on: the index check covers the default workspace only. */
   workspacesEnabled?: boolean;
@@ -35,6 +37,7 @@ function ServerNotices({
   servicesDown = [],
   llmProvider,
   missingModel,
+  notListed = false,
   updatedTo,
   workspacesEnabled,
   onReload,
@@ -45,6 +48,7 @@ function ServerNotices({
     !indexProblem &&
     !updatedTo &&
     !missingModel &&
+    !notListed &&
     failedModels.length === 0 &&
     loading.length === 0 &&
     servicesDown.length === 0
@@ -55,6 +59,14 @@ function ServerNotices({
   const loadingNames = loading.map((name) => MODEL_NAMES[name] ?? name).join(' and ');
   return (
     <div className="server-notices">
+      {notListed && (
+        <div className="server-notice server-notice--bad" role="alert" data-testid="not-listed">
+          <p className="server-notice__title">
+            You are signed in, but not on this server’s list of people.
+          </p>
+          <p className="server-notice__body">Ask whoever runs it to add you, then reload.</p>
+        </div>
+      )}
       {servicesDown.includes('qdrant') && (
         <div className="server-notice server-notice--bad" role="alert" data-testid="qdrant-down">
           <p className="server-notice__title">

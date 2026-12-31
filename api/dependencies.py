@@ -26,7 +26,7 @@ from api.feedback import FeedbackStore
 from api.generation import LiteLLMGenerator
 from api.glossary import GlossaryStore, forget_glossary_stores, glossary_store
 from api.jobs import IngestBacklog, IngestJobStore, JobStore, SqliteIngestJobStore
-from api.keys import KeyGrant, clear_key_file_cache, key_ring, shared_key_hashes
+from api.keys import KeyGrant, KeyRing, clear_key_file_cache, key_ring, shared_key_hashes
 from api.metrics import auth_failures_total
 from api.pipeline import IngestService, RagPipeline
 from api.provider_health import (
@@ -278,17 +278,29 @@ def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
         return known[2]
     full = api_key_matches(settings, supplied)
     read = _same_key(supplied, settings.api_read_key.get_secret_value())
-    named = key_ring(
-        settings.api_keys_file,
-        shared_key_hashes(
-            settings.api_key.get_secret_value(), settings.api_read_key.get_secret_value()
-        ),
-    ).match(supplied)
+    named = _key_ring(settings).match(supplied)
     if full:
         return FULL_KEY_GRANT
     if read:
         return READ_KEY_GRANT
     return named
+
+
+def _key_ring(settings: AppSettings) -> KeyRing:
+    return key_ring(
+        settings.api_keys_file,
+        shared_key_hashes(
+            settings.api_key.get_secret_value(), settings.api_read_key.get_secret_value()
+        ),
+    )
+
+
+def person_grant(settings: AppSettings, user: str) -> KeyGrant | None:
+    """What the person the proxy signed in may do: their ``[[user]]`` table of
+    API_KEYS_FILE, or TRUSTED_HEADER_LEVEL everywhere when it lists nobody. None: not let
+    in."""
+
+    return _key_ring(settings).person(user, settings.trusted_header_level)
 
 
 def metrics_key_matches(settings: AppSettings, supplied: bytes | None) -> bool:
@@ -414,11 +426,15 @@ def check_workspace_access(grant: KeyGrant, name: str) -> None:
         auth_failures_total.labels(reason="workspace").inc()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This API key can't use the workspace '{name or 'default'}'.",
+            detail=f"{'You' if grant.name.startswith('user:') else 'This API key'} can't use "
+            f"the workspace '{name or 'default'}'.",
         )
 
 
 ALL_WORKSPACES_ERROR = "This needs an API key that may use every workspace."
+NOT_LISTED_ERROR = (
+    "You are signed in, but not on this server's list of people. Ask whoever runs it to add you."
+)
 READ_ONLY_KEY_ERROR = "This API key is read-only; changing documents needs the full API key."
 
 

@@ -1057,7 +1057,9 @@ class AppSettings(BaseSettings):
     # Named keys (api/keys.py): a TOML file of [[key]] tables, each a name, the key's
     # SHA-256, a level ("full" or "read") and the workspaces it may use (["*"]: all).
     # Read again when it changes. Set alone or with API_KEY: either turns the key check
-    # on. Audit lines then say which key acted. `docrag new-key` writes an entry.
+    # on. Audit lines then say which key acted. `docrag new-key` writes an entry. Its
+    # [[user]] tables (name, level, workspaces) say what each person signed in through
+    # TRUSTED_HEADER_USER may do; once there is one, nobody else is let in.
     api_keys_file: str = ""
     # Sign-in through a reverse proxy (oauth2-proxy, Authelia, ...): a request carrying
     # this header (e.g. Remote-User) and X-DocRAG-Proxy-Secret equal to

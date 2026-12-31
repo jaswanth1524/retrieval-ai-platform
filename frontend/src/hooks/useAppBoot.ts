@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClientError, api } from '../api/client';
 import type { AccessLevel, ApiStatus, PublicConfigResponse } from '../api/types';
 import { BOOT_RETRY_BASE_MS, BOOT_RETRY_MAX_MS, LISTING_RETRY_BASE_MS } from '../appHelpers';
-import { isReadOnlyRefusal } from '../utils/keyAccess';
+import { isNotListed, isReadOnlyRefusal } from '../utils/keyAccess';
 import { useStableHandler } from './useStableHandler';
 
 interface AppBootOptions {
@@ -33,6 +33,8 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
   // A 401 since the corpus was last listed: what is held of it (often nothing) isn't the
   // server's list. Apart from ``apiStatus``, which a failed or retried /config replaces.
   const [keyRefused, setKeyRefused] = useState(false);
+  // Signed in through the proxy, but not somebody this server lets in.
+  const [notListed, setNotListed] = useState(false);
   const [config, setConfig] = useState<PublicConfigResponse | null>(null);
   // Optimistic until /access answers: a full-key (or keyless) server is the common case.
   const [access, setAccess] = useState<AccessLevel>('full');
@@ -53,6 +55,11 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
       setKeyRefused(true);
       return true;
     }
+    if (err instanceof ApiClientError && err.statusCode === 403 && isNotListed(err)) {
+      setNotListed(true);
+      setKeyRefused(true);
+      return true;
+    }
     // A 403 for a read-only key (API_READ_KEY, or a named key with level "read"): hide
     // what it can't do from now on. A named key kept out of a workspace is a 403 too,
     // and says so — that one isn't read-only. The error itself is still shown by the
@@ -66,6 +73,7 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
   /** The corpus was listed with the key: the key banner can go. */
   const noteAuthRestored = useCallback(() => {
     setKeyRefused(false);
+    setNotListed(false);
     setApiStatus((prev) => (prev === 'unauthorized' ? 'ok' : prev));
   }, []);
 
@@ -216,6 +224,7 @@ export function useAppBoot({ refreshDocuments, onConfig, beforeListing }: AppBoo
     apiStatus,
     corpusChecked,
     listingFailed,
+    notListed,
     corpusListed: corpusChecked && !listingFailed && !keyRefused,
     config,
     access,

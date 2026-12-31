@@ -322,6 +322,7 @@ function App() {
     relistCorpus,
     refreshConfig,
     retryBoot,
+    notListed,
   } = useAppBoot({
     refreshDocuments,
     onConfig: applyConfig,
@@ -1585,6 +1586,7 @@ function App() {
           servicesDown,
           llmProvider: readiness?.llm_provider,
           missingModel: readiness?.llm_model_missing ?? null,
+          notListed,
           updatedTo,
           workspacesEnabled,
           onReload: reloadPage,

@@ -106,7 +106,31 @@ header carrying the name (`Remote-User`, `X-Forwarded-User`, ...) and have the p
 send `X-DocRAG-Proxy-Secret` with `TRUSTED_HEADER_SECRET` (32+ characters, e.g.
 `openssl rand -hex 32`) on every request, and strip both headers from what clients send.
 Signed-in users get `TRUSTED_HEADER_LEVEL` (`read`, or `full`) to every workspace, and
-audit rows name them as `user:<name>`. Without the secret the header is ignored: it is
+audit rows name them as `user:<name>`.
+
+To give each person their own access, list them in `API_KEYS_FILE` (beside any
+`[[key]]` tables; the file is read again when it changes):
+
+```toml
+[[user]]
+name = "alice@example.com"    # exactly as the proxy sends it
+level = "full"                # or "read" (the default)
+workspaces = ["*"]            # every workspace, or names: ["default", "legal"]
+
+[[user]]
+name = "bob@example.com"
+workspaces = ["legal"]
+
+[[user]]
+name = "*"                    # everyone else the proxy signs in; leave it out to refuse them
+workspaces = ["default"]
+```
+
+Once one person is listed, `TRUSTED_HEADER_LEVEL` no longer counts and people who aren't
+listed are refused (403). `disabled = true`, `expires` and `rate_per_minute` work as for a
+key. While the file can't be read, nobody signed in is let in; `API_KEY` still works.
+
+Without the secret the header is ignored: it is
 the secret, not the header, that proves the request came through the proxy. It needs a
 key to be configured (`API_KEY` or `API_KEYS_FILE`, still usable alongside) and
 `CROSS_SITE_GUARD` on.
