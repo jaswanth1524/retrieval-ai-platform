@@ -15,6 +15,8 @@ import { formatRelativeTime } from '../utils/relativeTime';
 import { notificationsSupported } from '../hooks/useBackgroundNotice';
 import './SettingsModal.css';
 import AdminTools from './settings/AdminTools';
+import ConfirmInline from './ConfirmInline';
+import { type SettingsDraft, SettingsDrafts } from './settings/drafts';
 import ServerHistoryChoice from './settings/ServerHistoryChoice';
 import ScheduledQuestions from './settings/ScheduledQuestions';
 import SharedLinks from './settings/SharedLinks';
@@ -125,7 +127,29 @@ function SettingsModal({
   keyWorkspaces = null,
   serverHistory,
 }: SettingsModalProps) {
-  const dialogRef = useDialog(true, onClose);
+  // The word list and the workspace's settings: saved on the server, by Save as well as
+  // by their own buttons.
+  const [drafts] = useState(() => new Map<string, SettingsDraft>());
+  const unsaved = () => [...drafts.values()].filter((draft) => draft.dirty);
+  const [discarding, setDiscarding] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // Closed while a save was under way: what comes of it changes nothing here.
+  const closedRef = useRef(false);
+  const close = () => {
+    closedRef.current = true;
+    onClose();
+  };
+  const requestClose = () => {
+    const names = unsaved().map((draft) => draft.name);
+    if (names.length === 0) close();
+    else {
+      const verb = names.length > 1 || names[0].endsWith('s') ? 'aren’t' : 'isn’t';
+      setDiscarding(`The ${names.join(' and the ')} ${verb} saved. Close anyway?`);
+    }
+  };
+  const dialogRef = useDialog(true, requestClose);
+  // Once opened it stays, folded away or not: folding it dropped what was typed there.
   const [adminOpen, setAdminOpen] = useState(false);
   // Null until it is typed in: a key set in another tab meanwhile is shown, and Save
   // doesn't put the old one back.
@@ -170,21 +194,43 @@ function SettingsModal({
       ? Math.min(config.max_context_chunks_limit, draftOverrides.rerankTopK)
       : config.max_context_chunks_limit;
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
+    setDiscarding(null);
+    setProblem(null);
+    const parts = unsaved();
+    if (parts.length > 0) {
+      // First, with the key that read them; the rest only once these are saved.
+      setSaving(true);
+      const problems = await Promise.all(
+        parts.map(async (part) => {
+          const reason = await part.save();
+          const verb = part.name.endsWith('s') ? 'weren’t' : 'wasn’t';
+          return reason === null ? null : `The ${part.name} ${verb} saved: ${reason}`;
+        }),
+      );
+      if (closedRef.current) return;
+      setSaving(false);
+      const failed = problems.filter((each) => each !== null);
+      if (failed.length > 0) {
+        setProblem(failed.join(' '));
+        return;
+      }
+    }
     onOverridesChange(draftOverrides);
     // Only a changed key: setting it forgets every listing's ETag and the cached traces.
     if (apiKeyDraft.trim() !== getApiKey()) setApiKey(apiKeyDraft.trim());
     setSingleKeyShortcuts(singleKeysDraft);
     onNotifyOnAnswerChange?.(notifyDraft);
     onSaved();
-    onClose();
+    close();
   };
 
   return (
     <div
       className="settings__backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
       data-testid="settings-backdrop"
     >
@@ -201,7 +247,7 @@ function SettingsModal({
           <button
             type="button"
             className="settings__close"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close settings"
             data-testid="settings-close"
           >
@@ -520,11 +566,15 @@ function SettingsModal({
           {showAdmin && (
             <details
               className="settings__system"
-              onToggle={(event) => setAdminOpen((event.target as HTMLDetailsElement).open)}
+              onToggle={(event) => setAdminOpen((was) => was || (event.target as HTMLDetailsElement).open)}
               data-testid="settings-admin-toggle"
             >
               <summary className="mono">Administration</summary>
-              {adminOpen && <AdminTools onRestored={onRestored} />}
+              {adminOpen && (
+                <SettingsDrafts value={drafts}>
+                  <AdminTools onRestored={onRestored} />
+                </SettingsDrafts>
+              )}
             </details>
           )}
 
@@ -605,12 +655,39 @@ function SettingsModal({
         </div>
 
         <footer className="settings__footer">
-          <button type="button" className="settings__cancel" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="button" className="settings__save" onClick={save} data-testid="settings-save">
-            Save
-          </button>
+          {problem && (
+            <p className="settings__problem" role="alert">
+              {problem}
+            </p>
+          )}
+          {discarding ? (
+            <ConfirmInline
+              tone="main"
+              className="settings__discard"
+              prompt={discarding}
+              confirmLabel="Close without saving"
+              onConfirm={close}
+              onCancel={() => setDiscarding(null)}
+              confirmTestId="settings-discard"
+              returnTo="settings-save"
+            />
+          ) : (
+            <>
+              <button type="button" className="settings__cancel" onClick={requestClose}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="settings__save"
+                onClick={() => void save()}
+                // Not disabled meanwhile: that dropped the focus.
+                aria-disabled={saving}
+                data-testid="settings-save"
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+            </>
+          )}
         </footer>
       </div>
     </div>

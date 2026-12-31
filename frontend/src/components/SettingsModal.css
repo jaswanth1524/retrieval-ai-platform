@@ -224,6 +224,23 @@
   border-top: 1px solid var(--rule);
 }
 
+.settings__footer {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.settings__problem {
+  flex: 1 1 200px;
+  margin: 0;
+  color: var(--bad);
+  font-size: 12px;
+}
+
+.settings__discard {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .settings__save {
   border: none;
   background: var(--accent);

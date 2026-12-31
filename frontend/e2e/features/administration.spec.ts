@@ -91,3 +91,31 @@ test('Administration starts a rebuild and reads the audit log', async ({ page, a
   await page.getByTestId('notify-test-run').click();
   await expect(page.getByTestId('notify-test-result')).toContainText('Notifications are off');
 });
+
+test('Settings’ Save keeps the word list and the workspace’s settings too', async ({ page, api }) => {
+  api.glossary = [{ term: 'PTO', meaning: 'annual leave' }];
+  await open(page);
+  const administration = async () => {
+    await page.getByTestId('open-settings').click();
+    await page.getByTestId('settings-admin-toggle').locator('summary').click();
+  };
+  await administration();
+  await page.getByTestId('word-list-text').fill('WFH = working from home');
+  await page.getByTestId('workspace-settings-min-score').fill('0.3');
+
+  // Closing asks first, and nothing is lost by staying.
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('The workspace settings and the word list aren’t saved. Close anyway?')).toBeVisible();
+  await page.getByTestId('settings-modal').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('settings-save')).toBeFocused();
+
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-modal')).toBeHidden();
+  expect(api.glossary).toEqual([{ term: 'WFH', meaning: 'working from home' }]);
+  expect(api.settingsPuts).toEqual([expect.objectContaining({ rerank_min_score: 0.3 })]);
+
+  await administration();
+  await expect(page.getByTestId('word-list-text')).toHaveValue('WFH = working from home');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('settings-modal')).toBeHidden();
+});

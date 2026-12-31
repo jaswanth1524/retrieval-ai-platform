@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react';
 import { api, apiErrorMessage } from '../../../api/client';
 import type { AnswerFormat, WorkspaceSettingsRequest } from '../../../api/types';
+import { useSettingsDraft } from '../drafts';
 
 const FORMATS: AnswerFormat[] = ['default', 'bullets', 'table', 'brief'];
 
+/** ``settings`` to compare: a field emptied is the same as one never set. */
+const asText = (settings: WorkspaceSettingsRequest | null) =>
+  JSON.stringify(
+    Object.entries(settings ?? {})
+      .filter(([, value]) => value != null)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+
 export default function WorkspaceSettings({ workspace, onSaved }: { workspace: string; onSaved?: () => void }) {
   const [draft, setDraft] = useState<WorkspaceSettingsRequest | null>(null);
+  const [saved, setSaved] = useState<WorkspaceSettingsRequest | null>(null);
   const [effective, setEffective] = useState<WorkspaceSettingsRequest | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   // A save in flight: a double click sent two PUTs.
@@ -19,6 +29,7 @@ export default function WorkspaceSettings({ workspace, onSaved }: { workspace: s
       .workspaceSettings(workspace, controller.signal)
       .then((response) => {
         setDraft(response.settings);
+        setSaved(response.settings);
         setEffective(response.effective);
       })
       .catch((err) => {
@@ -27,23 +38,30 @@ export default function WorkspaceSettings({ workspace, onSaved }: { workspace: s
     return () => controller.abort();
   }, [workspace]);
 
-  if (draft === null || effective === null) {
-    return <p className="settings__hint">{status ?? 'Loading this workspace’s settings…'}</p>;
-  }
-  const save = async () => {
+  const save = async (): Promise<string | null> => {
+    if (draft === null) return null;
     setSaving(true);
     try {
       const response = await api.putWorkspaceSettings(workspace, draft);
       setDraft(response.settings);
+      setSaved(response.settings);
       setEffective(response.effective);
       setStatus('Saved. Answers cached before were cleared.');
       onSaved?.();
+      return null;
     } catch (err) {
-      setStatus(apiErrorMessage(err, 'Could not save them.'));
+      const problem = apiErrorMessage(err, 'Could not save them.');
+      setStatus(problem);
+      return problem;
     } finally {
       setSaving(false);
     }
   };
+  useSettingsDraft({ name: 'workspace settings', dirty: asText(draft) !== asText(saved), save });
+
+  if (draft === null || effective === null) {
+    return <p className="settings__hint">{status ?? 'Loading this workspace’s settings…'}</p>;
+  }
   const number = (value: string) => {
     const parsed = Number.parseFloat(value);
     return Number.isFinite(parsed) ? parsed : null;
@@ -58,7 +76,8 @@ export default function WorkspaceSettings({ workspace, onSaved }: { workspace: s
       <p className="settings__hint">
         Empty fields use the server’s value (now bar {effective.rerank_min_score ?? '–'}).
       </p>
-      <div className="settings__admin-grid">
+      {/* What comes back from a save replaces them. */}
+      <div className="settings__admin-grid" inert={saving}>
         <label>
           Relevance bar
           <input
