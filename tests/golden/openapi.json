@@ -8793,6 +8793,25 @@
       "title": "Gave Up",
       "type": "array"
      },
+     "held_deletions": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Held Deletions",
+      "type": "array"
+     },
+     "held_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Held Reason"
+     },
      "last_scan_at": {
       "anyOf": [
        {
@@ -8861,6 +8880,29 @@
     "title": "WatchRetry",
     "type": "object"
    },
+   "WatchScanRequest": {
+    "description": "POST /watch/scan: what the pass it starts may do.",
+    "properties": {
+     "allow_deletions": {
+      "default": false,
+      "title": "Allow Deletions",
+      "type": "boolean"
+     },
+     "workspace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspace"
+     }
+    },
+    "title": "WatchScanRequest",
+    "type": "object"
+   },
    "WatchStatusResponse": {
     "description": "The watched folder (WATCH_DIR) as of the watcher's last pass.",
     "properties": {
@@ -8896,6 +8938,25 @@
       },
       "title": "Gave Up",
       "type": "array"
+     },
+     "held_deletions": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Held Deletions",
+      "type": "array"
+     },
+     "held_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Held Reason"
      },
      "last_scan_at": {
       "anyOf": [
@@ -16535,6 +16596,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/WatchScanRequest"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Options"
+       }
+      }
+     }
+    },
     "responses": {
      "202": {
       "content": {

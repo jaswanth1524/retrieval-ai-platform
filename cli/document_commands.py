@@ -1098,13 +1098,23 @@ def cmd_workspaces(client: DocragClient, args: argparse.Namespace, out: TextIO) 
 
 
 def cmd_watch(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
-    if args.scan:
+    allow = args.allow_deletions
+    # Read first: the pass may be over before it could be asked what it had held.
+    held = _held_deletions(client.watch_status()) if allow is not None else []
+    if allow is not None:
+        client.watch_scan(allow_deletions=True, workspace=allow or None)
+    elif args.scan:
         client.watch_scan()
     status = client.watch_status()
     if args.json:
         print(json.dumps(status), file=out)
         return 0
     print(f"watching {status.get('folder')}: {status.get('files', 0)} files", file=out)
+    if allow is not None:
+        names = [name for folder, name in held if allow in ("", folder)]
+        said = f"deleting: {', '.join(names)}" if names else "no deletions were held"
+        print(f"(a pass was started; {said})", file=out)
+        return 0
     if args.scan:
         print("(a pass was started; run again to see its result)", file=out)
     for retry in status.get("retrying", []):
@@ -1117,7 +1127,29 @@ def cmd_watch(client: DocragClient, args: argparse.Namespace, out: TextIO) -> in
         print(f"gave up {name} (tried again when it changes)", file=out)
     for problem in status.get("problems", []):
         print(f"skip    {problem}", file=out)
+    folders = status.get("folders") or [status]
+    for folder in folders:
+        names = folder.get("held_deletions", [])
+        for name in names:
+            print(f"held    {name} (its file is gone; the document is kept)", file=out)
+        if names:
+            option = f" {folder['workspace']}" if len(folders) > 1 else ""
+            print(
+                f"        {folder.get('held_reason')}. If they were deleted on purpose: "
+                f"docrag watch --allow-deletions{option}",
+                file=out,
+            )
     return 0
+
+
+def _held_deletions(status: dict[str, Any]) -> list[tuple[str, str]]:
+    """(workspace, name) of each document a watched folder keeps though its file is gone."""
+
+    return [
+        (str(folder.get("workspace", "default")), str(name))
+        for folder in status.get("folders") or [status]
+        for name in folder.get("held_deletions", [])
+    ]
 
 
 def cmd_outline(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:

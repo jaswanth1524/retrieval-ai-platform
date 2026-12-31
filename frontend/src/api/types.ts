@@ -130,6 +130,9 @@ export interface WatchStatusResponse {
   deferred: string[];
   retrying: WatchRetry[];
   gave_up: string[];
+  /** Kept although their files are gone, which may not have been deleted. */
+  held_deletions?: string[];
+  held_reason?: string | null;
 }
 
 /** What the caller's API key unlocks (GET /access). */

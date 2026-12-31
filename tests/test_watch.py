@@ -436,6 +436,7 @@ def test_a_stand_down_is_logged_once_not_every_pass(
     # Back to normal, then empty again: said again, once.
     write(tmp_path / "b.txt", "Intro\nBeta.", mtime=time.time() - 60)
     folder.scan_once()
+    folder.scan_once()  # indexed: a file that never was has no document to keep
     (tmp_path / "b.txt").unlink()
     folder.scan_once()
     folder.scan_once()

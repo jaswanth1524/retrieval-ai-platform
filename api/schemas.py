@@ -2237,6 +2237,16 @@ class WatchRetry(BaseModel):
     error: str
 
 
+class WatchScanRequest(BaseModel):
+    """POST /watch/scan: what the pass it starts may do."""
+
+    # Let that one pass delete the documents in ``held_deletions`` now.
+    allow_deletions: bool = False
+    # Only the folder that indexes into this workspace ("default" for the default one);
+    # needed with ``allow_deletions`` when several folders hold deletions.
+    workspace: str | None = None
+
+
 class WatchFolderStatusResponse(BaseModel):
     """One watched folder as of its last pass."""
 
@@ -2248,6 +2258,8 @@ class WatchFolderStatusResponse(BaseModel):
     deferred: list[str] = []
     retrying: list[WatchRetry] = []
     gave_up: list[str] = []
+    held_deletions: list[str] = []
+    held_reason: str | None = None
 
 
 class WatchStatusResponse(BaseModel):
@@ -2262,6 +2274,10 @@ class WatchStatusResponse(BaseModel):
     retrying: list[WatchRetry] = []
     # Refused for good, or out of retries: tried again when the file changes.
     gave_up: list[str] = []
+    # Documents whose files are gone but which are kept, since the files may not have been
+    # deleted (``held_reason``): POST /watch/scan with ``allow_deletions`` deletes them.
+    held_deletions: list[str] = []
+    held_reason: str | None = None
     # Every watched folder (WATCH_DIR, then WATCH_DIRS), each as above, with the
     # workspace it indexes into; the fields above are the first one's.
     folders: list[WatchFolderStatusResponse] = []

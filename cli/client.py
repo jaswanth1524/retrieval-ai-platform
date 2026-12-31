@@ -1241,8 +1241,15 @@ class DocragClient:
         result: dict[str, Any] = self._json("GET", "/watch")
         return result
 
-    def watch_scan(self) -> None:
-        self._request("POST", "/watch/scan")
+    def watch_scan(self, *, allow_deletions: bool = False, workspace: str | None = None) -> None:
+        body: dict[str, Any] = {"allow_deletions": True} if allow_deletions else {}
+        if workspace:
+            body["workspace"] = workspace
+        # Without a body as before: a server older than these options takes none.
+        if body:
+            self._request("POST", "/watch/scan", json=body)
+        else:
+            self._request("POST", "/watch/scan")
 
     def export(self, destination: Path, *, include_versions: bool = False) -> int:
         """Stream ``GET /export`` into ``destination``; returns the bytes written.

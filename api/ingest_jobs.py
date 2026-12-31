@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import HTTPException
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from api.documents import (
     DocumentError,
@@ -156,6 +157,24 @@ def job_error_message(exc: Exception) -> str:
     return "Ingestion failed due to an unexpected server error."
 
 
+# The error types that are nothing to do with the document: Qdrant or the embedding model
+# couldn't be used, and the same bytes index once it can.
+OUTAGE_ERROR_TYPES = frozenset({"vector_store_unavailable", "embedding"})
+
+
+def _qdrant_failed(exc: BaseException | None) -> bool:
+    """Whether Qdrant couldn't be reached, or answered with an error of its own, looking
+    through the ``IngestionError`` a failed write is reported as."""
+
+    while exc is not None:
+        if isinstance(exc, VectorStoreUnavailableError) or is_vector_store_unavailable(exc):
+            return True
+        if isinstance(exc, UnexpectedResponse) and (exc.status_code or 0) >= 500:
+            return True
+        exc = exc.__cause__
+    return False
+
+
 def ingest_error_type(exc: Exception) -> str:
     """Coarse error_type label for docrag_ingest_jobs_total{outcome="failed"}."""
 
@@ -168,12 +187,12 @@ def ingest_error_type(exc: Exception) -> str:
     if isinstance(exc, DocumentError):
         return "document"
     if isinstance(exc, IngestionError):
-        return "ingestion"
+        return "vector_store_unavailable" if _qdrant_failed(exc) else "ingestion"
     if isinstance(exc, EmbeddingError):
         return "embedding"
     if isinstance(exc, CollectionSchemaError):
         return "collection_schema"
-    if isinstance(exc, VectorStoreUnavailableError) or is_vector_store_unavailable(exc):
+    if _qdrant_failed(exc):
         return "vector_store_unavailable"
     return "unexpected"
 

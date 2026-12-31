@@ -71,6 +71,7 @@ from api.imports import shutdown as shutdown_background_imports
 from api.imports import start as start_import
 from api.ingest_jobs import (
     JOB_CANCELLED_ERROR,
+    OUTAGE_ERROR_TYPES,
     IngestQueue,
 )
 from api.ingest_service import IngestService
@@ -572,6 +573,7 @@ def start_folder_watcher(settings: AppSettings, source: WatchSource | None = Non
             job.error == JOB_CANCELLED_ERROR,
             # The file itself is the problem: retrying the same bytes can't help.
             permanent=job.error_type == "document",
+            outage=job.error_type in OUTAGE_ERROR_TYPES,
         )
 
     def delete(filename: str) -> None:

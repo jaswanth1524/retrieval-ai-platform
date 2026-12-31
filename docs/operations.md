@@ -147,7 +147,7 @@ is kept at any `LOG_LEVEL`. With named keys (`API_KEYS_FILE`) each event also ca
 
 **Being told when unattended work fails:** `NOTIFY_URL` (a Slack-compatible webhook, or
 an ntfy topic with `NOTIFY_FORMAT=text`) gets a message for a failed backup, a file the
-watcher gave up on, a scheduled re-index that failed, a URL that keeps failing to refresh,
+watcher gave up on, documents a watched folder keeps although their files are gone, a scheduled re-index that failed, a URL that keeps failing to refresh,
 and a settings warning at startup. `docrag notify-test` sends one now. A scheduled question
 whose answer changed is reported there too (event `answer_changed`; see
 [features.md](features.md)). With one notice an hour by default

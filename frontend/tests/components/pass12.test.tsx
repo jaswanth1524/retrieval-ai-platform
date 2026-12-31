@@ -220,6 +220,8 @@ describe('server activity', () => {
       deferred: ['big.pdf'],
       retrying: [],
       gave_up: [],
+      held_deletions: ['kept.pdf'],
+      held_reason: 'share is empty',
     });
     const cancel = vi
       .spyOn(api, 'cancelDocumentJob')
@@ -232,6 +234,7 @@ describe('server activity', () => {
     );
     expect(await screen.findByTestId('watch-problem')).toHaveTextContent('link.pdf');
     expect(screen.getByTestId('watch-deferred')).toHaveTextContent('big.pdf');
+    expect(screen.getByTestId('watch-held')).toHaveTextContent('(share is empty): kept.pdf');
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel indexing watched.md' }));
     expect(cancel).toHaveBeenCalledWith('j1', undefined, '');
     expect(await screen.findByTestId('active-job-cancel-error')).toHaveTextContent('has to finish');

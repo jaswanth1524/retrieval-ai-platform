@@ -291,6 +291,13 @@ class S3Source:
 
         return self._present
 
+    def doubts(
+        self, files: dict[str, FileState], missing: list[str], *, keep_paths: bool
+    ) -> dict[str, str]:
+        """None: a complete listing says what the bucket holds."""
+
+        return {}
+
     def read(self, state: FileState, max_bytes: int) -> bytes:
         """One object's bytes, refused past ``max_bytes`` (read no further than that)."""
 

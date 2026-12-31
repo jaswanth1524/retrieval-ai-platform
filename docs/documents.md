@@ -11,13 +11,20 @@ was indexed go through the same queue as uploads (a full queue waits for the nex
 Subfolders are included, dotfiles and unsupported types skipped; documents are stored by
 file name, so two files with the same name are one document (the second is skipped and
 logged). `WATCH_DELETE_MISSING=true` also deletes the document of a file removed from the
-folder — only documents the watcher saw there, never other uploads, and none while the folder
-is empty: a network drive that dropped looks the same, so delete the last ones yourself. A file the server
+folder: only documents the watcher saw there, never other uploads. Some deletions are held
+until you allow them, because a network drive that dropped looks the same: all of them while
+the folder lists no files; those of a subfolder that is on another device now, became a
+symbolic link or (for files last seen before a restart) is empty; and 10 or more
+documents, if they are more than half of those seen, gone in one pass. `GET /watch`, the
+corpus panel and `docrag watch` name them, `NOTIFY_URL` gets `watch_deletions_held`, and
+`docrag watch --allow-deletions` (`POST /watch/scan` with `{"allow_deletions": true}`) lets
+the next pass delete the ones listed. A file the server
 refuses (a bad name, a conflict) waits until it changes; one whose read or indexing job
 fails is tried again after `WATCH_INTERVAL_SECONDS` × 2ⁿ, up to `WATCH_MAX_RETRIES` times
 (`WATCH_RETRY_MAX_SECONDS` at most between tries). `GET /watch` reports the last pass
-(files, problems, what is retrying or gave up), `POST /watch/scan` (full key) runs one now,
-and the corpus panel shows both. A file only touched is not re-embedded. With Compose, mount
+(files, problems, what is retrying or gave up), `POST /watch/scan` (full key) runs one now
+and tries again the files given up on because Qdrant, the embedding model or the disk
+failed, and the corpus panel shows both. A file only touched is not re-embedded. With Compose, mount
 the folder read-only and point `WATCH_DIR` at it (see the commented line in
 `docker-compose.yml`). More folders, each into its own workspace:
 `WATCH_DIRS="/srv/hr=>hr;/srv/legal=>legal"` (the same folder twice, one inside
@@ -39,7 +46,8 @@ and `S3_DELETE_MISSING`. Objects are named by
 their key below the prefix (`reports/q1.pdf`; `S3_KEEP_PATHS=false` for the last part
 only), listed every `S3_INTERVAL_SECONDS` (300) and handled as watched files are: read
 once unchanged across two listings, re-indexed when they change, retried, and deleted
-only when they are gone from a complete listing. `GET /watch` and the corpus panel show
+only when they are gone from a complete listing (10 or more, if more than half, wait to
+be allowed as above). `GET /watch` and the corpus panel show
 the bucket as `s3://bucket/prefix`. Use `S3_ADDRESSING=virtual` for a service that wants
 `https://bucket.endpoint/key`. Hidden objects and `~$` lock files are skipped, and a key
 no document can be named after (a leading space; with `S3_KEEP_PATHS`, `a//b.pdf`) is

@@ -631,6 +631,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     watch = command("watch", "The watched folder's status (WATCH_DIR).")
     watch.add_argument("--scan", action="store_true", help="Start a pass now (full key).")
+    watch.add_argument(
+        "--allow-deletions",
+        nargs="?",
+        const="",
+        metavar="WORKSPACE",
+        help="Start a pass that deletes the documents listed as held, whose files are gone "
+        "(name the folder's workspace when several folders hold some).",
+    )
 
     backup = command("backup", "Scheduled backups in BACKUP_DIR (full key).")
     backup.add_argument(
