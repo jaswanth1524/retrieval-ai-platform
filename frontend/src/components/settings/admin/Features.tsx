@@ -10,7 +10,7 @@ export default function Features({ config }: { config: PublicConfigResponse }) {
     <section data-testid="settings-features">
       <h4 className="settings__subhead">Features</h4>
       {off.length === 0 ? (
-        <p className="settings__hint">Everything this server can do is on.</p>
+        <p className="settings__hint">The server reports none of its optional features as off.</p>
       ) : (
         <>
           <p className="settings__hint">

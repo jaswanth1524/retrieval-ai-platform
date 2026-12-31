@@ -55,7 +55,7 @@ describe('Features', () => {
 
   it('says so when nothing is off, and doesn’t guess for an older server', () => {
     const { unmount } = render(<Features config={config(allOn)} />);
-    expect(screen.getByText(/Everything .* is on/)).toBeInTheDocument();
+    expect(screen.getByText('The server reports none of its optional features as off.')).toBeInTheDocument();
     unmount();
     render(<Features config={config({ feedback_enabled: false })} />);
     expect(screen.getAllByTestId('feature-off')).toHaveLength(1);
