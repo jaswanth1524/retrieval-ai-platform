@@ -2046,15 +2046,22 @@ class PipelineCore(TraceRecording):
             return None
         return as_calculation(result)
 
+    def _prompt_question(self, question: str, condensed: str | None) -> str:
+        """The question as the answering prompt puts it: with a follow-up's rewrite and
+        the word list's note."""
+
+        prompt_question = _with_interpretation(question.strip(), condensed)
+        if note := self._word_list_note(question, condensed):
+            prompt_question = f"{prompt_question}\n{note}"
+        return prompt_question
+
     def _fit_prompt(
         self, run: AnswerRun, settings: AppSettings, phase: RetrievalPhase
     ) -> tuple[str, FittedPrompt]:
         """The question as the answering prompt puts it, and what of the passages and
         history fits the window."""
 
-        prompt_question = _with_interpretation(run.question.strip(), run.condensed_question)
-        if note := self._word_list_note(run.question, run.condensed_question):
-            prompt_question = f"{prompt_question}\n{note}"
+        prompt_question = self._prompt_question(run.question, run.condensed_question)
         fitted = fit_prompt_to_context_window(
             prompt_question,
             _calculated(phase.context_chunks[: int(settings.max_context_chunks)], run.calculation),
