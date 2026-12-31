@@ -1236,6 +1236,10 @@ def index_status_text(client: DocragClient) -> str:
         lines.append(f"Last backup: {state}")
     if ready.get("backups_failing"):
         lines.append("Backups failing: " + ", ".join(ready["backups_failing"]))
+    if ready.get("lost_indexes"):
+        lines.append(
+            "Indexes that look lost (`docrag rebuild`): " + ", ".join(ready["lost_indexes"])
+        )
     running = client.active_jobs()
     failed = client.finished_jobs(failed_only=True, limit=5)
     lines.append(f"Indexing jobs: {len(running)} queued or running, {len(failed)} failed recently")

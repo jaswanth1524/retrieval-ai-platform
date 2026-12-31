@@ -495,6 +495,13 @@ class RawDocumentStore:
 _NOT_DOCUMENT_FOLDERS = frozenset({*OWN_DIRECTORIES, "workspaces"})
 
 
+def stored_names_in(directory: str) -> set[str]:
+    """``RawDocumentStore.stored_names`` of a folder that may not be there: a store
+    makes its folder when it is built."""
+
+    return _files_under(Path(directory), skip_top=_NOT_DOCUMENT_FOLDERS)
+
+
 def _files_under(root: Path, skip_top: frozenset[str] = frozenset()) -> set[str]:
     """The path of every file under ``root``, relative to it with ``/`` between parts;
     ``save``'s temp files and the top-level folders in ``skip_top`` left out. A folder

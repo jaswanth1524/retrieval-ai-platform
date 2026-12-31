@@ -392,6 +392,15 @@ class VectorRepository:
         recreate_if_empty_and_mismatched(self._client, settings, create_workspace=create_workspace)
         ensure_collection(self._client, settings, create_workspace=create_workspace)
 
+    def bring_back(self, settings: AppSettings) -> None:
+        """``ensure_writable`` for a rebuild somebody asked for: the one write that makes
+        a workspace's lost collection again. Asked of Qdrant, not of what this process
+        remembers from before the loss."""
+
+        forget_collection(self._client, settings)
+        self.ensure_writable(settings, create_workspace=True)
+        self.forget_listing(settings)
+
     def hybrid_search(
         self,
         settings: AppSettings,

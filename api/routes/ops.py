@@ -19,6 +19,7 @@ from api.dependencies import (
     supplied_key_bytes,
 )
 from api.documents import SUPPORTED_EXTENSIONS
+from api.lost_index import still_lost
 from api.model_health import ModelHealth
 from api.provider_health import missing_ollama_model
 from api.qdrant_schema import index_compatibility
@@ -129,6 +130,11 @@ def _backups_failing(app: FastAPI, settings: AppSettings) -> list[str]:
     return list(failing)
 
 
+def _lost_indexes(client: Any, settings: AppSettings) -> list[str]:
+    lost = still_lost(client, settings)
+    return ["(hidden)"] if lost and settings.auth_required else lost
+
+
 # How long /health/ready reuses its last answer (a Docker or Kubernetes probe polls
 # every few seconds; one Qdrant and Ollama check per second at most is plenty).
 READINESS_CACHE_SECONDS = 1.0
@@ -235,6 +241,7 @@ def register(app: FastAPI) -> None:
             models=health.states() if health is not None else {},
             last_backup=_last_backup(app, settings),
             backups_failing=_backups_failing(app, settings),
+            lost_indexes=_lost_indexes(qdrant_client, settings) if qdrant_ok else [],
         )
         return (200 if ready else 503), body.model_dump()
 

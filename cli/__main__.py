@@ -769,6 +769,13 @@ def build_parser() -> argparse.ArgumentParser:
         "rebuild",
         "Index every stored original that has no document: after a lost index (full key).",
     )
+    rebuild.add_argument(
+        "lost",
+        nargs="?",
+        metavar="WORKSPACE",
+        help="The workspace to rebuild, also one whose index is gone altogether "
+        "(--workspace can't name it).",
+    )
     wait_flag(rebuild)
 
     export = command("export", "Download a backup zip (full key).")

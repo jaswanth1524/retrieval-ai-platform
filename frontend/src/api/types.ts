@@ -24,6 +24,8 @@ export interface ReadinessResponse {
   models?: Record<string, 'ok' | 'failed' | 'fallback' | 'warming'>;
   /** With BACKUP_DIR: the last scheduled backup (null until one has run). */
   last_backup?: BackupStatusResponse | null;
+  /** Workspaces with stored originals and no indexed document (["(hidden)"] with a key). */
+  lost_indexes?: string[];
 }
 
 /** The last scheduled backup written or attempted. */

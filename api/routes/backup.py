@@ -17,19 +17,25 @@ from typing import IO, Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
+from qdrant_client import QdrantClient
 
+from api import lost_index
 from api.audit import audit
 from api.audit_log import AuditLog
 from api.chunking import TokenCounter
 from api.consistency import LostIndexError, RepairBlockedError, consistency_report, repair
 from api.dependencies import (
     ALL_WORKSPACES_ERROR,
+    check_workspace_access,
+    get_app_settings,
     get_audit_log,
     get_token_counter,
     get_workspace_settings_store,
+    raw_store_for,
     request_grant,
     require_all_workspaces,
     require_full_key,
+    with_workspace_settings,
 )
 from api.doctor import diagnose
 from api.document_names import (
@@ -75,6 +81,7 @@ from api.restore import (
 from api.routes.deps import (
     FeedbackStoreDep,
     IngestQueueDep,
+    QdrantClientDep,
     RawDocumentStoreDep,
     SettingsDep,
     TokenCounterDep,
@@ -106,18 +113,33 @@ from api.schemas import (
     DrillDocumentResponse,
     ImportResponse,
     NotifyTestResponse,
+    RebuildRequest,
     RebuildResponse,
 )
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
 from api.workspace_extras import put_back
-from api.workspaces import document_key, storage_label, workspace_of
+from api.workspace_settings import WorkspaceSettingsStore
+from api.workspaces import (
+    RESERVED_NAMES,
+    WorkspaceError,
+    document_key,
+    list_workspaces,
+    settings_for,
+    storage_label,
+    validate_name,
+    workspace_of,
+)
 from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
 
 router = APIRouter()
+
+BaseSettingsDep = Annotated[AppSettings, Depends(get_app_settings)]
+GrantDep = Annotated[KeyGrant, Depends(request_grant)]
+WorkspaceSettingsStoreDep = Annotated[WorkspaceSettingsStore, Depends(get_workspace_settings_store)]
 
 
 # Held while an export streams; a second one meanwhile is a 409.
@@ -954,7 +976,12 @@ def list_audit(
     response_model=DoctorResponse,
     dependencies=[Depends(require_full_key), Depends(require_all_workspaces)],
 )
-def run_doctor(repository: VectorRepositoryDep, settings: SettingsDep) -> DoctorResponse:
+def run_doctor(
+    repository: VectorRepositoryDep,
+    settings: SettingsDep,
+    base: BaseSettingsDep,
+    client: QdrantClientDep,
+) -> DoctorResponse:
     try:
         counts = {
             name: meta.chunk_count for name, meta in repository.filename_metadata(settings).items()
@@ -962,14 +989,37 @@ def run_doctor(repository: VectorRepositoryDep, settings: SettingsDep) -> Doctor
     except Exception:  # noqa: BLE001 - the index's checks are left out, the rest still run
         logger.warning("Doctor: could not read the document listing.", exc_info=True)
         counts = {}
+    try:
+        lost = _lost_now(repository, client, base)
+    except Exception:  # noqa: BLE001 - as above
+        logger.warning("Doctor: could not look for lost indexes.", exc_info=True)
+        lost = {}
     return DoctorResponse(
         findings=[
             DoctorFindingResponse(**dataclasses.asdict(finding))
             for finding in diagnose(
-                settings, chunk_counts=counts, index=repository.index_size(settings)
+                settings,
+                chunk_counts=counts,
+                index=repository.index_size(settings),
+                lost=lost,
             )
         ]
     )
+
+
+def _lost_now(
+    repository: VectorRepository, client: QdrantClient, base: AppSettings
+) -> dict[str, int]:
+    """Every workspace whose index looks lost, and how many originals it has."""
+
+    gone = lost_index.lost_workspaces(client, base)
+    lost = {name: len(lost_index.missing_originals(base, name)) for name in gone}
+    names = list_workspaces(client, base.qdrant_collection) if base.workspaces_enabled else []
+    for each in [base, *(settings_for(base, name) for name in names)]:
+        found = lost_index.emptied_index(repository, each, raw_store_for(each))
+        if found is not None:
+            lost[found.label] = len(found.originals)
+    return lost
 
 
 # How the index and the stored originals agree (api/consistency.py). A report only.
@@ -1036,19 +1086,36 @@ def repair_consistency(
 
 # The way back from a lost index (api/rebuild.py): every stored original with no
 # document is indexed again, in the background, with the tags and source kept beside it.
+# Naming a workspace in the body also makes its collection again when that is what was
+# lost, as long as originals are kept for it: a typo makes nothing.
 @router.post(
     "/admin/rebuild",
     response_model=RebuildResponse,
     status_code=202,
     dependencies=[Depends(require_full_key)],
-    responses={409: {"description": "Originals aren't kept, or the index can't be written."}},
+    responses={
+        404: {"description": "No such workspace, and no originals are kept for one."},
+        409: {"description": "Originals aren't kept, or the index can't be written."},
+    },
 )
 def rebuild_from_originals(
     repository: VectorRepositoryDep,
     settings: SettingsDep,
     raw_store: RawDocumentStoreDep,
     queue: IngestQueueDep,
+    base: BaseSettingsDep,
+    client: QdrantClientDep,
+    grant: GrantDep,
+    store: WorkspaceSettingsStoreDep,
+    request: RebuildRequest | None = None,
 ) -> RebuildResponse:
+    missing = False
+    if request is not None and request.workspace is not None:
+        named, missing = _workspace_to_rebuild(request.workspace, base, client, grant)
+        settings = with_workspace_settings(named, store)
+        raw_store = raw_store_for(settings)
+        service = queue.ingest_service.for_settings(settings)
+        queue = dataclasses.replace(queue, ingest_service=service)
     if raw_store is None:
         raise HTTPException(
             status_code=409,
@@ -1064,7 +1131,10 @@ def rebuild_from_originals(
             detail="An import (a rebuild, a restore or a zip) is still running in this "
             "workspace; try again when it finishes.",
         )
-    repository.ensure_writable(settings)
+    if missing:
+        repository.bring_back(settings)
+    else:
+        repository.ensure_writable(settings)
     names = originals_to_rebuild(repository, settings, raw_store)
     if not names:
         raw_store.end_rebuild()  # one that stopped half way has nothing left to do
@@ -1072,6 +1142,35 @@ def rebuild_from_originals(
     started = start_rebuild(names, repository, settings, raw_store, queue)
     audit("admin.rebuild", workspace=workspace_of(settings), originals=len(names))
     return RebuildResponse(import_id=started.id, originals=len(names))
+
+
+def _workspace_to_rebuild(
+    named: str, base: AppSettings, client: QdrantClient, grant: KeyGrant
+) -> tuple[AppSettings, bool]:
+    """The settings of the workspace named, and whether its collection is gone."""
+
+    try:
+        name = validate_name(named)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if name in RESERVED_NAMES:
+        name = ""
+    # Before anything is looked up: a key kept out of a workspace learns nothing of it.
+    check_workspace_access(grant, name)
+    if not name:
+        return base, False
+    if not base.workspaces_enabled:
+        raise HTTPException(status_code=400, detail="Workspaces are not enabled on this server.")
+    missing = name not in list_workspaces(client, base.qdrant_collection)
+    if missing:
+        if not lost_index.missing_originals(base, name):
+            raise HTTPException(
+                status_code=404,
+                detail=f"No workspace named '{name}', and no originals are kept for one.",
+            )
+        if not grant.everywhere:  # as for POST /workspaces, which makes one too
+            raise HTTPException(status_code=403, detail=ALL_WORKSPACES_ERROR)
+    return settings_for(base, name), missing
 
 
 # One notification now, to check NOTIFY_URL end to end (sent on the request, so the

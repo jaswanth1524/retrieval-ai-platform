@@ -73,6 +73,7 @@ def test_health_ready_returns_ok_when_qdrant_and_provider_are_reachable(
         "models": {},
         "last_backup": None,
         "backups_failing": [],
+        "lost_indexes": [],
     }
 
 

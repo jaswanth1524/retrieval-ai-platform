@@ -5200,6 +5200,13 @@
       "title": "Llm Provider",
       "type": "string"
      },
+     "lost_indexes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Lost Indexes",
+      "type": "array"
+     },
      "models": {
       "additionalProperties": {
        "enum": [
@@ -5239,6 +5246,25 @@
      "llm_provider"
     ],
     "title": "ReadinessResponse",
+    "type": "object"
+   },
+   "RebuildRequest": {
+    "description": "POST /admin/rebuild's optional body.",
+    "properties": {
+     "workspace": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workspace"
+     }
+    },
+    "title": "RebuildRequest",
     "type": "object"
    },
    "RebuildResponse": {
@@ -10111,6 +10137,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/RebuildRequest"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Request"
+       }
+      }
+     }
+    },
     "responses": {
      "202": {
       "content": {
@@ -10121,6 +10164,9 @@
        }
       },
       "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such workspace, and no originals are kept for one."
      },
      "409": {
       "description": "Originals aren't kept, or the index can't be written."

@@ -61,6 +61,17 @@ class DocumentIngestOutcome:
 class IngestService:
     """Composes parsing, chunking, embedding, and indexing behind a single call."""
 
+    def for_settings(self, settings: AppSettings) -> IngestService:
+        """The same service, indexing into ``settings``' workspace."""
+
+        return IngestService(
+            self._repository,
+            self._embedding_provider,
+            settings,
+            self._token_counter,
+            watched_from=self._watched_from,
+        )
+
     def __init__(
         self,
         repository: VectorRepository,

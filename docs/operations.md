@@ -236,7 +236,16 @@ workspace, or while a rebuild that stopped half way hasn't been run again.
 **A lost index:** at startup, and every 15 minutes after, a workspace whose index holds
 no document while its originals are kept (a wiped Qdrant volume) is logged and reported
 once (`NOTIFY_URL`, event `index_lost`); `AUTO_REBUILD_LOST_INDEX=true` also rebuilds it
-from them. Scheduled backups include originals with no indexed document, a backup
+from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too.
+
+**Other workspaces** (`WORKSPACES_ENABLED`): a wiped Qdrant also takes them off the list
+of workspaces, while their originals stay under `RAW_DOCUMENT_DIR/workspaces/`. They are
+reported the same way, and come back only when you name them: `docrag rebuild legal`, or
+`POST /admin/rebuild` with `{"workspace": "legal"}`, by a key for every workspace
+(`AUTO_REBUILD_LOST_INDEX` rebuilds them too). A workspace's settings and word list are
+kept elsewhere and apply again.
+
+Scheduled backups include originals with no indexed document, a backup
 holding far fewer documents than the one before is reported as failed, and the newest
 backup that held documents is never pruned. Nor is the last one before the number of
 documents fell to under half, until they are back (delete it in Settings → Administration,

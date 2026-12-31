@@ -12,13 +12,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-from api import otel
+from api import lost_index, otel
 from api.audit import audit, set_audit_store
 from api.auto_reindex import StaleReindexer
 from api.background import BackgroundLoop
@@ -1051,63 +1051,50 @@ def find_lost_indexes(settings: AppSettings, reported: set[str] | None = None) -
     reported or rebuilt again until its index is seen holding documents; one with an
     import (a rebuild, a restore) still running is left to it."""
 
-    from api.imports import importing_into
-
     client = get_qdrant_client()
     repository = VectorRepository(client)
     candidates = [settings]
+    missing: list[str] = []
     if settings.workspaces_enabled:
-        candidates += [
-            settings_for(settings, name)
-            for name in list_workspaces(client, settings.qdrant_collection)
-        ]
+        missing = lost_index.lost_workspaces(client, settings)
+        names = list_workspaces(client, settings.qdrant_collection)
+        candidates += [settings_for(settings, name) for name in sorted({*names, *missing})]
     lost: list[str] = []
     for workspace_settings in candidates:
         label = workspace_of(workspace_settings) or "default"
         # The whole check and any rebuild per workspace: one's error (a store that
         # can't be read, a collection that can't be written) leaves the rest checked.
         try:
-            found = _lost_index(
-                workspace_settings,
-                repository,
-                label,
-                reported,
-                importing_into,
-            )
+            found: lost_index.LostIndex | None
+            if label in missing:
+                names = lost_index.missing_originals(settings, label)
+                found = lost_index.LostIndex(workspace_settings, names, missing=True)
+            else:
+                store = raw_store_for(workspace_settings)
+                found = lost_index.emptied_index(repository, workspace_settings, store)
+                told = {label, f"{label}\x1fnotified"} & (reported or set())
+                if told and found is None and repository.filename_metadata(workspace_settings):
+                    assert reported is not None
+                    reported -= told  # it is back: a second loss is told again
+            if found is not None:
+                lost.append(label)
+                _report_lost_index(found, repository, reported)
         except Exception:  # noqa: BLE001 - one workspace's check; the rest go on
             logger.warning("Could not check workspace %r for a lost index.", label, exc_info=True)
-            continue
-        if found:
-            lost.append(label)
+    lost_index.remember(client, lost)
     return lost
 
 
-def _lost_index(
-    workspace_settings: AppSettings,
-    repository: VectorRepository,
-    label: str,
-    reported: set[str] | None,
-    importing_into: Any,
-) -> bool:
-    store = raw_store_for(workspace_settings)
-    if store is None or not store.stored_names():
-        return False
+def _report_lost_index(
+    found: lost_index.LostIndex, repository: VectorRepository, reported: set[str] | None
+) -> None:
+    label, names, workspace_settings = found.label, found.originals, found.settings
     notified = f"{label}\x1fnotified"
-    if repository.filename_metadata(workspace_settings):
-        if reported is not None:
-            reported.discard(label)
-            reported.discard(notified)
-        return False
-    if importing_into(str(workspace_settings.qdrant_collection)):
-        return False  # a rebuild or restore is filling it
-    names = originals_to_rebuild(repository, workspace_settings, store)
-    if not names:
-        return False
     # Reported once (``notified``), but done with (``label``) only once its rebuild has
     # started: one that failed to start (Qdrant away for a moment) used to be marked
     # done first, and was never tried again until a restart.
     if reported is not None and label in reported:
-        return True
+        return
     quiet = reported is not None and notified in reported
     if not quiet:
         logger.warning(
@@ -1119,7 +1106,8 @@ def _lost_index(
     action = (
         "it is being rebuilt from them now (AUTO_REBUILD_LOST_INDEX)"
         if rebuilding
-        else "rebuild it with `docrag rebuild` or POST /admin/rebuild"
+        else f"rebuild it with `docrag rebuild{f' {label}' if found.missing else ''}` or "
+        "POST /admin/rebuild"
     )
     # Told first: a rebuild that fails to start must not keep the loss quiet.
     if not quiet:
@@ -1133,9 +1121,12 @@ def _lost_index(
     if rebuilding:
         try:
             target = workspace_target(workspace_settings, repository, get_token_counter())
-            queue = target.queue
-            assert queue is not None
-            repository.ensure_writable(workspace_settings)
+            queue, store = target.queue, target.raw_store
+            assert queue is not None and store is not None
+            if found.missing:
+                repository.bring_back(workspace_settings)
+            else:
+                repository.ensure_writable(workspace_settings)
             start_rebuild(names, repository, workspace_settings, store, queue)
         except Exception:  # noqa: BLE001 - tried again at the next check
             logger.warning(
@@ -1143,10 +1134,9 @@ def _lost_index(
                 label,
                 exc_info=True,
             )
-            return True
+            return
     if reported is not None:
         reported.add(label)
-    return True
 
 
 def notify_config_warnings(settings: AppSettings) -> None:

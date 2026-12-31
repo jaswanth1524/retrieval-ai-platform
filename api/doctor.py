@@ -161,9 +161,10 @@ def diagnose(
     index: IndexSize | None = None,
     ocr_installed: Callable[[], bool] | None = None,
     check_bucket: Callable[[AppSettings], str | None] | None = None,
+    lost: Mapping[str, int] | None = None,
 ) -> list[Finding]:
     """Every finding for ``settings`` on this machine; ``chunk_counts`` (document ->
-    passages) adds the index's."""
+    passages) adds the index's, ``lost`` (workspace -> originals) the lost ones'."""
 
     env = os.environ if environ is None else environ
     found: list[Finding] = []
@@ -419,6 +420,18 @@ def diagnose(
                     "Nothing in it is indexed until it can (GET /watch says the same).",
                 )
             )
+
+    for label, originals in (lost or {}).items():
+        named = "" if label == "default" else f" {label}"
+        found.append(
+            Finding(
+                "warning",
+                "Index",
+                f"Workspace '{label}' has {originals} stored originals and no indexed "
+                f"document: its index looks lost. `docrag rebuild{named}` or POST "
+                "/admin/rebuild indexes them again.",
+            )
+        )
 
     if index is not None:
         found.extend(_index_findings(index, memory_limit()))

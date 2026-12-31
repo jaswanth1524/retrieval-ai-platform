@@ -182,6 +182,10 @@ class ReadinessResponse(BaseModel):
     # Workspaces whose last scheduled backup failed (empty with API_KEY set, unless
     # one failed: then ["(hidden)"], as workspace names are not public).
     backups_failing: list[str] = Field(default_factory=list)
+    # Workspaces with stored originals and no indexed document at the last check (a
+    # wiped Qdrant): POST /admin/rebuild. ["(hidden)"] with a key set, as above; never
+    # part of `status`, since the rest still answers.
+    lost_indexes: list[str] = Field(default_factory=list)
 
 
 class PublicConfigResponse(BaseModel):
@@ -2166,6 +2170,14 @@ class NotifyTestResponse(BaseModel):
     sent: bool
     # Why not, when it wasn't (never the webhook's path, which is its secret).
     error: str | None = None
+
+
+class RebuildRequest(BaseModel):
+    """POST /admin/rebuild's optional body."""
+
+    # The workspace to rebuild, in place of X-Workspace's ("default" for the default
+    # one). The way back for one whose collection is gone: the header can't name it.
+    workspace: str | None = Field(default=None, max_length=64)
 
 
 class RebuildResponse(BaseModel):

@@ -1713,10 +1713,12 @@ class DocragClient:
         result: dict[str, Any] = self._json("POST", "/admin/notify-test")
         return result
 
-    def rebuild(self) -> dict[str, Any]:
-        """``POST /admin/rebuild``: index every stored original that has no document."""
+    def rebuild(self, workspace: str = "") -> dict[str, Any]:
+        """``POST /admin/rebuild``: index every stored original that has no document, in
+        ``workspace`` when given (which may be one whose index is gone altogether)."""
 
-        result: dict[str, Any] = self._json("POST", "/admin/rebuild")
+        body: dict[str, Any] = {"json": {"workspace": workspace}} if workspace else {}
+        result: dict[str, Any] = self._json("POST", "/admin/rebuild", **body)
         return result
 
     def repair(self, **remedies: bool) -> dict[str, Any]:

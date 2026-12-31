@@ -1190,7 +1190,15 @@ def cmd_notify_test(client: DocragClient, args: argparse.Namespace, out: TextIO)
 def cmd_rebuild(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """Index every stored original that has no document (after a lost index)."""
 
-    started = client.rebuild()
+    lost = getattr(args, "lost", None)
+    if lost:
+        # Not X-Workspace, which is refused (404) while its collection is gone; it
+        # exists again once the rebuild has started, and the progress is asked there.
+        client.use_workspace("")
+        started = client.rebuild(lost)
+        client.use_workspace(lost)
+    else:
+        started = client.rebuild()
     import_id = started.get("import_id")
     if not import_id:
         if args.json:
