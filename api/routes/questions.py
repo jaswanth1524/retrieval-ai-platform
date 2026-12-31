@@ -96,7 +96,7 @@ from api.sse import (
 from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
 from api.tracing import TraceNotFoundError
-from api.verify import Widener, self_check
+from api.verify import MAX_SELF_CHECK_SENTENCES, Widener, self_check, sentences_of
 
 logger = logging.getLogger(__name__)
 
@@ -332,6 +332,12 @@ def _source_number(chunk: RerankedChunk | None, sources: Sequence[SourceCitation
     return next((s.source_number for s in sources if s.chunk_id == chunk.chunk_id), None)
 
 
+def more_than_checked(answer: str, checks: Sequence[object]) -> bool:
+    """The answer had more sentences than its self-check looks at."""
+
+    return len(checks) >= MAX_SELF_CHECK_SENTENCES and len(sentences_of(answer)) > len(checks)
+
+
 def with_answer_checks(
     settings: AppSettings,
     event: DoneEvent,
@@ -351,6 +357,7 @@ def with_answer_checks(
     )
     if checks is not None:
         event["verification"] = checks
+        event["verification_more"] = more_than_checked(event["answer"], checks)
 
 
 def stream_error_status(exc: BaseException) -> int | None:
@@ -673,6 +680,15 @@ def answered_response(
             source_count=len(grounded.sources),
             timings=timings,
         )
+    checks = answer_checks(
+        settings,
+        grounded.answer_status,
+        grounded.answer,
+        grounded.sources,
+        pipeline.widener(question_overrides(request)),
+        pipeline.cited_passages,
+        pipeline.meaning_scores,
+    )
     return QuestionResponse(
         answer=grounded.answer,
         sources=[CitationResponse(**asdict(source)) for source in grounded.sources],
@@ -693,20 +709,8 @@ def answered_response(
         passages_left_out=grounded.passages_left_out,
         followups=grounded.followups,
         usage=usage_response(grounded.usage, grounded.cost_usd),
-        verification=[
-            AnswerCheckResponse(**check)
-            for check in answer_checks(
-                settings,
-                grounded.answer_status,
-                grounded.answer,
-                grounded.sources,
-                pipeline.widener(question_overrides(request)),
-                pipeline.cited_passages,
-                pipeline.meaning_scores,
-            )
-            or []
-        ]
-        or None,
+        verification=[AnswerCheckResponse(**check) for check in checks or []] or None,
+        verification_more=more_than_checked(grounded.answer, checks or []),
     )
 
 

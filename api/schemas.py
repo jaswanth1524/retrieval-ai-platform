@@ -1451,6 +1451,8 @@ class QuestionResponse(BaseModel):
     # Each sentence against the passages it cites (ANSWER_SELF_CHECK); None when off or
     # the answer cites nothing.
     verification: list[AnswerCheckResponse] | None = None
+    # The answer had more sentences than that check looks at (200).
+    verification_more: bool = False
 
 
 class WorkspaceCreateRequest(BaseModel):

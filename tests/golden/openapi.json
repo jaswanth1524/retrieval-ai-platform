@@ -5094,6 +5094,11 @@
       ],
       "title": "Verification"
      },
+     "verification_more": {
+      "default": false,
+      "title": "Verification More",
+      "type": "boolean"
+     },
      "weak_matches": {
       "default": false,
       "title": "Weak Matches",
@@ -7037,6 +7042,11 @@
        }
       ],
       "title": "Verification"
+     },
+     "verification_more": {
+      "default": false,
+      "title": "Verification More",
+      "type": "boolean"
      },
      "weak_matches": {
       "default": false,

@@ -63,7 +63,7 @@ finishes the question it is on.
 /questions/verify`, MCP `verify_text`) looks up each sentence with no LLM and says
 which passage supports it, which states other numbers, and which nothing supports.
 Every answer gets the same check against the passages it cites (`ANSWER_SELF_CHECK`):
-the UI lists the sentences they don't back. The check compares words, so an answer in another
+the UI lists the sentences they don't back (up to 200 sentences of an answer; `verification_more` says there were more). The check compares words, so an answer in another
 language than its documents isn't verified (`other_language`): only its figures are compared.
 Figures are compared as amounts, not digit by digit: "5 million" isn't found in "5 billion",
 "3.5" in "3 or 5", nor "5 March" in "5 April", while "twenty-five million", "noon" and "a

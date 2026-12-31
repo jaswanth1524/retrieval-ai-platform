@@ -650,7 +650,8 @@ export interface QuestionStreamHandlers {
       searchedAs?: string;
       /** Sentences its cited passages don't back (ANSWER_SELF_CHECK). */
       flaggedSentences?: FlaggedSentence[];
-      /** The server's self-check ran (``verification`` was sent), flagged or not. */
+      /** The server's self-check ran over every sentence (``verification`` was sent),
+       *  flagged or not. */
       selfChecked?: boolean;
       /** Summaries only: passages read, of the passages the documents hold. */
       coverage?: SummaryCoverage;
@@ -1708,7 +1709,9 @@ export const api = {
                   ...(flaggedFrom(event.verification).length > 0
                     ? { flaggedSentences: flaggedFrom(event.verification) }
                     : {}),
-                  ...(Array.isArray(event.verification) ? { selfChecked: true } : {}),
+                  ...(Array.isArray(event.verification) && event.verification_more !== true
+                    ? { selfChecked: true }
+                    : {}),
                   truncated: event.truncated,
                   ...(event.nothing_added === true ? { nothingAdded: true } : {}),
                   ...(event.prompt_cut === true ? { promptCut: true } : {}),
