@@ -140,6 +140,7 @@ from cli.question_commands import cmd_summarize as cmd_summarize
 from cli.question_commands import cmd_verify as cmd_verify
 from cli.question_commands import narrowing_options as narrowing_options
 from cli.question_commands import question_options as question_options
+from cli.register_commands import cmd_registers as cmd_registers
 
 ANSWER_FORMATS = ("default", "bullets", "table", "brief")
 
@@ -702,6 +703,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     extract.add_argument("--format", choices=("csv", "json"), default="csv")
     extract.add_argument("--poll", type=float, default=2.0, help="Seconds between checks.")
+    extract.add_argument(
+        "--keep-as",
+        metavar="NAME",
+        help="Keep the table on the server as a register, read again as its documents change "
+        "(REGISTER_STORE_PATH, full key).",
+    )
+    extract.add_argument(
+        "--keep-tag",
+        action="append",
+        metavar="TAG",
+        help="With --keep-as: cover every document with this tag (repeatable).",
+    )
+    extract.add_argument(
+        "--keep-all", action="store_true", help="With --keep-as: cover every document."
+    )
     dedupe = command("dedupe", "Documents holding exactly the same bytes under different names.")
     dedupe.add_argument(
         "--delete",
@@ -829,6 +845,26 @@ def build_parser() -> argparse.ArgumentParser:
     schedules.add_argument(
         "--tag", action="append", help="add: only documents with this tag (repeatable)."
     )
+    registers = command(
+        "registers",
+        "Extractions the server keeps as tables and reads again as documents change "
+        "(REGISTER_STORE_PATH): list, show, rename, run, delete. `extract --keep-as` makes one.",
+    )
+    registers.add_argument(
+        "action", nargs="?", choices=("list", "show", "rename", "run", "delete"), default="list"
+    )
+    registers.add_argument("register", nargs="?", metavar="ID or NAME")
+    registers.add_argument("name", nargs="?", metavar="NEW NAME", help="rename: what to call it.")
+    registers.add_argument(
+        "--filter",
+        action="append",
+        metavar="TEST",
+        help="show: 'value >= 40,000 EUR', 'start < 2026-04-01', 'party ~ Acme' (repeat; all "
+        "must fit). Documents that can't be compared stay listed.",
+    )
+    registers.add_argument("--sort", metavar="FIELD", help="show: by this field.")
+    registers.add_argument("--desc", action="store_true", help="With --sort: largest first.")
+    registers.add_argument("--csv", action="store_true", help="show: as CSV.")
     cache = command("cache", "This workspace's cached answers (full key).")
     cache.add_argument("--clear", action="store_true", help="Empty them.")
     shares = command(
@@ -903,6 +939,7 @@ COMMANDS = {
     "settings": cmd_settings,
     "glossary": cmd_glossary,
     "schedules": cmd_schedules,
+    "registers": cmd_registers,
     "cache": cmd_cache,
     "outline": cmd_outline,
     "calculate": cmd_calculate,

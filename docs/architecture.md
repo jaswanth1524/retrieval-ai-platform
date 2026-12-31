@@ -119,6 +119,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 - `api/generation.py`, `api/llm.py`, `api/prompting.py`, `api/citations.py`: grounded answers; the LiteLLM client and provider errors; the prompt, context-window fitting, condensing and query expansion; citation parsing and the citation retry.
 - `api/pipeline.py`: `RagPipeline`, which orchestrates retrieve → rerank → generate behind single calls; its layers are `api/answer_traces.py`, `api/pipeline_core.py` and `api/answer_stream.py` (ingestion is `api/ingest_service.py`).
 - `api/scheduled_questions.py`, `api/answer_compare.py`, `api/answer_recheck.py`: questions asked again on a schedule; whether an answer is another one or the same in other words; an earlier answer held against its documents now.
+- `api/registers.py`, `api/register_values.py`, `api/register_updates.py`: extractions kept as tables; whether a value fits a filter (yes, no or can't tell); the loop that reads changed documents again.
 - `api/tracing.py`: in-memory per-query debug trace store.
 - `api/jobs.py`: background job tracking for document ingestion — in-memory by default, or sqlite-backed (surviving a restart) when `JOB_STORE_BACKEND=sqlite`.
 - `api/provider_health.py`: reachability probes for Qdrant and Ollama, used by `/health/ready` and `/config`.

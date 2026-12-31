@@ -253,6 +253,15 @@ def _sendable(name: str) -> str:
     return name
 
 
+def _register_view(filters: Sequence[str], sort: str | None, descending: bool) -> dict[str, Any]:
+    view: dict[str, Any] = {"filter": list(filters)} if filters else {}
+    if sort:
+        view["sort"] = sort
+        if descending:
+            view["descending"] = "true"
+    return view
+
+
 class DocragClient:
     """Thin wrapper over the endpoints the CLI and the MCP server use."""
 
@@ -1401,6 +1410,80 @@ class DocragClient:
 
     def delete_schedule(self, schedule_id: str) -> None:
         self._request("DELETE", f"/schedules/{_quote(schedule_id)}")
+
+    def registers(self) -> list[dict[str, Any]]:
+        """This workspace's registers (extractions kept as tables), newest first."""
+
+        result: dict[str, Any] = self._json("GET", "/registers")
+        return list(result.get("registers", []))
+
+    def create_register(
+        self,
+        name: str,
+        extraction_id: str,
+        tags: Sequence[str] | None = None,
+        all_documents: bool = False,
+    ) -> dict[str, Any]:
+        """A finished extraction kept, over its own documents unless told more."""
+
+        body: dict[str, Any] = {"name": name, "extraction_id": extraction_id}
+        if tags:
+            body["tags"] = list(tags)
+        if all_documents:
+            body["all_documents"] = True
+        result: dict[str, Any] = self._json("POST", "/registers", json=body)
+        return result
+
+    def register(
+        self,
+        register_id: str,
+        *,
+        filters: Sequence[str] = (),
+        sort: str | None = None,
+        descending: bool = False,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """A page of a register's rows; ``filters`` as "value >= 40,000 EUR"."""
+
+        params = _register_view(filters, sort, descending)
+        result: dict[str, Any] = self._json(
+            "GET",
+            f"/registers/{_quote(register_id)}",
+            params={**params, "offset": offset, "limit": limit},
+        )
+        return result
+
+    def register_csv(
+        self,
+        register_id: str,
+        *,
+        filters: Sequence[str] = (),
+        sort: str | None = None,
+        descending: bool = False,
+    ) -> str:
+        """Every row the filters leave, as the server's CSV."""
+
+        return self._request(
+            "GET",
+            f"/registers/{_quote(register_id)}/csv",
+            params=_register_view(filters, sort, descending),
+        ).text
+
+    def rename_register(self, register_id: str, name: str) -> dict[str, Any]:
+        result: dict[str, Any] = self._json(
+            "PATCH", f"/registers/{_quote(register_id)}", json={"name": name}
+        )
+        return result
+
+    def run_register(self, register_id: str) -> dict[str, Any]:
+        """Have what waits, and what failed, read now."""
+
+        result: dict[str, Any] = self._json("POST", f"/registers/{_quote(register_id)}/run")
+        return result
+
+    def delete_register(self, register_id: str) -> None:
+        self._request("DELETE", f"/registers/{_quote(register_id)}")
 
     def recheck(self, answer: str, sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """``POST /questions/recheck``: a saved answer against the documents now."""

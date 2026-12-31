@@ -46,6 +46,7 @@ only-include = [
   "flag_rules.py",
   "mcp_server.py",
   "question_commands.py",
+  "register_commands.py",
 ]
 sources = { "" = "cli" }
 
@@ -64,4 +65,5 @@ only-include = [
   "mcp_server.py",
   "pyproject.toml",
   "question_commands.py",
+  "register_commands.py",
 ]

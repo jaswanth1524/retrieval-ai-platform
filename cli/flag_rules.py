@@ -31,6 +31,8 @@ def _action_is_not(*actions: str) -> Callable[[argparse.Namespace], bool]:
     return lambda args: args.action not in actions
 
 
+_ONE_REGISTER = ("show", "rename", "run", "delete")
+
 RULES = (
     Rule(
         "ask",
@@ -112,6 +114,20 @@ RULES = (
     ),
     Rule("settings", ("values",), _action_is_not("set"), "get shows them all"),
     Rule("glossary", ("values", "replace"), _action_is_not("set", "import"), "list only shows it"),
+    Rule(
+        "registers",
+        ("filter", "sort", "desc", "csv"),
+        _action_is_not("show"),
+        "it works with show only",
+    ),
+    Rule("registers", ("desc",), lambda a: not a.sort, "it works with --sort only"),
+    Rule("registers", ("csv",), lambda a: a.json, "--json already says how to print it"),
+    Rule("registers", ("register",), _action_is_not(*_ONE_REGISTER), "list shows them all"),
+    Rule("registers", ("name",), _action_is_not("rename"), "only rename takes a new name"),
+    Rule(
+        "extract", ("keep_tag", "keep_all"), lambda a: not a.keep_as, "it works with --keep-as only"
+    ),
+    Rule("extract", ("keep_tag",), lambda a: a.keep_all, "--keep-all covers every document"),
     Rule("shares", ("mine",), _action_is_not("list"), "it works with list only"),
     Rule("shares", ("title", "question"), _action_is_not("create"), "it works with create only"),
     Rule("workspaces", ("name",), _action_is_not("create", "delete"), "list shows them all"),

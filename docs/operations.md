@@ -208,6 +208,10 @@ knows lives in two places:
   `docker run --rm -v <project>_docrag_data:/data -v "$PWD":/backup busybox tar czf
   /backup/docrag-data.tgz -C /data .`.
 
+Registers (`REGISTER_STORE_PATH`) and scheduled questions are in neither the app's backup nor
+a `docrag migrate` bundle: only a copy of the data volume has them. A register can be made
+again from a new extraction, at the cost of its model calls.
+
 **Rehearsing a restore:** `docrag backup drill NAME` reads, parses and chunks a sample of
 a stored backup's originals (`--sample 0`: all) without indexing anything — proof the
 backup still makes documents with this server. Each scheduled backup gets a small drill
