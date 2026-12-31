@@ -193,7 +193,7 @@ def test_a_search_kept_as_asked_is_not_reported_as_rewritten(
     from api.pipeline_core import PipelineCore
 
     clear_dependency_caches()
-    monkeypatch.setattr(PipelineCore, "retrieval_query", lambda self, query, _: query.strip())
+    monkeypatch.setattr(PipelineCore, "retrieval_query", lambda self, query, *_: query.strip())
     app = hermetic_app(route_settings(), QdrantClient(":memory:"))
     with TestClient(app) as client:
         upload_and_wait(client, "leave.txt", _DOC)

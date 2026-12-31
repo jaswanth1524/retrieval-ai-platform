@@ -150,7 +150,7 @@ describe('Save, with the word list and the workspace’s settings edited', () =>
 });
 
 describe('closing with either unsaved', () => {
-  const ways: [string, () => void | Promise<void>][] = [
+  const ways: [string, () => unknown][] = [
     ['the close button', () => userEvent.click(screen.getByTestId('settings-close'))],
     ['Cancel', () => userEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
     ['Escape', () => userEvent.keyboard('{Escape}')],
