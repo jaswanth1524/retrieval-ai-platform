@@ -236,6 +236,13 @@
   font-size: 12px;
 }
 
+/* A line of its own on a phone: beside it, Save wrapped away from Cancel. */
+@media (max-width: 640px) {
+  .settings__problem {
+    flex-basis: 100%;
+  }
+}
+
 .settings__discard {
   flex-wrap: wrap;
   justify-content: flex-end;
