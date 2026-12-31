@@ -159,7 +159,7 @@ describe('closing with either unsaved', () => {
   it.each(ways)('asks first: %s', async (_name, close) => {
     const { list, onClose } = await openAdministration();
     type(list, 'WFH = working from home');
-    await act(async () => close());
+    await act(async () => void (await close()));
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText('The word list isn’t saved. Close anyway?')).toBeInTheDocument();
 
@@ -168,7 +168,7 @@ describe('closing with either unsaved', () => {
     expect(screen.queryByText(/Close anyway/)).toBeNull();
     expect(list).toHaveValue('WFH = working from home');
 
-    await act(async () => close());
+    await act(async () => void (await close()));
     await userEvent.click(screen.getByTestId('settings-discard'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(putList).not.toHaveBeenCalled();

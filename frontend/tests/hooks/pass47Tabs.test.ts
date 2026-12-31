@@ -56,7 +56,7 @@ describe('pass 47: two tabs', () => {
 
   it('keeps a scope saved in another tab', () => {
     const files = ['a.md', 'b.md'];
-    const { result } = renderHook(() => useScopePresets('', files, true, vi.fn()));
+    const { result } = renderHook(() => useScopePresets('', files, true, vi.fn(), vi.fn()));
 
     writeScopePresets('', [{ name: 'Theirs', scope: scope('a.md') }]);
     act(() => {

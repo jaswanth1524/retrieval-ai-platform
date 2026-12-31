@@ -5,8 +5,13 @@ import {
   BASKET_STORAGE_KEY,
   QUOTES_STORAGE_KEY,
   addToBasket,
+  clearBasket,
+  putBackPassages,
+  putBackQuote,
   readBasket,
   readQuotes,
+  removeFromBasket,
+  removeQuote,
   saveQuote,
   type BasketPassage,
 } from '../utils/collected';
@@ -55,5 +60,38 @@ export function useCollected(pushToast: UseToastsResult['push']) {
     },
   );
 
-  return { quotes, setQuotes, basket, setBasket, keepQuote, collectPassages };
+  // Each delete offered back for a while, as a deleted conversation is.
+  const deleteQuote = useStableHandler((id: string) => {
+    const removed = readQuotes().find((quote) => quote.id === id);
+    setQuotes(removeQuote(id));
+    if (!removed) return;
+    pushToast({
+      id: `quote-deleted-${id}`,
+      tone: 'info',
+      title: 'Quote deleted',
+      action: { label: 'Undo', run: () => setQuotes(putBackQuote(removed)) },
+    });
+  });
+  const taken = (before: BasketPassage[], removed: BasketPassage[], title: string) => {
+    if (removed.length === 0) return;
+    pushToast({
+      tone: 'info',
+      title,
+      action: { label: 'Undo', run: () => setBasket(putBackPassages(before, removed)) },
+    });
+  };
+  const removePassages = useStableHandler((chunkIds: string[]) => {
+    const before = readBasket();
+    setBasket(removeFromBasket(chunkIds));
+    const removed = before.filter((passage) => chunkIds.includes(passage.chunkId));
+    taken(before, removed, `${removed.length === 1 ? 'Passage' : `${removed.length} passages`} taken out of the basket`);
+  });
+  const emptyBasket = useStableHandler(() => {
+    const before = readBasket();
+    setBasket(clearBasket());
+    const count = before.length;
+    taken(before, before, `Basket emptied (${count} ${count === 1 ? 'passage' : 'passages'})`);
+  });
+
+  return { quotes, basket, keepQuote, collectPassages, deleteQuote, removePassages, emptyBasket };
 }

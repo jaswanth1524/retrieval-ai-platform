@@ -25,7 +25,7 @@ import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
 import type { SearchRequestFromElsewhere } from './components/SearchPanel';
-import { basketPassage, clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
+import { basketPassage, quotesToMarkdown } from './utils/collected';
 import { downloadFile } from './utils/exportChat';
 import { recallReading } from './utils/readingMemory';
 import { MAX_CONVERSATIONS, MAX_PINNED_CONVERSATIONS } from './hooks/chatPersistence';
@@ -132,7 +132,7 @@ function App() {
     release: releaseToast,
   } = useToasts();
   // Quotes and the passage basket, kept in this browser and followed across tabs.
-  const { quotes, setQuotes, basket, setBasket, keepQuote, collectPassages } =
+  const { quotes, basket, keepQuote, collectPassages, deleteQuote, removePassages, emptyBasket } =
     useCollected(pushToast);
   const [notifyOnAnswer, setNotifyOnAnswer] = useState(
     () => readStored(NOTIFY_STORAGE_KEY) === 'true',
@@ -1012,7 +1012,7 @@ function App() {
     savePreset: saveScopePreset,
     deletePreset: deleteScopePreset,
     applyPreset: applyScopePreset,
-  } = useScopePresets(workspace, indexedFilenames, corpusListed, setScope);
+  } = useScopePresets(workspace, indexedFilenames, corpusListed, setScope, pushToast);
   const saveCurrentScope = useCallback(
     (name: string) => saveScopePreset(name, scope),
     [saveScopePreset, scope],
@@ -1242,9 +1242,6 @@ function App() {
     }
   }, [askAgainPending, activeConversationId, regenerateQuestion]);
   // Stable, so the Collected panel (memo) isn't drawn again on every streamed commit.
-  const removeQuoteById = useStableHandler((id: string) => setQuotes(removeQuote(id)));
-  const removeBasketPassages = useStableHandler((ids: string[]) => setBasket(removeFromBasket(ids)));
-  const emptyBasket = useStableHandler(() => setBasket(clearBasket()));
   const askAboutBasket = useStableHandler((question: string, chunkIds: string[]) => {
     askAboutPassages(question, chunkIds);
   });
@@ -1576,8 +1573,8 @@ function App() {
             basket,
             workspace,
             onOpenPassage: openCollected,
-            onRemoveQuote: removeQuoteById,
-            onRemovePassages: removeBasketPassages,
+            onRemoveQuote: deleteQuote,
+            onRemovePassages: removePassages,
             onClearBasket: emptyBasket,
             onAskAbout: askAboutBasket,
             askDisabled: summarizeDisabled,
