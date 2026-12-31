@@ -32,6 +32,7 @@ from api.ingestion import (
     ingest_sequencer,
 )
 from api.jobs import IngestJob
+from api.original_details import record_details
 from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.schemas import (
@@ -39,7 +40,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.sitemap import without_fragment
-from api.url_fetch import FetchedDocument
+from api.url_fetch import FetchedDocument, final_address, loggable_url, redirected_elsewhere
 from api.workspaces import document_key, workspace_of
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,56 @@ def refresh_validators(
     return validators
 
 
+class PageRedirectedError(HTTPException):
+    """A 409: a known document's URL now ends at another page, which didn't replace it.
+    The answer's ``redirected_to`` (error_handlers) says where."""
+
+    def __init__(self, name: str, final_url: str) -> None:
+        # Shown and logged: without its query, which can carry a token.
+        self.redirected_to = loggable_url(final_url)
+        super().__init__(
+            status_code=409,
+            detail=f"The address of '{name}' now leads to another page: "
+            f"{self.redirected_to}. The document was kept as it is. If the page has moved "
+            "there, refresh the document and accept the new address (`accept_redirect` in "
+            "the API, --accept-redirect on the CLI).",
+        )
+
+
+def refuse_redirected(name: str, meta: DocumentMetadata, fetched: FetchedDocument) -> None:
+    """Raise when a fetch of ``name``'s URL ended at another page than its last one: a
+    site that has begun to ask for a sign-in answers every page with its own."""
+
+    if meta.source_url and redirected_elsewhere(
+        meta.source_url, meta.source_final_url, fetched.final_url
+    ):
+        raise PageRedirectedError(name, fetched.final_url)
+
+
+def record_final_url(
+    repository: VectorRepository,
+    settings: AppSettings,
+    raw_store: RawDocumentStore | None,
+    name: str,
+    source_url: str,
+    final_url: str,
+) -> None:
+    """Keep where an unchanged page's fetch ended, for a document that has no such
+    address yet (indexed before it was kept): with only a "not modified" at every check,
+    it would have none on the day its URL begins to lead elsewhere. Best effort."""
+
+    try:
+        with filename_write_lock(document_key(settings, name)):
+            meta = repository.document_metadata(settings, name)
+            if meta is None or meta.source_url != source_url or meta.source_final_url:
+                return
+            repository.set_source_final_url(settings, name, final_address(final_url))
+            repository.refresh_listed(settings, [name])
+            record_details(repository, settings, raw_store, name)
+    except Exception:  # noqa: BLE001 - the next check records it
+        logger.warning("Could not keep the final address of %r.", name, exc_info=True)
+
+
 def unchanged_since_fetch(
     repository: VectorRepository, settings: AppSettings, name: str, expected: DocumentMetadata
 ) -> Callable[[], None]:
@@ -200,6 +251,7 @@ def enqueue_refreshed(
             fetched.last_modified,
             expected.source_refresh_minutes if expected is not None else refresh_minutes,
             carry_refresh=expected is not None,
+            final_url=final_address(fetched.final_url),
         ),
         tags=tags,
         dedupe=True,
@@ -270,6 +322,8 @@ def enqueue_refetched(
 
     assert job.source_url is not None
     refuse_if_replaced(job, meta)
+    if meta is not None:
+        refuse_redirected(job.filename, meta, fetched)
     return enqueue_refreshed(
         job.filename,
         job.source_url,
@@ -342,7 +396,10 @@ def source_of(meta: DocumentMetadata, *, validators: bool = True) -> DocumentSou
         return None
     if not validators:
         return DocumentSource(
-            meta.source_url, refresh_minutes=meta.source_refresh_minutes, carry_refresh=True
+            meta.source_url,
+            refresh_minutes=meta.source_refresh_minutes,
+            carry_refresh=True,
+            final_url=meta.source_final_url,
         )
     return DocumentSource(
         meta.source_url,
@@ -350,6 +407,7 @@ def source_of(meta: DocumentMetadata, *, validators: bool = True) -> DocumentSou
         meta.source_last_modified,
         meta.source_refresh_minutes,
         carry_refresh=True,
+        final_url=meta.source_final_url,
     )
 
 

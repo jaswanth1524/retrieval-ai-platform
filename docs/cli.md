@@ -33,6 +33,7 @@ docrag tags add handbook.pdf hr          # set / add / remove; --tag on ask and 
 docrag delete old.pdf
 docrag reindex --stale                   # or one document; needs RAW_DOCUMENT_DIR
 docrag refresh policy.html               # a URL-ingested document, fetched again
+docrag refresh policy.html --accept-redirect   # its address leads to another page: take that one
 docrag refresh policy.html --every never # or MINUTES / default: how often it is checked
 docrag jobs [--cancel JOB_ID]            # indexing in progress, from anywhere
 docrag jobs --failed                     # or --recent: finished jobs the server keeps

@@ -398,7 +398,7 @@ export interface UrlRefreshStatusResponse {
   /** Its own interval in minutes (0 = never); null = the server's. */
   refresh_minutes?: number | null;
   last_checked?: number | null;
-  /** unchanged, queued or failed. */
+  /** unchanged, queued, failed or redirected (its address leads to another page). */
   last_outcome?: string | null;
   failures?: number;
   /** Unix seconds; null when it is never checked. */

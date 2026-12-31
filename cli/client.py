@@ -1131,10 +1131,14 @@ class DocragClient:
         result: dict[str, Any] = self._json("POST", "/documents/reindex")
         return result
 
-    def refresh(self, filename: str) -> dict[str, Any]:
-        """Fetch a URL-ingested document again: the accepted job, or ``unchanged``."""
+    def refresh(self, filename: str, *, accept_redirect: bool = False) -> dict[str, Any]:
+        """Fetch a URL-ingested document again: the accepted job, or ``unchanged``. One
+        whose URL now leads to another page is a 409, unless ``accept_redirect``."""
 
-        result: dict[str, Any] = self._json("POST", f"/documents/{_quote_name(filename)}/refresh")
+        body = {"json": {"accept_redirect": True}} if accept_redirect else {}
+        result: dict[str, Any] = self._json(
+            "POST", f"/documents/{_quote_name(filename)}/refresh", **body
+        )
         return result
 
     def set_refresh_interval(self, filename: str, minutes: int | None) -> dict[str, Any]:

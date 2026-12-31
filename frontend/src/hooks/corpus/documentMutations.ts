@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { api, apiErrorMessage, getWorkspace } from '../../api/client';
+import { ApiClientError } from '../../api/errors';
 import type { DocumentJobAcceptedResponse } from '../../api/types';
 import type { UploadItem } from '../../components/CorpusPanel';
 import { SITEMAP_STARTED_EVENT } from '../../components/corpus/SitemapImports';
@@ -139,11 +140,29 @@ export function documentMutations({
 
   // A document fetched by URL, fetched again. The server asks conditionally: a source
   // that hasn't changed (304) starts no job.
-  const handleRefreshFromUrl = async (filename: string, workspace = getWorkspace()) => {
+  // Nor does one whose address now leads to another page, until that page is accepted.
+  const handleRefreshFromUrl = async (
+    filename: string,
+    workspace = getWorkspace(),
+    acceptRedirect = false,
+  ) => {
     let result;
     try {
-      result = await api.refreshDocument(filename, undefined, workspace);
+      result = await api.refreshDocument(filename, undefined, workspace, acceptRedirect);
     } catch (err) {
+      if (err instanceof ApiClientError && err.redirectedTo) {
+        deps.current.pushToast({
+          tone: 'warn',
+          title: `${filename} now leads to another page`,
+          body: `Its address opens ${err.redirectedTo}. The document was kept as it is.`,
+          sticky: true,
+          action: {
+            label: 'Use the new address',
+            run: () => void handleRefreshFromUrl(filename, workspace, true),
+          },
+        });
+        return;
+      }
       if (!deps.current.onAuthFailure(err)) {
         deps.current.pushToast({
           tone: 'bad',

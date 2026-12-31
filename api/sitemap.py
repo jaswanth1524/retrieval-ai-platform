@@ -35,7 +35,14 @@ from api.documents import DocumentError, DocumentSource
 from api.ingest_jobs import IngestQueue
 from api.parsers.common import declares_dtd
 from api.raw_documents import RawDocumentStore
-from api.url_fetch import BacklogFullError, FetchedDocument, fetch_slots, loggable_url
+from api.url_fetch import (
+    BacklogFullError,
+    FetchedDocument,
+    fetch_slots,
+    final_address,
+    loggable_url,
+    redirected_elsewhere,
+)
 from api.workspaces import workspace_of
 
 logger = logging.getLogger(__name__)
@@ -420,6 +427,9 @@ class KnownPage:
     uploaded_at: float | None
     etag: str | None = None
     last_modified: str | None = None
+    # Its document, and where its last fetch ended after redirects.
+    name: str | None = None
+    final_url: str | None = None
 
 
 # (url, has_room, etag, last_modified) -> the fetched page (``not_modified`` on a 304).
@@ -449,6 +459,8 @@ class PageImport:
     # ``known`` and ``indexed`` read again, for an import that waited behind others:
     # what they held when it was queued may be minutes old.
     reread: Callable[[], tuple[dict[str, str | None], Mapping[str, KnownPage]]] | None = None
+    # (name, url, final URL): keep where an unchanged page's fetch ended.
+    keep_final_url: Callable[[str, str, str], None] | None = None
 
 
 # Problems kept per import (each "url: why"), at most.
@@ -738,7 +750,18 @@ def _import_pages(
                 break
             status.failed += 1
             continue
+        if before is not None and redirected_elsewhere(url, before.final_url, fetched.final_url):
+            status.note(
+                url,
+                f"now leads to another page ({loggable_url(fetched.final_url)}); its document "
+                "was not replaced. Refresh that document to accept the new address.",
+            )
+            status.skipped += 1
+            continue
         if fetched.not_modified:
+            if before is not None and before.name and before.final_url is None:
+                if job.keep_final_url is not None:
+                    job.keep_final_url(before.name, url, fetched.final_url)
             status.unchanged += 1
             continue
         try:
@@ -755,7 +778,11 @@ def _import_pages(
                         content=fetched.content,
                         raw_store=job.raw_store,
                         source=DocumentSource(
-                            url, fetched.etag, fetched.last_modified, job.refresh_minutes
+                            url,
+                            fetched.etag,
+                            fetched.last_modified,
+                            job.refresh_minutes,
+                            final_url=final_address(fetched.final_url),
                         ),
                         tags=job.tags,
                         dedupe=True,

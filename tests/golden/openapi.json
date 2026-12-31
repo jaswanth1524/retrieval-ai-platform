@@ -2960,6 +2960,18 @@
     "title": "DocumentPreviewResponse",
     "type": "object"
    },
+   "DocumentRefreshRequest": {
+    "description": "POST /documents/{f}/refresh (the body may be left out).",
+    "properties": {
+     "accept_redirect": {
+      "default": false,
+      "title": "Accept Redirect",
+      "type": "boolean"
+     }
+    },
+    "title": "DocumentRefreshRequest",
+    "type": "object"
+   },
    "DocumentRefreshResponse": {
     "description": "POST /documents/{f}/refresh when the source said nothing changed (304).",
     "properties": {
@@ -13121,6 +13133,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/DocumentRefreshRequest"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Request"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "content": {
@@ -13154,7 +13183,7 @@
       "description": "No such document, it wasn't fetched by URL, or URL ingest is off."
      },
      "409": {
-      "description": "The document is being indexed."
+      "description": "The document is being indexed; or its URL now leads to another page (`redirected_to`), which replaces it only with `accept_redirect`."
      },
      "422": {
       "content": {

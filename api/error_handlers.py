@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
+from api.document_ops import PageRedirectedError
 from api.documents import (
     DocumentError,
     DocumentNotFoundError,
@@ -46,6 +47,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     app.add_exception_handler(RequestValidationError, invalid_request_handler)
     app.add_exception_handler(DocumentError, bad_request_handler)
+    app.add_exception_handler(PageRedirectedError, redirected_handler)
     app.add_exception_handler(UploadTooLargeError, payload_too_large_handler)
     app.add_exception_handler(IngestionError, bad_gateway_handler)
     app.add_exception_handler(RetrievalPayloadError, internal_error_handler)
@@ -107,6 +109,16 @@ async def conflict_handler(request: Request, exc: Exception) -> JSONResponse:
     """Return a 409 response for collection/index compatibility errors."""
 
     return error_response(409, exc)
+
+
+async def redirected_handler(request: Request, exc: Exception) -> JSONResponse:
+    """The 409 of a refresh whose URL now leads to another page, with that address."""
+
+    assert isinstance(exc, PageRedirectedError)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=_writable({"detail": exc.detail, "redirected_to": exc.redirected_to}),
+    )
 
 
 async def bad_gateway_handler(request: Request, exc: Exception) -> JSONResponse:

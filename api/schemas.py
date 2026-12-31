@@ -401,7 +401,8 @@ class UrlRefreshStatusResponse(BaseModel):
     refresh_minutes: int | None = None
     # The last scheduled check, when there was one since the state was kept.
     last_checked: float | None = None
-    # unchanged, queued or failed.
+    # unchanged, queued, failed or redirected (its URL now leads to another page, which
+    # didn't replace it: refresh it and accept the new address). Extensible.
     last_outcome: str | None = None
     # Failed checks in a row (each one doubles the wait, up to a day).
     failures: int = 0
@@ -439,6 +440,14 @@ class DocumentVersionTextResponse(BaseModel):
     sections: list[VersionTextSectionResponse]
     # Past VERSION_TEXT_MAX_CHARS the rest is left out.
     truncated: bool = False
+
+
+class DocumentRefreshRequest(BaseModel):
+    """POST /documents/{f}/refresh (the body may be left out)."""
+
+    # The document's URL now leads to another page than before (a 409 says where): take
+    # what is there as its new version, and that address as the one it is fetched from.
+    accept_redirect: bool = False
 
 
 class DocumentRefreshResponse(BaseModel):

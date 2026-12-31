@@ -25,7 +25,7 @@ class RefreshState:
     """The last scheduled check of one document."""
 
     last_checked: float
-    # unchanged, queued, failed (see UrlRefresher).
+    # unchanged, queued, failed, redirected (see UrlRefresher).
     last_outcome: str
     # Failed checks in a row; each one waits longer before the next (backoff).
     failures: int

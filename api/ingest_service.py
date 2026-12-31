@@ -201,6 +201,7 @@ class IngestService:
                 source_etag=source.etag if source else None,
                 source_last_modified=source.last_modified if source else None,
                 source_refresh_minutes=source.refresh_minutes if source else None,
+                source_final_url=source.final_url if source else None,
             )
             for chunk in chunks
         ]
@@ -338,6 +339,10 @@ class IngestService:
                 self._repository.set_source_details(
                     settings, name, source.etag, source.last_modified, minutes
                 )
+                self._repository.refresh_listed(settings, [name])
+            final = source.final_url if source is not None else None
+            if final is not None and final != meta.source_final_url:
+                self._repository.set_source_final_url(settings, name, final)
                 self._repository.refresh_listed(settings, [name])
             # The upload time is read by answers (RECENCY_BOOST_WEIGHT, uploaded_after).
             if uploaded_at is not None and meta.uploaded_at != uploaded_at:

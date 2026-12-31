@@ -980,7 +980,7 @@ def cmd_refresh(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
             )
             print(f"{args.file}: checked {said}", file=out)
         return 0
-    result = client.refresh(args.file)
+    result = client.refresh(args.file, accept_redirect=args.accept_redirect)
     if result.get("unchanged") and "job_id" not in result:
         if args.json:
             print(json.dumps(result), file=out)

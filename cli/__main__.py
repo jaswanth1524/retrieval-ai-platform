@@ -526,7 +526,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     refresh = command("refresh", "Fetch a URL-ingested document again.")
     refresh.add_argument("file")
-    refresh.add_argument(
+    either = refresh.add_mutually_exclusive_group()
+    either.add_argument(
+        "--accept-redirect",
+        action="store_true",
+        help="Its address now leads to another page: take what is there.",
+    )
+    either.add_argument(
         "--every",
         type=refresh_every,
         default=_NOT_GIVEN,

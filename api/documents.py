@@ -452,6 +452,9 @@ class DocumentSource:
     # PATCH .../refresh-settings landing meanwhile isn't undone. ``refresh_minutes``
     # is used only when the document is gone or now comes from another URL.
     carry_refresh: bool = False
+    # Where the fetch ended, after any redirects (``url_fetch.final_address``): a refresh
+    # that ends elsewhere doesn't replace the document. None: not known (yet).
+    final_url: str | None = None
 
 
 class CarriedDetails(NamedTuple):
@@ -514,6 +517,7 @@ class DocumentChunk:
     source_etag: str | None = None
     source_last_modified: str | None = None
     source_refresh_minutes: int | None = None
+    source_final_url: str | None = None
     # The watched folder (WATCH_DIR, resolved) a document is kept in step with: how the
     # watcher knows, after a restart, which documents are its own to delete when their
     # file is gone. Carried over by re-uploads and re-indexes, as tags are.
@@ -537,6 +541,7 @@ class DocumentChunk:
     PAYLOAD_SOURCE_ETAG_KEY: ClassVar[str] = "source_etag"
     PAYLOAD_SOURCE_LAST_MODIFIED_KEY: ClassVar[str] = "source_last_modified"
     PAYLOAD_SOURCE_REFRESH_MINUTES_KEY: ClassVar[str] = "source_refresh_minutes"
+    PAYLOAD_SOURCE_FINAL_URL_KEY: ClassVar[str] = "source_final_url"
     PAYLOAD_WATCHED_FROM_KEY: ClassVar[str] = "watched_from"
 
     def to_payload(self) -> dict[str, str | int | float | list[str]]:
@@ -572,6 +577,7 @@ class DocumentChunk:
             (self.PAYLOAD_SOURCE_ETAG_KEY, self.source_etag),
             (self.PAYLOAD_SOURCE_LAST_MODIFIED_KEY, self.source_last_modified),
             (self.PAYLOAD_SOURCE_REFRESH_MINUTES_KEY, self.source_refresh_minutes),
+            (self.PAYLOAD_SOURCE_FINAL_URL_KEY, self.source_final_url),
             (self.PAYLOAD_WATCHED_FROM_KEY, self.watched_from),
             ("doc_date", self.doc_date),
         ):

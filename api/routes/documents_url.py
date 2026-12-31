@@ -30,10 +30,13 @@ from api.document_names import (
     stored_filename,
 )
 from api.document_ops import (
+    PageRedirectedError,
     enqueue_refreshed,
     free_or_from,
     held_by_another_source,
+    record_final_url,
     refresh_validators,
+    refuse_redirected,
 )
 from api.documents import (
     DocumentError,
@@ -60,6 +63,7 @@ from api.schemas import (
     ArchiveUploadResponse,
     ArchiveUrlIngestRequest,
     DocumentJobAcceptedResponse,
+    DocumentRefreshRequest,
     DocumentRefreshResponse,
     SitemapIngestRequest,
     SitemapIngestResponse,
@@ -78,6 +82,7 @@ from api.storage import require_free_space, require_import_room
 from api.url_fetch import (
     FetchedDocument,
     fetch_document,
+    final_address,
     loggable_url,
 )
 from api.url_refresh import record_check
@@ -114,7 +119,8 @@ def _names_and_sources(
             # One cut off part way, out of date here or without its original is fetched
             # again, whatever the sitemap's lastmod.
             sent = None if meta.incomplete else validators(name, meta)
-            pages[source] = KnownPage(None) if sent is None else KnownPage(meta.uploaded_at, *sent)
+            page = KnownPage(None) if sent is None else KnownPage(meta.uploaded_at, *sent)
+            pages[source] = dataclasses.replace(page, name=name, final_url=meta.source_final_url)
     return names, pages
 
 
@@ -259,6 +265,7 @@ async def add_from_sitemap(
             lastmods=found.lastmods,
             still_ours=functools.partial(free_or_from, repository, settings),
             reread=read_index,
+            keep_final_url=functools.partial(record_final_url, repository, settings, raw_store),
         ),
         url=request.url,
         problems=found.problems,
@@ -446,7 +453,11 @@ async def upload_document_from_url(
         raw_store=raw_store,
         # The URL asked for (not where a redirect went): what a refresh fetches again.
         source=DocumentSource(
-            request.url.strip(), fetched.etag, fetched.last_modified, request.refresh_minutes
+            request.url.strip(),
+            fetched.etag,
+            fetched.last_modified,
+            request.refresh_minutes,
+            final_url=final_address(fetched.final_url),
         ),
         tags=given_tags,
         dedupe=True,
@@ -481,7 +492,10 @@ async def upload_document_from_url(
             "description": "Unchanged at the source (304); nothing was fetched.",
         },
         404: {"description": "No such document, it wasn't fetched by URL, or URL ingest is off."},
-        409: {"description": "The document is being indexed."},
+        409: {
+            "description": "The document is being indexed; or its URL now leads to another "
+            "page (`redirected_to`), which replaces it only with `accept_redirect`."
+        },
     },
 )
 async def refresh_document_from_url(
@@ -491,6 +505,7 @@ async def refresh_document_from_url(
     queue: IngestQueueDep,
     raw_store: RawDocumentStoreDep,
     refresh_state: Annotated[RefreshStateStore, Depends(get_url_refresh_state_store)],
+    request: DocumentRefreshRequest | None = None,
 ) -> DocumentJobAcceptedResponse | Response:
     if not settings.url_ingest_enabled:
         raise HTTPException(status_code=404, detail="URL ingest is not enabled.")
@@ -514,7 +529,9 @@ async def refresh_document_from_url(
     await run_in_threadpool(repository.ensure_writable, settings)
     validators = refresh_validators(settings, queue.ingest_service.counter_mode, raw_store)
     sent = await run_in_threadpool(lambda: validators(name, meta))
-    etag, last_modified = sent or (None, None)
+    accept_redirect = request is not None and request.accept_redirect
+    # Accepting another address: its own answer, not a "not modified" to this one's ETag.
+    etag, last_modified = (None if accept_redirect else sent) or (None, None)
     fetched = await _fetch_for_ingest(
         queue,
         functools.partial(
@@ -529,7 +546,23 @@ async def refresh_document_from_url(
             last_modified=last_modified,
         ),
     )
+    if not accept_redirect:
+        try:
+            refuse_redirected(name, meta, fetched)
+        except PageRedirectedError:
+            await run_in_threadpool(record_check, refresh_state, settings, name, meta, "redirected")
+            raise
     if fetched.not_modified:
+        if meta.source_final_url is None:
+            await run_in_threadpool(
+                record_final_url,
+                repository,
+                settings,
+                raw_store,
+                name,
+                meta.source_url,
+                fetched.final_url,
+            )
         # A check like the scheduled one's: its next pass waits from here.
         await run_in_threadpool(record_check, refresh_state, settings, name, meta, "unchanged")
         return Response(

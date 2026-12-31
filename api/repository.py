@@ -163,6 +163,8 @@ class DocumentMetadata:
     source_last_modified: str | None = None
     # A fetched document's own refresh interval (None: the server's; 0: never).
     source_refresh_minutes: int | None = None
+    # Where its last fetch ended, after redirects (None: not recorded yet).
+    source_final_url: str | None = None
     # The watched folder that indexed it (DocumentChunk.watched_from), any point's.
     watched_from: str | None = None
     # Points from more than one ingest, or fewer than the ingest that wrote them meant
@@ -209,7 +211,7 @@ class _MetadataFold:
         # None stands for a point without one.
         self.hashes: set[str | None] = set()
         self.totals: set[int | None] = set()
-        self.source: tuple[str, str | None, str | None, int | None] | None = None
+        self.source: tuple[str, str | None, str | None, int | None, str | None] | None = None
         self.watched_from: str | None = None
 
     def add(self, payload: dict[str, Any]) -> None:
@@ -250,16 +252,18 @@ class _MetadataFold:
             etag = payload.get("source_etag")
             modified = payload.get("source_last_modified")
             minutes = payload.get("source_refresh_minutes")
+            final = payload.get("source_final_url")
             self.source = (
                 url,
                 etag if isinstance(etag, str) else None,
                 modified if isinstance(modified, str) else None,
                 minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None,
+                final if isinstance(final, str) else None,
             )
 
     def result(self) -> DocumentMetadata:
-        url, etag, modified, minutes = (
-            self.source if self.source is not None else (None, None, None, None)
+        url, etag, modified, minutes, final = (
+            self.source if self.source is not None else (None, None, None, None, None)
         )
         incomplete = self._incomplete()
         if incomplete:
@@ -281,6 +285,7 @@ class _MetadataFold:
             source_etag=etag,
             source_last_modified=modified,
             source_refresh_minutes=minutes,
+            source_final_url=final,
             watched_from=self.watched_from,
             incomplete=incomplete,
         )
@@ -900,6 +905,7 @@ class VectorRepository:
                 "source_etag",
                 "source_last_modified",
                 "source_refresh_minutes",
+                "source_final_url",
                 "watched_from",
             ],
         ):
@@ -1039,6 +1045,20 @@ class VectorRepository:
                 points=_single_filename_filter(filename),
                 wait=True,
             )
+
+    def set_source_final_url(self, settings: AppSettings, filename: str, final_url: str) -> None:
+        """Record on every point of ``filename`` where its last fetch ended (payload
+        only). Caller holds its filename lock."""
+
+        self.ensure_ready(settings)
+        self._call(
+            settings,
+            "set_payload",
+            collection_name=settings.qdrant_collection,
+            payload={DocumentChunk.PAYLOAD_SOURCE_FINAL_URL_KEY: final_url},
+            points=_single_filename_filter(filename),
+            wait=True,
+        )
 
     def stored_tags(self, settings: AppSettings) -> set[str]:
         """Every distinct tag in the collection, as stored.

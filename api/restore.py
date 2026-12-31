@@ -441,6 +441,7 @@ def _source(document: dict[str, Any]) -> DocumentSource | None:
     url = text("source_url")
     if url is None or not url.lower().startswith(("http://", "https://")):
         return None
+    final = text("source_final_url")
     minutes = document.get("source_refresh_minutes")
     return DocumentSource(
         url,
@@ -451,6 +452,7 @@ def _source(document: dict[str, Any]) -> DocumentSource | None:
         and not isinstance(minutes, bool)
         and 0 <= minutes <= MAX_REFRESH_MINUTES
         else None,
+        final_url=final if final and final.lower().startswith(("http://", "https://")) else None,
     )
 
 

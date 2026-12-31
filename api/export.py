@@ -160,6 +160,8 @@ def _source_fields(meta: DocumentMetadata) -> dict[str, str | int]:
         fields["source_last_modified"] = meta.source_last_modified
     if meta.source_refresh_minutes is not None:
         fields["source_refresh_minutes"] = meta.source_refresh_minutes
+    if meta.source_final_url is not None:
+        fields["source_final_url"] = meta.source_final_url
     return fields
 
 

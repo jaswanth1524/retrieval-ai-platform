@@ -277,9 +277,12 @@ async function request<T>(path: string, options?: RequestOptions): Promise<T> {
     }
     noteServerTime(response);
     if (!response.ok) {
+      const elsewhere = response.status === 409 ? await redirectedTo(response.clone()) : undefined;
       const detail = await extractErrorDetail(response);
       noteWorkspaceMissing(workspace, response.status, detail);
-      throw new ApiClientError(detail, response.status, retryAfterSeconds(response));
+      const error = new ApiClientError(detail, response.status, retryAfterSeconds(response));
+      error.redirectedTo = elsewhere;
+      throw error;
     }
     onResponse?.(response);
     // No content (DELETE /shares/{id}): nothing to parse.
@@ -394,6 +397,15 @@ function sendWithProgress<T>(
     signal?.addEventListener('abort', abort, { once: true });
     xhr.send(body);
   });
+}
+
+async function redirectedTo(response: Response): Promise<string | undefined> {
+  try {
+    const { redirected_to: address } = (await response.json()) as { redirected_to?: unknown };
+    return typeof address === 'string' && address ? address : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function extractErrorDetail(response: Response): Promise<string> {
@@ -1032,10 +1044,27 @@ export const api = {
     request<WatchStatusResponse>('/watch/scan', { method: 'POST', workspace: '' }),
 
   // Fetches a URL-ingested document again: a job to poll, or `unchanged` (304).
-  refreshDocument: (filename: string, signal?: AbortSignal, workspace?: string) =>
+  // `acceptRedirect`: take the page its address now leads to (a 409 said which).
+  refreshDocument: (
+    filename: string,
+    signal?: AbortSignal,
+    workspace?: string,
+    acceptRedirect = false,
+  ) =>
     request<DocumentJobAcceptedResponse | DocumentRefreshResponse>(
       `/documents/${documentPath(filename)}/refresh`,
-      { method: 'POST', timeoutMs: LONG_RUNNING_TIMEOUT_MS, signal, workspace },
+      {
+        method: 'POST',
+        ...(acceptRedirect
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: toJson({ accept_redirect: true }),
+            }
+          : {}),
+        timeoutMs: LONG_RUNNING_TIMEOUT_MS,
+        signal,
+        workspace,
+      },
     ),
 
   // Ranked passages without an answer: works with no LLM reachable. 429 when the server

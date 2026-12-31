@@ -47,7 +47,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from email.message import Message
 from pathlib import PurePosixPath
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -455,6 +455,62 @@ def loggable_url(url: str) -> str:
         return urlsplit(url)._replace(query="", fragment="").geturl()
     except ValueError:
         return "<unparseable URL>"
+
+
+# A redirect to a file store signed for this one request (a release file, a cloud drive):
+# another query every time, for the same file.
+# Known by the parameters S3, Google, Azure and CloudFront sign with.
+_SIGNATURE_PARAMS = (
+    {"x-amz-signature", "x-amz-date"},
+    {"x-goog-signature", "x-goog-date"},
+    {"sig", "sv", "sr"},
+    {"signature", "awsaccesskeyid"},
+    {"signature", "googleaccessid"},
+    {"signature", "key-pair-id"},
+)
+
+
+def _is_signed(query: str) -> bool:
+    given = {key.lower() for key, _ in parse_qsl(query)}
+    return any(signed <= given for signed in _SIGNATURE_PARAMS)
+
+
+def final_address(url: str) -> str:
+    """Where a fetch ended, as it is kept with the document: without a fragment, and
+    without the query of a signed address (a secret, and different every time)."""
+
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return url
+    return parts._replace(
+        query="" if _is_signed(parts.query) else parts.query, fragment=""
+    ).geturl()
+
+
+def _page_of(url: str) -> tuple[str, int | None, str, str] | str:
+    """What tells one page's address from another's: not http or https, the letter case
+    of the host, a trailing slash, a fragment or a signature."""
+
+    try:
+        parts = urlsplit(final_address(url))
+        host, port = (parts.hostname or "").rstrip("."), parts.port
+    except ValueError:
+        return url
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
+    default = 443 if parts.scheme == "https" else 80
+    return host, None if port == default else port, parts.path.rstrip("/"), parts.query
+
+
+def redirected_elsewhere(source_url: str, known: str | None, final_url: str) -> bool:
+    """A fetch of ``source_url`` that used to end at ``known`` ended at another page: a
+    sign-in page, a page that moved. Ending at ``source_url`` itself is no redirect, and
+    without ``known`` (documents from before it was kept) nothing can be said."""
+
+    return known is not None and _page_of(final_url) not in (_page_of(known), _page_of(source_url))
 
 
 def _requested_name(url: str, content_type: str) -> str | None:
