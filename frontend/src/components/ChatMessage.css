@@ -532,7 +532,6 @@
   margin-top: 8px;
   padding: 8px 10px;
   border-left: 2px solid var(--rule);
-  opacity: 0.92;
 }
 
 .chat-message__versions-head {

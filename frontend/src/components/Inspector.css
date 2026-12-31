@@ -288,8 +288,13 @@
   min-width: 0;
 }
 
+/* Told apart by its border and a "Not used" label: dimmed, its text was unreadable. */
 .retrieval-tab__candidate--dropped {
-  opacity: 0.45;
+  border-style: dashed;
+}
+
+.retrieval-tab__dropped-label {
+  color: var(--muted);
 }
 
 .retrieval-tab__candidate-head {

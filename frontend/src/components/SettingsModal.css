@@ -90,7 +90,7 @@
 }
 
 .settings__provider--off {
-  opacity: 0.55;
+  border-style: dashed;
 }
 
 .settings__provider-name {
