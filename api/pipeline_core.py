@@ -1778,9 +1778,12 @@ class PipelineCore(TraceRecording):
                                 time.monotonic() - hop_start
                             ) * 1000 - hop.citation_retry_ms
                             truncated = stopped_at_token_limit()
-                except GenerationError as exc:
-                    # Best effort: the first answer is finished, and stands.
-                    logger.warning("Second hop failed; the first answer is kept: %s", exc)
+                except QuestionAbandoned:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    # Best effort: the first answer is finished, and stands, whether the
+                    # model failed or the search did.
+                    logger.warning("Second hop failed; the first answer is kept: %r", exc)
                     note_degraded()
                 # _fit_prompt recorded the hop's passages on the run: the trace (and an
                 # error's) describes the answer returned.
@@ -2002,11 +2005,16 @@ class PipelineCore(TraceRecording):
             result = read_with_limit(work_out, chunk.filename, content, settings)
         except QuestionAbandoned:
             raise
-        except GenerationError:
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, (DocumentError, OSError)) and not isinstance(
+                exc, (ConnectionError, TimeoutError)
+            ):
+                # The file itself: the same the next time.
+                logger.info("No calculation for this question: %s", exc)
+                return
+            # The model or the vector store: it may be back for the next question.
+            logger.warning("The calculation failed; the question is answered without: %r", exc)
             note_degraded()
-            return
-        except (DocumentError, OSError) as exc:
-            logger.info("No calculation for this question: %s", exc)
             return
         # Nothing matched: a condition the sheet doesn't have, not a total of zero.
         if result.rows_used == 0:
