@@ -49,7 +49,7 @@ def _environment(checkout: Path, port: int, **stubs: str) -> dict[str, str]:
         "PATH": f"{checkout / 'bin'}:{os.environ['PATH']}",
         "CALLS": str(checkout / "calls"),
         "CHECK_LOGS": str(checkout / "logs"),
-        "CHECK_E2E_PORT": str(port),
+        "E2E_PORT": str(port),
         **{f"STUB_{word}": script for word, script in stubs.items()},
     }
 

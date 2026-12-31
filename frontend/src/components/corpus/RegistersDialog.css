@@ -38,5 +38,5 @@
 }
 
 .registers-dialog__table--old {
-  opacity: 0.6;
+  color: var(--muted);
 }
