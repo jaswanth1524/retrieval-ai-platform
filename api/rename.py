@@ -5,8 +5,9 @@ made from it), so a rename indexes the stored original again under the new name 
 deletes the old document last. A stop part way leaves both, never neither.
 
 What belongs to the document comes along: its tags, upload time, source URL and refresh
-interval, earlier versions, and its place in scheduled questions. What only refers to it
-doesn't: old answers keep the old name in their citations, which no longer open.
+interval, earlier versions, and its place in scheduled questions and registers. What
+only refers to it doesn't: old answers keep the old name in their citations, which no
+longer open.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from api.ingestion import (
 )
 from api.original_details import record_details
 from api.raw_documents import RawDocumentStore
+from api.registers import RegisterStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.scheduled_questions import ScheduleStore
 from api.schemas import DocumentJobAcceptedResponse
@@ -60,6 +62,7 @@ def rename_document(
     *,
     refresh_state: RefreshStateStore | None = None,
     schedules: ScheduleStore | None = None,
+    registers: RegisterStore | None = None,
 ) -> DocumentJobAcceptedResponse:
     """Start the job that makes the stored document ``name`` into ``wanted``.
     ``POST /documents/{f}/rename``."""
@@ -108,7 +111,7 @@ def rename_document(
             "name it should have.",
         )
 
-    move = _Move(repository, settings, store, name, new, refresh_state, schedules)
+    move = _Move(repository, settings, store, name, new, refresh_state, schedules, registers)
     move.admit()
     source = source_of(meta)
     try:
@@ -162,10 +165,12 @@ class _Move:
         new: str,
         refresh_state: RefreshStateStore | None,
         schedules: ScheduleStore | None,
+        registers: RegisterStore | None,
     ) -> None:
         self._repository, self._settings, self._store = repository, settings, store
         self._name, self._new = name, new
-        self._refresh_state, self._schedules = refresh_state, schedules
+        self._refresh_state = refresh_state
+        self._referring = [store for store in (schedules, registers) if store is not None]
         self._key = document_key(settings, name)
         self._new_key = document_key(settings, new)
         self._sequence = 0
@@ -281,8 +286,8 @@ class _Move:
                 if state is not None:
                     self._refresh_state.record(collection, self._new, state)
                     self._refresh_state.forget(collection, [self._name])
-            if self._schedules is not None:
-                self._schedules.rename_document(workspace_of(self._settings), self._name, self._new)
+            for store in self._referring:
+                store.rename_document(workspace_of(self._settings), self._name, self._new)
         except Exception:  # noqa: BLE001 - see above
             logger.warning(
                 "Renamed %r to %r, but not everywhere it is referred to.",

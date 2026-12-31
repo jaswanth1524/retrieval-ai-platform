@@ -19,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from api.audit import audit
 from api.corpus import bump_corpus_generation
 from api.dependencies import (
+    get_register_store,
     get_schedule_store,
     get_url_refresh_state_store,
     require_full_key,
@@ -63,6 +64,7 @@ from api.ingestion import IngestRefusedError, filename_write_lock, measured_embe
 from api.original_details import record_details
 from api.parse_isolation import parse_with_limit
 from api.raw_documents import RawDocumentStore
+from api.registers import RegisterStore
 from api.rename import rename_document
 from api.repository import VectorRepository
 from api.routes.deps import (
@@ -857,6 +859,7 @@ def rename(
     raw_store: RawDocumentStoreDep,
     refresh_state: Annotated[RefreshStateStore, Depends(get_url_refresh_state_store)],
     schedules: Annotated[ScheduleStore | None, Depends(get_schedule_store)],
+    registers: Annotated[RegisterStore | None, Depends(get_register_store)],
 ) -> DocumentJobAcceptedResponse:
     return rename_document(
         stored_filename(filename),
@@ -867,6 +870,7 @@ def rename(
         raw_store,
         refresh_state=refresh_state,
         schedules=schedules,
+        registers=registers,
     )
 
 

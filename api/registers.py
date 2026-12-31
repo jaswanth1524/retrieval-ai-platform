@@ -381,6 +381,27 @@ class RegisterStore:
                 (filename, workspace),
             ).rowcount
 
+    def rename_document(self, workspace: str, old: str, new: str) -> None:
+        """``old``'s rows, and its place on the lists of documents, are ``new``'s: the same
+        bytes under another name."""
+
+        with self._lock, self._connect() as conn:
+            listed = conn.execute(
+                "SELECT id, filenames_json FROM registers WHERE workspace = ?", (workspace,)
+            ).fetchall()
+            for register_id, filenames in listed:
+                conn.execute(
+                    "UPDATE OR REPLACE register_rows SET filename = ? "
+                    "WHERE register_id = ? AND filename = ?",
+                    (whole_text(new), register_id, old),
+                )
+                if filenames is not None:
+                    names = [new if name == old else name for name in json.loads(filenames)]
+                    conn.execute(
+                        "UPDATE registers SET filenames_json = ? WHERE id = ?",
+                        (_json(names), register_id),
+                    )
+
     def rows(self, register_id: str) -> dict[str, StoredRow]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(

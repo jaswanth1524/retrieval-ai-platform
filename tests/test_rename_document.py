@@ -246,3 +246,31 @@ def test_the_command_line_renames_and_waits(client: TestClient) -> None:
     )
     assert (code, out) == (0, "ok    b.md\n")
     assert names(client) == ["b.md"]
+
+
+def test_register_rows_follow(client: TestClient, tmp_path: Path) -> None:
+    """The passages are the same: nothing is read again, and the row keeps its values."""
+
+    from api.dependencies import get_register_store
+    from api.extraction import ExtractedValue, ExtractionField, ExtractionRow
+    from api.registers import RegisterStore
+
+    store = RegisterStore(str(tmp_path / "registers.db"))
+    app: Any = client.app
+    app.dependency_overrides[get_register_store] = lambda: store
+    upload_and_wait(client, "leave.md", TEXT)
+    sha = client.get("/documents").json()["content_sha256s"]["leave.md"]
+    row = ExtractionRow("leave.md", values=[ExtractedValue("Weeks", "found", "16")], content=sha)
+    kept = store.add(
+        workspace="",
+        name="Leave",
+        fields=[ExtractionField("Weeks", "")],
+        created_by="x",
+        filenames=["leave.md", "other.md"],
+        rows=[row],
+    )
+    assert rename(client, "leave.md", "new.md")["state"] == "done"
+    after = client.get(f"/registers/{kept.id}").json()
+    assert after["register_info"]["filenames"] == ["new.md", "other.md"]
+    assert [(each["filename"], each["state"]) for each in after["rows"]] == [("new.md", "read")]
+    assert after["rows"][0]["values"][0]["value"] == "16"

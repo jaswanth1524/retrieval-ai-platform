@@ -122,7 +122,7 @@ Upload the current file again.
 under the new name and the old one is deleted last. If that is interrupted, both are there;
 delete the one you don't want.
 
-Its tags, upload time, source address, earlier versions and scheduled questions come along.
+Its tags, upload time, source address, earlier versions, and place in scheduled questions and registers come along.
 The file type can't change, nor can only the letter case (rename it twice for that). A
 document from a watched folder is renamed there instead. Earlier answers keep citing the old
 name, and those citations no longer open; a conversation limited to the old name says it
