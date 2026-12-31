@@ -46,38 +46,40 @@ function itemsOf(page: FoldedPage, start: number, length: number): number[] {
  *  rows); null when neither is. */
 export function findQuote(items: readonly string[], quote: string): number[] | null {
   const page = foldPage(items);
-  const whole = fold(quote).replace(/-/g, '');
-  const { text } = page;
-  if (whole.length < MIN_QUOTE_CHARS) return null;
-  const at = indexIgnoringHyphens(text, whole);
-  if (at !== null) return itemsOf(page, at.start, at.length);
+  const bare = withoutHyphens(page.text);
   const words = quote.split(/\s+/).filter(Boolean);
-  for (let size = words.length - 1; size >= MIN_RUN_WORDS; size -= 1) {
+  // The words folded one by one and joined read as the whole quote folded: a space
+  // between them keeps them apart. So a run of them is a slice. A long quote that isn't
+  // on the page tries tens of thousands of runs, and each used to fold its words and
+  // take the page's hyphens out again.
+  const starts = [0];
+  let whole = '';
+  for (const word of words) {
+    whole += fold(word).replace(/-/g, '');
+    starts.push(whole.length);
+  }
+  if (whole.length < MIN_QUOTE_CHARS) return null;
+  for (let size = words.length; size >= Math.min(MIN_RUN_WORDS, words.length); size -= 1) {
     for (let first = 0; first + size <= words.length; first += 1) {
-      const run = fold(words.slice(first, first + size).join(' ')).replace(/-/g, '');
-      const found = indexIgnoringHyphens(text, run);
-      if (found !== null) return itemsOf(page, found.start, found.length);
+      const run = whole.slice(starts[first], starts[first + size]);
+      const index = run ? bare.text.indexOf(run) : -1;
+      if (index < 0) continue;
+      const start = bare.positions[index];
+      const end = bare.positions[index + run.length - 1] + 1;
+      return itemsOf(page, start, end - start);
     }
   }
   return null;
 }
 
-/** Where ``needle`` (hyphens removed) is in ``haystack`` when its hyphens are skipped,
- *  as a span of ``haystack`` itself; null when it isn't. */
-function indexIgnoringHyphens(
-  haystack: string,
-  needle: string,
-): { start: number; length: number } | null {
+/** ``text`` with its hyphens left out, and where each character left was in it. */
+function withoutHyphens(text: string): { text: string; positions: number[] } {
   const positions: number[] = [];
   let bare = '';
-  for (let at = 0; at < haystack.length; at += 1) {
-    if (haystack[at] === '-') continue;
-    bare += haystack[at];
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === '-') continue;
+    bare += text[at];
     positions.push(at);
   }
-  const index = bare.indexOf(needle);
-  if (index < 0 || !needle) return null;
-  const start = positions[index];
-  const end = positions[index + needle.length - 1] + 1;
-  return { start, length: end - start };
+  return { text: bare, positions };
 }
