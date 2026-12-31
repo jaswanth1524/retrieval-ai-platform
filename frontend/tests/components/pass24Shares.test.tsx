@@ -96,7 +96,7 @@ describe('pass 24: shared answers', () => {
     window.history.replaceState(null, '', '/#s=AbC_def-123456');
     const push = vi.fn(() => 't');
     const { result } = renderHook(() =>
-      useShares({ enabled: true, turns: [], conversationTitle: 'T', pushToast: push }),
+      useShares({ enabled: true, turns: [], conversationTitle: 'T', pushToast: push, onAuthFailure: () => false }),
     );
     expect(result.current.openShareId).toBe('AbC_def-123456');
     expect(window.location.hash).toBe('');
@@ -115,7 +115,7 @@ describe('pass 24: shared answers', () => {
     Object.assign(navigator, { clipboard: { writeText } });
     const push = vi.fn(() => 't');
     const { result } = renderHook(() =>
-      useShares({ enabled: true, turns: TURNS, conversationTitle: 'Trip', pushToast: push }),
+      useShares({ enabled: true, turns: TURNS, conversationTitle: 'Trip', pushToast: push, onAuthFailure: () => false }),
     );
     result.current.shareAnswer?.('a1');
     await waitFor(() => expect(push).toHaveBeenCalled());
@@ -126,7 +126,7 @@ describe('pass 24: shared answers', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#s=AbC_def-123456'));
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ title: 'Share link copied' }));
     const off = renderHook(() =>
-      useShares({ enabled: false, turns: TURNS, conversationTitle: 'Trip', pushToast: push }),
+      useShares({ enabled: false, turns: TURNS, conversationTitle: 'Trip', pushToast: push, onAuthFailure: () => false }),
     );
     expect(off.result.current.shareAnswer).toBeUndefined();
     expect(off.result.current.shareConversation).toBeUndefined();
