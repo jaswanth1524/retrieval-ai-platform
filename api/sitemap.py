@@ -38,6 +38,7 @@ from api.raw_documents import RawDocumentStore
 from api.url_fetch import (
     BacklogFullError,
     FetchedDocument,
+    UrlBusyError,
     can_be_fetched,
     fetch_slots,
     final_address,
@@ -56,6 +57,13 @@ MAX_LISTED_ENTRIES = 50_000
 # A full indexing queue is waited out this many times, this long each, per page.
 _BACKLOG_RETRIES = 30
 _BACKLOG_WAIT_SECONDS = 10.0
+# A page answered 429 or 503 is asked for again after what Retry-After says, at most this
+# long, or else after these pauses; one import waits at most this long in all (others
+# wait behind it), and stops asking a site that refused two pages in a row to the end.
+MAX_BUSY_WAIT_SECONDS = 120.0
+MAX_BUSY_TOTAL_SECONDS = 900.0
+_BUSY_PAUSES = (2.0, 5.0, 10.0)
+_BUSY_PAGES_IN_A_ROW = 2
 # An import that waited longer than this for the worker reads the index again first.
 _REREAD_AFTER_SECONDS = 5.0
 
@@ -789,6 +797,85 @@ def _room_waiter(job: PageImport, status: ImportStatus) -> Callable[[float], Non
     return pause
 
 
+class _BusySites:
+    """How long one import has waited for sites that answer "not now", and which of them
+    it no longer asks."""
+
+    def __init__(self, wait: Callable[[float], object]) -> None:
+        self._wait = wait
+        self._left = MAX_BUSY_TOTAL_SECONDS
+        self._refused: dict[str | None, int] = {}
+
+    def wait(self, url: str, attempt: int, asked: float | None) -> bool:
+        """Wait before asking for ``url`` again; False when it isn't worth it any more."""
+
+        seconds = 0.0
+        if attempt < len(_BUSY_PAUSES):
+            seconds = _BUSY_PAUSES[attempt]
+            if asked is not None:
+                seconds = min(max(asked, 1.0), MAX_BUSY_WAIT_SECONDS)
+        if not 0 < seconds <= self._left:
+            host = _host_of(url)
+            self._refused[host] = self._refused.get(host, 0) + 1
+            return False
+        self._left -= seconds
+        self._wait(seconds)
+        return True
+
+    def answered(self, url: str) -> None:
+        self._refused.pop(_host_of(url), None)
+
+    def given_up(self, url: str) -> bool:
+        return self._refused.get(_host_of(url), 0) >= _BUSY_PAGES_IN_A_ROW
+
+
+def _fetch_page(
+    url: str,
+    job: PageImport,
+    before: KnownPage | None,
+    status: ImportStatus,
+    pause: Callable[[float], None],
+    busy: _BusySites,
+) -> FetchedDocument | None:
+    """The page, waiting for a full indexing queue and for a busy site (never with a
+    fetch slot held); None, with why in the status, when it couldn't be had. A page not
+    really tried isn't marked as such: it comes first when the sitemap is added again."""
+
+    full = refused = 0
+    while not status.cancel.is_set():
+        try:
+            with fetch_slots:
+                fetched = job.fetch(
+                    url,
+                    job.queue.backlog.has_room,
+                    before.etag if before is not None else None,
+                    before.last_modified if before is not None else None,
+                )
+        except BacklogFullError:
+            full += 1
+            if full > _BACKLOG_RETRIES:
+                status.note(url, "The indexing queue stayed full.")
+                return None
+            pause(_BACKLOG_WAIT_SECONDS)
+        except UrlBusyError as exc:
+            if not busy.wait(url, refused, exc.retry_after):
+                logger.warning("Sitemap page %s was not fetched: %s", loggable_url(url), exc)
+                status.note(url, f"{exc} The site stayed busy; add the sitemap again later.")
+                return None
+            refused += 1
+        except Exception as exc:  # noqa: BLE001 - one page's failure is its own
+            busy.answered(url)
+            logger.warning("Sitemap page %s was not fetched: %s", loggable_url(url), exc)
+            status.note(url, str(exc)[:200] or type(exc).__name__)
+            status.tried[url] = time.time()
+            return None
+        else:
+            busy.answered(url)
+            status.tried[url] = time.time()
+            return fetched
+    return None
+
+
 def _import_pages(
     pages: list[str],
     job: PageImport,
@@ -801,6 +888,7 @@ def _import_pages(
     # Waiting for room ends the moment the import is cancelled (or the server stops):
     # a plain sleep held shutdown for up to 10 s.
     pause = sleep if sleep is not None else _room_waiter(job, status)
+    busy = _BusySites(sleep if sleep is not None else status.cancel.wait)
     settings = job.queue.ingest_service.settings
     for index, url in enumerate(pages):
         if status.cancel.is_set():
@@ -816,35 +904,17 @@ def _import_pages(
         ):
             status.unchanged += 1
             continue
-        fetched: FetchedDocument | None = None
-        for _ in range(_BACKLOG_RETRIES):
-            try:
-                with fetch_slots:
-                    fetched = job.fetch(
-                        url,
-                        job.queue.backlog.has_room,
-                        before.etag if before is not None else None,
-                        before.last_modified if before is not None else None,
-                    )
-                break
-            except BacklogFullError:
-                if status.cancel.is_set():
-                    break
-                pause(_BACKLOG_WAIT_SECONDS)
-            except Exception as exc:  # noqa: BLE001 - one page's failure is its own
-                logger.warning("Sitemap page %s was not fetched: %s", loggable_url(url), exc)
-                status.note(url, str(exc)[:200] or type(exc).__name__)
-                status.tried[url] = time.time()
-                break
-        else:  # every try found the indexing queue full: say so, like other failures
-            status.note(url, "The indexing queue stayed full.")
+        if busy.given_up(url):
+            status.note(url, "not fetched: the site stayed busy. Add the sitemap again later.")
+            status.failed += 1
+            continue
+        fetched = _fetch_page(url, job, before, status, pause, busy)
         if fetched is None:
             if status.cancel.is_set():
                 status.cancelled_pages = len(pages) - index
                 break
             status.failed += 1
             continue
-        status.tried[url] = time.time()
         if before is not None and redirected_elsewhere(url, before.final_url, fetched.final_url):
             status.note(
                 url,

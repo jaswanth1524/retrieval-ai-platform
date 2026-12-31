@@ -144,6 +144,27 @@ class UrlFetchError(DocumentError):
     """The URL can't be fetched as a document (a 400, with the reason)."""
 
 
+class UrlBusyError(UrlFetchError):
+    """The site answered 429 or 503: not now. ``retry_after``: the seconds it asked to
+    wait, when it said (a sitemap import waits; a single URL answers at once)."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _retry_after(value: str | None) -> float | None:
+    """A Retry-After header, seconds or an HTTP date, as seconds from now."""
+
+    text = (value or "").strip()
+    try:
+        if text.isdigit():
+            return float(int(text[:10]))
+        return max(0.0, email.utils.parsedate_to_datetime(text).timestamp() - time.time())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
 @dataclass(frozen=True)
 class FetchedDocument:
     filename: str
@@ -752,9 +773,10 @@ def _fetch(
                         )
                     continue
                 if response.status_code == 304 or response.status_code >= 400:
-                    raise UrlFetchError(
-                        f"The URL answered {response.status_code}; nothing was fetched."
-                    )
+                    said = f"The URL answered {response.status_code}; nothing was fetched."
+                    if response.status_code in (429, 503):
+                        raise UrlBusyError(said, _retry_after(response.headers.get("retry-after")))
+                    raise UrlFetchError(said)
                 declared = response.headers.get("content-length")
                 size = int(declared) if declared and declared.isdigit() else None
                 if size is not None and size > limit:
