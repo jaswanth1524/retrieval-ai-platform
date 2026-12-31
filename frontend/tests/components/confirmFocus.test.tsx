@@ -96,6 +96,74 @@ describe('after a confirmed delete', () => {
   });
 });
 
+describe('after a delete that failed', () => {
+  it('focus stays on the row that is still there', async () => {
+    vi.spyOn(api, 'schedules').mockResolvedValue({ schedules: ['1', '2'].map(schedule) } as never);
+    vi.spyOn(api, 'deleteSchedule').mockRejectedValue(new Error('offline'));
+    section('Scheduled questions', <ScheduledQuestions />);
+    await screen.findAllByTestId('scheduled-question');
+    await deleteRow('scheduled-question', 'Question 1', 'schedule-delete');
+    await waitFor(() => expect(screen.queryByTestId('schedule-delete-confirm')).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('schedule-delete')[0]).toHaveFocus());
+  });
+
+  it('and moves on when a slow delete goes through, unless it was moved elsewhere', async () => {
+    let left = ['1', '2', '3'];
+    let done!: () => void;
+    vi.spyOn(api, 'schedules').mockImplementation(async () => ({ schedules: left.map(schedule) }) as never);
+    vi.spyOn(api, 'deleteSchedule').mockImplementation(
+      (id: string) =>
+        new Promise((resolve) => {
+          done = () => {
+            left = left.filter((each) => each !== id);
+            resolve(undefined as never);
+          };
+        }),
+    );
+    section('Scheduled questions', <ScheduledQuestions />);
+    await screen.findAllByTestId('scheduled-question');
+    const nap = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+
+    await deleteRow('scheduled-question', 'Question 1', 'schedule-delete');
+    await nap();
+    expect(document.activeElement?.closest('li')).toHaveTextContent('Question 1');
+    await act(async () => done());
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('Question 2'));
+    expect(document.activeElement?.tagName).toBe('LI');
+
+    await deleteRow('scheduled-question', 'Question 2', 'schedule-delete');
+    await nap();
+    screen.getByTestId('schedule-question').focus();
+    await act(async () => done());
+    await waitFor(() => expect(screen.getAllByTestId('scheduled-question')).toHaveLength(1));
+    await nap();
+    expect(screen.getByTestId('schedule-question')).toHaveFocus();
+  });
+
+  it('in Shared links and Backups too', async () => {
+    vi.spyOn(api, 'listShares').mockResolvedValue({
+      shares: ['a', 'b'].map((id) => ({ id, title: `Share ${id}`, turns: 1, created_at: 1 })),
+    } as never);
+    vi.spyOn(api, 'deleteShare').mockRejectedValue(new Error('offline'));
+    const { unmount } = section('Shared links', <SharedLinks />);
+    await screen.findAllByTestId('shared-link');
+    await deleteRow('shared-link', 'Share a', 'shared-link-delete');
+    await waitFor(() => expect(screen.getAllByTestId('shared-link-delete')[0]).toHaveFocus());
+    unmount();
+
+    vi.spyOn(api, 'listBackups').mockResolvedValue({
+      backups: ['one.zip', 'two.zip'].map((name) => ({ name, created_at: 1, size: 10, verified: true })),
+      interval_hours: 24,
+      keep: 3,
+    } as never);
+    vi.spyOn(api, 'deleteStoredBackup').mockRejectedValue(new Error('offline'));
+    render(<Backups />);
+    await screen.findAllByTestId('backup-item');
+    await deleteRow('backup-item', 'one.zip', 'backup-delete');
+    await waitFor(() => expect(screen.getAllByTestId('backup-delete')[0]).toHaveFocus());
+  });
+});
+
 describe('after another confirmed action', () => {
   it('focus is on its button, or the heading when that is gone or can’t be pressed', async () => {
     let answer!: (value: unknown) => void;

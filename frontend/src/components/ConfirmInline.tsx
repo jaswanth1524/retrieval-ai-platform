@@ -37,6 +37,18 @@ function headingAround(element: Element): HTMLElement | null {
   return null;
 }
 
+/** Call ``gone`` once ``row`` has left the page, unless the focus went elsewhere first. */
+function whenGone(row: Element, gone: () => void): void {
+  const observer = new MutationObserver(() => {
+    const active = document.activeElement;
+    const movedOn = active !== null && active !== document.body && !row.contains(active);
+    if (row.isConnected && !movedOn) return;
+    observer.disconnect();
+    if (!row.isConnected) gone();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+}
+
 /** Focus ``element``, a row or heading that Tab doesn't stop at. */
 function focusOn(element: HTMLElement): void {
   if (element.tabIndex < 0) element.tabIndex = -1;
@@ -82,11 +94,14 @@ function ConfirmInline({
         const active = document.activeElement;
         if (active && active !== document.body) return; // the caller placed it
         const button =
-          returnTo && !leaves
+          returnTo && leaves !== 'heading'
             ? beside?.querySelector<HTMLElement>(`[data-testid="${returnTo}"]:not(:disabled)`)
             : null;
-        const target = [button, ...rows, heading].find((each) => each?.isConnected);
+        const target = [button, row, ...rows, heading].find((each) => each?.isConnected);
         if (target instanceof HTMLElement) focusOn(target);
+        // Its delete is still running: the focus moves on when the row goes, and stays
+        // on it when the server refuses.
+        if (row?.isConnected && afterRef.current) whenGone(row, afterRef.current);
       };
     }
     onConfirm();

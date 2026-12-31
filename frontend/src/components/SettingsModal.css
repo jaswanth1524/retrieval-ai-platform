@@ -367,6 +367,7 @@
 }
 
 .settings__schedule-form {
+  margin-top: 8px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
