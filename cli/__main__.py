@@ -857,10 +857,13 @@ def build_parser() -> argparse.ArgumentParser:
     outline.add_argument("filename")
     calculate = command(
         "calculate",
-        "A figure over every row of a spreadsheet: sum, average, median, min, max or count.",
+        "A figure over every row of a spreadsheet: sum, average, median, min, max, "
+        "count, or count_distinct (how many different values).",
     )
     calculate.add_argument("filename")
-    calculate.add_argument("operation", choices=("sum", "average", "median", "min", "max", "count"))
+    calculate.add_argument(
+        "operation", choices=("sum", "average", "median", "min", "max", "count", "count_distinct")
+    )
     calculate.add_argument("column", nargs="?", help="The column (count works without one).")
     calculate.add_argument(
         "--where",

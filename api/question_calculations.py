@@ -201,6 +201,34 @@ _LIST_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
 # had llama3.1:8b add "Status is Paid" to two questions it had answered right.
 _MEDIAN_RE = re.compile(r"\bm[eé]dian\w*", re.IGNORECASE)
 _MEDIAN_RULE = 'operation may also be "median", when the question asks for the median.'
+# "How many different customers": not how many rows they have. The word stands before what
+# is counted, or after it in French, Spanish and the like; "orders from different
+# customers" are orders.
+_DIFFERENT_RE = re.compile(
+    r"\b(?:how\s+many|number\s+of|count(?:ing)?)\s+(?:the\s+|of\s+the\s+)?"
+    r"(?:different|distinct|unique)\s+(?P<en>[^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*)?)"
+    r"|\bwie\s*viele\s+(?:verschiedene|unterschiedliche)\s+(?P<de>[^\W\d_][\w-]*)"
+    r"|\b(?:combien\s+de|cu[áa]nt[oa]s|quant[oaie]s?)\s+(?P<ro>[^\W\d_][\w-]*)\s+"
+    r"(?:diff[ée]rent[es]*|distinct[eos]*|diferentes|distint[oa]s|divers[ie]|differenti)\b",
+    re.IGNORECASE,
+)
+_DIFFERENT_RULE = """\
+operation may also be "count_distinct": how many different values a column has. Use it, not \
+"count", when the question asks how many different (distinct, unique) ones there are; \
+column is the column that holds them."""
+_DIFFERENT_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
+    (
+        "How many different customers ordered a pump?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "count_distinct",
+            "column": "Customer",
+            "filters": [{"column": "Item", "test": "equals", "value": "Pump"}],
+            "group_by": None,
+        },
+    ),
+)
 # A result per period, not a length of time: with the lines for "How many quarters does the
 # programme last?", llama3.1:8b took the highest value of a column for the answer.
 _PERIOD_RE = re.compile(
@@ -326,6 +354,7 @@ def plan_calculation(
 
     by_period = _PERIOD_RE.search(question) is not None
     by_date = _asks_which_date(question)
+    different = _DIFFERENT_RE.search(question) is not None
     rules = [SYSTEM_PROMPT]
     if _MEDIAN_RE.search(question):
         rules.append(_MEDIAN_RULE)
@@ -333,12 +362,17 @@ def plan_calculation(
         rules.append(_PERIOD_RULE)
     if by_date:
         rules.append(_WHICH_DATE_RULE)
+    if different:
+        rules.append(_DIFFERENT_RULE)
     messages: list[ChatMessage] = [{"role": "system", "content": "\n".join(rules)}]
     for name, shown, examples in (
         (
             "orders-2025.xlsx",
             _EXAMPLE_SHEETS,
-            _EXAMPLES + _PERIOD_EXAMPLES * by_period + _WHICH_DATE_EXAMPLES * by_date,
+            _EXAMPLES
+            + _PERIOD_EXAMPLES * by_period
+            + _WHICH_DATE_EXAMPLES * by_date
+            + _DIFFERENT_EXAMPLES * different,
         ),
         ("depot-vans.xlsx", _LIST_SHEETS, _LIST_EXAMPLES),
     ):
@@ -361,6 +395,10 @@ def plan_calculation(
     if query is None or (query.operation == "median" and not _MEDIAN_RE.search(question)):
         return None
     sheet = _sheet_of(query, sheets)
+    counted = _of_different(query, question, sheet)
+    if counted is None:
+        return None
+    query = counted
     asked = _by_the_asked_period(_of_totals(query, question, sheet), question, sheet)
     if asked is None:
         return None
@@ -517,6 +555,36 @@ def _asked_group(query: TableQuery, question: str, sheet: SheetColumns | None) -
     if by is None and name not in sheet.repeated:
         return None
     return replace(query, group_by=name, group_by_period=by)
+
+
+def _of_different(
+    query: TableQuery, question: str, sheet: SheetColumns | None
+) -> TableQuery | None:
+    """How many different values, when that is what was asked and the model counted rows
+    (or added something up); None when nothing says which column holds them. As with the
+    median, one nobody asked for is no calculation."""
+
+    found = _DIFFERENT_RE.search(question)
+    if found is None:
+        return None if query.operation == "count_distinct" else query
+    if query.operation != "count_distinct":
+        words = (found["en"] or found["de"] or found["ro"]).split()
+        names = [name for name, _ in sheet.columns] if sheet is not None else []
+        for asked in (" ".join(words), words[0]):
+            named = [name for name in names if _singulars(name) & _singulars(asked)]
+            if len(named) == 1:
+                query = replace(query, operation="count_distinct", column=named[0])
+                break
+        else:
+            return None
+    # "How many customers", for each customer, is one each.
+    return replace(query, group_by=None) if query.group_by == query.column else query
+
+
+def _singulars(name: str) -> set[str]:
+    """ "Country" as "countries" may stand for it, beside what ``_singular`` makes of it."""
+
+    return {_singular(name), re.sub(r"ies$", "y", " ".join(name.casefold().split()))}
 
 
 def _singular(name: str) -> str:

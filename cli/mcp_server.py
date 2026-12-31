@@ -867,7 +867,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
     @server.tool(annotations=_READ_ONLY)
     async def calculate(
         filename: str,
-        operation: Literal["sum", "average", "median", "min", "max", "count"],
+        operation: Literal["sum", "average", "median", "min", "max", "count", "count_distinct"],
         column: str | None = None,
         where: list[str] | None = None,
         by: str | None = None,
@@ -879,7 +879,8 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         with no LLM: use it rather than adding up passages, which show only some rows.
         Needs the stored original on the server (RAW_DOCUMENT_DIR).
 
-        column: the column to take it of (count works without one, counting rows). where:
+        column: the column to take it of (count works without one, counting rows;
+        count_distinct counts the different values in it: "how many customers"). where:
         only rows that pass every test, each like "Region=North", "Status!=Paid",
         "Amount>=100" or "Name~inc" (contains). by: one result per value of this column;
         with per, a column of dates, one per month, quarter or year. sheet: which one,

@@ -521,7 +521,7 @@ export interface CalculationFilter {
 }
 
 export interface CalculationQuery {
-  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count';
+  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count' | 'count_distinct';
   column?: string | null;
   sheet?: string | null;
   filters?: CalculationFilter[];

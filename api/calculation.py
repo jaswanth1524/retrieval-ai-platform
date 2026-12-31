@@ -16,7 +16,7 @@ MAX_FILTERS = 5
 # What a sheet, a column or a condition's value may be called in one.
 NAME_MAX_CHARS = 500
 
-Operation = Literal["sum", "average", "median", "min", "max", "count"]
+Operation = Literal["sum", "average", "median", "min", "max", "count", "count_distinct"]
 # What the dates of a grouping column are put together by.
 Period = Literal["month", "quarter", "year"]
 FilterTest = Literal[

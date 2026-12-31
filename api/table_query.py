@@ -69,7 +69,10 @@ _OPERATION_WORDS: dict[str, str] = {
     "min": "lowest value",
     "max": "highest value",
     "count": "number of rows",
+    "count_distinct": "number of different values",
 }
+# What takes any cell, not only numbers and dates.
+_COUNTS = frozenset({"count", "count_distinct"})
 
 
 class TableQueryError(DocumentError):
@@ -914,7 +917,7 @@ def calculate(
         rows, left_out = left_out, []  # "Region is Grand Total": the total row itself
 
     read_moment: DateReader | None = None
-    if column is not None and query.operation != "count":
+    if column is not None and query.operation not in _COUNTS:
         held = [_cell(row, column) for row in own_rows]
         if query.operation in ("min", "max") and _holds_dates(held):
             read_moment = _date_reader(held, names[column])
@@ -928,7 +931,7 @@ def calculate(
         counted = _values(query, rows, column, names, table)
     used = [(number, row, value) for (number, row), value in counted if value is not None]
     unit = "" if read_moment is None else _DATE_UNIT
-    if query.operation != "count" and column is not None and read_moment is None:
+    if query.operation not in _COUNTS and column is not None and read_moment is None:
         amounts = [a for _, row in rows if (a := parse_amount(_cell(row, column))) is not None]
         unit = _unit_of(amounts, names[column])
     groups: tuple[GroupResult, ...] = ()
@@ -987,14 +990,22 @@ def _values(
     names: Sequence[str],
     table: Table,
 ) -> Counted:
-    """Each row with what it adds: its number, or for a count 1 (0 rows with the cell
-    empty). None: it is skipped."""
+    """Each row with what it adds: its number, for a count 1, and for a count of different
+    values one number per value (as groups are told apart). None, as for an empty cell of
+    those two: it is skipped."""
 
     if query.operation == "count":
         return [
             (row, Decimal(1) if column is None or _cell(row[1], column) else None) for row in rows
         ]
     assert column is not None
+    if query.operation == "count_distinct":
+        met: dict[str, Decimal] = {}
+        cells = [_cell(row, column).casefold() for _, row in rows]
+        return [
+            (row, met.setdefault(cell, Decimal(len(met))) if cell else None)
+            for row, cell in zip(rows, cells, strict=True)
+        ]
     amounts = [parse_amount(_cell(row, column)) for _, row in rows]
     comma = _decimal_comma([amount for amount in amounts if amount], names[column], table)
     return [
@@ -1033,6 +1044,8 @@ _YEARS = range(1900, 2101)
 def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str | None:
     if operation == "count":
         return f"{len(values):,}"
+    if operation == "count_distinct":
+        return f"{len(set(values)):,}"
     if not values:
         return None
     with localcontext() as context:
@@ -1115,7 +1128,9 @@ def _ranking(operation: Operation, values: Sequence[Decimal]) -> tuple[bool, Dec
     """Where a group comes among the others; one without numbers comes last."""
 
     if not values:
-        return operation == "count", Decimal(0)
+        return operation in _COUNTS, Decimal(0)
+    if operation == "count_distinct":
+        return True, Decimal(len(set(values)))
     if operation in ("min", "max"):
         return True, min(values) if operation == "min" else max(values)
     if operation in ("average", "median"):
@@ -1454,7 +1469,7 @@ def describe_query(query: TableQuery) -> str:
 
     said = _OPERATION_WORDS[query.operation]
     if query.column is not None:
-        joined = "with a value in" if query.operation == "count" else "of"
+        joined = {"count": "with a value in", "count_distinct": "in"}.get(query.operation, "of")
         said += f' {joined} "{query.column}"'
     if query.filters:
         said += " where " + " and ".join(
@@ -1496,12 +1511,15 @@ def describe_result(result: TableResult) -> str:
         # No average of all rows beside each product's: as "All together: 54.17",
         # llama3.1:8b, and once gpt-4o-mini, gave it for "the average price per product".
         said.append(f"The grand total is {value}.")
+    if result.groups and result.query.operation == "count_distinct":
+        # No total: a customer of two regions is counted in both.
+        said.append(f"There are {value} different values over all rows.")
     if result.held_by:
         rows = " and the row ".join(f"({row})" for row in result.held_by)
         said.append(f"It is in the row {rows}.")
     counted = f"{result.rows_used} row{'' if result.rows_used == 1 else 's'} used"
     if result.rows_skipped:
-        what_for = "value" if result.query.operation == "count" else "number"
+        what_for = "value" if result.query.operation in _COUNTS else "number"
         counted += f", {result.rows_skipped} without a {what_for} skipped"
     if result.total_rows:
         counted += f"; {result.total_rows} total row{'s' * (result.total_rows > 1)} left out"

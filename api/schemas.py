@@ -1172,6 +1172,7 @@ class CalculationQuery(BaseModel):
 
     operation: Operation
     # The column to take it of; may be left out only for "count" (the rows themselves).
+    # "count_distinct" is how many different values it holds.
     column: str | None = Field(default=None, min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
     # May be left out when only one sheet has the columns named.
     sheet: str | None = Field(default=None, min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)
