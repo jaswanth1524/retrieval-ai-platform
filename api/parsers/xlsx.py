@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -533,6 +534,10 @@ def _cell_text(value: object) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
+    if isinstance(value, float) and math.isfinite(value):
+        # Fifteen digits, as Excel keeps and shows: 4.35 * 100 is stored as 434.99999999999994.
+        shown = f"{value:.15g}"
+        return f"{Decimal(shown):f}" if "e+" in shown else shown
     if isinstance(value, datetime.datetime):
         if value.time() == datetime.time(0):
             return value.date().isoformat()
