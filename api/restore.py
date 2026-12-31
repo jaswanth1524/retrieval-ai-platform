@@ -88,6 +88,9 @@ class ImportOutcome:
     versions_restored: int = 0
     # Originals put back for documents already indexed here without one.
     originals_added: int = 0
+    # The workspace's own settings and word list as the manifest has them (unchecked).
+    workspace_settings: object = None
+    glossary: object = None
 
 
 # (filename, bytes, uploaded_at, tags, source, watched_from) -> the queued job.
@@ -176,6 +179,9 @@ def restore_backup(
         members = {info.filename: info for info in infos}
         manifest = _manifest(archive, members, stored=stored, members_cap=cap)
         outcome = ImportOutcome()
+        if only is None:
+            outcome.workspace_settings = manifest.get("workspace_settings")
+            outcome.glossary = manifest.get("glossary")
         stopped = False
         if only is not None:
             listed = {

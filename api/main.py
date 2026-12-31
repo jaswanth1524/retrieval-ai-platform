@@ -645,6 +645,7 @@ def start_scheduled_backup(settings: AppSettings) -> ScheduledBackup:
         get_feedback_store(),
         backup_routes._export_running,
         drill=drill,
+        own_settings=get_workspace_settings_store().get,
     )
     backup.start()
     backup_enabled.set(1)

@@ -17,7 +17,6 @@ from typing import IO, Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import ValidationError
 from qdrant_client import QdrantClient
 from starlette.background import BackgroundTask
 from starlette.types import Receive, Scope, Send
@@ -39,7 +38,7 @@ from api.dependencies import (
     require_full_key,
 )
 from api.embeddings import LocalEmbeddingProvider
-from api.glossary import clean_entries, glossary_store
+from api.glossary import glossary_store
 from api.imports import BackgroundImport, adopt_upload, spool_directory, spool_upload
 from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
@@ -74,12 +73,12 @@ from api.routes.deps import (
 from api.schemas import (
     MigrateExportStartedResponse,
     MigrateImportResponse,
-    WorkspaceSettingsRequest,
 )
 from api.settings import AppSettings
 from api.shares import ShareStore
 from api.storage import require_free_space, require_import_room
-from api.workspace_settings import WORKSPACE_SETTING_FIELDS, WorkspaceSettingsStore
+from api.workspace_extras import put_back
+from api.workspace_settings import WorkspaceSettingsStore
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import (
     MAX_WORKSPACES,
@@ -693,28 +692,6 @@ def _recover_closed(
         ingest_sequencer.reopen(name)
 
 
-def _unpack_glossary(
-    entry: dict[str, object],
-    settings: AppSettings,
-    name: str,
-    label: str,
-    status: BackgroundImport,
-) -> None:
-    """The workspace's word list, unless it has one here already."""
-
-    listed = entry.get("glossary")
-    if not isinstance(listed, list) or not listed:
-        return
-    store = glossary_store(settings)
-    if store.get(name):
-        status.note(f"{label}: kept the word list it already has here")
-        return
-    try:
-        store.put(name, clean_entries((str(term), str(meaning)) for term, meaning in listed))
-    except (TypeError, ValueError):
-        status.note(f"{label}: its word list was not valid here; left out")
-
-
 def _unpack_workspace(
     bundle: zipfile.ZipFile,
     manifest: dict[str, object],
@@ -749,22 +726,15 @@ def _unpack_workspace(
     backup: Path | None = None
     try:
         server.repository.ensure_writable(target.settings, create_workspace=bool(name))
-        values = entry.get("settings")
-        if isinstance(values, dict) and values:
-            kept = {k: v for k, v in values.items() if k in WORKSPACE_SETTING_FIELDS}
-            try:
-                # Checked as PUT /workspaces/{name}/settings checks them: a wrong type
-                # stored here broke every question in the workspace.
-                checked = WorkspaceSettingsRequest(**kept).model_dump(exclude_none=True)
-            except ValidationError:
-                checked = {}
-                status.note(f"{label}: its settings were not valid here; left at the defaults")
-            if checked and own_settings.get(name):
-                # As its documents: what is here already is never overwritten.
-                status.note(f"{label}: kept the settings it already has here")
-            elif checked:
-                own_settings.put(name, checked)
-        _unpack_glossary(entry, base, name, label, status)
+        restored = put_back(
+            values=entry.get("settings"),
+            glossary=entry.get("glossary"),
+            settings=base,
+            own_settings=own_settings,
+            name=name,
+        )
+        for note in restored.notes:
+            status.note(f"{label}: {note}")
         collection = str(target.settings.qdrant_collection)
         points = server.client.count(collection_name=collection, exact=True).count
         backup = backup_of(bundle, entry, _scratch(base))

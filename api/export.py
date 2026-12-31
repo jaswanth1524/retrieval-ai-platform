@@ -22,12 +22,13 @@ import shutil
 import threading
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from typing import Any, BinaryIO
 
 from api.documents import CHUNKER_VERSION, chunking_fingerprint
 from api.feedback import Feedback, FeedbackCursor, FeedbackStore
+from api.glossary import glossary_store
 from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.settings import AppSettings
@@ -100,6 +101,7 @@ def build_export(
     feedback_store: FeedbackStore | None,
     *,
     include_versions: bool = False,
+    own_settings: Callable[[str], Mapping[str, Any]] | None = None,
 ) -> ExportStream:
     """The export zip as a stream of blocks, written while it is sent.
 
@@ -121,6 +123,14 @@ def build_export(
         else None
     )
 
+    # What the workspace has besides its documents; read by a restore, ignored by older
+    # ones. ``own_settings`` gives a workspace's settings (WorkspaceSettingsStore.get).
+    extras: dict[str, Any] = {}
+    if own_settings is not None and (values := own_settings(workspace)):
+        extras["workspace_settings"] = dict(values)
+    if words := glossary_store(settings).get(workspace):
+        extras["glossary"] = [[each.term, each.meaning] for each in words]
+
     def write_archive(writer: _QueueWriter) -> None:
         with zipfile.ZipFile(writer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             _write_archive(
@@ -131,6 +141,7 @@ def build_export(
                 feedback_store,
                 first_feedback,
                 include_versions=include_versions,
+                extras=extras,
             )
         writer.flush()
 
@@ -198,6 +209,7 @@ def _write_archive(
     first_feedback: tuple[list[Feedback], FeedbackCursor | None] | None,
     *,
     include_versions: bool = False,
+    extras: Mapping[str, Any] | None = None,
 ) -> None:
     documents: list[dict[str, Any]] = []
     for filename, meta in sorted(metadata.items()):
@@ -254,6 +266,7 @@ def _write_archive(
         # any: such a backup is not a way to rebuild the index.
         "originals_missing": [doc["filename"] for doc in documents if doc["original"] is None],
         "complete": all(doc["original"] is not None for doc in documents),
+        **(extras or {}),
     }
     archive.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
     if feedback_store is None or first_feedback is None:

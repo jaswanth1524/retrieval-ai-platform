@@ -25,6 +25,7 @@ from api.dependencies import (
     ALL_WORKSPACES_ERROR,
     get_audit_log,
     get_token_counter,
+    get_workspace_settings_store,
     request_grant,
     require_all_workspaces,
     require_full_key,
@@ -107,6 +108,7 @@ from api.schemas import (
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
+from api.workspace_extras import put_back
 from api.workspaces import document_key, storage_label, workspace_of
 from api.zip_safety import open_zip, too_many_entries
 
@@ -144,7 +146,12 @@ def export_corpus(
     try:
         # Streamed as it is written: nothing is spooled to /tmp or held in memory.
         archive = build_export(
-            settings, repository, raw_store, feedback_store, include_versions=include_versions
+            settings,
+            repository,
+            raw_store,
+            feedback_store,
+            include_versions=include_versions,
+            own_settings=get_workspace_settings_store().get,
         )
     except BaseException:
         _export_running.release()
@@ -530,6 +537,16 @@ def _restore(
             would_restore=[job.filename for job in outcome.jobs],
             dry_run=True,
         )
+    extras = put_back(
+        values=outcome.workspace_settings,
+        glossary=outcome.glossary,
+        settings=settings,
+        own_settings=get_workspace_settings_store(),
+        name=workspace_of(settings),
+    )
+    if status is not None and not (source or "").startswith("bundle:"):
+        for note in extras.notes:  # a bundle says so itself
+            status.note(note)
     audit(
         "backup.import",
         workspace=workspace_of(settings),
@@ -551,6 +568,8 @@ def _restore(
         feedback_skipped=outcome.feedback_skipped,
         versions_restored=outcome.versions_restored,
         originals_added=outcome.originals_added,
+        settings_restored=extras.settings,
+        glossary_restored=extras.glossary,
     )
 
 

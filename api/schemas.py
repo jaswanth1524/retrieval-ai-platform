@@ -2207,6 +2207,10 @@ class ImportResponse(BaseModel):
     # Of `skipped`: how many had no original kept here and got the backup's (the same file
     # as the one indexed).
     originals_added: int = 0
+    # The workspace's own settings and the terms of its word list put back, where it had
+    # none here.
+    settings_restored: bool = False
+    glossary_restored: int = 0
     # background=true: the restore's id (GET /documents/imports/{id}); the lists above
     # are empty, and the documents are queued as room frees.
     import_id: str | None = None

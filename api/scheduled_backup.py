@@ -13,7 +13,9 @@ interval, so a restart doesn't add one. It stands aside while a ``/export`` stre
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import itertools
 import json
 import logging
 import os
@@ -25,10 +27,10 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from api.audit import audit
 from api.background import BackgroundLoop
@@ -39,7 +41,7 @@ from api.notify import notify
 from api.repository import VectorRepository
 from api.restore import BackupCheck, DrillReport, verify_backup
 from api.settings import AppSettings
-from api.storage import low_on_space
+from api.storage import free_bytes, low_on_space
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import storage_label, workspace_of
 
@@ -287,6 +289,7 @@ class ScheduledBackup(BackgroundLoop):
         clock: Callable[[], float] = time.time,
         interval: float = BACKUP_CHECK_SECONDS,
         drill: Callable[[Path, AppSettings], DrillReport] | None = None,
+        own_settings: Callable[[str], Mapping[str, Any]] | None = None,
     ) -> None:
         super().__init__("docrag-backup", interval, "Scheduled backup pass failed.", logger)
         self._root = Path(settings.backup_dir)
@@ -297,6 +300,7 @@ class ScheduledBackup(BackgroundLoop):
         self._targets = targets
         self._feedback_store = feedback_store
         self._export_lock = export_lock
+        self._own_settings = own_settings
         self._clock = clock
         self._part_max_age = float(interval)
         # The newest attempt, and each workspace's own last attempt.
@@ -536,6 +540,9 @@ class ScheduledBackup(BackgroundLoop):
         low = low_on_space(target.settings, directory)
         if low is not None:
             raise OSError(low)
+        short = self._no_room(target, directory)
+        if short is not None:
+            raise OSError(short)
         # What is indexed now: a listing cached from before a wiped collection showed
         # its documents still there, and the backup (and its drop check) believed it.
         self._repository.forget_listing(target.settings)
@@ -556,6 +563,7 @@ class ScheduledBackup(BackgroundLoop):
             target.raw_store,
             self._feedback_store,
             include_versions=True,
+            own_settings=self._own_settings,
         )
         try:
             # Owner-only: a backup holds the whole corpus, as kept originals do.
@@ -599,6 +607,31 @@ class ScheduledBackup(BackgroundLoop):
             check,
         )
         return final
+
+    def _no_room(self, target: WorkspaceTarget, directory: Path) -> str | None:
+        """Why the next backup won't fit, or None: one that didn't filled the disk for
+        everything else, then tried again every pass. Judged by the originals' size, or by
+        the backup before it (originals compress) with a quarter to spare."""
+
+        free = free_bytes(directory)
+        if free is None or target.raw_store is None:
+            return None
+        store = target.raw_store
+        needed = sum(
+            (store.size(name) or 0) + sum(version.size for version in store.versions(name))
+            for name in store.stored_names()
+        )
+        earlier = backups_in(directory)
+        if earlier:
+            with contextlib.suppress(OSError):
+                needed = min(needed, earlier[-1].stat().st_size * 5 // 4)
+        room = free - int(target.settings.min_free_bytes)
+        if room >= needed:
+            return None
+        return (
+            f"the backup needs about {needed / 1e6:,.0f} MB and {max(room, 0) / 1e6:,.0f} MB "
+            f"can be used in {directory}"
+        )
 
     def _finish(self, target: WorkspaceTarget, name: str, backup: Path) -> None:
         """Drill a backup that otherwise checked out, then note how this attempt went.
@@ -729,6 +762,24 @@ class ScheduledBackup(BackgroundLoop):
             )
         return None
 
+    def _before_a_drop(self, backups: Sequence[Path]) -> Path | None:
+        """The last backup before the documents fell to under half (``_document_drop``)
+        and stayed there: the drop is reported once, and BACKUP_KEEP later backups, a week
+        of them, had pushed out the only one with the rest of the documents."""
+
+        counted = [
+            (backup, check.originals)
+            for backup in backups
+            if (check := self.check_for(backup)) and check.restorable
+        ]
+        kept: tuple[Path, int] | None = None
+        for index, ((backup, before), (_, after)) in enumerate(itertools.pairwise(counted)):
+            back = any(later * 2 >= before for _, later in counted[index + 1 :])
+            if before >= DROP_ALARM_MIN_DOCUMENTS and after * 2 < before and not back:
+                if kept is None or before >= kept[1]:
+                    kept = (backup, before)
+        return None if kept is None else kept[0]
+
     def _prune(self, directory: Path) -> None:
         backups = backups_in(directory)
         doomed = backups[: -self._keep]
@@ -748,8 +799,9 @@ class ScheduledBackup(BackgroundLoop):
             ),
             None,
         )
+        full = self._before_a_drop(backups)
         for old in doomed:
-            if old in (good, holding):
+            if old in (good, holding, full):
                 continue
             try:
                 old.unlink()

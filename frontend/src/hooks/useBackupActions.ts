@@ -113,6 +113,8 @@ export function useBackupActions({
         `${result.versions_restored} earlier version${result.versions_restored === 1 ? '' : 's'} put back`,
       (result.originals_added ?? 0) > 0 &&
         `${result.originals_added} missing original${result.originals_added === 1 ? '' : 's'} put back`,
+      (result.glossary_restored ?? 0) > 0 && 'word list put back',
+      result.settings_restored && 'workspace settings put back',
     ].filter(Boolean);
     pushToast({
       tone: result.deferred.length + result.rejected.length > 0 ? 'warn' : 'good',

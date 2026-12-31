@@ -3860,6 +3860,11 @@
       "title": "Feedback Skipped",
       "type": "integer"
      },
+     "glossary_restored": {
+      "default": 0,
+      "title": "Glossary Restored",
+      "type": "integer"
+     },
      "import_id": {
       "anyOf": [
        {
@@ -3896,6 +3901,11 @@
       },
       "title": "Rejected",
       "type": "array"
+     },
+     "settings_restored": {
+      "default": false,
+      "title": "Settings Restored",
+      "type": "boolean"
      },
      "skipped": {
       "items": {

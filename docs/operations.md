@@ -163,7 +163,8 @@ when the backup was made. A restore skips
 documents already indexed, and one deferred because the indexing queue was full is
 finished by importing the same file again. So is one whose original wasn't kept the first
 time (`RAW_DOCUMENT_DIR` was off, the disk was full): its original is put back when it is
-the file that is indexed. For a byte-level backup, everything DocRAG
+the file that is indexed. A backup also holds the workspace's word list and its own
+settings, put back where the workspace has none. For a byte-level backup, everything DocRAG
 knows lives in two places:
 
 - **Qdrant** (the `qdrant_storage` volume): the chunks, vectors and tags. Take a snapshot
@@ -203,7 +204,10 @@ no document while its originals are kept (a wiped Qdrant volume) is logged and r
 once (`NOTIFY_URL`, event `index_lost`); `AUTO_REBUILD_LOST_INDEX=true` also rebuilds it
 from them. Scheduled backups include originals with no indexed document, a backup
 holding far fewer documents than the one before is reported as failed, and the newest
-backup that held documents is never pruned. `BACKUP_COPY_COMMAND` runs on each new
+backup that held documents is never pruned. Nor is the last one before the number of
+documents fell to under half, until they are back (delete it in Settings → Administration,
+or with `docrag backup delete`, when the documents were meant to go). A backup that can't
+fit on the disk is refused before anything is written, and reported. `BACKUP_COPY_COMMAND` runs on each new
 backup (its path as the last argument) to copy it off the disk, and a failed copy is
 tried again on later passes. The Docker image has no `curl` or `rclone`: mount a script
 (or use `cp` to a mounted folder) for the copy.
