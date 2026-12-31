@@ -679,6 +679,15 @@ class TraceConfigResponse(BaseModel):
     citation_retry_mode: str | None = None
     llm_max_tokens: int | None = None
     query_expansion_count: int | None = None
+    # The optional searches and calculations, and how much of a passage the reranker read
+    # (None on traces from before they were recorded).
+    multi_hop_retrieval: str | None = None
+    query_decomposition_enabled: bool | None = None
+    query_decomposition_max_parts: int | None = None
+    insufficient_context_second_hop: bool | None = None
+    spreadsheet_calculations: bool | None = None
+    rerank_max_passage_chars: int | None = None
+    rerank_passage_window: str | None = None
 
 
 class TraceCandidateResponse(BaseModel):

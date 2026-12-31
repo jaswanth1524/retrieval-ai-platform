@@ -7544,6 +7544,17 @@
       "title": "Fused Top N",
       "type": "integer"
      },
+     "insufficient_context_second_hop": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Insufficient Context Second Hop"
+     },
      "llm_max_tokens": {
       "anyOf": [
        {
@@ -7578,6 +7589,17 @@
       "title": "Max Context Chunks",
       "type": "integer"
      },
+     "multi_hop_retrieval": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Multi Hop Retrieval"
+     },
      "narrowing": {
       "anyOf": [
        {
@@ -7589,6 +7611,28 @@
        }
       ],
       "title": "Narrowing"
+     },
+     "query_decomposition_enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Query Decomposition Enabled"
+     },
+     "query_decomposition_max_parts": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Query Decomposition Max Parts"
      },
      "query_expansion_count": {
       "anyOf": [
@@ -7667,9 +7711,31 @@
       ],
       "title": "Rerank Fallback Count"
      },
+     "rerank_max_passage_chars": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rerank Max Passage Chars"
+     },
      "rerank_min_score": {
       "title": "Rerank Min Score",
       "type": "number"
+     },
+     "rerank_passage_window": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rerank Passage Window"
      },
      "rerank_relative_floor": {
       "anyOf": [
@@ -7707,6 +7773,17 @@
        }
       ],
       "title": "Reranker Onnx File"
+     },
+     "spreadsheet_calculations": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spreadsheet Calculations"
      },
      "tags": {
       "anyOf": [
