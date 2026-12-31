@@ -228,7 +228,9 @@ stops, and goes on at the next start. It ends once the indexing jobs it queued h
 **When an original can't be kept** (a full disk, `RAW_DOCUMENT_DIR` on): the document is
 indexed, its job carries a warning and `NOTIFY_URL` gets `original_not_kept`. The same
 file uploaded again changes nothing. When the bytes are new, the older original becomes
-an earlier version (`RAW_DOCUMENT_VERSIONS`), or is removed if versions aren't kept.
+an earlier version (`RAW_DOCUMENT_VERSIONS`), or is removed if versions aren't kept. On
+a disk without a single free block it stays in place until the next upload that fits, and
+isn't offered as the document's original meanwhile (404: it is older than what is indexed).
 
 ## Losing the index
 

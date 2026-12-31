@@ -457,7 +457,11 @@ class RawDocumentStore:
     def set_aside_current(self, filename: str) -> bool:
         """What a failed save leaves: the current original no longer describes the newly
         indexed bytes, so it becomes an earlier version (a rename needs no room on a full
-        disk), or goes when versions aren't kept. True when there was one."""
+        disk), or goes when versions aren't kept. True when there was one.
+
+        With versions kept it is never deleted: without a free block even the versions'
+        folder can't be made, and it stays where it is (False) until the next save makes
+        it a version. Whoever reads it compares its hash with the indexed one."""
 
         current = self._path_for(filename)
         if self._keep_versions > 0 and _is_file(current):
@@ -473,6 +477,7 @@ class RawDocumentStore:
                     return True
             except OSError:
                 logger.warning("Could not keep %s as a version", filename, exc_info=True)
+                return False
         return self.remove_current(filename)
 
     def remove_current(self, filename: str) -> bool:

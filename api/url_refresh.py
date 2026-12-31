@@ -42,6 +42,7 @@ from api.jobs import IngestJob
 from api.metrics import url_refresh_overdue, url_refresh_total
 from api.notify import notify
 from api.qdrant_schema import CollectionSchemaError
+from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.settings import AppSettings
 from api.storage import low_on_space
@@ -123,6 +124,17 @@ def record_check(
 # Fetches a pass may make per URL_REFRESH_BATCH, counting the unchanged ones: a 304
 # costs a request and no indexing, so a large URL corpus can still be checked in time.
 CHECKS_PER_BATCH = 10
+
+
+def _original_kept(store: RawDocumentStore | None, name: str, meta: DocumentMetadata) -> bool:
+    """Nothing to store for ``name``: its original is there, and is what is indexed (an
+    older one, left by a full disk, counts as missing); or originals aren't kept."""
+
+    if store is None:
+        return True
+    return store.size(name) is not None and (
+        meta.content_sha256 is None or store.content_sha256(name) == meta.content_sha256
+    )
 
 
 def _same_as_indexed(
@@ -388,8 +400,7 @@ class UrlRefresher(BackgroundLoop):
         # The same bytes, indexed under today's chunker with the original kept: nothing a
         # job would change (a stale document, or one whose original is missing, still
         # goes through it — the job re-indexes or stores what is needed).
-        original_kept = target.raw_store is None or target.raw_store.size(name) is not None
-        if original_kept and _same_as_indexed(
+        if _original_kept(target.raw_store, name, meta) and _same_as_indexed(
             fetched,
             meta,
             chunking_fingerprint(target.settings, name),

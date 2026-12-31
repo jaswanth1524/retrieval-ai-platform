@@ -379,12 +379,7 @@ def run_ingest_job(
             try:
                 raw_store.set_aside_current(filename)
             except OSError:
-                logger.exception(
-                    "Could not remove the outdated original of %r either; "
-                    "GET /documents/%s/original may serve the previous version.",
-                    filename,
-                    filename,
-                )
+                logger.exception("Could not remove the outdated original of %r either.", filename)
 
     started = time.monotonic()
     try:
