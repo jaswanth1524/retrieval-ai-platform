@@ -53,6 +53,7 @@ _SUFFIXES = {
     f"{_OPEN_XML}wordprocessingml.document": ".docx",
     f"{_OPEN_XML}spreadsheetml.sheet": ".xlsx",
     f"{_OPEN_XML}presentationml.presentation": ".pptx",
+    f"{_OPEN_XML}presentationml.slideshow": ".ppsx",
     "application/vnd.oasis.opendocument.text": ".odt",
     "application/vnd.oasis.opendocument.spreadsheet": ".ods",
     "application/vnd.oasis.opendocument.presentation": ".odp",

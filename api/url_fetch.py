@@ -89,6 +89,7 @@ _TYPE_EXTENSIONS = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.openxmlformats-officedocument.presentationml.slideshow": ".ppsx",
     "application/vnd.ms-word.document.macroenabled.12": ".docm",
     "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
     "application/vnd.ms-powerpoint.presentation.macroenabled.12": ".pptm",
@@ -121,7 +122,8 @@ _SOURCE_EXTENSIONS = CODE_EXTENSIONS | MARKUP_TEXT_EXTENSIONS | {".md", ".markdo
 # put in front of a re-encoded one. An RTF, an email or a mislabelled .docx isn't one:
 # with the mark in front its own parser refused it.
 _DECODED_AS_TEXT = _SOURCE_EXTENSIONS | {
-    ".html", ".htm", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".ipynb", ".srt", ".vtt",
+    ".html", ".htm", ".xhtml", ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xml", ".ipynb",
+    ".srt", ".vtt",
 }  # fmt: skip
 
 Resolver = Callable[[str, int], list[str]]

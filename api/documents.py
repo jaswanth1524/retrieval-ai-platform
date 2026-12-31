@@ -281,10 +281,12 @@ PARSERS: dict[str, Parser] = {
     ".xlsm": parse_xlsx_document,
     ".pptx": _parse_pptx,
     ".pptm": _parse_pptx,
+    ".ppsx": _parse_pptx,
     ".md": _parse_markdown,
     ".markdown": _parse_markdown,
     ".html": _parse_html,
     ".htm": _parse_html,
+    ".xhtml": _parse_html,
     ".csv": _parse_csv,
     ".tsv": _parse_tsv,
     ".txt": _parse_txt,
@@ -295,6 +297,7 @@ PARSERS: dict[str, Parser] = {
     ".ipynb": _parse_ipynb,
     ".json": _parse_json,
     ".jsonl": _parse_jsonl,
+    ".ndjson": _parse_jsonl,
     ".xml": _parse_xml,
     ".rtf": _parse_rtf,
     ".srt": _parse_subtitles,
@@ -665,7 +668,7 @@ def parse_document_bytes(
     return kept if dated is None else [replace(s, doc_date=dated) for s in kept]
 
 
-_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx", ".docm", ".pptm", ".xlsm"})
+_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx", ".docm", ".pptm", ".xlsm", ".ppsx"})
 _CORE_DATE_RE = {
     tag: re.compile(rf"<dcterms:{tag}\b[^>]*>\s*([0-9T:.+Z-]{{10,35}})\s*</dcterms:{tag}>")
     for tag in ("modified", "created")

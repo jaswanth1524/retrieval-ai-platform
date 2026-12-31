@@ -25,6 +25,8 @@ CODE_EXTENSIONS = frozenset(
         ".py",
         ".js",
         ".ts",
+        ".jsx",
+        ".tsx",
         ".go",
         ".java",
         ".rs",

@@ -3,6 +3,8 @@ export const CODE_EXTENSIONS = [
   '.py',
   '.js',
   '.ts',
+  '.jsx',
+  '.tsx',
   '.go',
   '.java',
   '.rs',
@@ -38,6 +40,7 @@ export const ACCEPTED_EXTENSIONS = [
   '.docx',
   '.html',
   '.htm',
+  '.xhtml',
   '.csv',
   '.epub',
   '.eml',
@@ -59,11 +62,13 @@ export const ACCEPTED_EXTENSIONS = [
   ...CODE_EXTENSIONS,
   '.tsv',
   '.jsonl',
+  '.ndjson',
   '.xml',
   '.org',
   '.docm',
   '.xlsm',
   '.pptm',
+  '.ppsx',
   '.msg',
 ];
 
@@ -88,7 +93,7 @@ export function acceptedExtensions(fromServer?: readonly string[]): readonly str
 /** The dropzone's short list ("pdf docx md …"), without the alternate spellings, and
  *  source-code and config types said as one "code". */
 export function extensionsLabel(extensions: readonly string[]): string {
-  const alternates = new Set(['.markdown', '.htm', '.jpeg', '.tif']);
+  const alternates = new Set(['.markdown', '.htm', '.xhtml', '.ndjson', '.jpeg', '.tif']);
   const code = new Set(CODE_EXTENSIONS);
   const shown = extensions
     .filter((extension) => !alternates.has(extension) && !code.has(extension))

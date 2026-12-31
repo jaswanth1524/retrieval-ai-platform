@@ -32,6 +32,15 @@ _MAX_GROUP_DEPTH = 16
 
 logger = logging.getLogger(__name__)
 
+# The main part of a .pptx, a .pptm and a .ppsx.
+_DECK_TYPES = frozenset(
+    {
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+        "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml",
+    }
+)
+
 
 def parse_pptx_document(
     filename: str, content: bytes, *, hidden: bool = False
@@ -50,10 +59,14 @@ def parse_pptx_document(
     check_zip_expanded_size(filename, content, "PPTX", PPTX_MAX_EXPANDED_BYTES)
     refuse_zip_xml_dtd(filename, content, "PPTX")
 
-    from pptx import Presentation
+    from pptx.package import Package
 
     try:
-        presentation = Presentation(BytesIO(content))
+        # Not ``pptx.Presentation``: it refuses a deck saved as a slideshow (.ppsx).
+        main = Package.open(BytesIO(content)).main_document_part
+        if main.content_type not in _DECK_TYPES:
+            raise ValueError(f"not a PowerPoint file (content type {main.content_type})")
+        presentation = main.presentation
         sections: list[DocumentSection] = []
         for number, slide in enumerate(presentation.slides, start=1):
             # A hidden slide (show="0") isn't presented; numbers stay deck positions.
