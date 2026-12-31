@@ -505,7 +505,12 @@ export class MockApi {
 
     if (path === '/documents' && method === 'POST') {
       this.uploadBodies.push(request.postData() ?? '');
-      const filename = /filename="([^"]+)"/.exec(request.postData() ?? '')?.[1] ?? 'upload.txt';
+      const body = request.postData() ?? '';
+      const filename =
+        /name="name"\r\n\r\n([^\r]+)/.exec(body)?.[1] ?? /filename="([^"]+)"/.exec(body)?.[1] ?? 'upload.txt';
+      if (body.includes('name="if_absent"') && this.documents.includes(filename)) {
+        return this.configured(route, 409, { detail: `'${filename}' is already indexed; nothing was changed.` });
+      }
       if (this.uploadResponse) {
         const { status, body } = this.uploadResponse;
         return this.configured(route, status, body ?? {});

@@ -13,6 +13,7 @@ import {
   stillUnanswered,
 } from '../utils/questions';
 import './UnansweredPanel.css';
+import AddAnswerForm from './AddAnswerForm';
 import PanelError from './PanelError';
 import SkeletonRows from './SkeletonRows';
 
@@ -26,6 +27,9 @@ interface UnansweredPanelProps {
   onAsk: (question: string) => void;
   /** Look for its passages in the Search panel. */
   onSearch: (question: string) => void;
+  /** Write the answer the documents lack (full key): the new document's name. */
+  onAddAnswer?: (question: string, answer: string) => Promise<string>;
+  workspace?: string;
   /** Open its trace, while the server still has it. */
   onSelectTrace: (traceId: string) => void;
 }
@@ -42,6 +46,8 @@ function UnansweredPanel({
   onSearch,
   onSelectTrace,
   onRetry,
+  onAddAnswer,
+  workspace,
 }: UnansweredPanelProps) {
   const [view, setView] = useState<View>('unanswered');
   // POST /query-log/recheck: the unanswered ones searched again (after an upload).
@@ -59,6 +65,8 @@ function UnansweredPanel({
       },
     );
   };
+  // The question (as ``normalized``) whose answer is being written.
+  const [answering, setAnswering] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const needle = normalized(useDeferredValue(filter));
   const grouped = useMemo(() => groupQuestions(questions ?? []), [questions]);
@@ -259,7 +267,29 @@ function UnansweredPanel({
                     Trace
                   </button>
                 )}
+                {onAddAnswer && stillUnanswered(row) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAnswering((open) => (open === normalized(row.question) ? null : normalized(row.question)))
+                    }
+                    aria-expanded={answering === normalized(row.question)}
+                    aria-label={`Write the answer to “${row.question}”`}
+                    data-testid="unanswered-add-answer"
+                  >
+                    Add the answer
+                  </button>
+                )}
               </span>
+              {onAddAnswer && answering === normalized(row.question) && (
+                <AddAnswerForm
+                  question={row.question}
+                  workspace={workspace}
+                  onAdd={onAddAnswer}
+                  onAskAgain={() => onAsk(row.question)}
+                  onClose={() => setAnswering(null)}
+                />
+              )}
             </li>
           ))}
         </ul>

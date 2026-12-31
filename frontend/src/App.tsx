@@ -12,6 +12,7 @@ import type {
 } from './api/types';
 import type { ChatMode } from './components/ChatHeader';
 import type { FeedbackPayload } from './components/ChatMessage';
+import { addAnswerNote } from './utils/answerNote';
 import { NEW_CONVERSATION_DRAFT, pruneDrafts } from './utils/drafts';
 import { QUESTION_INPUT_ID } from './utils/id';
 import ContextPanel from './components/ContextPanel';
@@ -1070,6 +1071,12 @@ function App() {
   );
   // From the Unanswered panel: into the composer (not sent — usually a document has to
   // be added first), on narrow screens closing the drawer it was picked in.
+  // The list shows the new document before the answer says it is there.
+  const addMissingAnswer = useStableHandler(async (question: string, answer: string) => {
+    const added = await addAnswerNote(question, answer, workspace);
+    await refreshDocuments().catch(noteAuthFailure);
+    return added;
+  });
   const askUnansweredAgain = useStableHandler((question: string) => {
     suggestQuestion(question);
     if (panelCollapsed) setPanelDrawerOpen(false);
@@ -1588,6 +1595,8 @@ function App() {
             onAsk: askUnansweredAgain,
             onSearch: searchForPassages,
             onSelectTrace: handleSelectTrace,
+            onAddAnswer: readOnly ? undefined : addMissingAnswer,
+            workspace,
           }}
         />
       </ContextPanel>
@@ -1637,6 +1646,7 @@ function App() {
           answeringElsewhereTurnIds: otherTabAnswers.unknownTurn ? undefined : otherTabAnswers.turnIds,
           onAskEverywhere: askEverywhere,
           onSearchPassages: searchForPassages,
+          onAddAnswer: readOnly ? undefined : addMissingAnswer,
           onToggleSaved: setTurnSaved,
           onCopyLink: copyLink,
           onShareLink: shareAnswer,

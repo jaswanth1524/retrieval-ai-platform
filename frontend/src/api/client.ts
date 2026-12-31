@@ -841,6 +841,16 @@ export const api = {
     });
   },
 
+  // A text as a new document: 409 when one of that name is indexed already.
+  addNewDocument: (name: string, text: string, tags: string[], workspace?: string) => {
+    const form = new FormData();
+    form.append('file', new File([text], name.split('/').pop() ?? name, { type: 'text/markdown' }));
+    form.append('name', name);
+    form.append('if_absent', 'true');
+    for (const tag of tags) form.append('tags', tag);
+    return request<DocumentJobAcceptedResponse>('/documents', { method: 'POST', body: form, workspace });
+  },
+
   // How a file would be indexed (its sections and first passages), indexing nothing.
   previewDocument: (file: File, signal?: AbortSignal, workspace?: string) => {
     const form = new FormData();

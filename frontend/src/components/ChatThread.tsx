@@ -83,6 +83,7 @@ interface ChatThreadProps {
   /** A "not found" answer's next steps (see ChatMessage). */
   onAskEverywhere?: (question: string) => void;
   onSearchPassages?: (question: string) => void;
+  onAddAnswer?: (question: string, answer: string) => Promise<string>;
   /** Save or unsave an answer. */
   onToggleSaved?: (turnId: string, saved: boolean) => void;
   /** Copy a link back to one answer (it opens in this browser). */
@@ -191,6 +192,7 @@ function ChatThread({
   focusTurn = null,
   onAskEverywhere,
   onSearchPassages,
+  onAddAnswer,
   onToggleSaved,
   onCopyLink,
   onShareLink,
@@ -606,6 +608,7 @@ function ChatThread({
               }
               onAskEverywhere={onAskEverywhere}
               onSearchPassages={onSearchPassages}
+              onAddAnswer={onAddAnswer}
               onAnnounce={announce}
               onRetry={onRetry}
               onRegenerate={onRegenerate}

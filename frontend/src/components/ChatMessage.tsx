@@ -19,6 +19,7 @@ import AnswerVersions from './chat/AnswerVersions';
 import AnswerActions from './chat/AnswerActions';
 import type { ReformatStyle } from './chat/ReformatMenu';
 import AnswerSources from './chat/AnswerSources';
+import AddAnswerForm from './AddAnswerForm';
 import QuestionTurn from './chat/QuestionTurn';
 import InlineCitation from './chat/InlineCitation';
 import { groundingNotes } from './chat/groundingNotes';
@@ -109,6 +110,8 @@ export interface ChatMessageProps {
   // (offered when it was asked within some), or look at the closest passages.
   onAskEverywhere?: (question: string) => void;
   onSearchPassages?: (question: string) => void;
+  /** Write the answer the documents lack (full key): the new document's name. */
+  onAddAnswer?: (question: string, answer: string) => Promise<string>;
   /** Says something on the thread's one status line (a message carries no live region). */
   onAnnounce?: (message: string) => void;
   /** Save or unsave this answer. */
@@ -182,6 +185,7 @@ function ChatMessage({
   answeringElsewhere = false,
   onAskEverywhere,
   onSearchPassages,
+  onAddAnswer,
   onAnnounce,
   onToggleSaved,
   sourceChangeOf,
@@ -208,6 +212,8 @@ function ChatMessage({
     });
   };
 
+  const [addingAnswer, setAddingAnswer] = useState(false);
+  const addAnswerRef = useRef<HTMLButtonElement | null>(null);
   const [alerting] = useState(() => announceOnce(turn));
   const selfCheckRef = useRef<HTMLDetailsElement | null>(null);
   const showFlagged = (text: string) => {
@@ -408,7 +414,33 @@ function ChatMessage({
                         Search the passages
                       </button>
                     )}
+                    {onAddAnswer && (
+                      <button
+                        type="button"
+                        className="chat-message__action"
+                        ref={addAnswerRef}
+                        onClick={() => setAddingAnswer((open) => !open)}
+                        aria-expanded={addingAnswer}
+                        data-testid="chat-message-add-answer"
+                      >
+                        Add the answer
+                      </button>
+                    )}
                   </div>
+                )}
+                {addingAnswer && onAddAnswer && regenerateQuestion && (
+                  <AddAnswerForm
+                    // A follow-up means nothing on its own: as it was searched for.
+                    question={turn.searchedAs ?? regenerateQuestion}
+                    onAdd={onAddAnswer}
+                    // Over every document: the new one is in no scope chosen before.
+                    onAskAgain={onAskEverywhere && (() => onAskEverywhere(regenerateQuestion))}
+                    busy={busy}
+                    onClose={() => {
+                      setAddingAnswer(false);
+                      addAnswerRef.current?.focus();
+                    }}
+                  />
                 )}
               </div>
             )}
