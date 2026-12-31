@@ -470,6 +470,8 @@ def format_extraction(job: dict[str, Any]) -> str:
         if row.get("error"):
             notes.append(f"{name}: not read ({row['error']})")
             continue
+        if row.get("incomplete"):
+            notes.append(f"{name}: {row['incomplete']}")
         if row.get("truncated"):
             notes.append(f"{name}: the reply was cut off; fields after the cut may be missing")
         if row.get("prompt_cut"):
@@ -478,13 +480,15 @@ def format_extraction(job: dict[str, Any]) -> str:
         cells = []
         for field in fields:
             value = values.get(field) or {}
-            if value.get("status") in (None, "not_found"):
-                cells.append("—")
+            if value.get("status") in (None, "not_found", "not_read"):
+                cells.append("not read" if value.get("status") == "not_read" else "—")
             elif value.get("status") == "unsupported":
                 cells.append(f"{_cell(str(value.get('value') or ''))} (no source cited)")
             else:
                 pages = sorted({source.get("page") for source in value.get("sources") or []})
                 cited = ", ".join(f"p. {page}" for page in pages)
+                if value.get("status") == "not_in_source":
+                    cited += " doesn't state it"
                 cells.append(f"{_cell(str(value.get('value') or ''))} ({cited})")
         lines.append(f"| {_cell(name)} | " + " | ".join(cells) + " |")
     state = job.get("state")
@@ -505,6 +509,7 @@ def _run_extraction(
     deadline = time.monotonic() + EXTRACT_TOOL_MAX_SECONDS
     finished = False
     failures = 0
+    job: dict[str, Any] = {}
     try:
         while True:
             try:
@@ -515,7 +520,10 @@ def _run_extraction(
                 if exc.status_code not in _EXTRACT_RETRY_STATUSES or (
                     failures >= _EXTRACT_POLL_ATTEMPTS
                 ):
-                    raise
+                    if not job.get("rows"):
+                        raise
+                    # The rows read so far cost their model calls: not thrown away.
+                    return format_extraction({**job, "state": "stopped", "error": str(exc)})
                 time.sleep(_EXTRACT_POLL_SECONDS * failures)
                 continue
             failures = 0

@@ -1373,7 +1373,7 @@ export interface ExtractionRequest {
 
 export interface ExtractedValueResponse {
   field: string;
-  /** found / unsupported / not_found; extensible. */
+  /** found / unsupported / not_in_source / not_found / not_read; extensible. */
   status: string;
   value?: string | null;
   sources?: CitationResponse[];
@@ -1387,6 +1387,8 @@ export interface ExtractionRowResponse {
   truncated?: boolean;
   /** The model server read only part of a prompt: fields it never saw are missing. */
   prompt_cut?: boolean;
+  /** Fields whose model call failed, and why, when others were read. */
+  incomplete?: string | null;
 }
 
 export interface ExtractionStartedResponse {

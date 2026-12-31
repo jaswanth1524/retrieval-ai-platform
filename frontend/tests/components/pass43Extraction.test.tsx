@@ -48,6 +48,36 @@ function respond(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+describe('values an extraction is unsure of', () => {
+  it('are marked in the CSV, and what was not read is said', () => {
+    const csv = extractionCsv({
+      extraction_id: 'x',
+      state: 'done',
+      fields: ['rent', 'term'],
+      total: 1,
+      done: 1,
+      created_at: 0,
+      rows: [
+        {
+          filename: 'a.md',
+          incomplete: 'not read: term (model gone)',
+          values: [
+            {
+              field: 'rent',
+              status: 'not_in_source',
+              value: '4,200',
+              sources: [{ page: 3 } as never],
+            },
+            { field: 'term', status: 'not_read' },
+          ],
+        },
+      ],
+    });
+    expect(csv).toContain('p. 3 doesn’t state it');
+    expect(csv).toContain('not read: term (model gone)');
+  });
+});
+
 describe('pass 43: extraction fixes and features', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.unstubAllGlobals());

@@ -1415,7 +1415,8 @@ _EXTRACT_RETRY_STATUSES = (None, 429, 502, 503, 504)
 
 
 def _row_notes(row: dict[str, Any]) -> list[str]:
-    return [
+    notes = [str(row["incomplete"])] if row.get("incomplete") else []
+    return notes + [
         note for key, note in (("truncated", _CUT_OFF), ("prompt_cut", _PROMPT_CUT)) if row.get(key)
     ]
 
@@ -1434,7 +1435,7 @@ def _harmless(text: str) -> str:
 
 
 def _extracted_value(value: dict[str, Any]) -> str:
-    if value.get("status") in (None, "not_found"):
+    if value.get("status") in (None, "not_found", "not_read"):
         return ""
     return _harmless(str(value.get("value") or ""))
 
@@ -1442,7 +1443,8 @@ def _extracted_value(value: dict[str, Any]) -> str:
 def _extracted_pages(value: dict[str, Any]) -> str:
     if value.get("status") == "unsupported":
         return "no source cited"
-    return "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
+    pages = "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
+    return f"{pages} doesn't state it" if value.get("status") == "not_in_source" else pages
 
 
 def follow_extraction(
@@ -1450,9 +1452,12 @@ def follow_extraction(
 ) -> dict[str, Any]:
     """An extraction read until it ends; the job. A passing error is retried. Left
     early (Ctrl-C, an error that stays), the job is cancelled: it would go on spending
-    model calls on the documents left, with nobody reading them."""
+    model calls on the documents left, with nobody reading them. The rows read by then
+    come back as a job in the state "stopped", its ``error`` saying why; with none, the
+    error is raised."""
 
     failures = 0
+    job: dict[str, Any] = {}
     try:
         while True:
             try:
@@ -1470,11 +1475,19 @@ def follow_extraction(
             if job.get("state") in ("done", "cancelled", "failed"):
                 return job
             sleep(poll)
-    except BaseException:
+    except BaseException as exc:
         # Best effort: the first error is the one to report.
         with contextlib.suppress(Exception):
-            client.cancel_extraction(extraction_id)
-        raise
+            job = client.cancel_extraction(extraction_id)
+        if not job.get("rows") or not isinstance(exc, DocragError | KeyboardInterrupt):
+            raise
+        interrupted = isinstance(exc, KeyboardInterrupt)
+        return {
+            **job,
+            "state": "stopped",
+            "error": "interrupted" if interrupted else str(exc),
+            "interrupted": interrupted,
+        }
 
 
 def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -1507,6 +1520,13 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         cut = [str(row["filename"]) for row in job.get("rows", []) if note in _row_notes(row)]
         if cut:
             print(f"{note}: {', '.join(cut)}", file=sys.stderr)
+    if job.get("state") == "stopped":
+        print(
+            f"Stopped with {job.get('done', 0)} of {job.get('total', 0)} documents read: "
+            f"{job.get('error')}",
+            file=sys.stderr,
+        )
+        return 130 if job.get("interrupted") else 1  # the shell's code for Ctrl-C
     if job.get("state") == "failed":
         print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
         return 1

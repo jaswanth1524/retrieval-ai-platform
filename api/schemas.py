@@ -1291,9 +1291,18 @@ class ExtractionRequest(BaseModel):
 class ExtractedValueResponse(BaseModel):
     field: str
     # "found" (a value citing the document), "unsupported" (a value citing none of its
-    # passages) or "not_found". Extensible.
+    # passages), "not_in_source" (its figure isn't in the passages it cites), "not_found"
+    # or "not_read" (its model call failed; the row's ``incomplete`` says why). Extensible.
     status: str = Field(
-        json_schema_extra={"x-extensible-enum": ["found", "unsupported", "not_found"]}
+        json_schema_extra={
+            "x-extensible-enum": [
+                "found",
+                "unsupported",
+                "not_in_source",
+                "not_found",
+                "not_read",
+            ]
+        }
     )
     value: str | None = None
     sources: list[CitationResponse] = []
@@ -1310,6 +1319,8 @@ class ExtractionRowResponse(BaseModel):
     # The model server read only part of a prompt (raise OLLAMA_NUM_CTX): fields whose
     # passages it never saw read as not found.
     prompt_cut: bool = False
+    # Fields whose model call failed, and why, when others were read.
+    incomplete: str | None = None
 
 
 class ExtractionStartedResponse(BaseModel):

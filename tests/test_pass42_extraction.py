@@ -234,7 +234,9 @@ def test_a_user_signed_in_through_the_proxy_can_extract(
 
 def test_a_value_that_says_not_found_is_still_a_value() -> None:
     (value, missing) = parse_extraction(
-        "value: Page not found (404) [1]\nstart_date: NOT FOUND.", FIELDS, PASSAGES
+        "value: Page not found (404) [1]\nstart_date: NOT FOUND.",
+        FIELDS,
+        [_chunk(1, "The server answers: Page not found (404).")],
     )
     assert (value.status, value.value) == ("found", "Page not found (404)")
     assert missing.status == "not_found"

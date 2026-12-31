@@ -347,7 +347,8 @@ def test_none_with_its_source_is_a_value() -> None:
 
 def test_the_comma_between_two_citations_is_no_part_of_the_value() -> None:
     assert _extracted("Total: 40 euros [1], [2]")[1] == ("found", "40 euros")
-    assert _extracted("Total: 40, or 50 [1]")[1] == ("found", "40, or 50")
+    # 50 is in no passage.
+    assert _extracted("Total: 40, or 50 [1]")[1] == ("not_in_source", "40, or 50")
 
 
 @pytest.mark.parametrize(

@@ -3316,7 +3316,9 @@
       "x-extensible-enum": [
        "found",
        "unsupported",
-       "not_found"
+       "not_in_source",
+       "not_found",
+       "not_read"
       ]
      },
      "value": {
@@ -3485,6 +3487,17 @@
      "filename": {
       "title": "Filename",
       "type": "string"
+     },
+     "incomplete": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Incomplete"
      },
      "prompt_cut": {
       "default": false,

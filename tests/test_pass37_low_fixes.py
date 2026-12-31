@@ -137,11 +137,14 @@ def test_bulk_reindex_admits_a_document_alone(monkeypatch: pytest.MonkeyPatch) -
     from fastapi import HTTPException
 
     import api.document_ops as ops
+    from api.jobs import IngestBacklog
     from api.repository import DocumentMetadata
 
     asked: list[dict[str, Any]] = []
 
     class Queue:
+        backlog = IngestBacklog(10**6)
+
         def enqueue(self, **kwargs: Any) -> Any:
             asked.append(kwargs)
             raise HTTPException(status_code=409, detail="busy")

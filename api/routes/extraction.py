@@ -77,6 +77,7 @@ def _row_response(row: ExtractionRow) -> ExtractionRowResponse:
         error=row.error,
         truncated=row.truncated,
         prompt_cut=row.prompt_cut,
+        incomplete=row.incomplete,
         values=[
             ExtractedValueResponse(
                 field=value.field,

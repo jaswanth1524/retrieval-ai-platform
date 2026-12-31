@@ -7,6 +7,7 @@ import { useFollowedJob } from '../../hooks/useFollowedJob';
 import {
   deleteFieldList,
   extractionCsv,
+  hasValue,
   loadFieldLists,
   MAX_EXTRACTION_FIELDS,
   parseFields,
@@ -237,8 +238,10 @@ export default function ExtractionDialog({
                           const pages = [...new Set((value?.sources ?? []).map((source) => source.page))];
                           return (
                             <td key={field} dir="auto">
-                              {!value || value.status === 'not_found' ? (
-                                <span className="verify-dialog__note">—</span>
+                              {!value || !hasValue(value.status) ? (
+                                <span className="verify-dialog__note">
+                                  {value?.status === 'not_read' ? 'not read' : '—'}
+                                </span>
                               ) : (
                                 <>
                                   {value.value}{' '}
@@ -256,6 +259,15 @@ export default function ExtractionDialog({
                                     </button>
                                   ) : (
                                     <span className="verify-dialog__note">(p. {pages.join(', ')})</span>
+                                  )}
+                                  {value.status === 'not_in_source' && (
+                                    <span
+                                      className="extraction-dialog__doubt"
+                                      data-testid="extraction-not-in-source"
+                                    >
+                                      {' '}
+                                      not stated there, check it
+                                    </span>
                                   )}
                                 </>
                               )}

@@ -7,8 +7,9 @@ each field (one scoped search per field, ``retrieve``), its fields asked in as m
 groups as it takes for each field's two best passages to fit (``field_groups``), one LLM
 call per group. A call asks for one line per field, ``name: value [n]`` or ``name: NOT
 FOUND``. A value without a citation of the document's passages is kept but marked
-``unsupported``; a field the model left out is
-``not_found``. Rows come back as each document is read (``batch_jobs`` runs them).
+``unsupported``, and one with a figure the passages it cites don't state
+``not_in_source``; a field the model left out is ``not_found``, and one whose call failed
+twice ``not_read``. Rows come back as each document is read (``batch_jobs`` runs them).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from api.citation_checks import unsupported_numbers
 from api.citations import (
     SourceCitation,
     attach_spans,
@@ -26,6 +28,7 @@ from api.citations import (
     source_citations,
     strip_citation_markers,
 )
+from api.errors import public_error_message
 from api.llm import (
     ChatGenerator,
     ChatMessage,
@@ -68,7 +71,8 @@ class ExtractionField:
 class ExtractedValue:
     field: str
     # found: a value citing its sources; unsupported: a value citing none of them;
-    # not_found: the document doesn't say (or the model left the field out).
+    # not_in_source: a value whose figure isn't in the sources it cites; not_found: the
+    # document doesn't say (or the model left the field out); not_read: its call failed.
     status: str
     value: str | None = None
     sources: list[SourceCitation] = dataclasses.field(default_factory=list)
@@ -84,6 +88,8 @@ class ExtractionRow:
     # The model server read only part of a prompt (OLLAMA_NUM_CTX too small): fields
     # whose passages it never saw read as not found.
     prompt_cut: bool = False
+    # Which fields weren't read, and why, when the others were (theirs are ``not_read``).
+    incomplete: str | None = None
 
 
 def _asked(fields: Sequence[ExtractionField]) -> str:
@@ -333,6 +339,7 @@ def parse_extraction(
     reply = normalize_citation_markers(reply)
     replies = _replies(reply, frozenset(fold_name(item.name) for item in fields))
     offered = source_citations(passages)
+    offered_numbers = [source.source_number for source in offered]
     values: list[ExtractedValue] = []
     for item in fields:
         raw = replies.get(fold_name(item.name)) or ""
@@ -349,8 +356,13 @@ def parse_extraction(
             values.append(ExtractedValue(item.name, "unsupported", value))
             continue
         sentence = f"{value} " + " ".join(f"[{source.source_number}]" for source in cited)
+        # "4,200" read where the passage says 4,500 looked as sure as any other value.
+        # The passages beside the cited ones count: a line can run over from one to the next.
+        beside = sorted({at for n in numbers for at in (n - 1, n, n + 1)} & set(offered_numbers))
+        checked = f"{value} " + " ".join(f"[{number}]" for number in beside)
+        status = "not_in_source" if unsupported_numbers(checked, passages) else "found"
         values.append(
-            ExtractedValue(item.name, "found", value, attach_spans(sentence, cited, passages))
+            ExtractedValue(item.name, status, value, attach_spans(sentence, cited, passages))
         )
     return values
 
@@ -475,25 +487,49 @@ def read_row(
 ) -> ExtractionRow:
     """One document's row: ``field_groups``' prompts asked one after the other, each
     waiting its turn at a local model (OLLAMA_MAX_PARALLEL), as a summary's calls do —
-    sent straight away, they queued inside Ollama behind people's questions. Raises
+    sent straight away, they queued inside Ollama behind people's questions. A call that
+    fails is made once more; failing again costs its own fields only (all of them failing
+    is the document's error). Raises
     ``QuestionAbandoned`` once ``should_stop`` (the server or its workspace is going)."""
 
     # Per document: the job reads them all on one thread, and the flag stays set.
     begin_usage()
     row = ExtractionRow(filename)
     offset = 0
+    unread: list[str] = []
+    failure: Exception | None = None
     for asked, passages in field_groups(whole, budget, fields, search):
         # Checked here too: a hosted provider's wait_for_model never waits, nor looks.
         if should_stop():
             raise QuestionAbandoned
-        slot = drain(wait_for_model(settings, should_stop))
-        try:
-            part = extract_row(filename, asked, passages, generator, settings)
-        finally:
-            slot.release()
+        part = None
+        # Once more, unless a call before kept failing: the model is down, and each may
+        # take its whole timeout.
+        for _ in range(1 if failure is not None else 2):
+            slot = drain(wait_for_model(settings, should_stop))
+            try:
+                part = extract_row(filename, asked, passages, generator, settings)
+                break
+            except QuestionAbandoned:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the last one is reported below
+                error = exc
+            finally:
+                slot.release()
+            if should_stop():
+                raise QuestionAbandoned
+        if part is None:
+            failure = error
+            unread += [item.name for item in asked]
+            row.values += [ExtractedValue(item.name, "not_read") for item in asked]
+            continue
         # Numbered on across the groups, so a number is one passage within the row.
         row.values += [_renumbered(value, offset) for value in part.values]
         offset += len(passages)
         row.truncated = row.truncated or part.truncated
+    if failure is not None:
+        if len(unread) == len(fields):
+            raise failure
+        row.incomplete = f"not read: {', '.join(unread)} ({public_error_message(failure)})"
     row.prompt_cut = was_prompt_cut()
     return row
