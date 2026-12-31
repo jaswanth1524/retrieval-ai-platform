@@ -313,7 +313,7 @@ export function sanitizeTurn(value: unknown): ChatTurn | null {
   }
   const style = turn.role === 'assistant' ? sanitizeStyle(turn.style) : undefined;
   if (style) sanitized.style = style;
-  if (Array.isArray(turn.previousIds) && turn.role === 'assistant') {
+  if (Array.isArray(turn.previousIds) && (turn.role === 'assistant' || turn.role === 'user')) {
     const ids = turn.previousIds.filter(
       (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100,
     );
@@ -426,6 +426,7 @@ export function sanitizeConversation(value: unknown): Conversation | null {
     scope: sanitizeScope(raw.scope),
   };
   if (validTime(raw.editedAt, NaN) === raw.editedAt) conversation.editedAt = raw.editedAt;
+  if (validTime(raw.clearedAt, NaN) === raw.clearedAt) conversation.clearedAt = raw.clearedAt;
   if (raw.pinned === true) conversation.pinned = true;
   const labels = cleanLabels(raw.labels);
   if (labels.length > 0) conversation.labels = labels;

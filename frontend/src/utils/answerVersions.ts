@@ -73,7 +73,24 @@ export function mergeRegenerated(
     // The reader's own note on the answer (Saved) goes with it, as saving does.
     ...(oldAnswer.note ? { note: oldAnswer.note } : {}),
   };
-  return [...turns.slice(0, index - 1), newQuestion, merged, ...turns.slice(index + 1, end - 2)];
+  // A copy cut off before the old answer holds its question alone: known again by this.
+  const question: ChatTurn = {
+    ...newQuestion,
+    previousIds: cappedPreviousIds([...(oldQuestion.previousIds ?? []), oldQuestion.id]),
+  };
+  return [...turns.slice(0, index - 1), question, merged, ...turns.slice(index + 1, end - 2)];
+}
+
+/** ``turns`` without a stopped Regenerate's own pair: its answer (``answerId``, when it
+ *  was created) and the copy of ``question`` asked last for it. */
+export function withoutRegenerateAttempt(
+  turns: ChatTurn[],
+  answerId: string,
+  question: string,
+): ChatTurn[] {
+  const kept = turns.filter((turn) => turn.id !== answerId);
+  const last = kept[kept.length - 1];
+  return last?.role === 'user' && last.content === question ? kept.slice(0, -1) : kept;
 }
 
 /** The answer an id names now: itself, or the answer that replaced it. */

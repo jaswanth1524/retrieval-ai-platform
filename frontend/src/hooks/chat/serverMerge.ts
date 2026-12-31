@@ -7,8 +7,8 @@
 import type { ChatRecordResponse } from '../../api/types';
 import type { ChatTurn } from '../../components/ChatMessage';
 import { MAX_ANSWER_VERSIONS, asVersion } from '../../utils/answerVersions';
+import { keepPassageText } from './copies';
 import { OWN_MARKS, TURN_MARKS, details, firstId, sameChat } from './details';
-import { keepPassageText } from './merge';
 import {
   type ChatStorageV2,
   type Conversation,

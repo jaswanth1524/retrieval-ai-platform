@@ -72,6 +72,8 @@ describe('pass 47: saving the history', () => {
       streamingTurnIdRef: { current: null },
       streamingConversationIdRef: { current: null },
       bufferedDeltaRef: { current: '' },
+      regeneratingRef: { current: null },
+      runsRef: { current: new Map() },
     };
     const { result, rerender } = renderHook(
       (storage) => {

@@ -16,7 +16,7 @@ import type { HistoryPort } from './useServerHistory';
 import { liveText } from './chat/liveText';
 import { useConversationActions } from './useConversationActions';
 import { GENERATING_LABEL, answerStreamHandlers, createDeltaBuffer } from './streamHandlers';
-import { ANSWER_RUN_FIELDS, mergeRegenerated } from '../utils/answerVersions';
+import { ANSWER_RUN_FIELDS, mergeRegenerated, withoutRegenerateAttempt } from '../utils/answerVersions';
 import { sanitizeStyle } from './chat/sanitize';
 import type { ImportItem } from './useConversationActions';
 import { useAnswerQueries, type SavedAnswer } from './chat/answers';
@@ -25,6 +25,7 @@ import { conversationsJson } from './chat/persist';
 import { useConversationSummaries } from './chat/summaries';
 import type { AnswerOutcome } from './useBackgroundNotice';
 import { useTurnMarks } from './chat/turnMarks';
+import type { TabRun } from './chat/tabMerge';
 import { useConversationScopes } from './chat/useConversationScopes';
 // Re-exported for the components and tests that import it from here.
 export type { SavedAnswer } from './chat/answers';
@@ -39,11 +40,13 @@ export type { ImportItem } from './useConversationActions';
 import {
   EMPTY_SCOPE,
   TITLE_MAX_CHARS,
-  applyDeleteHeldDuringStream,
+  deletedSince,
+  settleRun,
   capConversations,
   conversationWorkspace,
   coverageWorthShowing,
   deriveTitle,
+  emptyConversation,
   loadStorage,
   nextEdit,
   searchConversations as searchStoredConversations,
@@ -75,6 +78,7 @@ import { busyStageLabel } from '../utils/stages';
 import { withCurrentScope } from './useAskActions';
 import { sliceWhole } from '../utils/text';
 export { buildHistory, historyForQuestion };
+export { withoutRegenerateAttempt } from '../utils/answerVersions';
 
 // Server stage labels mapped to what the reader sees. Anything the server sends that
 // isn't listed here falls back to the generic label, so a new backend stage can never
@@ -324,18 +328,6 @@ interface TrailingStream {
 }
 
 
-/** ``turns`` without a stopped Regenerate's own pair: its answer (``answerId``, when it
- *  was created) and the copy of ``question`` asked last for it. */
-export function withoutRegenerateAttempt(
-  turns: ChatTurn[],
-  answerId: string,
-  question: string,
-): ChatTurn[] {
-  const kept = turns.filter((turn) => turn.id !== answerId);
-  const last = kept[kept.length - 1];
-  return last?.role === 'user' && last.content === question ? kept.slice(0, -1) : kept;
-}
-
 export function useChat(): UseChatResult {
   const [storage, setStorage] = useState<ChatStorageV2>(loadStorage);
   const [pending, setPending] = useState(false);
@@ -386,11 +378,17 @@ export function useChat(): UseChatResult {
   // applied once per animation frame, and a hidden tab runs no frames).
   const streamingConversationIdRef = useRef<string | null>(null);
   const bufferedDeltaRef = useRef('');
+  const regeneratingRef = useRef<string | null>(null);
+  // What this tab asked, by conversation: another tab's copy without it is joined with
+  // this one's, not taken in its place (chat/tabMerge.ts).
+  const runsRef = useRef(new Map<string, TabRun>());
   const { persistError, persistPartial, historyReady, historyLoaded } = useChatPersistence(storage, setStorage, pending, {
     storageRef,
     streamingTurnIdRef,
     streamingConversationIdRef,
     bufferedDeltaRef,
+    regeneratingRef,
+    runsRef,
   });
   // Conversations the history cap (MAX_CONVERSATIONS) let go go to Recently deleted, as
   // a delete does: dropped silently, a month-old conversation was simply gone. One that
@@ -484,7 +482,7 @@ export function useChat(): UseChatResult {
     // The conversation asked in. Every update of this answer goes to it by id: written
     // to "the active conversation", a merge from another tab that moved the active id
     // sent the rest of the stream into a different conversation.
-    conversationId: string | null,
+    conversation: Conversation | null,
     question: string,
     history: HistoryMessage[],
     provider?: LlmProvider,
@@ -493,12 +491,22 @@ export function useChat(): UseChatResult {
     options?: QuestionOptions,
   ) => {
     if (inflightRef.current) return;
+    const conversationId = conversation?.id ?? null;
     const controller = new AbortController();
     inflightRef.current = controller;
     streamingConversationIdRef.current = conversationId;
     setStreamingConversationId(conversationId);
     setAskedConversationId(conversationId);
     const startedAt = Date.now();
+    const run: TabRun = {
+      start: conversation ?? emptyConversation(),
+      wrote: runsRef.current.get(conversationId ?? '')?.wrote ?? new Set(),
+      held: [],
+      endedAt: null,
+    };
+    if (conversationId) runsRef.current.set(conversationId, run);
+    // Where the question goes if another tab deletes the conversation meanwhile.
+    const keptAs = newId();
     const updateTurns = (update: (turns: ChatTurn[]) => ChatTurn[], touch = true) =>
       setConversationTurns(conversationId, update, touch);
     let trailing: TrailingStream | null = null;
@@ -526,6 +534,9 @@ export function useChat(): UseChatResult {
             (turn) => turn.id === options.replacesAnswer && turn.role === 'assistant',
           )
         : undefined;
+    const asked = makeTurn('user', question);
+    if (!continued) run.wrote.add(asked.id);
+    regeneratingRef.current = !continued && options?.replacesAnswer ? question : null;
     if (!continued) updateTurns((prev) => {
       // Asked again after it got no answer (stopped before the first frame, a reload
       // mid-retrieval): it takes the unanswered question's place, not a second copy.
@@ -536,7 +547,7 @@ export function useChat(): UseChatResult {
         JSON.stringify(last.task ?? null) === JSON.stringify(task ?? null);
       return [
         ...(unanswered ? prev.slice(0, -1) : prev),
-        { ...makeTurn('user', question), ...(task ? { task } : {}), ...(narrowing ? { narrowing } : {}) },
+        { ...asked, ...(task ? { task } : {}), ...(narrowing ? { narrowing } : {}) },
       ];
     });
     setPending(true);
@@ -555,6 +566,7 @@ export function useChat(): UseChatResult {
     // The assistant turn is created lazily on the first `sources`/`delta` event so a
     // mid-stream failure before any event arrives renders as a clean error turn.
     const assistantTurnId = continued?.id ?? newId();
+    run.wrote.add(assistantTurnId);
     // A Continue changes nothing on the answer before `done` (below): a reload or a
     // discarded tab meanwhile finds the answer as it was, not marked stopped with raw
     // continuation text on it.
@@ -649,8 +661,13 @@ export function useChat(): UseChatResult {
       setContinuingTurnId(null);
       setAnsweringTurnId(null);
       if (inflightRef.current === controller) inflightRef.current = null;
+      regeneratingRef.current = null;
+      run.endedAt = Date.now();
+      const { held } = run;
+      run.held = [];
       if (conversationId) {
-        setStorage((prev) => applyDeleteHeldDuringStream(prev, conversationId, startedAt));
+        if (deletedSince(storageRef.current, conversationId, startedAt)) setAskedConversationId(keptAs);
+        setStorage((prev) => settleRun(prev, conversationId, run, held, startedAt, keptAs));
       }
       setPending(false);
       setStage(null);
@@ -688,15 +705,18 @@ export function useChat(): UseChatResult {
               updateAnswer: continued ? () => undefined : updateAssistantTurn,
               // Onto this answer by id, and never creating it: by now it may have been
               // cleared or deleted, and other questions may have been asked since.
-              setFollowups: (followups) =>
-                setConversationTurns(
-                  conversationId,
-                  (prev) =>
-                    prev.some((turn) => turn.id === assistantTurnId)
-                      ? prev.map((turn) => (turn.id === assistantTurnId ? { ...turn, followups } : turn))
-                      : prev,
-                  false,
-                ),
+              setFollowups: (followups) => {
+                for (const id of [conversationId, keptAs]) {
+                  setConversationTurns(
+                    id,
+                    (prev) =>
+                      prev.some((turn) => turn.id === assistantTurnId)
+                        ? prev.map((turn) => (turn.id === assistantTurnId ? { ...turn, followups } : turn))
+                        : prev,
+                    false,
+                  );
+                }
+              },
               done: (answer, sources, timings, traceId, cached, grounding) => {
                 updateAssistantTurn((turn) => {
                   if (!continued) {
@@ -810,7 +830,8 @@ export function useChat(): UseChatResult {
           ),
         );
       } else {
-        const message = apiErrorMessage(err, 'Something went wrong.');
+        const failed = makeTurn('error', apiErrorMessage(err, 'Something went wrong.'));
+        run.wrote.add(failed.id);
         // Whatever streamed before the failure is a fragment. Left unmarked it read as a
         // finished answer: it offered Regenerate and feedback, and went back to the
         // model as history on the next question.
@@ -821,7 +842,7 @@ export function useChat(): UseChatResult {
             turn.id === assistantTurnId && turn.content !== '' ? { ...turn, incomplete: true } : turn,
           ),
           {
-            ...makeTurn('error', message),
+            ...failed,
             question,
             ...(task ? { task } : {}),
             ...(narrowing ? { narrowing } : {}),
@@ -858,7 +879,7 @@ export function useChat(): UseChatResult {
           ? { ...options, ...replaced.style }
           : options;
       return runAsk(
-        activeConversationRef.current?.id ?? null,
+        activeConversationRef.current ?? null,
         question,
         history,
         provider,
@@ -924,7 +945,7 @@ export function useChat(): UseChatResult {
         conversations: capConversations([fork, ...prev.conversations], fork.id),
       }));
       await runAsk(
-        fork.id,
+        fork,
         question,
         buildHistory(prior),
         provider,
@@ -952,6 +973,8 @@ export function useChat(): UseChatResult {
   const clear = useCallback(() => {
     const active = activeConversationRef.current;
     if (isStreamingInto(active?.id)) return;
+    // Cleared here: a copy from before is not to be joined back in.
+    if (active) runsRef.current.delete(active.id);
     if (active && active.turns.length > 0) {
       // Its turns can be had back from Recently deleted, as a copy of their own (the
       // conversation itself stays, empty, so its id is live).
@@ -960,19 +983,13 @@ export function useChat(): UseChatResult {
     }
     setStorage((prev) => ({
       ...prev,
-      conversations: prev.conversations.map((conversation) =>
-        conversation.id === prev.activeConversationId
-          ? // The title came from the first question, which is gone now. An edit (not
-            // just activity), so the empty version wins over other tabs' copies.
-            {
-              ...conversation,
-              turns: [],
-              title: 'New chat',
-              updatedAt: nextEdit(conversation),
-              editedAt: nextEdit(conversation),
-            }
-          : conversation,
-      ),
+      conversations: prev.conversations.map((conversation) => {
+        if (conversation.id !== prev.activeConversationId) return conversation;
+        // The title came from the first question, which is gone now. An edit (not just
+        // activity), so the empty version wins over other tabs' copies.
+        const at = nextEdit(conversation);
+        return { ...conversation, turns: [], title: 'New chat', updatedAt: at, editedAt: at, clearedAt: at };
+      }),
     }));
   }, []);
 

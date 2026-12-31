@@ -13,10 +13,12 @@ import {
   type ConversationMatch,
   type ConversationScope,
   byRecentUse,
+  deriveTitle,
   lastEdit,
   nextEdit,
 } from './chat/model';
 import { emptyStorage } from './chat/persist';
+import { type TabRun, askedSince, withHeld } from './chat/tabMerge';
 export {
   EMPTY_SCOPE,
   isEmptyScope,
@@ -75,7 +77,8 @@ export {
   loadStorage,
 } from './chat/persist';
 export type { PersistOutcome } from './chat/persist';
-export { keepPassageText, keepOlderTurns, mergeConversations } from './chat/merge';
+export { keepPassageText, keepOlderTurns } from './chat/copies';
+export { mergeConversations } from './chat/merge';
 
 const SNIPPET_CONTEXT_CHARS = 40;
 /** The first turn of each conversation whose text contains ``query`` (any case), with
@@ -171,20 +174,58 @@ export function withConversationRestored(
     deleted,
   };
 }
-/** Another tab deleted conversation ``id`` while an answer streamed into it here (at or
- *  after ``since``): ``mergeConversations`` held the delete back so the stream had
- *  somewhere to go, and this applies it once the stream is over. The tombstone is
- *  re-stamped at ``now``, after the answer's own last edit — left at its original time,
- *  this tab's save of the finished answer counted as an edit after the delete and
- *  brought the conversation back in the tab that deleted it. */
-export function applyDeleteHeldDuringStream(
+/** ``storage`` once the answer streaming into conversation ``id`` is over: joined with
+ *  what other tabs did to it meanwhile (``held``, their copies).
+ *
+ *  Deleted in another tab (at or after ``since``): the delete stands, for everything that
+ *  was in it when the question was asked. The question and its answer, which that tab
+ *  never saw, are kept as a conversation of their own (``keptAs``, its id): under the old
+ *  id, an Undo of the delete there would have replaced them. The tombstone is re-stamped
+ *  at ``now``, after the answer's own last edit — left at its original time, this tab's
+ *  save of the finished answer counted as an edit after the delete and brought the
+ *  conversation back in the tab that deleted it. */
+export function settleRun(
   storage: ChatStorageV2,
   id: string,
+  run: TabRun,
+  held: readonly Conversation[],
   since: number,
+  keptAs: string,
   now = Date.now(),
 ): ChatStorageV2 {
-  const held = storage.deleted?.some((entry) => entry.id === id && entry.at >= since);
-  return held ? withoutConversation(storage, id, now) : storage;
+  const mine = storage.conversations.find((conversation) => conversation.id === id);
+  if (!mine) return storage;
+  if (deletedSince(storage, id, since)) {
+    const without = withoutConversation(storage, id, now);
+    const turns = askedSince(run.start, mine);
+    if (turns.length === 0) return without;
+    const kept: Conversation = {
+      id: keptAs,
+      title: deriveTitle(turns),
+      createdAt: now,
+      updatedAt: now,
+      turns,
+      ...(mine.scope ? { scope: mine.scope } : {}),
+      ...(mine.workspace ? { workspace: mine.workspace } : {}),
+    };
+    const others = storage.conversations.filter((conversation) => conversation.id !== id);
+    return {
+      ...without,
+      activeConversationId:
+        storage.activeConversationId === id ? kept.id : without.activeConversationId,
+      conversations: [kept, ...others],
+    };
+  }
+  const joined = withHeld(mine, held, run);
+  if (joined === mine) return storage;
+  return {
+    ...storage,
+    conversations: storage.conversations.map((each) => (each.id === id ? joined : each)),
+  };
+}
+/** Whether conversation ``id`` was deleted (in another tab) at or after ``since``. */
+export function deletedSince(storage: ChatStorageV2, id: string, since: number): boolean {
+  return Boolean(storage.deleted?.some((entry) => entry.id === id && entry.at >= since));
 }
 /** The scope as question narrowing: its page range — only while exactly one document is
  *  scoped (a range across several documents means nothing), and in order whichever end
