@@ -143,7 +143,7 @@ def test_a_follow_up_search_keeps_the_original_wording_in_every_workspace(
     client, _ = spanning
     upload_and_wait(client, "nda.txt", b"Intro\nThe NDA lasts two years.", headers=LEGAL)
     monkeypatch.setattr(
-        PipelineCore, "retrieval_query", lambda self, query, history: "What is the NDA length?"
+        PipelineCore, "retrieval_query", lambda self, query, *_: "What is the NDA length?"
     )
     also: list[str | None] = []
     real = PipelineCore.retrieve

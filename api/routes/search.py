@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import threading
+from collections.abc import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
+from api.admission import QuestionSlots
 from api.answer_recheck import CitedSource, recheck_answer_now
 from api.citations import query_spans
 from api.dependencies import (
@@ -17,10 +19,16 @@ from api.dependencies import (
 from api.explain import explain
 from api.parsers.common import clean_text
 from api.passage_selection import recency_ordered, without_recency_for_the_past
-from api.pipeline import AnswerOverrides, RagPipeline
+from api.pipeline import AnswerOverrides, QuestionAbandoned, RagPipeline
 from api.qdrant_schema import EmbeddingModelMismatchError
 from api.reranking import RerankedChunk
-from api.routes.deps import QuestionSlotsDep, RagPipelineDep, WorkspaceSpannerDep, charge_runs
+from api.routes.deps import (
+    QuestionSlotsDep,
+    RagPipelineDep,
+    WorkspaceSpanner,
+    WorkspaceSpannerDep,
+    charge_runs,
+)
 from api.routes.questions import (
     _watch_disconnect,
     check_question_text,
@@ -269,11 +277,32 @@ def register(app: FastAPI) -> None:
         dependencies=[Depends(require_api_key)],
         responses={404: {"description": "No passage has the like_chunk_id given."}},
     )
-    def search(
+    async def search(
         request: SearchRequest,
+        http_request: Request,
         pipeline: RagPipelineDep,
         slots: QuestionSlotsDep,
         spanner: WorkspaceSpannerDep,
+    ) -> SearchResponse:
+        # A client that leaves while its follow-up waits for the model, or is rewritten,
+        # isn't searched for: its slot is freed for another question.
+        stop = threading.Event()
+        watcher = asyncio.create_task(_watch_disconnect(http_request, stop))
+        try:
+            return await run_in_threadpool(
+                search_now, request, pipeline, slots, spanner, stop.is_set
+            )
+        except QuestionAbandoned:
+            raise HTTPException(status_code=499, detail="The client left.") from None
+        finally:
+            watcher.cancel()
+
+    def search_now(
+        request: SearchRequest,
+        pipeline: RagPipeline,
+        slots: QuestionSlots,
+        spanner: WorkspaceSpanner,
+        should_stop: Callable[[], bool],
     ) -> SearchResponse:
         # Workspaces are checked before the slot is taken: a refused name costs no search
         # (and no follow-up rewrite, which is an LLM call).
@@ -285,7 +314,7 @@ def register(app: FastAPI) -> None:
                 # A follow-up: rewritten with its conversation, as an answer's retrieval
                 # is. Inside the slot: the rewrite waits for the LLM like an answer does.
                 rewritten = pipeline.retrieval_query(
-                    request.query, history_messages(request.history)
+                    request.query, history_messages(request.history), should_stop
                 )
                 if rewritten != request.query.strip():
                     searched_as = rewritten

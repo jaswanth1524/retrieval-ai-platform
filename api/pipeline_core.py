@@ -485,13 +485,28 @@ class PipelineCore(TraceRecording):
         )
         return condensed.text, condense_ms, condensed.text, condensed.note
 
-    def retrieval_query(self, question: str, history: Sequence[ChatMessage] | None = None) -> str:
+    def retrieval_query(
+        self,
+        question: str,
+        history: Sequence[ChatMessage] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> str:
         """The query a question is retrieved with: a follow-up rewritten into a
-        standalone one, as ``answer`` does (the eval harness scores this)."""
+        standalone one, as ``answer`` does (the eval harness scores this).
+        ``QuestionAbandoned`` once ``should_stop`` says the client has left."""
 
         settings = self._effective_settings(AnswerOverrides())
         truncated = self._truncate_history(history, settings)
-        query, _, _, _ = self._condense_query(question.strip(), truncated, settings)
+        slot: GenerationSlot | None = None
+        try:
+            if self._will_condense(question.strip(), truncated, settings):
+                slot = drain(wait_for_model(settings, should_stop))
+            query, _, _, _ = self._condense_query(question.strip(), truncated, settings)
+        finally:
+            if slot is not None:
+                slot.release()
+        if should_stop is not None and should_stop():
+            raise QuestionAbandoned
         return query
 
     def _scoped_status(self, status: str, run: AnswerRun, settings: AppSettings) -> str:
