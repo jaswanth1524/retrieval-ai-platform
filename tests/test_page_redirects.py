@@ -176,6 +176,8 @@ def test_accepting_the_new_address_takes_it_and_later_refreshes_follow(site: Sit
     assert site.refresh().status_code == 409
     assert site.refresh(accept_redirect=True).status_code == 202
     assert "30 days" in site.text()
+    state = site.client.get("/documents").json()["url_refresh"][NAME]
+    assert state["last_outcome"] == "queued"
     assert site.meta().source_url == URL
     assert site.meta().source_final_url == "https://new.example.com/handbook"
     assert site.refresh().status_code == 200  # a 304 from there, no question asked
@@ -204,6 +206,17 @@ def test_the_schedule_holds_it_and_says_so_once(site: Site, notices: list[tuple[
     site.redirects[URL] = LOGIN
     assert site.scheduled() == {"redirected": 1}
     assert len(notices) == 2
+
+    # Also when a check failed after it was back.
+    del site.redirects[URL]
+    assert site.scheduled() == {"unchanged": 1}
+    page = site.pages.pop(URL)
+    assert site.scheduled() == {"failed": 1}
+    site.pages[URL] = page
+    site.redirects[URL] = LOGIN
+    site.now += 7200
+    assert site.scheduled() == {"redirected": 1}
+    assert len(notices) == 3
 
 
 def test_a_not_modified_from_elsewhere_is_held_too(site: Site) -> None:

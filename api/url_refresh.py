@@ -277,6 +277,10 @@ class UrlRefresher(BackgroundLoop):
                 previous = states.get(name)
                 before = previous.failures if previous is not None else 0
                 outcome = self._refresh(target, queue, name, meta.source_url, meta, previous)
+                # Its own page again, now or at the check before: another redirect is news.
+                last = previous.last_outcome if previous is not None else None
+                if outcome != "redirected" and {outcome, last} & {"unchanged", "queued"}:
+                    self._told.discard((target.settings.qdrant_collection, name))
                 outcomes[outcome] = outcomes.get(outcome, 0) + 1
                 url_refresh_total.labels(outcome=outcome).inc()
                 if outcome == "deferred":
