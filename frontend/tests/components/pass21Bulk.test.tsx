@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import ConversationList from '../../src/components/ConversationList';
@@ -59,6 +59,27 @@ describe('pass 21: selecting several conversations', () => {
     expect(props.onSetLabels.mock.calls).toEqual([
       ['a', ['audit']],
       ['b', ['hr', 'audit']],
+    ]);
+  });
+
+  it('adds the label with a button too, and Cancel keeps the selection', async () => {
+    const props = setup();
+    await pick('Alpha', 'Beta');
+    await userEvent.click(screen.getByTestId('conversation-bulk-label'));
+    expect(screen.getByTestId('conversation-bulk-label-add')).toBeDisabled();
+    await userEvent.type(screen.getByTestId('conversation-bulk-label-input'), 'audit');
+    await userEvent.click(screen.getByTestId('conversation-bulk-label-cancel'));
+    expect(props.onSetLabels).not.toHaveBeenCalled();
+    expect(screen.getByTestId('conversation-bulk')).toHaveTextContent('2 selected');
+    await waitFor(() => expect(screen.getByTestId('conversation-bulk-label')).toHaveFocus());
+
+    await userEvent.click(screen.getByTestId('conversation-bulk-label'));
+    // Opened again, it starts empty.
+    await userEvent.type(screen.getByTestId('conversation-bulk-label-input'), ' tax ');
+    await userEvent.click(screen.getByTestId('conversation-bulk-label-add'));
+    expect(props.onSetLabels.mock.calls).toEqual([
+      ['a', ['tax']],
+      ['b', ['hr', 'tax']],
     ]);
   });
 
