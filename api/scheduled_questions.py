@@ -126,7 +126,8 @@ class Schedule:
     # kept answer was given from.
     documents_at: float | None = None
     baseline_at: float | None = None
-    # The settings the last run's answer depended on.
+    # The settings the last answer depended on; and, after a "+", those of a later run
+    # whose answer was no use (``NothingToCompare``).
     fingerprint: str = ""
     kept: KeptAnswer | None = None
     changes: tuple[AnswerChange, ...] = field(default=())
@@ -400,6 +401,14 @@ class RunFailed(Exception):
     """This run gave no answer to compare; the message is for the question's reader."""
 
 
+class NothingToCompare(RunFailed):
+    """An answer came, but no use: the same documents and settings would give it again,
+    so it isn't asked for again until one changes (or someone asks)."""
+
+
+_NEXT = "It is asked again when a document or a setting changes, or when you ask for it."
+
+
 class ScheduledQuestions(BackgroundLoop):
     """Asks what is due; ``run_once`` is one pass (tests call it directly).
 
@@ -479,15 +488,29 @@ class ScheduledQuestions(BackgroundLoop):
             )
         moment = moments[schedule.workspace]
         fingerprint = settings_fingerprint(schedule, settings)
-        same_settings = fingerprint == schedule.fingerprint
-        if schedule.documents_at is not None and same_settings:
+        answered_under, _, useless_under = schedule.fingerprint.partition("+")
+        same_settings = fingerprint == answered_under
+        if schedule.documents_at is not None and fingerprint == (useless_under or answered_under):
             changed = self._store.changed_since(schedule.workspace, schedule.documents_at)
             if schedule.filenames:
                 changed &= set(schedule.filenames)
             if not changed:
-                self._done(schedule, documents_at=moment)
+                # What was wrong with the last answer still is.
+                still_wrong = schedule.error if useless_under and not schedule.failures else None
+                self._done(schedule, documents_at=moment, error=still_wrong)
                 return None
-        now = self._ask(schedule, pipeline, settings)
+        try:
+            now = self._ask(schedule, pipeline, settings)
+        except NothingToCompare as exc:
+            self._done(
+                schedule,
+                asked_at=self._store.now(),
+                documents_at=moment,
+                fingerprint=f"{answered_under}+{fingerprint}",
+                error=str(exc),
+            )
+            logger.warning("Scheduled question %s got no usable answer: %s", schedule.id, exc)
+            return None
         values: dict[str, Any] = {
             "asked_at": self._store.now(),
             "documents_at": moment,
@@ -523,13 +546,13 @@ class ScheduledQuestions(BackgroundLoop):
         self._done(schedule, **values)
         return why
 
-    def _done(self, schedule: Schedule, **values: Any) -> None:
+    def _done(self, schedule: Schedule, *, error: str | None = None, **values: Any) -> None:
         now = self._store.now()
         self._store.save(
             schedule,
             checked_at=now,
             due_at=now + schedule.every_hours * 3600.0,
-            error=None,
+            error=error,
             failures=0,
             **values,
         )
@@ -558,9 +581,11 @@ class ScheduledQuestions(BackgroundLoop):
             if was_degraded():
                 raise RunFailed("The model answered only in part; it is asked again later.")
             if grounded.truncated or grounded.prompt_cut:
-                raise RunFailed("The answer was cut off, so it can't be compared.")
+                raise NothingToCompare(f"The answer was cut off, so it can't be compared. {_NEXT}")
             if grounded.answer_status == "uncited":
-                raise RunFailed("The model cited no source, so the answer can't be compared.")
+                raise NothingToCompare(
+                    f"The model cited no source, so the answer can't be compared. {_NEXT}"
+                )
             return _kept(grounded, pipeline)
         finally:
             release()

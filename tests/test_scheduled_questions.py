@@ -391,32 +391,101 @@ def test_a_fact_without_a_figure_is_put_to_the_model(world: World) -> None:
     assert world.judged == 3
 
 
-@pytest.mark.parametrize(
-    ("more", "status", "degraded"),
-    [
-        ({"truncated": True}, "answered", False),
-        ({"prompt_cut": True}, "answered", False),
-        ({}, "uncited", False),
-        ({}, "answered", True),
-    ],
-)
-def test_a_partial_answer_is_not_compared(
-    world: World, more: dict[str, Any], status: str, degraded: bool
-) -> None:
+def test_an_answer_a_passing_failure_cut_short_is_asked_again_soon(world: World) -> None:
     world.add()
     world.loop.run_once()
     world.documents["contract.md"] = "A notice period of 60 days."
-    world.says, world.more, world.status = "It is 60", more, status
-    world.degraded = degraded
+    world.says, world.degraded = "It is 60", True
     assert world.a_day_later() == 0
     schedule = world.only()
     assert schedule.error and schedule.kept is not None and schedule.kept.answer == NOTICE
     # Asked again soon, and the change is found then.
-    world.says, world.more, world.status = "It is 60 days [1].", {}, "answered"
-    world.degraded = False
+    world.says, world.degraded = "It is 60 days [1].", False
     world.clock.now += RETRY_SECONDS + 1
     assert world.loop.run_once() == 1
     assert world.only().error is None
+
+
+USELESS = pytest.mark.parametrize(
+    ("more", "status"),
+    [({"truncated": True}, "answered"), ({"prompt_cut": True}, "answered"), ({}, "uncited")],
+    ids=["cut off", "prompt cut", "uncited"],
+)
+
+
+def _useless(world: World, more: dict[str, Any], status: str) -> None:
+    world.says, world.more, world.status = "It is 60", more, status
+
+
+def _useful(world: World, answer: str) -> None:
+    world.says, world.more, world.status = answer, {}, "answered"
+
+
+@USELESS
+def test_an_answer_that_cannot_be_compared_is_not_asked_for_again(
+    world: World, more: dict[str, Any], status: str
+) -> None:
+    world.add()
+    world.loop.run_once()
+    world.documents["contract.md"] = "A notice period of 60 days."
+    _useless(world, more, status)
+    assert world.a_day_later() == 0
+    schedule = world.only()
+    assert schedule.error and schedule.kept is not None and schedule.kept.answer == NOTICE
+    assert schedule.due_at == pytest.approx(world.clock.now + 24 * HOUR, abs=1)
+    # The same question over the same documents would be cut off again, restart or not.
+    world.loop = world.restarted()
+    for _ in range(3):
+        assert world.a_day_later() == 0
+    assert world.asked == 2 and world.only().error == schedule.error
+    # Another edit asks it, and is compared with the last answer that counted.
+    _useful(world, "It is 60 days [1].")
+    world.documents["contract.md"] = "The notice period is 60 days."
+    assert world.a_day_later() == 1
+    assert world.only().error is None and world.asked == 3
+
+
+@USELESS
+def test_run_now_asks_it_whatever_came_of_the_last_run(
+    world: World, more: dict[str, Any], status: str
+) -> None:
+    world.add()
+    _useless(world, more, status)
+    world.loop.run_once()  # the first answer of all
+    world.a_day_later()
+    assert world.asked == 1
+    _useful(world, NOTICE)
+    world.store.make_due(world.only().id)
+    world.loop.run_once()
+    kept = world.only().kept
+    assert (world.asked, world.only().error) == (2, None)
+    assert kept is not None and kept.answer == NOTICE and world.notices == []
+
+
+@USELESS
+def test_a_setting_changed_around_it_is_still_no_change_of_the_documents(
+    world: World, more: dict[str, Any], status: str
+) -> None:
+    world.add()
+    world.loop.run_once()
+    # Under new settings the answer is no use; then, an edit later, it is one.
+    world.settings = world.settings.model_copy(update={"rerank_top_k": 3})
+    _useless(world, more, status)
+    world.a_day_later()
+    world.a_day_later()
+    assert world.asked == 2
+    world.documents["other.md"] = "Lunch is at noon."
+    _useful(world, "It is 30 days in writing [1].")
+    assert world.a_day_later() == 0
+    kept = world.only().kept
+    assert kept is not None and kept.answer == "It is 30 days in writing [1]."
+    # A changed setting alone asks it too.
+    _useless(world, more, status)
+    world.settings = world.settings.model_copy(update={"rerank_top_k": 4})
+    world.a_day_later()
+    world.settings = world.settings.model_copy(update={"rerank_top_k": 5})
+    world.a_day_later()
+    assert world.asked == 5
 
 
 def test_a_model_that_is_down_is_tried_again_with_a_growing_wait(world: World) -> None:
