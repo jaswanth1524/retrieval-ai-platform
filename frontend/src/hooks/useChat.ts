@@ -26,6 +26,7 @@ import { useConversationSummaries } from './chat/summaries';
 import type { AnswerOutcome } from './useBackgroundNotice';
 import { useTurnMarks } from './chat/turnMarks';
 import type { TabRun } from './chat/tabMerge';
+import { useHistoryGate } from './chat/useHistoryGate';
 import { useConversationScopes } from './chat/useConversationScopes';
 // Re-exported for the components and tests that import it from here.
 export type { SavedAnswer } from './chat/answers';
@@ -118,6 +119,8 @@ export interface UseChatResult {
   turns: ChatTurn[];
   /** False until the full history has loaded from IndexedDB (true where there is none). */
   historyReady: boolean;
+  /** False while a question sent now would wait for the history to load. */
+  readyToAsk: boolean;
   /** Bumped when this hook put conversations into Recently deleted itself: one the
    *  history cap let go, or a conversation's turns before a Clear. */
   trashedVersion: number;
@@ -444,6 +447,8 @@ export function useChat(): UseChatResult {
     };
   }, []);
 
+  const gate = useHistoryGate(historyLoaded);
+  const { readyRef: readyToAskRef, opened: historyOpened } = gate;
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
 
@@ -856,15 +861,42 @@ export function useChat(): UseChatResult {
     // Only refs and stable setters are closed over — see activeConversationRef above.
   }, [setConversationTurns]);
 
+  /** Waits for the stored history to load, for a question sent before. False when
+   *  another is on its way already, or this one was stopped. */
+  const historyThere = useCallback(async (): Promise<boolean> => {
+    if (inflightRef.current) return false;
+    const waiting = new AbortController();
+    inflightRef.current = waiting;
+    const active = activeConversationRef.current?.id ?? null;
+    // Shown as an answer on its way (Stop included), without holding the conversation as
+    // one being written to: the history loads into it.
+    setStreamingConversationId(active);
+    setAskedConversationId(active);
+    setPending(true);
+    setStage('loading your earlier messages…');
+    await historyOpened(waiting.signal);
+    inflightRef.current = null;
+    if (!waiting.signal.aborted) return true;
+    setStreamingConversationId(null);
+    setPending(false);
+    setStage(null);
+    return false;
+  }, [historyOpened]);
+
   const ask = useCallback(
-    (
+    async (
       question: string,
       provider?: LlmProvider,
       overrides?: QuestionOverrides,
       filenames?: string[],
       options?: QuestionOptions,
     ) => {
-      const turns = activeConversationRef.current?.turns ?? [];
+      const askedIn = activeConversationRef.current?.id;
+      if (!readyToAskRef.current && !(await historyThere())) return;
+      const conversation =
+        storageRef.current.conversations.find((each) => each.id === askedIn) ??
+        activeConversationRef.current;
+      const turns = conversation?.turns ?? [];
       // Regenerating (or reformatting) an answer: with the conversation as it stood
       // when its question was asked — an earlier answer's later turns are no part of
       // it — and in the style it was asked for, unless another is asked for now.
@@ -878,8 +910,8 @@ export function useChat(): UseChatResult {
         replaced?.style && options && !options.answerFormat && !options.answerLanguage
           ? { ...options, ...replaced.style }
           : options;
-      return runAsk(
-        activeConversationRef.current ?? null,
+      await runAsk(
+        conversation ?? null,
         question,
         history,
         provider,
@@ -888,7 +920,7 @@ export function useChat(): UseChatResult {
         restyled,
       );
     },
-    [runAsk],
+    [runAsk, historyThere, readyToAskRef],
   );
 
   const editAndResend = useCallback(
@@ -900,10 +932,18 @@ export function useChat(): UseChatResult {
       filenames?: string[],
       options?: QuestionOptions,
     ) => {
+      const editedIn = activeConversationRef.current?.id;
+      if (!readyToAskRef.current && !(await historyThere())) return;
       if (inflightRef.current) return;
-      const source = activeConversationRef.current;
+      const source = storageRef.current.conversations.find((each) => each.id === editedIn);
       const index = source?.turns.findIndex((turn) => turn.id === turnId) ?? -1;
-      if (!source || index < 0 || source.turns[index].role !== 'user') return;
+      if (!source || index < 0 || source.turns[index].role !== 'user') {
+        // Shown as waiting for the history until now.
+        setStreamingConversationId(null);
+        setPending(false);
+        setStage(null);
+        return;
+      }
       // Passages the question was asked about (or without) stay with it when it is
       // edited; otherwise the conversation's scope applies, as for any new question.
       const asked = source.turns[index].narrowing;
@@ -954,7 +994,7 @@ export function useChat(): UseChatResult {
         editedOptions,
       );
     },
-    [runAsk],
+    [runAsk, historyThere, readyToAskRef],
   );
 
   const { setScope, pruneScopes, removeFromScopes } = useConversationScopes(setStorage, historyLoaded);
@@ -1034,6 +1074,7 @@ export function useChat(): UseChatResult {
   return {
     turns,
     historyReady,
+    readyToAsk: gate.ready,
     trashedVersion,
     streamingConversationId,
     answeringTurnId,

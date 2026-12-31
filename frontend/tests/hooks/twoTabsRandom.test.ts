@@ -322,6 +322,8 @@ describe('tabs asking in one conversation at once', () => {
           for (const chat of copiesIn(played)) {
             const label = `seed ${seed}`;
             expect(questionsOf(chat).sort(), label).toEqual([...before, ...played.asked].sort());
+            // What was there before stays first, as it was.
+            expect(questionsOf(chat).slice(0, before.length), label).toEqual(before);
             expectWhole(chat, played.finished, label);
             if (!prompt) continue;
             // A star set in one tab while another answers stays.

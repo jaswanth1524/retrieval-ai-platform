@@ -210,6 +210,7 @@ function App() {
     importConversations,
     importPreview,
     historyReady,
+    readyToAsk,
     trashedVersion,
     allConversationsJson,
     historyPort,
@@ -675,7 +676,9 @@ function App() {
             ? 'Upload a document to start.'
             : booting
               ? 'Connecting…'
-              : undefined;
+              : !readyToAsk
+                ? 'Loading your conversations…'
+                : undefined;
   const activeConversation = conversations.find((c) => c.id === activeConversationId);
   const streamingTitle = conversations.find((c) => c.id === streamingConversationId)?.title;
   const streamingElsewhereHint = `Still answering in “${streamingTitle ?? 'another conversation'}” — you can type, and send once it finishes.`;
@@ -1671,11 +1674,11 @@ function App() {
           recallQuestion,
           // Typing is fine while the app boots; only sending waits for it.
           disabled: apiStatus === 'unauthorized' || noDocs,
-          sendHeld: booting || connectionLost || (pending && !streamingHere),
+          sendHeld: booting || !readyToAsk || connectionLost || (pending && !streamingHere),
           // The startup wait and a lost connection queue a send (it goes once the
           // server answers again, rather than failing into an error turn); waiting
           // for another conversation's answer to finish doesn't send this one later.
-          sendQueueable: (booting || connectionLost) && !(pending && !streamingHere),
+          sendQueueable: (booting || !readyToAsk || connectionLost) && !(pending && !streamingHere),
           hint:
             composerHint ??
             (pending && !streamingHere

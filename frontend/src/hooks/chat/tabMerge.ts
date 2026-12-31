@@ -82,6 +82,15 @@ function withoutReplaced(conversation: Conversation): Conversation {
   return turns.length === conversation.turns.length ? conversation : { ...conversation, turns };
 }
 
+/** ``mine`` with the turns ``theirs`` has before the first one both have, in their place:
+ *  asked in the short copy of a long conversation, whose earlier turns arrived later. */
+function withTurnsBefore(mine: Conversation, theirs: Conversation): Conversation {
+  const here = idsOf(mine);
+  const shared = theirs.turns.findIndex((turn) => here.has(turn.id));
+  if (shared < 1) return mine;
+  return { ...mine, turns: [...theirs.turns.slice(0, shared), ...mine.turns] };
+}
+
 /** The turns asked here since ``start``: what is left of a conversation another tab
  *  cleared or deleted meanwhile. The answers an answer replaced went with the rest. */
 export function askedSince(start: Conversation, mine: Conversation): Conversation['turns'] {
@@ -120,7 +129,7 @@ export function joinTabs(mine: Conversation, theirs: Conversation, run: TabRun):
     return { ...joined, title, editedAt: Math.max(lastEdit(mine), lastEdit(theirs)) + 1 };
   }
   const copy = afterClear(theirs, mine);
-  const ours = withoutAskedAgain(filledFrom(mine, copy), copy);
+  const ours = withoutAskedAgain(withTurnsBefore(filledFrom(mine, copy), copy), copy);
   const others = withoutAskedAgain(filledFrom(copy, mine), mine);
   // No last shared turn named: whatever one copy lacks was asked since (only Clear
   // removes turns, and says so). A copy from before this tab's question says nothing

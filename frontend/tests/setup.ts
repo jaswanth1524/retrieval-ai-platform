@@ -24,3 +24,16 @@ if (!window.matchMedia) {
       dispatchEvent: () => false,
     }) as MediaQueryList;
 }
+
+// Test files run side by side in threads of one process, and Node's BroadcastChannel
+// reaches them all: one file's "history saved" was another's "another tab saved". Each
+// file has channels of its own.
+const FILE_ID = Math.random().toString(36).slice(2);
+const SharedChannel = globalThis.BroadcastChannel;
+if (SharedChannel) {
+  globalThis.BroadcastChannel = class extends SharedChannel {
+    constructor(name: string) {
+      super(`${name}-${FILE_ID}`);
+    }
+  };
+}

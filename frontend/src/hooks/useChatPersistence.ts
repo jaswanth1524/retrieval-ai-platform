@@ -193,6 +193,7 @@ export function useChatPersistence(
             deleted,
             Date.now(),
             streamingConversationIdRef.current,
+            runsRef.current,
           ),
         );
       }
