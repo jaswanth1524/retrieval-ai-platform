@@ -1520,7 +1520,8 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
 
     import csv
 
-    if args.keep_as:
+    keep_as = getattr(args, "keep_as", None)
+    if keep_as:
         client.registers()  # off, or not there: said before a model call is spent
     started = client.start_extraction(_extraction_fields(args.field), list(args.doc))
     job = follow_extraction(client, str(started["extraction_id"]), args.poll)
@@ -1545,8 +1546,8 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         cut = [str(row["filename"]) for row in job.get("rows", []) if note in _row_notes(row)]
         if cut:
             print(f"{note}: {', '.join(cut)}", file=sys.stderr)
-    if args.keep_as and job.get("state") != "done":
-        print(f"not kept as {args.keep_as}: the extraction didn't finish", file=sys.stderr)
+    if keep_as and job.get("state") != "done":
+        print(f"not kept as {keep_as}: the extraction didn't finish", file=sys.stderr)
     if job.get("state") == "stopped":
         print(
             f"Stopped with {job.get('done', 0)} of {job.get('total', 0)} documents read: "
@@ -1560,9 +1561,9 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     if job.get("state") == "cancelled":
         print("The extraction was cancelled; its rows are not complete.", file=sys.stderr)
         return 1
-    if args.keep_as:
+    if keep_as:
         kept = client.create_register(
-            args.keep_as, str(started["extraction_id"]), args.keep_tag, args.keep_all
+            keep_as, str(started["extraction_id"]), args.keep_tag, args.keep_all
         )
         print(f"kept as the register {kept['id']} ({kept['name']})", file=sys.stderr)
     return 1 if any(row.get("error") for row in job.get("rows", [])) else 0
