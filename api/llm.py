@@ -19,6 +19,7 @@ from litellm.exceptions import APIConnectionError as LiteLLMAPIConnectionError
 from litellm.exceptions import Timeout as LiteLLMTimeout
 
 from api import otel
+from api.claude_models import temperature_refused, thinks_unasked
 from api.metrics import llm_cost_usd_total, llm_tokens_total, prompt_cuts_total
 from api.settings import AppSettings
 from api.whole_text import ends_in_half, whole_text
@@ -955,7 +956,7 @@ class LiteLLMGenerator:
                 call_kwargs: dict[str, object] = dict(
                     model=model,
                     messages=list(messages),
-                    temperature=float(settings.llm_temperature),
+                    **_temperature(settings, model),
                     max_tokens=effective_max_tokens(settings, model),
                     timeout=timeout,
                     num_retries=int(settings.llm_num_retries),
@@ -1062,7 +1063,7 @@ class LiteLLMGenerator:
                 settings,
                 model=model,
                 messages=list(messages),
-                temperature=float(settings.llm_temperature),
+                **_temperature(settings, model),
                 max_tokens=effective_max_tokens(settings, model),
                 timeout=timeout,
                 num_retries=int(settings.llm_num_retries),
@@ -1128,7 +1129,8 @@ class ChatGenerator(Protocol):
 
 @functools.lru_cache(maxsize=64)
 def supports_reasoning(model: str) -> bool:
-    """True when LiteLLM reports ``model`` as a reasoning model (gpt-5 family, o-series).
+    """True when ``model`` reasons unasked: a Claude 5 or later (``claude_models``), or what
+    LiteLLM reports as a reasoning model (gpt-5 family, o-series).
 
     Wrapped so an unknown model or an offline metadata lookup degrades to False rather
     than raising — non-reasoning is the safe default (plain max_tokens, no effort knob).
@@ -1140,15 +1142,25 @@ def supports_reasoning(model: str) -> bool:
     """
 
     # openai/<name> is a model served by an OpenAI-compatible server, not OpenAI: its
-    # name says nothing LiteLLM's metadata could know about. anthropic/<name>: Claude
-    # thinks only when asked to (extended thinking is never enabled here), so the
-    # reasoning headroom would only inflate the budget.
+    # name says nothing LiteLLM's metadata could know about. A Claude's name says it all:
+    # an older one thinks only when asked to, which is never done here.
+    if not model.startswith(_OLLAMA_MODEL_PREFIXES) and thinks_unasked(model):
+        return True
     if model.startswith((*_OLLAMA_MODEL_PREFIXES, "openai/", "anthropic/")):
         return False
     try:
         return bool(litellm.supports_reasoning(model))
     except Exception:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         return False
+
+
+def _temperature(settings: AppSettings, model: str) -> dict[str, Any]:
+    """The temperature to send, unless ``model`` is a Claude that refuses one. (LiteLLM
+    drops it for the ones it knows, not for one newer than itself.)"""
+
+    if not model.startswith(_OLLAMA_MODEL_PREFIXES) and temperature_refused(model):
+        return {}
+    return {"temperature": float(settings.llm_temperature)}
 
 
 def effective_max_tokens(settings: AppSettings, model: str) -> int:

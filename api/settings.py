@@ -385,11 +385,12 @@ class AppSettings(BaseSettings):
     # Reasoning models (gpt-5 family) spend hidden reasoning tokens out of the same
     # max_completion_tokens budget as the visible answer. "low" keeps that spend modest
     # while still reasoning; "minimal" nearly eliminates it. "" leaves the provider
-    # default. Only applied to models LiteLLM reports as reasoning-capable.
+    # default. Only sent to OpenAI models LiteLLM reports as reasoning-capable.
     openai_reasoning_effort: str = "low"
     # Extra output-token budget added ON TOP of llm_max_tokens for reasoning models, so
     # hidden reasoning tokens don't starve the visible answer (a 512 budget is entirely
-    # consumed by reasoning on non-trivial questions, yielding an empty answer). Ignored
+    # consumed by reasoning on non-trivial questions, yielding an empty answer). Claude 5
+    # and later think too, unasked (untested against the live API). Ignored
     # for non-reasoning models, which keep the plain llm_max_tokens budget.
     reasoning_token_headroom: PositiveInt = 3072
 
