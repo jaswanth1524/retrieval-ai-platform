@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from api.startup import recovery
 from tests.factories import make_test_settings
 from tests.routes_http.support import wait_until
 
@@ -105,14 +106,13 @@ def test_a_deleted_workspace_is_not_brought_back_by_a_backup_pass(tmp_path: Path
 def test_the_lost_index_watch_ends_when_stopped_during_startup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import api.main as main
 
     checked: list[int] = []
-    monkeypatch.setattr(main, "check_for_lost_index", lambda *a: checked.append(1))
+    monkeypatch.setattr(recovery, "check_for_lost_index", lambda *a: checked.append(1))
     stop, resumed = threading.Event(), threading.Event()
     stop.set()
     started = time.monotonic()
-    main.watch_for_lost_index(make_test_settings(), stop, resumed)
+    recovery.watch_for_lost_index(make_test_settings(), stop, resumed)
     assert checked == [] and time.monotonic() - started < 5
 
 

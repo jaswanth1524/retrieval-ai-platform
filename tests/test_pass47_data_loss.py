@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api import imports, main
+from api import imports
 from api.audit_log import AuditEntry, AuditLog
 from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches, get_audit_log
@@ -31,6 +31,7 @@ from api.restore import BackupCheck
 from api.routes.documents_url import _names_and_sources
 from api.scheduled_backup import ScheduledBackup, backups_in, load_check, save_check
 from api.settings import AppSettings
+from api.startup import loops, recovery, targets, watchers
 from cli.__main__ import main as cli_main
 from cli.client import DocragClient
 from cli.document_commands import sync_tag
@@ -120,9 +121,11 @@ def test_the_folder_watcher_reads_a_half_indexed_file_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, _, _ = _half_indexed()
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: client)
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: client)
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: client)
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
     seen: list[Any] = []
 
     class Watcher:
@@ -132,13 +135,13 @@ def test_the_folder_watcher_reads_a_half_indexed_file_again(
         def start(self) -> None:
             pass
 
-    monkeypatch.setattr(main, "FolderWatcher", Watcher)
+    monkeypatch.setattr(watchers, "FolderWatcher", Watcher)
     settings = make_settings(watch_dir=str(tmp_path))
-    main.start_folder_watcher(settings)
+    watchers.start_folder_watcher(settings)
 
     assert seen[0]() == {"long.txt": None}
     # Being written right now is not cut off.
-    monkeypatch.setattr(main, "indexing_now", lambda _: {"long.txt"})
+    monkeypatch.setattr(watchers, "indexing_now", lambda _: {"long.txt"})
     assert seen[0]() == {"long.txt": 1000.0}
 
 
@@ -259,9 +262,17 @@ def _no_models(monkeypatch: pytest.MonkeyPatch) -> None:
     def no_model() -> Any:
         raise EmbeddingError("could not be loaded")
 
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(main, "get_embedding_provider", no_model)
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(loops, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(loops, "get_embedding_provider", no_model)
+    monkeypatch.setattr(recovery, "get_embedding_provider", no_model)
+    monkeypatch.setattr(targets, "get_embedding_provider", no_model)
+    monkeypatch.setattr(watchers, "get_embedding_provider", no_model)
+    monkeypatch.setattr(loops, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
 
 
 def test_an_interrupted_import_is_kept_while_the_model_cant_load(
@@ -272,7 +283,7 @@ def test_an_interrupted_import_is_kept_while_the_model_cant_load(
     spool = imports.spool_upload(io.BytesIO(b"zip"), "docrag-import-", tmp_path)
     record = imports.remember(tmp_path, {"kind": "archive", "name": "corpus.zip"}, spool)
 
-    assert main.resume_imports(make_settings(import_spool_dir=str(tmp_path))) == []
+    assert recovery.resume_imports(make_settings(import_spool_dir=str(tmp_path))) == []
 
     assert spool.exists() and record.exists()
     clear_dependency_caches()
@@ -284,7 +295,7 @@ def test_backups_go_on_while_the_model_cant_load(
     clear_dependency_caches()
     _no_models(monkeypatch)
     monkeypatch.setattr(ScheduledBackup, "start", lambda self: None)
-    backup = main.start_scheduled_backup(
+    backup = loops.start_scheduled_backup(
         make_settings(backup_dir=str(tmp_path / "backups"), backup_interval_hours=1)
     )
 
@@ -315,14 +326,17 @@ def test_interrupted_jobs_wait_for_a_qdrant_still_starting(
             raise ConnectionError("still starting")
         return type("Accepted", (), {"job_id": "new"})()
 
-    monkeypatch.setattr(main, "get_ingest_job_store", lambda: restarted)
-    monkeypatch.setattr(main, "reindex_from_original", reindex_from_original)
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: Starting())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(recovery, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(targets, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(recovery, "reindex_from_original", reindex_from_original)
+    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: Starting())
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: Starting())
+    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(recovery, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
     monkeypatch.setattr(threading.Event, "wait", lambda self, timeout=None: self.is_set())
 
-    assert main.requeue_interrupted_jobs(make_settings(job_store_backend="sqlite")) == ["new"]
+    assert recovery.requeue_interrupted_jobs(make_settings(job_store_backend="sqlite")) == ["new"]
 
 
 # ---- A7: commands that deleted what they shouldn't ------------------------------------------

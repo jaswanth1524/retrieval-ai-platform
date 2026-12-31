@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
-from api import main
 from api.dependencies import get_ollama_reachability_checker
-from api.main import start_background_warmup, start_llm_preload
 from api.model_health import ModelHealth, ModelState
+from api.startup import warmup
+from api.startup.warmup import start_background_warmup, start_llm_preload
 from tests.factories import make_test_settings
 from tests.routes_http.support import ApiTestContext
 
@@ -64,13 +64,13 @@ def test_the_background_warmup_reports_warming_then_the_results(
         release.wait(5)
         return {"embedding": "ok", "reranker": "ok", "tokenizer": "fallback"}
 
-    monkeypatch.setattr(main, "warm_models", slow_warm)
-    monkeypatch.setattr(main, "start_llm_preload", lambda s, h: preloads.append(h))
+    monkeypatch.setattr(warmup, "warm_models", slow_warm)
+    monkeypatch.setattr(warmup, "start_llm_preload", lambda s, h: preloads.append(h))
     health = ModelHealth()
     settings = make_test_settings(warmup_models=True, warmup_in_background=True)
     thread = start_background_warmup(settings, health)
     assert thread.is_alive()  # startup didn't wait
-    assert health.states() == dict.fromkeys(main.WARMED_MODELS, "warming")
+    assert health.states() == dict.fromkeys(warmup.WARMED_MODELS, "warming")
     assert health.warming()
     release.set()
     thread.join(5)
@@ -85,17 +85,17 @@ def test_a_crashed_background_warmup_counts_every_model_failed(
     def crash(_settings: Any) -> dict[str, ModelState]:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(main, "warm_models", crash)
+    monkeypatch.setattr(warmup, "warm_models", crash)
     health = ModelHealth()
     settings = make_test_settings(warmup_in_background=True, warmup_llm=False)
     start_background_warmup(settings, health).join(5)
-    assert health.states() == dict.fromkeys(main.WARMED_MODELS, "failed")
+    assert health.states() == dict.fromkeys(warmup.WARMED_MODELS, "failed")
     assert health.degraded()
 
 
 def test_the_llm_preload_shows_as_warming_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()
-    monkeypatch.setattr(main, "preload_ollama_model", lambda _s: release.wait(5))
+    monkeypatch.setattr(warmup, "preload_ollama_model", lambda _s: release.wait(5))
     health = ModelHealth()
     thread = start_llm_preload(make_test_settings(llm_provider="ollama"), health)
     assert thread is not None

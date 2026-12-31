@@ -21,6 +21,7 @@ from api.generation import GenerationError
 from api.register_updates import RegisterUpdates, RegisterWorkspace, is_outage
 from api.registers import MAX_FAILURES, Register, RegisterStore, rows_now
 from api.repository import DocumentMetadata
+from api.startup import loops, targets
 from tests.factories import make_test_settings
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
@@ -378,11 +379,13 @@ def test_the_running_server_reads_new_documents(
     )
     qdrant = QdrantClient(":memory:")
     monkeypatch.setattr(api.main, "get_app_settings", lambda: settings)
-    monkeypatch.setattr(api.main, "get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr(api.main, "get_embedding_provider", FakeEmbeddingProvider)
-    monkeypatch.setattr(api.main, "get_reranker", FakeReranker)
+    monkeypatch.setattr(loops, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(loops, "get_embedding_provider", FakeEmbeddingProvider)
+    monkeypatch.setattr(targets, "get_embedding_provider", FakeEmbeddingProvider)
+    monkeypatch.setattr(loops, "get_reranker", FakeReranker)
     monkeypatch.setattr(
-        api.main, "get_generator", lambda: FakeGenerator("rent: 900 EUR [1]\nstart: NOT FOUND")
+        loops, "get_generator", lambda: FakeGenerator("rent: 900 EUR [1]\nstart: NOT FOUND")
     )
     store = get_register_store(settings)
     assert store is not None
@@ -407,7 +410,7 @@ def test_the_running_server_reads_new_documents(
 
 def test_no_loop_without_registers_or_extraction(tmp_path: Path) -> None:
     path = str(tmp_path / "r.db")
-    assert api.main.start_register_updates(make_test_settings(extraction_enabled=True)) is None
+    assert loops.start_register_updates(make_test_settings(extraction_enabled=True)) is None
     off = make_test_settings(register_store_path=path, extraction_enabled=False)
-    assert api.main.start_register_updates(off) is None
+    assert loops.start_register_updates(off) is None
     clear_dependency_caches()

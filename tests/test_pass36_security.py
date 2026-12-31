@@ -57,7 +57,7 @@ def test_same_site_reads_and_cors_origins_pass() -> None:
 
 
 def test_open_host_check_is_warned_about(caplog: pytest.LogCaptureFixture) -> None:
-    from api.main import warn_on_open_host_check
+    from api.startup.config_checks import warn_on_open_host_check
 
     warn_on_open_host_check(make_test_settings(allowed_hosts=["*"]))
     assert "turns off DNS-rebinding protection" in caplog.text

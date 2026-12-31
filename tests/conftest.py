@@ -165,8 +165,8 @@ def _no_ollama_preload(monkeypatch: pytest.MonkeyPatch) -> None:
     of it, for OLLAMA_KEEP_ALIVE on every run. ``api.llm``'s own function is untouched,
     and a test of the preload patches this name itself."""
 
-    monkeypatch.setattr("api.main.preload_ollama_model", lambda settings: None)
-    monkeypatch.setattr("api.main.remember_ollama_window", lambda settings: None)
+    monkeypatch.setattr("api.startup.warmup.preload_ollama_model", lambda settings: None)
+    monkeypatch.setattr("api.startup.warmup.remember_ollama_window", lambda settings: None)
 
 
 @pytest.fixture(autouse=True)

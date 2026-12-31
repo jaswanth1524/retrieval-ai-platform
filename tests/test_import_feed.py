@@ -16,11 +16,12 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import ResponseHandlingException
 
-from api import import_feed, imports, main
+from api import import_feed, imports
 from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
+from api.startup import recovery, targets
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
@@ -43,9 +44,11 @@ class Server:
         self.down = False
         monkeypatch.setattr("api.main.get_app_settings", lambda: self.settings)
         monkeypatch.setattr("api.dependencies.get_app_settings", lambda: self.settings)
-        monkeypatch.setattr("api.main.get_qdrant_client", lambda: self.qdrant)
-        monkeypatch.setattr("api.main.get_embedding_provider", lambda: FakeEmbeddingProvider())
-        monkeypatch.setattr("api.main.get_token_counter", lambda: HeuristicTokenCounter())
+        monkeypatch.setattr(recovery, "get_qdrant_client", lambda: self.qdrant)
+        monkeypatch.setattr(targets, "get_qdrant_client", lambda: self.qdrant)
+        monkeypatch.setattr(recovery, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+        monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+        monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
         monkeypatch.setattr(import_feed, "FIRST_WAIT_SECONDS", 0.01)
         monkeypatch.setattr(import_feed, "LONGEST_WAIT_SECONDS", 0.02)
         monkeypatch.setattr(imports, "ROOM_WAIT_SECONDS", 0.01)
@@ -225,7 +228,7 @@ def test_a_resumed_zip_leaves_what_changed_since_alone(server: Server) -> None:
         assert client.delete("/documents/3.txt").status_code == 200  # not reached yet
         upload_and_wait(client, "5.txt", b"Intro\nuploaded since")
 
-        (resumed,) = main.resume_imports(server.settings)
+        (resumed,) = recovery.resume_imports(server.settings)
         status = _ended(client, resumed)
         assert server.names(client) == ["1.txt", "2.txt", "4.txt", "5.txt"]
 

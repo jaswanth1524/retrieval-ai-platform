@@ -1,6 +1,6 @@
 """Whether the models loaded at boot, for /health/ready.
 
-The startup warmup (``api.main.run_model_warmup``) never raises: a model that fails to
+The startup warmup (``api.startup.warmup.run_model_warmup``) never raises: a model that fails to
 load only resurfaces as an error on every question. Readiness used to report "ok"
 regardless, so a pod whose reranker never loaded stayed in rotation. This records each
 model's warmup result and, when one failed, warms it again in the background — at most

@@ -34,6 +34,7 @@ from api.scheduled_questions import (
     ScheduleLimitError,
     ScheduleStore,
 )
+from api.startup import loops
 from api.storage import enabled_store_directories
 from api.verify import VerifyAbandoned
 from cli.__main__ import main
@@ -945,7 +946,7 @@ def test_past_the_limit_a_question_is_refused(client: Any) -> None:
 def test_off_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     off = make_test_settings()
     assert off.scheduled_questions_enabled is False and get_schedule_store(off) is None
-    assert api.main.start_scheduled_questions(off) is None
+    assert loops.start_scheduled_questions(off) is None
     on = make_test_settings(scheduled_questions_enabled=True)
     names = [name for name, _ in enabled_store_directories(on)]
     assert "SCHEDULED_QUESTIONS_PATH" in names

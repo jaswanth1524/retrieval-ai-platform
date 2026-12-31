@@ -101,10 +101,10 @@ def test_running_out_of_parse_memory_in_ocr_is_a_memory_error_not_a_skipped_page
 def test_startup_warns_when_the_parse_cap_is_too_small_for_ocr(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from api.main import warn_on_small_parse_memory_for_ocr
+    from api.startup.config_checks import warn_on_small_parse_memory_for_ocr
 
     monkeypatch.setattr("api.parsers.image.ocr_available", lambda: True)
-    with caplog.at_level(logging.WARNING, logger="api.main"):
+    with caplog.at_level(logging.WARNING, logger="api.startup.config_checks"):
         warn_on_small_parse_memory_for_ocr(
             make_test_settings(parse_memory_limit_mb=2048, parse_timeout_seconds=300)
         )

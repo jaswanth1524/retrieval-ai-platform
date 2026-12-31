@@ -17,8 +17,8 @@ from api.documents import DocumentChunk
 from api.embeddings import EmbeddedText
 from api.ingestion import _contextual_embedding_text, _embed_all
 from api.llm import preload_ollama_model
-from api.main import start_llm_preload
 from api.model_health import ModelHealth
+from api.startup.warmup import start_llm_preload
 from eval import bench
 from tests.factories import make_test_settings
 
@@ -134,7 +134,7 @@ def test_llm_preload_runs_in_the_background_and_never_degrades_readiness(
         release.wait(5)
         raise httpx.ConnectError("Ollama is still starting")
 
-    monkeypatch.setattr("api.main.preload_ollama_model", slow_failure)
+    monkeypatch.setattr("api.startup.warmup.preload_ollama_model", slow_failure)
     health = ModelHealth()
     thread = start_llm_preload(make_test_settings(llm_provider="ollama"), health)
     assert thread is not None and thread.is_alive()  # startup didn't wait
@@ -143,7 +143,7 @@ def test_llm_preload_runs_in_the_background_and_never_degrades_readiness(
     assert health.states() == {}  # only logged: nothing would ever clear a "failed"
     assert health.degraded() is False
 
-    monkeypatch.setattr("api.main.preload_ollama_model", lambda _settings: None)
+    monkeypatch.setattr("api.startup.warmup.preload_ollama_model", lambda _settings: None)
     thread = start_llm_preload(make_test_settings(llm_provider="ollama"), health)
     assert thread is not None
     thread.join(5)
@@ -151,7 +151,9 @@ def test_llm_preload_runs_in_the_background_and_never_degrades_readiness(
 
 
 def test_llm_preload_is_ollama_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("api.main.preload_ollama_model", lambda _settings: pytest.fail("called"))
+    monkeypatch.setattr(
+        "api.startup.warmup.preload_ollama_model", lambda _settings: pytest.fail("called")
+    )
     assert start_llm_preload(make_test_settings(llm_provider="openai")) is None
 
 

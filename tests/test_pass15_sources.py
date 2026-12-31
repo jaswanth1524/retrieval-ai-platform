@@ -15,6 +15,7 @@ from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
 from api.sitemap import SitemapError, listed_urls, select_pages
+from api.startup import watchers
 from api.url_fetch import fetch_document
 from tests.factories import wait_until, with_quick_watching
 from tests.routes_http.support import hermetic_app, make_settings
@@ -265,10 +266,10 @@ def test_each_watched_folder_indexes_into_its_own_workspace(
         )
     )
     qdrant = QdrantClient(":memory:")
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(main, "raw_store_for", lambda _settings: None)
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(watchers, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(watchers, "raw_store_for", lambda _settings: None)
     monkeypatch.setattr(main, "get_app_settings", lambda: settings)
     app = hermetic_app(settings, qdrant)
     repository = VectorRepository(qdrant)

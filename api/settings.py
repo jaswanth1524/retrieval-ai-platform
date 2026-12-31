@@ -163,7 +163,7 @@ class AppSettings(BaseSettings):
     # Desktop the first time anyone asked a whole-corpus question. Latency was flat across
     # the whole range (~45-49s), so a larger batch buys no speed and no answer quality —
     # it only changes how the same work is chunked, and what it peaks at while doing so.
-    # Raise it only against known memory headroom; api/main.py logs a warning at startup
+    # Raise it only against known memory headroom; the server logs a warning at startup
     # past the measured-safe point.
     #
     # Keeping it <= rerank_candidates is a SEPARATE and weaker rule: above that, batching

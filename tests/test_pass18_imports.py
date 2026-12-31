@@ -15,6 +15,7 @@ from qdrant_client import QdrantClient
 from api import imports
 from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches
+from api.startup import recovery, targets
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
@@ -86,7 +87,6 @@ def test_leftovers_are_listed_and_strays_swept(tmp_path: Path) -> None:
 def test_an_import_a_restart_cut_off_runs_again_at_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from api import main
 
     clear_dependency_caches()
     spool_dir = tmp_path / "imports"
@@ -94,9 +94,11 @@ def test_an_import_a_restart_cut_off_runs_again_at_startup(
     monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
     monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
     qdrant = QdrantClient(":memory:")
-    monkeypatch.setattr("api.main.get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr("api.main.get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr("api.main.get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(recovery, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
     try:
         with TestClient(hermetic_app(settings, qdrant)) as client:
             # Sent in the background: kept under IMPORT_SPOOL_DIR while it runs, gone after.
@@ -121,7 +123,7 @@ def test_an_import_a_restart_cut_off_runs_again_at_startup(
                 {"kind": "archive", "name": "second.zip", "workspace": "", "tags": ["hr"]},
                 spool,
             )
-            (resumed_id,) = main.resume_imports(settings)
+            (resumed_id,) = recovery.resume_imports(settings)
             status = lambda: client.get(f"/documents/imports/{resumed_id}").json()  # noqa: E731
             wait_until(lambda: status()["finished_at"])
             assert status()["resumed"] is True and status()["queued"] == 2
@@ -132,7 +134,7 @@ def test_an_import_a_restart_cut_off_runs_again_at_startup(
             # A leftover that isn't a zip is dropped, not retried at every start.
             bad = imports.spool_upload(io.BytesIO(b"not a zip"), "docrag-import-", spool_dir)
             imports.remember(spool_dir, {"kind": "archive", "name": "bad.zip"}, bad)
-            assert main.resume_imports(settings) == []
+            assert recovery.resume_imports(settings) == []
             assert list(spool_dir.iterdir()) == []
     finally:
         monkeypatch.undo()

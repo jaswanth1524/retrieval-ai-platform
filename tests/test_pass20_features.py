@@ -7,27 +7,28 @@ from typing import Any
 import pytest
 from qdrant_client import QdrantClient
 
+from api.startup import recovery, targets
 from tests.factories import make_test_settings
 
 
 def test_a_lost_index_is_reported_at_startup_and_rebuilt_when_asked(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import api.main as main
     from api.chunking import HeuristicTokenCounter
     from api.raw_documents import RawDocumentStore
 
     client = QdrantClient(":memory:")
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: client)
+    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: client)
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: client)
 
     def no_model() -> Any:
         raise AssertionError("detecting a lost index must not load the tokenizer")
 
-    monkeypatch.setattr(main, "get_token_counter", no_model)
+    monkeypatch.setattr(recovery, "get_token_counter", no_model)
     sent: list[tuple[str, str]] = []
-    monkeypatch.setattr(main, "notify", lambda event, text: sent.append((event, text)))
+    monkeypatch.setattr(recovery, "notify", lambda event, text: sent.append((event, text)))
     started: list[str] = []
-    monkeypatch.setattr(main, "start_rebuild", lambda *a, **k: started.append("rebuild"))
+    monkeypatch.setattr(recovery, "start_rebuild", lambda *a, **k: started.append("rebuild"))
     RawDocumentStore(str(tmp_path)).save("a.txt", b"Intro\nalpha")
 
     from api.dependencies import clear_dependency_caches
@@ -35,14 +36,14 @@ def test_a_lost_index_is_reported_at_startup_and_rebuilt_when_asked(
     settings = make_test_settings(raw_document_dir=str(tmp_path))
     clear_dependency_caches()
     monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    assert main.check_for_lost_index(settings) == ["default"]
+    assert recovery.check_for_lost_index(settings) == ["default"]
     assert sent and sent[0][0] == "index_lost" and "docrag rebuild" in sent[0][1]
     assert started == []
 
     sent.clear()
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
     on = make_test_settings(raw_document_dir=str(tmp_path), auto_rebuild_lost_index=True)
-    assert main.check_for_lost_index(on) == ["default"]
+    assert recovery.check_for_lost_index(on) == ["default"]
     assert started == ["rebuild"] and "being rebuilt" in sent[0][1]
     monkeypatch.undo()
     clear_dependency_caches()

@@ -20,6 +20,7 @@ from api.ingest_service import IngestService
 from api.jobs import IngestBacklog, IngestJobStore
 from api.repository import VectorRepository
 from api.settings import AppSettings
+from api.startup import loops, targets
 from api.url_fetch import FetchedDocument, UrlFetchError, fetch_slots
 from api.url_refresh import UrlRefresher
 from api.workspace_target import WorkspaceTarget
@@ -217,12 +218,16 @@ def test_start_url_refresher_covers_every_workspace(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(api.main, "get_app_settings", lambda: settings)
     monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
     monkeypatch.setattr(UrlRefresher, "start", lambda self: None)
-    monkeypatch.setattr(api.main, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(api.main, "get_token_counter", HeuristicTokenCounter)
-    monkeypatch.setattr(api.main, "get_embedding_provider", FakeEmbeddingProvider)
-    refresher = api.main.start_url_refresher(settings)
-    targets = refresher._targets()  # noqa: SLF001
-    assert [target.settings.qdrant_collection for target in targets] == [settings.qdrant_collection]
+    monkeypatch.setattr(loops, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(loops, "get_token_counter", HeuristicTokenCounter)
+    monkeypatch.setattr(loops, "get_embedding_provider", FakeEmbeddingProvider)
+    monkeypatch.setattr(targets, "get_embedding_provider", FakeEmbeddingProvider)
+    refresher = loops.start_url_refresher(settings)
+    refreshed = refresher._targets()  # noqa: SLF001
+    assert [target.settings.qdrant_collection for target in refreshed] == [
+        settings.qdrant_collection
+    ]
     monkeypatch.undo()
     clear_dependency_caches()
 

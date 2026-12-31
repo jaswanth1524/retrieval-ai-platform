@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api import main, otel
+from api import otel
 from api.background import BackgroundLoop
 from api.dependencies import get_ollama_reachability_checker, get_qdrant_reachability_checker
 from api.doctor import diagnose
@@ -24,6 +24,7 @@ from api.notify import Notifier
 from api.provider_health import check_ollama_reachable_cached, clear_ollama_reachability_cache
 from api.settings import AppSettings
 from api.settings_unused import unused_settings
+from api.startup import targets, watchers
 from tests.factories import make_test_settings
 from tests.routes_http.support import hermetic_app
 
@@ -126,14 +127,16 @@ def test_a_watched_folder_does_not_wait_for_the_models(
     def loading() -> None:
         raise AssertionError("the embedding models were loaded while starting")
 
-    monkeypatch.setattr(main, "get_embedding_provider", loading)
-    monkeypatch.setattr(main, "get_token_counter", loading)
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(main.FolderWatcher, "start", lambda self: None)
+    monkeypatch.setattr(targets, "get_embedding_provider", loading)
+    monkeypatch.setattr(watchers, "get_embedding_provider", loading)
+    monkeypatch.setattr(watchers, "get_token_counter", loading)
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(watchers.FolderWatcher, "start", lambda self: None)
     folder = tmp_path / "in"
     folder.mkdir()
 
-    main.start_folder_watcher(make_test_settings(watch_dir=str(folder)))
+    watchers.start_folder_watcher(make_test_settings(watch_dir=str(folder)))
 
 
 def test_loops_can_be_told_to_stop_together() -> None:

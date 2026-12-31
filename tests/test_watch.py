@@ -11,6 +11,7 @@ from qdrant_client import QdrantClient
 from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches
 from api.repository import VectorRepository
+from api.startup import targets, watchers
 from api.watch import FolderWatcher, UnreadableFileError, WatchedJob, scan_folder
 from tests.factories import wait_until, with_quick_watching
 from tests.routes_http.support import FakeEmbeddingProvider, make_settings
@@ -166,7 +167,6 @@ def test_a_missing_folder_is_reported_not_fatal(tmp_path: Path) -> None:
 def test_the_app_watcher_indexes_reindexes_and_deletes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import api.main as main
 
     clear_dependency_caches()
     folder = tmp_path / "watched"
@@ -175,17 +175,18 @@ def test_the_app_watcher_indexes_reindexes_and_deletes(
     write(folder / "keep.txt", "Intro\nKeep me.", mtime=time.time() - 60)
     settings = with_quick_watching(make_settings(watch_dir=str(folder), watch_delete_missing=True))
     qdrant = QdrantClient(":memory:")
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(main, "get_raw_document_store", lambda: None)
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
     repository = VectorRepository(qdrant)
 
     def text(name: str) -> str:
         points = repository.chunks_for_filename(settings, name)
         return " ".join(str(p.get("text")) for p in points)
 
-    running = main.start_folder_watcher(settings)
+    running = watchers.start_folder_watcher(settings)
     try:
         wait_until(lambda: "Alpha is first." in text("guide.txt"), timeout=20)
         write(folder / "guide.txt", "Intro\nAlpha is second now.", mtime=time.time() + 5)
@@ -198,21 +199,22 @@ def test_the_app_watcher_indexes_reindexes_and_deletes(
 
 
 def test_watch_target_names_the_setting_when_it_cannot_be_used() -> None:
-    import api.main as main
 
-    assert main.watch_target(make_settings()).qdrant_collection == make_settings().qdrant_collection
+    assert (
+        watchers.watch_target(make_settings()).qdrant_collection
+        == make_settings().qdrant_collection
+    )
     with pytest.raises(RuntimeError, match="WATCH_WORKSPACE needs WORKSPACES_ENABLED"):
-        main.watch_target(make_settings(watch_workspace="legal"))
+        watchers.watch_target(make_settings(watch_workspace="legal"))
     with pytest.raises(RuntimeError, match="WATCH_WORKSPACE:"):
-        main.watch_target(make_settings(watch_workspace="Not OK", workspaces_enabled=True))
-    target = main.watch_target(make_settings(watch_workspace="legal", workspaces_enabled=True))
+        watchers.watch_target(make_settings(watch_workspace="Not OK", workspaces_enabled=True))
+    target = watchers.watch_target(make_settings(watch_workspace="legal", workspaces_enabled=True))
     assert target.qdrant_collection.endswith("__ws_legal")
 
 
 def test_the_app_watcher_indexes_into_its_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import api.main as main
     from api.workspaces import list_workspaces, settings_for
 
     clear_dependency_caches()
@@ -227,23 +229,24 @@ def test_the_app_watcher_indexes_into_its_workspace(
         )
     )
     qdrant = QdrantClient(":memory:")
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
     from api.raw_documents import RawDocumentStore
 
     store = RawDocumentStore(str(tmp_path / "raw"))
-    monkeypatch.setattr(main, "get_raw_document_store", lambda: store)
     # The watcher takes its workspace's store as the other workers do (raw_store_for).
     monkeypatch.setattr(
-        main,
+        watchers,
         "raw_store_for",
         lambda s: RawDocumentStore(s.raw_document_dir) if s.raw_document_dir else store,
     )
     repository = VectorRepository(qdrant)
     legal = settings_for(settings, "legal")
 
-    running = main.start_folder_watcher(settings)
+    running = watchers.start_folder_watcher(settings)
     try:
         # Created at startup, then filled from the folder; the default workspace stays empty.
         assert list_workspaces(qdrant, settings.qdrant_collection) == ["legal"]
@@ -382,7 +385,6 @@ def test_a_replacement_with_an_older_mtime_is_reindexed(tmp_path: Path) -> None:
 def test_the_app_watcher_refuses_a_near_duplicate_name_with_originals_stored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import api.main as main
     from api.raw_documents import RawDocumentStore
 
     clear_dependency_caches()
@@ -393,20 +395,21 @@ def test_the_app_watcher_refuses_a_near_duplicate_name_with_originals_stored(
         make_settings(watch_dir=str(folder), raw_document_dir=str(tmp_path / "raw"))
     )
     qdrant = QdrantClient(":memory:")
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
     store = RawDocumentStore(str(tmp_path / "raw"))
-    monkeypatch.setattr(main, "get_raw_document_store", lambda: store)
     # The watcher takes its workspace's store as the other workers do (raw_store_for).
     monkeypatch.setattr(
-        main,
+        watchers,
         "raw_store_for",
         lambda s: RawDocumentStore(s.raw_document_dir) if s.raw_document_dir else store,
     )
     repository = VectorRepository(qdrant)
 
-    running = main.start_folder_watcher(settings)
+    running = watchers.start_folder_watcher(settings)
     try:
         wait_until(lambda: "only by letter case" in caplog.text, timeout=20)
         wait_until(lambda: bool(repository.filename_metadata(settings)), timeout=20)
@@ -689,7 +692,6 @@ def test_an_excluded_file_is_never_deleted(tmp_path: Path) -> None:
 def test_a_file_deleted_while_the_api_was_down_is_deleted_after_a_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import api.main as main
 
     clear_dependency_caches()
     folder = tmp_path / "watched"
@@ -697,10 +699,11 @@ def test_a_file_deleted_while_the_api_was_down_is_deleted_after_a_restart(
     write(folder / "keep.txt", "Intro\nKeep me.", mtime=time.time() - 60)
     settings = with_quick_watching(make_settings(watch_dir=str(folder), watch_delete_missing=True))
     qdrant = QdrantClient(":memory:")
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: qdrant)
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(main, "get_raw_document_store", lambda: None)
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: qdrant)
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
     repository = VectorRepository(qdrant)
 
     def indexed() -> dict[str, object]:
@@ -714,7 +717,7 @@ def test_a_file_deleted_while_the_api_was_down_is_deleted_after_a_restart(
                 time.sleep(0.05)
         raise AssertionError("the local Qdrant read kept racing the watcher")
 
-    running = main.start_folder_watcher(settings)
+    running = watchers.start_folder_watcher(settings)
     try:
         wait_until(lambda: sorted(indexed()) == ["guide.txt", "keep.txt"], timeout=20)
     finally:
@@ -723,7 +726,7 @@ def test_a_file_deleted_while_the_api_was_down_is_deleted_after_a_restart(
     assert set(indexed().values()) == {str(folder.resolve())}
 
     (folder / "guide.txt").unlink()  # while "the API is down"
-    restarted = main.start_folder_watcher(settings)
+    restarted = watchers.start_folder_watcher(settings)
     try:
         wait_until(lambda: sorted(indexed()) == ["keep.txt"], timeout=20)
     finally:

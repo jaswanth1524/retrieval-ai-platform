@@ -13,11 +13,12 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api import lost_index, main
+from api import lost_index
 from api.dependencies import clear_dependency_caches, get_workspace_settings_store
 from api.glossary import forget_glossary_stores
 from api.keys import key_table
 from api.raw_documents import RawDocumentStore
+from api.startup import recovery
 from api.workspaces import list_workspaces, settings_for
 from tests.routes_http.support import upload_and_wait, wait_until
 from tests.test_cli import run
@@ -60,11 +61,11 @@ def test_a_wiped_workspace_is_reported_and_rebuilt_when_asked(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[str] = []
-    monkeypatch.setattr(main, "notify", lambda event, text: sent.append(f"{event} {text}"))
+    monkeypatch.setattr(recovery, "notify", lambda event, text: sent.append(f"{event} {text}"))
     with server.start() as client:
         _fill(client)
         _wipe(server)
-        found = main.check_for_lost_index(server.settings)
+        found = recovery.check_for_lost_index(server.settings)
         assert sorted(found) == ["default", "legal"]  # not the empty one: nothing to lose
         (told,) = [text for text in sent if "'legal'" in text]
         assert "3 stored originals" in told and "docrag rebuild legal" in told
@@ -83,7 +84,7 @@ def test_a_wiped_workspace_is_reported_and_rebuilt_when_asked(
         assert _wait_for(client, started.json()["import_id"], LEGAL)["indexed"] == 3
         listed = client.get("/documents", headers=LEGAL).json()["filenames"]
         assert sorted(listed) == ["0.txt", "1.txt", "2.txt"]
-        assert main.check_for_lost_index(server.settings) == ["default"]
+        assert recovery.check_for_lost_index(server.settings) == ["default"]
         # Without a body as before: the request's own workspace.
         started = client.post("/admin/rebuild")
         assert _wait_for(client, started.json()["import_id"], {})["indexed"] == 1
@@ -136,7 +137,7 @@ def test_auto_rebuild_brings_a_wiped_workspace_back(
     with server.start() as client:
         _fill(client)
         _wipe(server)
-        assert "legal" in main.check_for_lost_index(server.settings)
+        assert "legal" in recovery.check_for_lost_index(server.settings)
         wait_until(
             lambda: (
                 client.get("/documents", headers=LEGAL).status_code == 200
@@ -166,7 +167,7 @@ def test_a_key_of_other_workspaces_cannot_bring_one_back(
             refused = client.post("/admin/rebuild", json=body, headers={"X-API-Key": key})
             assert refused.status_code == 403, refused.text
         assert "legal" not in list_workspaces(server.qdrant, "api_documents")
-        main.check_for_lost_index(server.settings)
+        recovery.check_for_lost_index(server.settings)
         # Open to anyone who can reach the port: that something is lost, not what.
         assert client.get("/health/ready").json()["lost_indexes"] == ["(hidden)"]
         ops = {"X-API-Key": "ops-key-3"}
