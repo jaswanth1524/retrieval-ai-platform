@@ -73,6 +73,7 @@ function RecentlyDeleted({
                   setStored(readTrash());
                 }}
                 returnTo="recently-deleted-purge"
+                leaves="row"
                 confirmTestId="recently-deleted-purge-confirm"
               />
             ) : (

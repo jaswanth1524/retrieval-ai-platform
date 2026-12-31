@@ -162,6 +162,7 @@ export function Consistency() {
                   onCancel={() => setConfirming(false)}
                   onConfirm={repair}
                   returnTo="consistency-repair-run"
+                  leaves="heading"
                   confirmTestId="consistency-repair-confirm"
                 />
               ) : (

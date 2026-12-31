@@ -86,6 +86,7 @@ export default function SharedLinks() {
                   prompt="Delete it? Its link stops working for everyone."
                   confirmLabel="Delete"
                   returnTo="shared-link-delete"
+                  leaves="row"
                   onCancel={() => setDeleting(null)}
                   onConfirm={() => remove(share.id)}
                   confirmTestId="shared-link-delete-confirm"

@@ -212,6 +212,7 @@ export default function ScheduledQuestions() {
                   prompt="Delete it, with the answers kept here?"
                   confirmLabel="Delete"
                   returnTo="schedule-delete"
+                  leaves="row"
                   onCancel={() => setDeleting(null)}
                   onConfirm={() => {
                     setDeleting(null);
