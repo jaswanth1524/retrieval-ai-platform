@@ -43,7 +43,7 @@ from api.llm import ChatGenerator, begin_usage, was_degraded
 from api.notify import notify
 from api.pipeline import AnswerOverrides, QuestionAbandoned, RagPipeline
 from api.repository import DocumentMetadata
-from api.run_coordination import drain, wait_for_model
+from api.run_coordination import drain, wait_for_model, wait_for_slot
 from api.settings import AppSettings
 from api.sqlite_store import enable_wal, sqlite_transaction
 from api.whole_text import whole_text
@@ -52,8 +52,6 @@ logger = logging.getLogger(__name__)
 
 # How often the loop looks for questions that are due.
 CHECK_INTERVAL_SECONDS = 60.0
-# Between two looks for a free question slot, as background batches wait.
-SLOT_POLL_SECONDS = 0.5
 RETRY_SECONDS = 900.0
 MAX_RETRY_SECONDS = 86400.0
 # Changes kept for each question, the newest first.
@@ -558,12 +556,7 @@ class ScheduledQuestions(BackgroundLoop):
         )
 
     def _slot(self) -> Release:
-        while not self._stop.is_set():
-            release = self._take_slot()
-            if release is not None:
-                return release
-            self._stop.wait(SLOT_POLL_SECONDS)
-        raise QuestionAbandoned
+        return wait_for_slot(self._take_slot, self._stop)
 
     def _ask(self, schedule: Schedule, pipeline: RagPipeline, settings: AppSettings) -> KeptAnswer:
         release = self._slot()

@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Generator, Iterator, Sequence
 from typing import cast
 
+from api.admission import Release
 from api.answer_cache import (
     AnswerCache,
     CachedAnswer,
@@ -133,6 +134,22 @@ def wait_for_model(
         if not slot.acquire(should_stop):
             raise QuestionAbandoned
     return slot
+
+
+# Between two looks for a free question slot, as background batches wait.
+SLOT_POLL_SECONDS = 0.5
+
+
+def wait_for_slot(take_slot: Callable[[], Release | None], stop: threading.Event) -> Release:
+    """A question slot for background work, once a person asking has left one. Raises
+    ``QuestionAbandoned`` when ``stop`` is set first."""
+
+    while not stop.is_set():
+        release = take_slot()
+        if release is not None:
+            return release
+        stop.wait(SLOT_POLL_SECONDS)
+    raise QuestionAbandoned
 
 
 # How often a follower waiting for an identical run checks whether its reader left.

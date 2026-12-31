@@ -878,6 +878,9 @@ class AppSettings(BaseSettings):
     # That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED
     # to make or update one; not in backups. Empty = off.
     register_store_path: str = ""
+    # New and changed documents read for the registers in one pass (one a minute), over
+    # all of them: each is one model call, or a few for a long document.
+    register_documents_per_pass: int = Field(default=10, ge=1, le=1000)
 
     # /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat
     # clients that know that format (its base URL is http://<this server>/v1, its key

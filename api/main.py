@@ -39,6 +39,7 @@ from api.dependencies import (
     get_question_slots,
     get_rag_pipeline,
     get_raw_document_store,
+    get_register_store,
     get_reranker,
     get_schedule_store,
     get_share_store,
@@ -66,6 +67,7 @@ from api.document_ops import (
 from api.documents import normalize_tags
 from api.embeddings import EmbeddedText, EmbeddingError
 from api.error_handlers import register_exception_handlers
+from api.extraction import read_document
 from api.http_metrics import HttpMetricsMiddleware
 from api.imports import forget as forget_import
 from api.imports import leftover, spool_directory
@@ -91,6 +93,7 @@ from api.notify import Notifier, notify, set_notifier
 from api.process_lock import acquire_process_lock
 from api.qdrant_schema import check_dense_dimension
 from api.rebuild import originals_to_rebuild, start_rebuild
+from api.register_updates import RegisterUpdates, RegisterWorkspace
 from api.repository import VectorRepository
 from api.request_guard import RequestGuardMiddleware
 from api.request_id import RequestIdMiddleware
@@ -764,6 +767,17 @@ def start_scheduled_questions(settings: AppSettings) -> ScheduledQuestions | Non
     store = get_schedule_store(settings)
     if store is None:
         return None
+    slots = get_question_slots(settings)
+    schedules = ScheduledQuestions(
+        store, workspace_pipelines(settings), get_generator(), lambda: slots.try_acquire("batch")
+    )
+    schedules.start()
+    return schedules
+
+
+def workspace_pipelines(settings: AppSettings) -> Callable[[str], AskedWorkspace | None]:
+    """What gives a background loop a workspace's pipeline, or None once it is gone."""
+
     client = get_qdrant_client()
     repository = VectorRepository(client)
 
@@ -788,12 +802,44 @@ def start_scheduled_questions(settings: AppSettings) -> ScheduledQuestions | Non
         )
         return AskedWorkspace(pipeline, target, partial(repository.filename_metadata, target))
 
+    return asked_in
+
+
+def start_register_updates(settings: AppSettings) -> RegisterUpdates | None:
+    """Start keeping REGISTER_STORE_PATH's registers up with their documents."""
+
+    store = get_register_store(settings)
+    if store is None or not settings.extraction_enabled:
+        return None
+    repository = VectorRepository(get_qdrant_client())
+    asked_in = workspace_pipelines(settings)
+
+    def workspace(name: str) -> RegisterWorkspace | None:
+        asked = asked_in(name)
+        if asked is None:
+            return None
+        return RegisterWorkspace(
+            asked.documents,
+            lambda filename, fields, should_stop: read_document(
+                filename,
+                fields,
+                repository,
+                asked.pipeline,
+                get_generator(),
+                asked.settings,
+                should_stop,
+            ),
+        )
+
     slots = get_question_slots(settings)
-    schedules = ScheduledQuestions(
-        store, asked_in, get_generator(), lambda: slots.try_acquire("batch")
+    updates = RegisterUpdates(
+        store,
+        workspace,
+        lambda: slots.try_acquire("batch"),
+        per_pass=int(settings.register_documents_per_pass),
     )
-    schedules.start()
-    return schedules
+    updates.start()
+    return updates
 
 
 def start_url_refresher(settings: AppSettings) -> UrlRefresher:
@@ -1197,6 +1243,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     reindexer = None
     refresher = None
     schedules = None
+    registers = None
     backup = None
     try:
         # One at a time: if a later folder fails to start, the earlier ones are still
@@ -1250,6 +1297,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         schedules = start_scheduled_questions(settings)
         # For POST /schedules: it looks at once.
         app.state.schedules = schedules
+        registers = start_register_updates(settings)
+        # For POST /registers, as above.
+        app.state.registers = registers
         backup = start_scheduled_backup(settings) if settings.backup_dir else None
         # For GET /health/ready's last_backup.
         app.state.backup = backup
@@ -1261,7 +1311,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         extraction_store().abort()
         # All told first, then waited for: each may take its join timeout to finish what
         # it is doing, and one after another they outlasted Docker's ten seconds.
-        loops: list[BackgroundLoop | None] = [backup, schedules, refresher, reindexer, *watchers]
+        loops: list[BackgroundLoop | None] = [
+            *(backup, schedules, registers, refresher, reindexer),
+            *watchers,
+        ]
         for loop in loops:
             if loop is not None:
                 loop.request_stop()
@@ -1270,6 +1323,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             backup_enabled.set(0)
         if schedules is not None:
             schedules.stop()
+        if registers is not None:
+            registers.stop()
         if refresher is not None:
             refresher.stop()
         if reindexer is not None:

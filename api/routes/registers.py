@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 
 from api.audit import audit
 from api.dependencies import (
@@ -25,6 +25,7 @@ from api.dependencies import (
     require_full_key,
 )
 from api.keys import KeyGrant
+from api.register_updates import RegisterUpdates
 from api.register_values import MAX_FILTERS, FilterError, RegisterFilter, named_field, parse_filter
 from api.registers import (
     MAX_REGISTERS_PER_WORKSPACE,
@@ -119,9 +120,13 @@ def _existing(store: RegisterStore, register_id: str, workspace: str) -> Registe
 
 
 def _rows(
-    store: RegisterStore, register: Register, listing: dict[str, DocumentMetadata]
+    store: RegisterStore,
+    register: Register,
+    listing: dict[str, DocumentMetadata],
+    *,
+    values: bool = True,
 ) -> list[RegisterRow]:
-    return rows_now(register, store.rows(register.id), listing)
+    return rows_now(register, store.rows(register.id, values=values), listing)
 
 
 class View:
@@ -177,7 +182,10 @@ def list_registers(
     registers = store.of_workspace(workspace_of(settings))
     listing = repository.filename_metadata(settings) if registers else {}
     return RegisterListResponse(
-        registers=[_response(each, _rows(store, each, listing), settings) for each in registers]
+        registers=[
+            _response(each, _rows(store, each, listing, values=False), settings)
+            for each in registers
+        ]
     )
 
 
@@ -193,6 +201,7 @@ def list_registers(
 )
 def create_register(
     request: RegisterCreateRequest,
+    http_request: Request,
     settings: SettingsDep,
     store: StoreDep,
     repository: VectorRepositoryDep,
@@ -217,15 +226,23 @@ def create_register(
             "delete some first.",
         ) from exc
     audit("register.create", workspace=register.workspace, register=register.id)
+    _look_now(http_request)
     return _one(register, store, settings, repository)
+
+
+def _look_now(http_request: Request) -> None:
+    """Have the loop look now rather than within a minute."""
+
+    updates = getattr(http_request.app.state, "registers", None)
+    if isinstance(updates, RegisterUpdates):
+        updates.resume()
 
 
 def _one(
     register: Register, store: RegisterStore, settings: AppSettings, repository: VectorRepository
 ) -> RegisterResponse:
-    return _response(
-        register, _rows(store, register, repository.filename_metadata(settings)), settings
-    )
+    rows = _rows(store, register, repository.filename_metadata(settings), values=False)
+    return _response(register, rows, settings)
 
 
 @router.get(
@@ -358,6 +375,27 @@ def rename_register(
     store.rename(register.id, request.name)
     audit("register.rename", workspace=register.workspace, register=register.id)
     return _one(_existing(store, register_id, register.workspace), store, settings, repository)
+
+
+@router.post(
+    "/registers/{register_id}/run",
+    response_model=RegisterResponse,
+    status_code=202,
+    dependencies=[Depends(require_full_key)],
+)
+def run_register(
+    register_id: str,
+    http_request: Request,
+    settings: SettingsDep,
+    store: StoreDep,
+    repository: VectorRepositoryDep,
+) -> RegisterResponse:
+    """Read what is waiting now, and the documents that couldn't be read once more."""
+
+    register = _existing(store, register_id, workspace_of(settings))
+    store.retry_failed(register.id)
+    _look_now(http_request)
+    return _one(register, store, settings, repository)
 
 
 @router.delete(

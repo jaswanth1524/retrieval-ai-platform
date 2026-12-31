@@ -21,6 +21,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Literal
 
+from api.backoff import doubled_wait
 from api.extraction import ExtractedValue, ExtractionField, ExtractionRow, content_key
 from api.register_values import RegisterFilter, matches, notation_of, sort_keys
 from api.repository import DocumentMetadata
@@ -28,6 +29,10 @@ from api.sqlite_store import enable_wal, sqlite_transaction
 from api.whole_text import whole_text
 
 MAX_REGISTERS_PER_WORKSPACE = 50
+# Tries at a document that can't be read, until it changes or is asked for again.
+MAX_FAILURES = 3
+RETRY_SECONDS = 900.0
+CHANGED_MEANWHILE = "It changed while it was read."
 # Quotes kept of a passage: what the viewer marks when a value is opened.
 _MAX_QUOTES = 3
 
@@ -151,6 +156,18 @@ def rows_now(
             state = "changed" if row.values else "waiting"
         rows.append(RegisterRow(filename, state, row, content))
     return rows
+
+
+def to_read(row: RegisterRow, now: float) -> bool:
+    """Whether a document is to be read now: its content once, and again, a few times,
+    when that failed or left fields unread."""
+
+    if row.content is None or (row.state == "read" and not row.stored.incomplete):
+        return False
+    stored = row.stored
+    if stored.tried != row.content:
+        return True
+    return stored.failures < MAX_FAILURES and stored.retry_at <= now
 
 
 # --- Filters and sorting -------------------------------------------------------------------
@@ -328,7 +345,7 @@ class RegisterStore:
             )
             for row in rows:
                 if row.values:
-                    self._put(conn, register.id, row)
+                    self._put(conn, register.id, row, row.content, StoredRow(row.filename))
         return register
 
     def of_workspace(self, workspace: str) -> list[Register]:
@@ -350,6 +367,13 @@ class RegisterStore:
                 (register_id, workspace),
             ).fetchone()
         return _register(row) if row is not None else None
+
+    def all(self) -> list[Register]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {_REGISTER_COLUMNS} FROM registers ORDER BY created_at, id"  # noqa: S608
+            ).fetchall()
+        return [_register(row) for row in rows]
 
     def rename(self, register_id: str, name: str) -> None:
         with self._lock, self._connect() as conn:
@@ -402,15 +426,116 @@ class RegisterStore:
                         (_json(names), register_id),
                     )
 
-    def rows(self, register_id: str) -> dict[str, StoredRow]:
+    def rows(self, register_id: str, *, values: bool = True) -> dict[str, StoredRow]:
+        """The register's rows by document. Without ``values``, a row that has some holds
+        an empty one: enough to tell its state, and a large register is read at each pass."""
+
+        columns = _ROW_COLUMNS
+        if not values:
+            columns = columns.replace(
+                "values_json", "CASE values_json WHEN '[]' THEN '[]' ELSE '[{}]' END"
+            )
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                f"SELECT {_ROW_COLUMNS} FROM register_rows WHERE register_id = ?",  # noqa: S608
+                f"SELECT {columns} FROM register_rows WHERE register_id = ?",  # noqa: S608
                 (register_id,),
             ).fetchall()
         return {row.filename: row for row in map(_stored, rows)}
 
-    def _put(self, conn: sqlite3.Connection, register_id: str, row: ExtractionRow) -> None:
+    def _stored_row(
+        self, conn: sqlite3.Connection, register_id: str, filename: str
+    ) -> StoredRow | None:
+        """The document's row as it is, or an empty one; None when the register is gone."""
+
+        if not conn.execute("SELECT 1 FROM registers WHERE id = ?", (register_id,)).fetchone():
+            return None
+        row = conn.execute(
+            f"SELECT {_ROW_COLUMNS} FROM register_rows "  # noqa: S608
+            "WHERE register_id = ? AND filename = ?",
+            (register_id, filename),
+        ).fetchone()
+        return _stored(row) if row is not None else StoredRow(filename)
+
+    def save_read(self, register_id: str, row: ExtractionRow, tried: str) -> None:
+        """What a document was just read to say; ``tried`` is what it was listed as
+        holding. Fields left unread are tried again, and keep what an earlier try at the
+        same content read. Nothing is kept for a register deleted meanwhile."""
+
+        with self._lock, self._connect() as conn:
+            before = self._stored_row(conn, register_id, whole_text(row.filename))
+            if before is not None:
+                self._put(conn, register_id, row, tried, before)
+
+    def save_failure(
+        self, register_id: str, filename: str, tried: str, error: str, *, counts: bool
+    ) -> None:
+        """A document that couldn't be read: earlier values stay. ``counts``: towards
+        MAX_FAILURES (not when nothing could be read, the model being down)."""
+
+        filename = whole_text(filename)
+        now = self._clock()
+        with self._lock, self._connect() as conn:
+            before = self._stored_row(conn, register_id, filename)
+            if before is None:
+                return
+            failures = before.failures if before.tried == tried else 0
+            wait = doubled_wait(RETRY_SECONDS, failures, 86400.0) if counts else 0.0
+            conn.execute(
+                "INSERT INTO register_rows (register_id, filename, tried, failures, error, "
+                "retry_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (register_id, filename) DO "
+                "UPDATE SET tried = excluded.tried, failures = excluded.failures, "
+                "error = excluded.error, retry_at = excluded.retry_at",
+                (
+                    register_id,
+                    filename,
+                    tried,
+                    failures + counts,
+                    whole_text(error)[:500],
+                    now + wait,
+                ),
+            )
+
+    def forget_row(self, register_id: str, filename: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "DELETE FROM register_rows WHERE register_id = ? AND filename = ?",
+                (register_id, filename),
+            )
+
+    def retry_failed(self, register_id: str) -> int:
+        """Have the documents that couldn't be read tried again; how many."""
+
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                "UPDATE register_rows SET failures = 0, retry_at = 0 "
+                "WHERE register_id = ? AND failures > 0",
+                (register_id,),
+            ).rowcount
+
+    def _put(
+        self,
+        conn: sqlite3.Connection,
+        register_id: str,
+        row: ExtractionRow,
+        tried: str,
+        before: StoredRow,
+    ) -> None:
+        values = [_kept_value(value) for value in row.values]
+        if before.content == row.content:
+            known = {value["field"]: value for value in before.values}
+            values = [
+                known.get(value["field"], value) if value["status"] == "not_read" else value
+                for value in values
+            ]
+        incomplete = row.incomplete
+        if not any(value["status"] == "not_read" for value in values):
+            incomplete = None
+        # Replaced while it was read, or its passages disagree about what it holds.
+        changed = row.content != tried
+        failures = 0
+        if incomplete or changed:
+            failures = 1 + (before.failures if before.tried == tried else 0)
+        now = self._clock()
         conn.execute(
             f"INSERT OR REPLACE INTO register_rows (register_id, {_ROW_COLUMNS}) "  # noqa: S608
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -418,14 +543,14 @@ class RegisterStore:
                 register_id,
                 whole_text(row.filename),
                 row.content,
-                _json([_kept_value(value) for value in row.values]),
+                _json(values),
                 row.truncated,
                 row.prompt_cut,
-                row.incomplete and whole_text(row.incomplete),
-                self._clock(),
-                row.content,
-                0,
-                None,
-                0.0,
+                incomplete and whole_text(incomplete),
+                now,
+                tried,
+                failures,
+                CHANGED_MEANWHILE if changed else None,
+                now + doubled_wait(RETRY_SECONDS, failures - 1, 86400.0) if failures else 0.0,
             ),
         )

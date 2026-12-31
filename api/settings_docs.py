@@ -108,6 +108,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "spreadsheet_calculations_max_tokens",
             "extraction_enabled",
             "register_store_path",
+            "register_documents_per_pass",
             "chat_completions_enabled",
             "query_expansion_count",
             "query_expansion_max_tokens",
