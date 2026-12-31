@@ -164,6 +164,8 @@ _INIT_SETTINGS = (
     ("JOB_STORE_BACKEND", "sqlite", "Indexing jobs survive a restart."),
     ("JOB_STORE_PATH", "./data/jobs.db", None),
     ("REQUEUE_INTERRUPTED_JOBS", "true", "A re-index or URL fetch a restart cut off runs again."),
+    ("WORKSPACE_SETTINGS_PATH", "./data/workspace-settings.db", "Settings per workspace."),
+    ("GLOSSARY_PATH", "./data/glossary.db", "Each workspace's word list."),
     ("BACKUP_DIR", "./data/backups", "A backup a day (BACKUP_INTERVAL_HOURS), the last 7 kept."),
     ("AUDIT_LOG_PATH", "./data/audit.db", "Who changed what (GET /admin/audit, `docrag audit`)."),
     (

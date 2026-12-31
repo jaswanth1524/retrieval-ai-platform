@@ -156,7 +156,7 @@ Please report it privately through the repository's **Security** tab
   scrape-only key accepted there and nowhere else: give Prometheus that one. It must
   differ from the shared keys, and it is answered while its address is locked out for
   wrong keys, so make it long (`docrag new-key`).
-- **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
+- **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`, on in Docker) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
   removes both from the server. Scheduled backups include the earlier versions, and a
   deleted document stays in older backups until `BACKUP_KEEP` rotates them out. The query log

@@ -43,7 +43,7 @@ If something doesn't work, look in [Troubleshooting](docs/troubleshooting.md).
 | `LLM_PROVIDER`, `LLM_MODEL` | `ollama`, `llama3.1:8b` | Who answers; also `openai`, `anthropic` or `openai_compatible` |
 | `OPENAI_API_KEY` | empty | For `LLM_PROVIDER=openai` |
 | `API_KEY` | empty | The key every client must send |
-| `RAW_DOCUMENT_DIR` | empty | Keeps uploaded files, for backups and re-indexing. In Docker: `./data/originals` |
+| `RAW_DOCUMENT_DIR` | `./data/originals` in Docker, else empty | Keeps uploaded files, for backups and re-indexing. An empty line in `.env` turns it off |
 | `BACKUP_DIR` | empty | Writes a backup every day |
 | `WORKSPACES_ENABLED` | `false` | Separate collections on one server |
 

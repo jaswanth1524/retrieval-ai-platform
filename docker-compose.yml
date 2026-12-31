@@ -163,11 +163,15 @@ services:
       # 4096: OCR (UV_EXTRAS=ocr) maps 3-4 GB of address space; under 2048 a scanned
       # page hung until PARSE_TIMEOUT_SECONDS. The OOM killer still picks the child first.
       PARSE_MEMORY_LIMIT_MB: ${PARSE_MEMORY_LIMIT_MB:-4096}
-    # /app/data holds whatever is turned on in .env: the sqlite job store
-    # (JOB_STORE_BACKEND=sqlite), kept originals (RAW_DOCUMENT_DIR=./data/originals,
-    # which also enables re-index and a complete GET /export) and ratings
-    # (FEEDBACK_ENABLED=true). All three are off by default, and their default paths are
-    # under /app/data, so the docrag_data volume below covers them. The Dockerfile
+      # Kept on the data volume: the uploaded files (re-index, backups and a rebuild need
+      # them), and what administrators set per workspace. An empty value in .env
+      # (RAW_DOCUMENT_DIR=) keeps it off.
+      RAW_DOCUMENT_DIR: ${RAW_DOCUMENT_DIR-./data/originals}
+      WORKSPACE_SETTINGS_PATH: ${WORKSPACE_SETTINGS_PATH-./data/workspace-settings.db}
+      GLOSSARY_PATH: ${GLOSSARY_PATH-./data/glossary.db}
+    # /app/data holds those and whatever else is turned on in .env: the sqlite job store
+    # (JOB_STORE_BACKEND=sqlite), ratings (FEEDBACK_ENABLED=true) and the rest. Their
+    # default paths are under /app/data, so the docrag_data volume below covers them. The Dockerfile
     # creates /app/data owned by uid 1000, which is what makes the volume writable by the
     # non-root process — without that, Docker seeds it root-owned. A store that is on but
     # can't write its directory stops startup with a message naming the setting.

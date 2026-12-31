@@ -7,7 +7,7 @@ Containers, proxies, monitoring, backups and moving a server.
 Needs Docker Compose v2.24+ (Docker Engine 25+): the file uses an optional `env_file` entry and `start_interval` healthchecks. Once a release is tagged, `DOCRAG_VERSION=<version> DOCRAG_PULL_POLICY=always docker compose up` runs it instead of building (`ghcr.io/jaswanth1524/retrieval-ai-platform:<version>`, linux/amd64 and linux/arm64; `latest` follows the newest release, and `<version>-ocr` / `latest-ocr` are the same image with OCR for scanned PDFs and pictures). A version is required when pulling: the default `local` tag is only ever built, never published. Until a release exists, `docker compose up --build` builds the image from the checkout.
 
 **A durable setup in one step:** `docrag init` (the [CLI](cli.md)) writes a `.env` with
-a generated `API_KEY`, originals kept (`RAW_DOCUMENT_DIR`), the sqlite job store with
+a generated `API_KEY`, originals, word lists and workspace settings kept, the sqlite job store with
 interrupted jobs re-queued, daily backups and the audit log; `docrag init
 --ollama-in-compose` also points the API at Compose's own Ollama, which `docker compose
 --profile ollama up` starts (the `ollama-pull` service fetches `LLM_MODEL` once).
@@ -45,7 +45,14 @@ parse process: Compose sets `PARSE_MEMORY_LIMIT_MB=4096`; don't lower it with OC
 The API container runs with a read-only root filesystem, no Linux capabilities and
 `no-new-privileges`. It writes only to the model cache volume, a tmpfs `/tmp` and the
 `/app/data` volume (`docrag_data`), where `JOB_STORE_BACKEND=sqlite`,
-`RAW_DOCUMENT_DIR=./data/originals` and `FEEDBACK_ENABLED` keep their files. A store
+`FEEDBACK_ENABLED` and the like keep their files.
+
+**Kept without being asked for:** Compose stores the uploaded files (in `data/originals`:
+re-indexing, backups and a rebuild need them), each workspace's settings and its word
+list. They take about as much disk as the files themselves. To keep one off, give it an
+empty line in `.env` (`RAW_DOCUMENT_DIR=`), which is also what a full copy of
+`.env.example` does: put only the lines you change in `.env`. Documents uploaded before
+originals were kept have none; upload them again to have them stored. A store
 that is turned on but can't write its directory stops the API at startup with a
 message naming the setting.
 
