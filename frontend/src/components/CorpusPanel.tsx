@@ -216,6 +216,10 @@ function CorpusPanel({
 }: CorpusPanelProps) {
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [folderNote, setFolderNote] = useState<string | null>(null);
+  // A chosen folder's files being compared with what is indexed: every byte is read, and
+  // with a large folder nothing showed for as long as that took. (A second folder can be
+  // dropped meanwhile, so a count, not a flag.)
+  const [checkingFiles, setCheckingFiles] = useState(0);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const [rejectedFiles, setRejectedFiles] = useState<RejectedFile[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -253,7 +257,11 @@ function CorpusPanel({
   // with one line saying so instead of a rejection per stray file.
   const handleFolderFiles = async (files: File[]) => {
     const pick = pickFolderFiles(files, acceptedExtensions(supportedExtensions));
+    const count = pick.files.length;
+    setCheckingFiles((checking) => checking + count);
+    // Never rejects: what can't be checked is sent.
     const changed = await withoutUnchanged(pick.files, api.missingDocuments, uploadTags);
+    setCheckingFiles((checking) => checking - count);
     pick.files = changed.files;
     handleFilesChange(pick.files);
     setFolderNote(
@@ -596,8 +604,10 @@ function CorpusPanel({
           <button
             type="button"
             className="corpus-panel__folder-button"
-            onClick={() => folderInputRef.current?.click()}
+            onClick={() => checkingFiles === 0 && folderInputRef.current?.click()}
             disabled={submitting}
+            // Not disabled: that dropped the focus the file dialog gives back to it.
+            aria-disabled={checkingFiles > 0 || undefined}
             data-testid="upload-folder"
           >
             Upload a folder…
@@ -638,9 +648,11 @@ function CorpusPanel({
           </button>
         </div>
       )}
-      {folderNote && (
+      {(checkingFiles > 0 || folderNote) && (
         <p className="corpus-panel__folder-note" role="status" data-testid="upload-folder-note">
-          {folderNote}
+          {checkingFiles > 0
+            ? `Checking ${checkingFiles} file${checkingFiles === 1 ? '' : 's'}…`
+            : folderNote}
         </p>
       )}
       {!readOnly && onUploadFromUrl && (
