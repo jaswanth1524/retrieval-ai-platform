@@ -97,6 +97,8 @@ interface CorpusPanelProps {
   onExtract?: (filenames: string[]) => void;
   /** The results of the extraction last started here; absent when there is none. */
   onOpenLastExtraction?: () => void;
+  /** Open the workspace's registers; absent when the server keeps none (REGISTER_STORE_PATH). */
+  onOpenRegisters?: () => void;
   /** Fetch a URL-ingested document again; absent when URL ingest is off. */
   onRefreshFromUrl?: (filename: string) => void;
   /** Set how often a fetched document is checked again (null = the server's). */
@@ -199,6 +201,7 @@ function CorpusPanel({
   summaryMaxDocuments,
   onExtract,
   onOpenLastExtraction,
+  onOpenRegisters,
   onRefreshFromUrl,
   onSetRefreshInterval,
   onRestoreVersion,
@@ -710,6 +713,17 @@ function CorpusPanel({
         <p className="corpus-panel__totals mono" data-testid="corpus-totals">
           {totals}
         </p>
+      )}
+
+      {onOpenRegisters && (
+        <button
+          type="button"
+          className="corpus-panel__folder-button"
+          onClick={onOpenRegisters}
+          data-testid="open-registers"
+        >
+          Registers…
+        </button>
       )}
 
       {/* One card's ↻ is enough for one document; after a chunker upgrade every

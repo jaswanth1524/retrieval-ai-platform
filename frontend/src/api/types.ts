@@ -1412,6 +1412,81 @@ export interface ExtractionStartedResponse {
   total: number;
 }
 
+/** POST /registers: a finished extraction kept as a register, over its own documents
+ *  unless ``tags`` or ``all_documents`` say more. */
+export interface RegisterCreateRequest {
+  name: string;
+  extraction_id: string;
+  tags?: string[] | null;
+  all_documents?: boolean;
+}
+
+export interface RegisterFieldResponse {
+  name: string;
+  description?: string;
+}
+
+export interface RegisterResponse {
+  id: string;
+  name: string;
+  fields: RegisterFieldResponse[];
+  /** What it covers: these documents, those with any of the tags, or every one. */
+  filenames?: string[] | null;
+  tags?: string[];
+  all_documents?: boolean;
+  created_at: number;
+  created_by: string;
+  /** The documents it covers, and of them those to be read (again) and those that couldn't be. */
+  documents: number;
+  waiting: number;
+  failed: number;
+  /** The server reads new and changed documents (EXTRACTION_ENABLED). */
+  updating: boolean;
+}
+
+export interface RegisterListResponse {
+  registers: RegisterResponse[];
+}
+
+export interface RegisterSourceResponse {
+  page: number;
+  section: string;
+  chunk_id: string;
+  quotes?: string[];
+}
+
+export interface RegisterValueResponse {
+  field: string;
+  /** As an extracted value's; extensible. */
+  status: string;
+  value?: string | null;
+  sources?: RegisterSourceResponse[];
+}
+
+export interface RegisterRowResponse {
+  filename: string;
+  /** read / changed / waiting / failed; extensible. */
+  state: string;
+  values?: RegisterValueResponse[];
+  error?: string | null;
+  truncated?: boolean;
+  prompt_cut?: boolean;
+  incomplete?: string | null;
+  read_at?: number | null;
+  content_sha256?: string | null;
+  /** The filtered fields this document can't be held against: shown all the same. */
+  uncertain?: string[];
+}
+
+/** GET /registers/{id}: a page of rows, filtered and sorted by the server. */
+export interface RegisterRowsResponse {
+  register_info: RegisterResponse;
+  rows: RegisterRowResponse[];
+  /** The rows the filters leave on every page, and how many of them are uncertain. */
+  total: number;
+  uncertain: number;
+}
+
 /** GET /extractions/{id}: the rows read so far, in the documents' order. */
 export interface ExtractionResponse {
   extraction_id: string;

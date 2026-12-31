@@ -84,6 +84,7 @@ const CONFIG = {
   query_log_enabled: false,
   document_versions_enabled: false,
   extraction_enabled: false,
+  registers_enabled: false,
   watch_enabled: false,
   workspaces_enabled: false,
   shares_enabled: false,
@@ -200,6 +201,11 @@ export class MockApi {
   /** POST /extractions bodies, and the rows GET /extractions/{id} answers with. */
   readonly extractionBodies: object[] = [];
   extractionRows: object[] = [];
+  /** The registers kept, their rows, and the query each reading of one was sent with. */
+  registers: { id: string; name: string; [key: string]: unknown }[] = [];
+  registerRows: object[] = [];
+  registerBodies: object[] = [];
+  readonly registerQueries: string[] = [];
   /** GET /documents/{f}/versions/{v}/text sections, by "filename@version" ("current" too). */
   versionTexts: Record<string, object[]> = {};
   /** Every POST /documents/{f}/versions/{v}/restore, as "filename@version". */
@@ -266,7 +272,7 @@ export class MockApi {
   async install(page: Page): Promise<void> {
     await page.route(
       (url) =>
-        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|schedules|chats|workspaces|extractions)(\/|$)/.test(
+        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|schedules|chats|workspaces|extractions|registers)(\/|$)/.test(
           url.pathname,
         ),
       (route) => this.handle(route),
@@ -747,6 +753,52 @@ export class MockApi {
         rows: this.extractionRows,
         created_at: Date.now() / 1000,
         finished_at: Date.now() / 1000,
+      });
+    }
+
+    if (path === '/registers' && method === 'GET') {
+      return this.json(route, 200, { registers: this.registers });
+    }
+    if (path === '/registers' && method === 'POST') {
+      const body = JSON.parse(request.postData() ?? '{}') as { name: string };
+      this.registerBodies.push(body);
+      const made = {
+        id: `g${this.registerBodies.length}`,
+        name: body.name,
+        fields: [{ name: 'value' }],
+        filenames: this.documents,
+        created_at: Date.now() / 1000,
+        created_by: 'open',
+        documents: this.registerRows.length,
+        waiting: 0,
+        failed: 0,
+        updating: true,
+      };
+      this.registers.unshift(made);
+      return this.json(route, 201, made);
+    }
+    const register = /^\/registers\/([^/]+)(\/csv|\/run)?$/.exec(path);
+    if (register) {
+      const kept = this.registers.find((each) => each.id === register[1]);
+      if (!kept) return this.json(route, 404, { detail: 'No such register here.' });
+      if (register[2] === '/csv') {
+        return route.fulfill({ status: 200, contentType: 'text/csv', body: 'document,value\r\n' });
+      }
+      if (register[2] === '/run' && method === 'POST') return this.json(route, 202, kept);
+      if (method === 'PATCH') {
+        Object.assign(kept, JSON.parse(request.postData() ?? '{}'));
+        return this.json(route, 200, kept);
+      }
+      if (method === 'DELETE') {
+        this.registers = this.registers.filter((each) => each !== kept);
+        return route.fulfill({ status: 204 });
+      }
+      this.registerQueries.push(new URL(request.url()).search);
+      return this.json(route, 200, {
+        register_info: kept,
+        rows: this.registerRows,
+        total: this.registerRows.length,
+        uncertain: this.registerRows.filter((row) => 'uncertain' in row).length,
       });
     }
 

@@ -61,6 +61,14 @@ export const SERVER_FEATURES: readonly ServerFeature[] = [
     env: ['EXTRACTION_ENABLED=true'],
   },
   {
+    flag: 'registers_enabled',
+    name: 'Registers',
+    does: 'An extraction kept as a table and read again when its documents change.',
+    needs: 'Extract fields. A few model calls for each new or changed document.',
+    env: ['REGISTER_STORE_PATH=./data/registers.db'],
+    after: 'extraction_enabled',
+  },
+  {
     flag: 'scheduled_questions_enabled',
     name: 'Scheduled questions',
     does: 'A question asked again on its own, saying when the answer changes.',

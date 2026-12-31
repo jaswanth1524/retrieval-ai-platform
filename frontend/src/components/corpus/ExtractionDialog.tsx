@@ -18,6 +18,7 @@ import {
 } from '../../utils/extraction';
 import { downloadFile } from '../../utils/exportChat';
 import { batchStateLabel } from '../../utils/stateLabels';
+import KeepAsRegister from './KeepAsRegister';
 import '../SummaryDialog.css';
 import '../VerifyDialog.css';
 
@@ -39,6 +40,8 @@ export interface ExtractionDialogProps {
   onOpenSource?: (filename: string, chunkId: string, highlights?: string[], workspace?: string) => void;
   /** Hidden, not closed, while the viewer it opened shows: the table is kept. */
   hidden?: boolean;
+  /** The finished extraction was kept as this register; absent when it can't be. */
+  onKept?: (registerId: string) => void;
 }
 
 /** Named fields read out of each selected document in the background (one model call
@@ -55,6 +58,7 @@ export default function ExtractionDialog({
   onEnded,
   onOpenSource,
   hidden = false,
+  onKept,
 }: ExtractionDialogProps) {
   // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
   const [workspace] = useState(openedIn);
@@ -290,6 +294,9 @@ export default function ExtractionDialog({
               </table>
             </div>
           </div>
+        )}
+        {onKept && job !== null && !running && job.rows.length > 0 && (
+          <KeepAsRegister extractionId={job.extraction_id} workspace={workspace} onKept={onKept} />
         )}
         {error && (
           <p className="verify-dialog__error" role="alert">

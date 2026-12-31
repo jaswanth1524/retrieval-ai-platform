@@ -26,6 +26,10 @@ import type {
   ExtractionRequest,
   ExtractionResponse,
   ExtractionStartedResponse,
+  RegisterCreateRequest,
+  RegisterListResponse,
+  RegisterResponse,
+  RegisterRowsResponse,
   FeedbackListResponse,
   FeedbackRequest,
   FeedbackResponse,
@@ -1503,6 +1507,32 @@ export const api = {
       method: 'POST',
       workspace,
     }),
+
+  // Extractions kept as tables of the workspace (REGISTER_STORE_PATH).
+  registers: (signal?: AbortSignal, workspace?: string) =>
+    request<RegisterListResponse>('/registers', { signal, workspace }),
+  createRegister: (body: RegisterCreateRequest, workspace?: string) =>
+    request<RegisterResponse>('/registers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson(body),
+      workspace,
+    }),
+  register: (id: string, query: URLSearchParams, signal?: AbortSignal, workspace?: string) =>
+    request<RegisterRowsResponse>(`/registers/${encodeURIComponent(id)}?${query}`, { signal, workspace }),
+  registerCsv: async (id: string, query: URLSearchParams, workspace?: string) =>
+    (await downloadBlob(`/registers/${encodeURIComponent(id)}/csv?${query}`, undefined, workspace)).blob,
+  runRegister: (id: string, workspace?: string) =>
+    request<RegisterResponse>(`/registers/${encodeURIComponent(id)}/run`, { method: 'POST', workspace }),
+  renameRegister: (id: string, name: string, workspace?: string) =>
+    request<RegisterResponse>(`/registers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: toJson({ name }),
+      workspace,
+    }),
+  deleteRegister: (id: string, workspace?: string) =>
+    request<void>(`/registers/${encodeURIComponent(id)}`, { method: 'DELETE', workspace }),
 
   // Which of these files aren't indexed with exactly those bytes (a folder sent again).
   missingDocuments: async (documents: { name: string; sha256: string }[]) =>

@@ -997,6 +997,9 @@ function App() {
     },
   });
   const openLastExtraction = useStableHandler(() => setExtracting([]));
+  // The registers dialog, at one of them when an extraction was just kept.
+  const [registers, setRegisters] = useState<{ id?: string } | null>(null);
+  const openRegisters = useStableHandler(() => setRegisters({}));
   const unsaveAnswer = useCallback(
     (conversationId: string, turnId: string) => setTurnSaved(turnId, false, conversationId),
     [setTurnSaved],
@@ -1198,7 +1201,7 @@ function App() {
         shortcutsOpen ||
         verifyText !== null ||
         batchOpen ||
-        (extractingOpen && !extractionAway) ||
+        ((extractingOpen || registers !== null) && !extractionAway) ||
         summaryFilenames !== null,
       togglePalette: () => setPaletteOpen((prev) => !prev),
       closePalette: () => setPaletteOpen(false),
@@ -1546,6 +1549,7 @@ function App() {
             onExtract: config?.extraction_enabled ? setExtracting : undefined,
             onOpenLastExtraction:
               config?.extraction_enabled && lastExtraction ? openLastExtraction : undefined,
+            onOpenRegisters: config?.registers_enabled ? openRegisters : undefined,
             onRefreshFromUrl: config?.url_ingest_enabled && !readOnly ? here.refresh : undefined,
             onSetRefreshInterval: readOnly ? undefined : here.setRefreshInterval,
             onRestoreVersion:
@@ -1788,6 +1792,7 @@ function App() {
           setShortcutsOpen(false);
           setBatchOpen(false);
           setExtracting(null);
+          setRegisters(null);
           setVerifyText(null);
           setSummaryFilenames(null);
           closeShare();
@@ -1837,6 +1842,26 @@ function App() {
             },
             onEnded: (id: string) => jobSeen('extraction', id),
             workspace,
+            onOpenSource: (filename, chunkId, highlights, where) => {
+              setExtractionAway(true);
+              handleOpenSource(filename, chunkId, highlights, where);
+            },
+            hidden: extractionAway && sourceView !== null,
+            onKept:
+              config?.registers_enabled && !readOnly
+                ? (id: string) => {
+                    setExtracting(null);
+                    setRegisters({ id });
+                  }
+                : undefined,
+          }
+        }
+        registers={
+          registers && {
+            openId: registers.id,
+            workspace,
+            readOnly,
+            onClose: () => setRegisters(null),
             onOpenSource: (filename, chunkId, highlights, where) => {
               setExtractionAway(true);
               handleOpenSource(filename, chunkId, highlights, where);
