@@ -15,11 +15,13 @@ interface SharesOptions {
   turns: ChatTurn[];
   conversationTitle: string;
   pushToast: UseToastsResult['push'];
+  /** Takes a refused key (401) to the key banner; false for any other error. */
+  onAuthFailure: (err: unknown) => boolean;
 }
 
 /** Shared answers: sharing one (or the conversation) by link, and opening a share link
  *  (``#s=<id>``) on load and on every hash change. */
-export function useShares({ enabled, turns, conversationTitle, pushToast }: SharesOptions) {
+export function useShares({ enabled, turns, conversationTitle, pushToast, onAuthFailure }: SharesOptions) {
   const [openShareId, setOpenShareId] = useState<string | null>(null);
   useEffect(() => {
     const open = () => {
@@ -65,10 +67,11 @@ export function useShares({ enabled, turns, conversationTitle, pushToast }: Shar
             : `Copy this link: ${link}`,
         });
       } catch (err) {
+        if (onAuthFailure(err)) return;
         pushToast({ tone: 'warn', title: 'Could not share', body: apiErrorMessage(err, 'Try again.') });
       }
     },
-    [pushToast],
+    [pushToast, onAuthFailure],
   );
 
   // Stable: ``turns`` changes with every streamed delta, and a new handler re-rendered

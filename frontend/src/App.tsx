@@ -537,6 +537,7 @@ function App() {
     turns,
     conversationTitle: conversations.find((c) => c.id === activeConversationId)?.title ?? 'New chat',
     pushToast,
+    onAuthFailure: noteAuthFailure,
   });
   const usage = usageTotal(turns);
   const usageLabel = usage

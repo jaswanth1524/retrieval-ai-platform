@@ -17,7 +17,7 @@ describe('pass 25: sharing while an answer streams', () => {
   it('keeps the share handlers the same, so messages are not re-rendered', () => {
     const pushToast = vi.fn();
     const { result, rerender } = renderHook(
-      ({ turns }) => useShares({ enabled: true, turns, conversationTitle: 't', pushToast }),
+      ({ turns }) => useShares({ enabled: true, turns, conversationTitle: 't', pushToast, onAuthFailure: () => false }),
       { initialProps: { turns: [turn('It')] } },
     );
     const first = result.current;
