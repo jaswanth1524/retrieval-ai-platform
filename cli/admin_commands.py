@@ -390,6 +390,8 @@ def cmd_traces(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             return 2
         written = client.export_traces(Path(args.target))
         print(f"wrote {written} bytes to {args.target}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"output": args.target, "bytes": written}), file=out)
         return 0
     if args.action == "show":
         if not args.target:
@@ -556,6 +558,8 @@ def cmd_backup(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
         destination = Path(args.output or args.target)
         written = client.download(f"/backups/{quote(args.target, safe='')}", destination)
         print(f"wrote {written} bytes to {destination}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"output": str(destination), "bytes": written}), file=out)
         return 0
     if args.action == "delete":
         deleted = client.delete_stored_backup(args.target)

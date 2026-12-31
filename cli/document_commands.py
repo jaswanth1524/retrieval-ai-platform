@@ -1069,6 +1069,8 @@ def cmd_original(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     destination = Path(args.output or Path(args.file).name)
     written = client.original(args.file, destination)
     print(f"wrote {written} bytes to {destination}", file=sys.stderr)
+    if args.json:
+        print(json.dumps({"output": str(destination), "bytes": written}), file=out)
     return 0
 
 
@@ -1177,18 +1179,25 @@ _WHERE_TESTS = {
 _WHERE_RE = re.compile(r"(?P<column>.+?)\s*(?P<test>>=|<=|!=|>|<|=|~)\s*(?P<value>.+)", re.DOTALL)
 
 
-def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+def calculation_filters(conditions: Sequence[str]) -> list[dict[str, str]]:
+    """``Region=North`` and the like as a calculation's filters; ValueError on another."""
+
     filters = []
-    for condition in args.where or []:
+    for condition in conditions:
         read = _WHERE_RE.fullmatch(condition.strip())
         if read is None:
-            print(
-                f"error: expected COLUMN=VALUE (or !=, <, <=, >, >=, ~), got {condition!r}",
-                file=sys.stderr,
-            )
-            return 2
+            raise ValueError(f"expected COLUMN=VALUE (or !=, <, <=, >, >=, ~), got {condition!r}")
         test = _WHERE_TESTS[read["test"]]
         filters.append({"column": read["column"], "test": test, "value": read["value"]})
+    return filters
+
+
+def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        filters = calculation_filters(args.where or [])
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.column is None and args.operation != "count":
         print(f"error: name the column to take the {args.operation} of", file=sys.stderr)
         return 2
@@ -1207,14 +1216,21 @@ def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -
     if args.json:
         print(json.dumps(result), file=out)
         return 0
+    for line in calculation_lines(result, args.per):
+        print(line, file=out)
+    return 0
+
+
+def calculation_lines(result: dict[str, Any], per: str | None = None) -> list[str]:
+    """A calculation's answer as lines: each group, the figure, the rows it came from."""
+
     groups = result.get("groups", [])
-    if args.per is not None:
+    if per is not None:
         # "2026-03", "2026-Q1": in the order of time, not the largest first.
         groups = sorted(groups, key=lambda group: str(group.get("group")).replace("(", "~"))
-    for group in groups:
-        print(f"{group.get('group')}: {group.get('value') or 'no numbers'}", file=out)
+    lines = [f"{group.get('group')}: {group.get('value') or 'no numbers'}" for group in groups]
     value = result.get("value") or "no numbers"
-    print(f"All together: {value}" if result.get("groups") else value, file=out)
+    lines.append(f"All together: {value}" if result.get("groups") else value)
     used, skipped = result.get("rows_used", 0), result.get("rows_skipped", 0)
     said = f"from {used} row(s)"
     if result.get("rows"):
@@ -1223,12 +1239,10 @@ def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -
         said += f"; {skipped} without a number skipped"
     if result.get("total_rows"):
         said += f"; {result['total_rows']} total row(s) left out"
-    print(said, file=out)
-    for row in result.get("held_by", []):
-        print(f"  {row}", file=out)
-    for note in result.get("notes", []):
-        print(f"note: {note}", file=out)
-    return 0
+    lines.append(said)
+    lines.extend(f"  {row}" for row in result.get("held_by", []))
+    lines.extend(f"note: {note}" for note in result.get("notes", []))
+    return lines
 
 
 def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:

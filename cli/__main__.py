@@ -119,6 +119,7 @@ from cli.document_commands import ingestible as ingestible
 from cli.document_commands import legacy_sync_tag as legacy_sync_tag
 from cli.document_commands import stored_name_key as stored_name_key
 from cli.document_commands import sync_tag as sync_tag
+from cli.flag_rules import unused_flag
 from cli.question_commands import _MARKER_RE as _MARKER_RE
 from cli.question_commands import CHAT_HISTORY_LINES as CHAT_HISTORY_LINES
 from cli.question_commands import STAGE_NAMES as STAGE_NAMES
@@ -944,7 +945,11 @@ def main(
     out: TextIO | None = None,
 ) -> int:
     _tolerate_unencodable_output()  # first: argparse's own errors echo the arguments
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if ignored := unused_flag(parser, args):
+        print(f"error: {ignored}; nothing was sent", file=sys.stderr)
+        return 2
     if out is None:
         # Document text reaches the terminal: its control characters are shown, not run.
         sys.stdout, sys.stderr = terminal_safe(sys.stdout), terminal_safe(sys.stderr)

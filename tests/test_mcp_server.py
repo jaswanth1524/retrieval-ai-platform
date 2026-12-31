@@ -51,6 +51,7 @@ async def test_every_tool_is_listed_as_read_only(server: MCPServer) -> None:
     tools = {tool.name: tool for tool in await server.list_tools()}
 
     assert set(tools) == {
+        "calculate",
         "list_documents",
         "search_passages",
         "verify_text",
