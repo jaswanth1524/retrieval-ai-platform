@@ -90,6 +90,7 @@ interface ChatThreadProps {
   onCopyLink?: (turnId: string) => void;
   /** Share this answer by link (SHARES_ENABLED). */
   onShareLink?: (turnId: string) => void;
+  onSchedule?: (question: string) => void;
   onAskWithin?: (sources: CitationResponse[]) => void;
   /** Other models an answer can be asked again of (ChatMessage's otherProviders). */
   otherProviders?: ComponentProps<typeof ChatMessage>['otherProviders'];
@@ -196,6 +197,7 @@ function ChatThread({
   onToggleSaved,
   onCopyLink,
   onShareLink,
+  onSchedule,
   onAskWithin,
   onReformat,
   onContinue,
@@ -630,6 +632,7 @@ function ChatThread({
               onToggleSaved={onToggleSaved}
               onCopyLink={onCopyLink}
               onShareLink={onShareLink}
+              onSchedule={onSchedule}
               onAskWithin={onAskWithin}
               onReformat={onReformat}
               onContinue={onContinue}

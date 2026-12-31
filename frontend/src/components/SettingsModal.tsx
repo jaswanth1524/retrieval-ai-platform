@@ -18,7 +18,7 @@ import AdminTools from './settings/AdminTools';
 import ConfirmInline from './ConfirmInline';
 import { type SettingsDraft, SettingsDrafts } from './settings/drafts';
 import ServerHistoryChoice from './settings/ServerHistoryChoice';
-import ScheduledQuestions from './settings/ScheduledQuestions';
+import ScheduledQuestions, { type ScheduleDraft } from './settings/ScheduledQuestions';
 import SharedLinks from './settings/SharedLinks';
 import { ANSWER_FORMATS, EMPTY_OVERRIDES, isAnswerFormat, isAnswerLanguage } from '../utils/overrides';
 import Icon from './Icon';
@@ -53,6 +53,8 @@ interface SettingsModalProps {
   keyWorkspaces?: string[] | null;
   /** This browser's chats and the server's copy of them (CHAT_HISTORY_ENABLED). */
   serverHistory?: ServerHistory;
+  /** Opened from an answer's "Ask this on a schedule": what the form starts with. */
+  scheduleFrom?: ScheduleDraft | null;
 }
 
 const SYSTEM_FIELDS: Array<[label: string, key: keyof PublicConfigResponse]> = [
@@ -126,6 +128,7 @@ function SettingsModal({
   keyName = null,
   keyWorkspaces = null,
   serverHistory,
+  scheduleFrom,
 }: SettingsModalProps) {
   // The word list and the workspace's settings: saved on the server, by Save as well as
   // by their own buttons.
@@ -503,7 +506,7 @@ function SettingsModal({
           {config.scheduled_questions_enabled && (
             <section className="settings__section">
               <h3 className="settings__section-title mono">Scheduled questions</h3>
-              <ScheduledQuestions />
+              <ScheduledQuestions from={scheduleFrom} />
             </section>
           )}
 

@@ -25,6 +25,7 @@ import RailPanels from './components/RailPanels';
 import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
+import type { ScheduleDraft } from './components/settings/ScheduledQuestions';
 import type { SearchRequestFromElsewhere } from './components/SearchPanel';
 import { basketPassage, quotesToMarkdown } from './utils/collected';
 import { downloadFile } from './utils/exportChat';
@@ -1007,6 +1008,20 @@ function App() {
   const openSettings = useCallback(() => {
     if (configLoaded) setSettingsOpen(true);
   }, [configLoaded]);
+  // "Ask this on a schedule": Settings opens at that form, with the question in it and the
+  // documents the conversation is scoped to.
+  const [scheduleFrom, setScheduleFrom] = useState<ScheduleDraft | null>(null);
+  const fullAccess = access === 'full' || access === 'open';
+  const canSchedule = fullAccess && Boolean(config?.scheduled_questions_enabled);
+  const scheduleQuestion = useStableHandler((question: string) => {
+    setScheduleFrom({
+      question,
+      filenames: scope.filenames,
+      tags: scope.tags,
+      alsoNarrowed: scopePages !== undefined,
+    });
+    openSettings();
+  });
   const closePanelDrawer = useCallback(() => setPanelDrawerOpen(false), []);
   const changeProvider = useCallback((provider: LlmProvider) => {
     setSelectedProvider(provider);
@@ -1675,6 +1690,7 @@ function App() {
           onCopyLink: copyLink,
           onShareLink: shareAnswer,
           onAskWithin: summarizeDisabled ? undefined : askWithinSources,
+          onSchedule: canSchedule ? scheduleQuestion : undefined,
           onReformat: reformatAnswer,
           onContinue: continueAnswer,
           otherProviders,
@@ -1854,14 +1870,18 @@ function App() {
             config,
             serverVersion,
             readiness,
-            showAdmin: access === 'full' || access === 'open',
+            showAdmin: fullAccess,
+            scheduleFrom,
             keyName,
             keyWorkspaces,
             serverHistory,
             onRestored: followRestoredJobs,
             overrides: advancedOptions,
             onOverridesChange: updateAdvancedOptions,
-            onClose: () => setSettingsOpen(false),
+            onClose: () => {
+              setSettingsOpen(false);
+              setScheduleFrom(null);
+            },
             onSaved: settingsSaved,
             disabled: pending,
             notifyOnAnswer,

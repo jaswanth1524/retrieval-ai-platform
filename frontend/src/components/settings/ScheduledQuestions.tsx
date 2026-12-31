@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, apiErrorMessage } from '../../api/client';
 import type { ScheduleResponse } from '../../api/types';
 import { formatRelativeTimeAgo } from '../../utils/relativeTime';
@@ -32,8 +32,26 @@ function ago(seconds: number): string {
 }
 
 
-function scope(schedule: ScheduleResponse): string {
-  return [...(schedule.filenames ?? []), ...(schedule.tags ?? []).map((tag) => `#${tag}`)].join(', ');
+/** Files past these are counted: a scope can hold hundreds. */
+const NAMED_FILES = 5;
+
+function scope({ filenames, tags }: Pick<ScheduleResponse, 'filenames' | 'tags'>): string {
+  const files = filenames ?? [];
+  const more = files.length - NAMED_FILES;
+  return [
+    ...files.slice(0, NAMED_FILES),
+    ...(more > 0 ? [`${more} more`] : []),
+    ...(tags ?? []).map((tag) => `#${tag}`),
+  ].join(', ');
+}
+
+/** A question to schedule, with the documents and tags it is asked of. */
+export interface ScheduleDraft {
+  question: string;
+  filenames: string[];
+  tags: string[];
+  /** The conversation is also narrowed by pages or dates, which a schedule isn't. */
+  alsoNarrowed?: boolean;
 }
 
 function state(schedule: ScheduleResponse): string {
@@ -45,12 +63,24 @@ function state(schedule: ScheduleResponse): string {
 
 /** Settings → Scheduled questions: what the server asks again on its own, and how the
  *  answers changed. Adding, asking now and deleting need the full key (the server says). */
-export default function ScheduledQuestions() {
+export default function ScheduledQuestions({ from = null }: { from?: ScheduleDraft | null }) {
   const [schedules, setSchedules] = useState<ScheduleResponse[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [look, setLook] = useState(0);
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(from?.question ?? '');
+  // What ``from`` was asked of, until taken off or added.
+  const [within, setWithin] = useState(from && (from.filenames.length > 0 || from.tags.length > 0) ? from : null);
+  const questionRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!from) return undefined;
+    // After the dialog put the focus on its first control.
+    const frame = requestAnimationFrame(() => {
+      questionRef.current?.scrollIntoView({ block: 'center' });
+      questionRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [from]);
   const [hours, setHours] = useState(24);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -95,10 +125,18 @@ export default function ScheduledQuestions() {
     const asked = question.trim();
     if (!asked) return;
     const added = await act(
-      () => api.createSchedule({ question: asked, every_hours: hours }),
+      () =>
+        api.createSchedule({
+          question: asked,
+          every_hours: hours,
+          ...(within?.filenames.length ? { filenames: within.filenames } : {}),
+          ...(within?.tags.length ? { tags: within.tags } : {}),
+        }),
       'Could not add the question.',
     );
-    if (added) setQuestion('');
+    if (!added) return;
+    setQuestion('');
+    setWithin(null);
   };
 
   return (
@@ -115,6 +153,7 @@ export default function ScheduledQuestions() {
         }}
       >
         <input
+          ref={questionRef}
           type="text"
           aria-label="Question to ask on a schedule"
           placeholder="What is the notice period?"
@@ -138,6 +177,24 @@ export default function ScheduledQuestions() {
           Add
         </button>
       </form>
+      {within && (
+        <p className="settings__hint" data-testid="schedule-within">
+          Only from: {scope(within)}{' '}
+          <button
+            type="button"
+            onClick={() => {
+              setWithin(null);
+              questionRef.current?.focus();
+            }}
+            data-testid="schedule-everywhere"
+          >
+            Ask all documents
+          </button>
+        </p>
+      )}
+      {from?.alsoNarrowed && question && (
+        <p className="settings__hint">The conversation’s page range and dates aren’t part of a schedule.</p>
+      )}
       {note && (
         <p className="settings__hint" role="status">
           {note}

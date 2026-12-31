@@ -126,6 +126,8 @@ export interface ChatMessageProps {
   onCopyLink?: (turnId: string) => void;
   /** Share this answer by link (SHARES_ENABLED): a frozen copy others can open. */
   onShareLink?: (turnId: string) => void;
+  /** Take the question to the scheduled questions' form (SCHEDULED_QUESTIONS_ENABLED). */
+  onSchedule?: (question: string) => void;
   /** Ask a next question within this answer's cited passages (they go to the basket). */
   onAskWithin?: (sources: CitationResponse[]) => void;
   /** Ask this answer's question again in another shape or language (Reformat). */
@@ -192,6 +194,7 @@ function ChatMessage({
   answerNumber,
   onCopyLink,
   onShareLink,
+  onSchedule,
   onAskWithin,
   onReformat,
   onContinue,
@@ -350,6 +353,7 @@ function ChatMessage({
                 onAnnounce={onAnnounce}
                 onCopyLink={onCopyLink}
                 onShareLink={onShareLink}
+                onSchedule={onSchedule}
                 onAskWithin={onAskWithin}
                 onToggleSaved={onToggleSaved}
                 regenerateQuestion={regenerateQuestion}
