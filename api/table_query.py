@@ -44,6 +44,7 @@ from api.parsers.common import (
     collect_parse_warnings,
     collecting_tables,
 )
+from api.parsers.sheet_tables import names_under
 from api.settings import AppSettings
 
 SPREADSHEET_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".ods", ".csv", ".tsv"})
@@ -871,6 +872,7 @@ def calculate(
     tables, notes = read_tables(filename, content, settings)
     table = _table_for(query, tables, filename)
     names = _column_names(table)
+    _refuse_two_tables(table)
     column = None if query.column is None else _position(query.column, names, table)
     group = None if query.group_by is None else _position(query.group_by, names, table)
     tests = [(_position(each.column, names, table), each) for each in query.filters]
@@ -1146,13 +1148,31 @@ def _table_for(query: TableQuery, tables: Sequence[Table], filename: str) -> Tab
     if query.sheet is not None:
         wanted = _plain(query.sheet)[:_NAME_CHARS].casefold()
         found = [table for table in tables if _plain(table.name).casefold() == wanted]
+        # The sheet of that name, when its tables have names of their own.
+        found = found or [table for table in tables if _plain(table.sheet).casefold() == wanted]
         if not found:
             raise TableQueryError(f"'{filename}' has no sheet '{query.sheet}': {_listed(tables)}.")
-        return found[0]
+        if len(found) == 1:
+            return found[0]
+        fitting = _fitting(query, found)
+        if len(fitting) != 1:
+            raise TableQueryError(
+                f"'{query.sheet}' holds {len(found)} tables: name one ({_listed(found)})."
+            )
+        return fitting[0]
     if len(tables) == 1:
         return tables[0]
+    fitting = _fitting(query, tables)
+    if len(fitting) != 1:
+        raise TableQueryError(f"Name the sheet of '{filename}': {_listed(tables)}.")
+    return fitting[0]
+
+
+def _fitting(query: TableQuery, tables: Sequence[Table]) -> list[Table]:
+    """The tables with every column the request names."""
+
     needed = [query.column, query.group_by, *(each.column for each in query.filters)]
-    fitting = [
+    return [
         table
         for table in tables
         if all(
@@ -1162,9 +1182,44 @@ def _table_for(query: TableQuery, tables: Sequence[Table], filename: str) -> Tab
             if name is not None
         )
     ]
-    if len(fitting) != 1:
-        raise TableQueryError(f"Name the sheet of '{filename}': {_listed(tables)}.")
-    return fitting[0]
+
+
+def _refuse_two_tables(table: Table) -> None:
+    """No figure over a sheet that seems to hold a second table under a blank row:
+    ("Region | Q1" over 10 and 12, "Product | Price" over 5) summed to 27, "exact". Notes, a
+    source or a total there are no table."""
+
+    apart = "Put each table on a sheet of its own."
+    if table.unsure:
+        raise TableQueryError(
+            f"'{table.name}' was told from another table on its sheet only by a blank row, "
+            f"so a figure may leave rows out. {apart}"
+        )
+    if table.is_list:
+        return
+    rows = [(0, table.header), *table.rows]
+    for at in range(2, len(rows)):
+        if rows[at][0] <= rows[at - 1][0] + 1:
+            continue
+        below = rows[at : at + _LOOKED_AT]
+        # Up to the next blank row.
+        end = next((i for i in range(1, len(below)) if below[i][0] > below[i - 1][0] + 1), None)
+        found = names_under(rows[: min(at, _LOOKED_AT)], below[:end], _is_value)
+        if found is not None:
+            number, names = below[found[0]]
+            shown = ", ".join(f"'{cell[:_SAMPLE_CHARS]}'" for cell in names if cell.strip())
+            raise TableQueryError(
+                f"'{table.name}' seems to hold a second table from row {number} ({shown}), whose "
+                f"numbers can't be told from the first one's. {apart}"
+            )
+
+
+_LOOKED_AT = 200
+
+
+def _is_value(cell: str) -> bool:
+    plain = _plain(cell)
+    return parse_amount(plain) is not None or looks_like_a_date(plain)
 
 
 def _listed(tables: Sequence[Table]) -> str:

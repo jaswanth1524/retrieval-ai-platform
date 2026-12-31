@@ -173,3 +173,10 @@ counted (`rows_skipped`). The value comes back with its unit and English separat
 column mixes currencies or two ways of writing numbers, when nothing in a text file says
 whether `1.234` is a thousand or a decimal, or when a column holds formulas saved without
 their value. It needs the stored originals (`RAW_DOCUMENT_DIR`).
+
+**Two tables on one sheet.** An Excel sheet's second table is read under its own column names
+when Excel says where it is ("Format as table") or when it starts after a blank row with a
+row of names; it is then called "Data (rows 5-6)". Where only the blank row and the look of
+the cells tell the tables apart, and in ODS, CSV and TSV files, no figure is given: put each
+table on a sheet of its own. Notes, a source or a total after a blank row are no table. Two
+tables that hold words only are not told apart.

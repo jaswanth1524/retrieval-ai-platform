@@ -533,6 +533,12 @@ class Table:
     separator: str = ""
     # Whether it writes "1.234,5" (``table_query``); None when nothing says.
     decimal_comma: bool | None = False
+    # The sheet's own name, where it holds several tables and ``name`` says which.
+    sheet: str = ""
+    # Whether it is one table for sure (Excel's own), and whether where it starts or ends
+    # is only likely (``sheet_tables``).
+    is_list: bool = False
+    unsure: bool = False
 
 
 class StoredCell(str):
