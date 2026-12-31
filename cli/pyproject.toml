@@ -43,6 +43,7 @@ only-include = [
   "completion.py",
   "config.py",
   "document_commands.py",
+  "flag_rules.py",
   "mcp_server.py",
   "question_commands.py",
 ]
@@ -59,6 +60,7 @@ only-include = [
   "completion.py",
   "config.py",
   "document_commands.py",
+  "flag_rules.py",
   "mcp_server.py",
   "pyproject.toml",
   "question_commands.py",

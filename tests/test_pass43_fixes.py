@@ -323,7 +323,14 @@ def test_a_request_span_keeps_only_its_query_names() -> None:
 
 def _passage() -> RerankedChunk:
     return RerankedChunk(
-        "p1", "c.md", 1, "Terms", "c1", "The rate is .5% and the vendor is Acme Inc.", 1.0, 1.0
+        "p1",
+        "c.md",
+        1,
+        "Terms",
+        "c1",
+        "The rate is .5% from 1 March and the vendor is Acme Inc.",
+        1.0,
+        1.0,
     )
 
 
