@@ -133,8 +133,14 @@ def test_people_dont_see_each_others_chats(tmp_path: Path) -> None:
         body = {"base_revision": 0, "conversation": chat}
         saved = client.put("/chats/c1", json=body, headers=signed_in("erin", **hr))
         assert saved.status_code in (200, 201), saved.text
-        assert "c1" in client.get("/chats", headers=signed_in("erin", **hr)).text
-        assert "c1" not in client.get("/chats", headers=signed_in("carol", **hr)).text
+        assert "c1" in [
+            each["id"]
+            for each in client.get("/chats", headers=signed_in("erin", **hr)).json()["chats"]
+        ]
+        assert "c1" not in [
+            each["id"]
+            for each in client.get("/chats", headers=signed_in("carol", **hr)).json()["chats"]
+        ]
 
 
 @pytest.mark.parametrize(
