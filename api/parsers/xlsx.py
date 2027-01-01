@@ -234,7 +234,7 @@ def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
             # Such rows, and one unreadable attribute, used to make the whole sheet
             # read as hiding nothing.
             last_row = 0
-            for _, element in ElementTree.iterparse(xml):  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+            for _, element in ElementTree.iterparse(xml):  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
                 tag = element.tag.rsplit("}", 1)[-1]
                 if tag == "row":
                     number = _int_attribute(element, "r") or last_row + 1

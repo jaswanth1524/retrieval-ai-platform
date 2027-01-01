@@ -141,7 +141,7 @@ def _error_code(body: bytes) -> str:
     """The ``<Code>`` of an S3 error reply ("AccessDenied"), or "" when it has none."""
 
     try:
-        root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
     except ElementTree.ParseError:
         return ""
     code = root.findtext("Code") or root.findtext(f"{_NS}Code") or ""
@@ -257,7 +257,7 @@ class S3Source:
                 problems.append(f"{self.label}: listing refused ({said}){advice}")
                 return FolderScan(files, problems, True)
             try:
-                root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+                root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
             except ElementTree.ParseError:
                 problems.append(f"{self.label}: listing unreadable")
                 return FolderScan(files, problems, True)

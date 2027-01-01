@@ -228,7 +228,7 @@ def listed_entries(xml: bytes, base_url: str) -> tuple[list[tuple[str, float | N
         return True
 
     try:
-        for event, element in ElementTree.iterparse(io.BytesIO(xml), events=("start", "end")):  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        for event, element in ElementTree.iterparse(io.BytesIO(xml), events=("start", "end")):  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
             if event == "start":
                 if kind is None:
                     kind = _local(element.tag)

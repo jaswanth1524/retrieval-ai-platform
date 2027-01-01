@@ -1,4 +1,5 @@
-"""Listing documents: pages, filters, page counts, and an unchanged listing answered with a 304."""
+"""Listing documents: pages, filters, page counts, an unchanged listing answered with a 304,
+and what a delete, a re-index or an odd name does to an entry."""
 
 from __future__ import annotations
 

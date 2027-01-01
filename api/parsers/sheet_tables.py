@@ -163,7 +163,7 @@ def list_ranges(
     folder, name = posixpath.split(sheet)
     found: list[ListRange] = []
     try:
-        relations = ElementTree.fromstring(archive.read(f"{folder}/_rels/{name}.rels"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        relations = ElementTree.fromstring(archive.read(f"{folder}/_rels/{name}.rels"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
         for relation in relations:
             if not (relation.get("Type") or "").endswith("/table"):
                 continue

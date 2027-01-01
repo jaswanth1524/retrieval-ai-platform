@@ -89,10 +89,10 @@ def _isolate_app_settings_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None
     # the cache turn it on themselves.
     monkeypatch.setenv("PROMPT_CACHE_SIZE", "0")
     # No process lock in ./data: tests open several apps at once, and the developer's
-    # own server may be running. tests/test_pass25_lock.py turns it on.
+    # own server may be running. tests/test_process_lock.py turns it on.
     monkeypatch.setenv("PROCESS_LOCK_PATH", "")
     # The test clients' made-up host names (Starlette's "testserver", httpx base URLs):
-    # the cross-site guard refuses a name it doesn't know. tests/test_pass35_security.py
+    # the cross-site guard refuses a name it doesn't know. tests/test_cross_site_guard.py
     # covers the guard with its own settings.
     monkeypatch.setenv("ALLOWED_HOSTS", '["testserver", "test", "docrag", "docrag.test", "x"]')
     yield
