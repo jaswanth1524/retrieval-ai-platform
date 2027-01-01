@@ -1,10 +1,11 @@
-"""Pass 28: the Docker deploy path — uploads received on the data volume, the tmpfs
-memory check, OCR advice that fits a container, and the image's entrypoint."""
+"""The Docker deploy path: uploads received on the data volume, the tmpfs memory check, room
+for OCR, the image's layers and its entrypoint."""
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -139,3 +140,51 @@ def test_docrag_init_keeps_background_imports_on_the_data_volume() -> None:
     from cli.admin_commands import init_env
 
     assert "IMPORT_SPOOL_DIR=./data/imports" in init_env()
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_the_ci_scanned_pdf_is_generated_from_a_file_not_an_inline_quoted_script() -> None:
+    # The inline `python -c '...'` held "Pillow's" in a comment: the quote ended the
+    # shell string, Python ran a truncated script, wrote nothing and exited 0.
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    steps = workflow["jobs"]["docker-ocr"]["steps"]
+    run = next(step["run"] for step in steps if step.get("name", "").startswith("OCR a scanned"))
+    assert "make_scanned_pdf.py" in run and "test -s /tmp/scanned.pdf" in run
+    assert "docrag:ci-ocr -c" not in run
+
+
+def test_the_ci_generator_writes_a_pdf() -> None:
+    pytest.importorskip("PIL")
+    import subprocess
+
+    out = subprocess.run(
+        [sys.executable, str(ROOT / ".github/ci/make_scanned_pdf.py")],
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert out.startswith(b"%PDF") and len(out) > 1000
+
+
+def test_compose_gives_the_parse_child_room_for_ocr() -> None:
+    from api.parse_isolation import OCR_PARSE_MEMORY_MB
+
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    limit = compose["services"]["api"]["environment"]["PARSE_MEMORY_LIMIT_MB"]
+    assert int(limit.split(":-")[1].rstrip("}")) >= OCR_PARSE_MEMORY_MB
+
+
+def test_every_image_build_refreshes_the_apt_upgrade_layer() -> None:
+    # Cached, `apt-get upgrade` stayed as old as the first build that ran it: a fresh
+    # build was 24 packages ahead, with fixable HIGH advisories, under the same Dockerfile.
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert dockerfile.index('ARG APT_REFRESH=""') < dockerfile.index("apt-get upgrade")
+    for name in ("ci.yml", "release.yml"):
+        workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("docker/build-push-action"):
+                    assert "APT_REFRESH=" in str(step["with"].get("build-args", "")), step
+                if "docker buildx build" in str(step.get("run", "")):
+                    assert "APT_REFRESH=" in step["run"], step

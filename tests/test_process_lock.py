@@ -1,4 +1,4 @@
-"""Pass 25: one server process per data directory (PROCESS_LOCK_PATH)."""
+"""One server process per data directory (PROCESS_LOCK_PATH)."""
 
 from __future__ import annotations
 

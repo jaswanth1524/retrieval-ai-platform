@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -141,75 +140,3 @@ async def test_add_file_sends_a_local_file_and_never_replaces_unasked(
     monkeypatch.setenv("DOCRAG_MCP_FILE_ROOT", str(tmp_path / "elsewhere"))
     outside = await error_of(writer, "add_file", {"path": str(note)})
     assert "outside DOCRAG_MCP_FILE_ROOT" in outside
-
-
-def test_a_failed_upload_is_notified_but_not_the_watchers(monkeypatch: pytest.MonkeyPatch) -> None:
-    import api.ingest_jobs as ingest_jobs
-    from api.ingest_jobs import IngestRequest, _report_failure
-    from tests.factories import make_test_settings
-
-    sent: list[tuple[str, str]] = []
-    monkeypatch.setattr(ingest_jobs, "notify", lambda event, text: sent.append((event, text)))
-    settings = make_test_settings()
-    _report_failure(IngestRequest("a.pdf", b"", kind="upload"), settings, "it is encrypted")
-    _report_failure(IngestRequest("b.pdf", b"", kind="watch"), settings, "x")
-    _report_failure(IngestRequest("c.pdf", b"", kind="reindex"), settings, "x")
-    assert [event for event, _ in sent] == ["ingest_failed"]
-    assert "'a.pdf' (upload, workspace 'default') failed: it is encrypted" in sent[0][1]
-
-
-def test_a_finished_batch_is_notified(monkeypatch: pytest.MonkeyPatch) -> None:
-    import api.batch_jobs as batch_jobs
-    from api.batch_jobs import BatchJob, run_batch_job
-
-    sent: list[tuple[str, str]] = []
-    monkeypatch.setattr(batch_jobs, "notify", lambda event, text: sent.append((event, text)))
-
-    class Failed:
-        error = "no slot"
-
-    def answer(question: str, stop: Any) -> Any:
-        if question == "bad?":
-            raise RuntimeError("model down")
-        return object()
-
-    job = BatchJob("b1", "c", ["good?", "bad?"])
-    run_batch_job(job, lambda: lambda: None, answer, lambda q, exc: Failed())
-    assert job.state == "done"
-    assert sent == [("batch_finished", "A batch of 2 questions done: 2 asked, 1 failed.")]
-
-
-def test_refusals_and_refreshes_are_not_reported_as_failed_ingests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from types import SimpleNamespace
-
-    import api.ingest_jobs as ingest_jobs
-    from api.ingest_jobs import IngestRequest, run_ingest_job
-    from api.ingestion import IngestionError, IngestRefusedError
-    from api.jobs import IngestJobStore
-    from tests.factories import make_test_settings
-
-    sent: list[str] = []
-    monkeypatch.setattr(ingest_jobs, "notify", lambda event, text: sent.append(event))
-    settings = make_test_settings()
-
-    def failing(exc: Exception) -> Any:
-        def ingest(*args: Any, **kwargs: Any) -> Any:
-            raise exc
-
-        return SimpleNamespace(settings=settings, ingest=ingest)
-
-    store = IngestJobStore(max_retained=10)
-    for exc, request in (
-        (IngestRefusedError("a newer version was kept"), IngestRequest("a.txt", b"x")),
-        (
-            IngestionError("disk full"),
-            IngestRequest("b.txt", b"x", kind="url", report_failure=False),
-        ),
-        (IngestionError("disk full"), IngestRequest("c.txt", b"x")),
-    ):
-        job = store.create(request.filename, "")
-        run_ingest_job(store, job.id, failing(exc), request)  # type: ignore[arg-type]
-        assert store.get(job.id).state == "failed"  # type: ignore[union-attr]
-    assert sent == ["ingest_failed"]

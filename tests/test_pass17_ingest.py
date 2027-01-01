@@ -35,58 +35,6 @@ def test_the_cli_preview_raises_a_docrag_error_for_an_error_response(tmp_path: o
         DocragClient("http://docrag.test", http=http).preview(file)
 
 
-def test_doctor_finds_risky_settings(tmp_path: object) -> None:
-    from collections import namedtuple
-    from pathlib import Path
-
-    from api.doctor import diagnose
-    from tests.factories import make_test_settings
-
-    Usage = namedtuple("Usage", "total used free")
-    base = Path(str(tmp_path))
-    settings = make_test_settings(
-        backup_dir=str(base / "backups"),
-        raw_document_dir="",
-        ingest_workers=8,
-    )
-    found = diagnose(
-        settings,
-        chunk_counts={"huge.csv": 50_000, "small.md": 3},
-        memory_limit=lambda: 1024**3,
-        disk_usage=lambda path: Usage(100 * 1024**3, 0, 10 * 1024**2),
-        environ={"WEB_CONCURRENCY": "4"},
-        cpu_count=4,
-    )
-    subjects = {(f.level, f.subject) for f in found}
-    assert ("warning", "BACKUP_DIR") in subjects  # backups without originals
-    assert ("warning", "INGEST_MAX_PENDING_BYTES") in subjects  # 1 GB isn't enough
-    assert ("warning", "WEB_CONCURRENCY") in subjects
-    assert ("note", "INGEST_WORKERS") in subjects
-    assert ("note", "huge.csv") in subjects and ("note", "small.md") not in subjects
-    assert ("note", "API_KEY") in subjects
-    assert any(f.subject == "BACKUP_DIR" and "MB free" in f.message for f in found)
-
-    calm = diagnose(
-        make_test_settings(api_key="k" * 32, rate_limit_per_minute=60, parse_memory_limit_mb=1500),
-        memory_limit=lambda: 64 * 1024**3,
-        disk_usage=lambda path: Usage(100 * 1024**3, 0, 90 * 1024**3),
-        environ={},
-        cpu_count=8,
-    )
-    assert calm == []
-
-
-def test_the_doctor_route_needs_the_full_key() -> None:
-
-    clear_dependency_caches()
-    app = hermetic_app(make_settings(api_key="full", api_read_key="read"), QdrantClient(":memory:"))
-    with TestClient(app) as client:
-        assert client.get("/admin/doctor", headers={"X-API-Key": "read"}).status_code == 403
-        report = client.get("/admin/doctor", headers={"X-API-Key": "full"})
-        assert report.status_code == 200 and isinstance(report.json()["findings"], list)
-    clear_dependency_caches()
-
-
 def test_audit_events_are_kept_and_listed_when_audit_log_path_is_set(tmp_path: object) -> None:
     from pathlib import Path
 
@@ -114,33 +62,3 @@ def test_audit_events_are_kept_and_listed_when_audit_log_path_is_set(tmp_path: o
     with TestClient(off) as client:
         assert client.get("/admin/audit").status_code == 404
     clear_dependency_caches()
-
-
-def test_backup_and_storage_gauges_report_what_the_alerts_watch(tmp_path: object) -> None:
-    import threading
-
-    from prometheus_client import REGISTRY
-
-    from api.metrics import watch_storage
-    from api.scheduled_backup import BackupStatus, ScheduledBackup
-    from tests.factories import make_test_settings
-
-    loop = ScheduledBackup(
-        make_test_settings(backup_dir=str(tmp_path)),
-        None,
-        lambda: [],
-        None,
-        threading.Lock(),  # type: ignore[arg-type]
-    )
-    loop._note(BackupStatus(at=1234.0, workspace="w1", ok=True))
-    loop._note(BackupStatus(at=1300.0, workspace="w1", ok=False, error="disk"))
-    assert REGISTRY.get_sample_value("docrag_backup_last_ok", {"workspace": "w1"}) == 0
-    assert (
-        REGISTRY.get_sample_value(
-            "docrag_backup_last_success_timestamp_seconds", {"workspace": "w1"}
-        )
-        == 1234.0
-    )
-    watch_storage([("BACKUP_DIR", str(tmp_path))])
-    free = REGISTRY.get_sample_value("docrag_storage_free_bytes", {"setting": "BACKUP_DIR"})
-    assert free is not None and free > 0

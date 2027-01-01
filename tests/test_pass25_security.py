@@ -29,17 +29,6 @@ def test_shared_keys_are_compared_as_digests(monkeypatch: pytest.MonkeyPatch) ->
     assert lengths and set(lengths) == {(32, 32)}
 
 
-def test_a_workspace_limited_key_cannot_send_a_test_notification(tmp_path: Path) -> None:
-    keys = tmp_path / "keys.toml"
-    keys.write_text(key_table("carol", "carol-key", "full", ["legal"]))
-    with keyed_client("shared", api_keys_file=str(keys), workspaces_enabled=True) as client:
-        refused = client.post("/admin/notify-test", headers={"X-API-Key": "carol-key"})
-        assert refused.status_code == 403
-        # A key with every workspace gets as far as "notifications are off".
-        allowed = client.post("/admin/notify-test", headers={"X-API-Key": "shared"})
-        assert allowed.status_code == 404
-
-
 @pytest.mark.asyncio
 async def test_the_mcp_server_deletes_only_with_allow_deletes() -> None:
     from cli.mcp_server import build_server

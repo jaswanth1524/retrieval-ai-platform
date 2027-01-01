@@ -1,4 +1,4 @@
-"""Pass 30: WARMUP_IN_BACKGROUND and the "warming" model state in readiness."""
+"""WARMUP_IN_BACKGROUND and the "warming" model state in readiness."""
 
 from __future__ import annotations
 

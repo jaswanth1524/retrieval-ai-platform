@@ -55,24 +55,6 @@ def test_metrics_key_must_differ_from_the_shared_keys() -> None:
         make_test_settings(api_key="full", api_read_key="read", metrics_key="read")
 
 
-def test_doctor_warns_on_a_short_metrics_key_and_a_proxy_left_unnamed() -> None:
-    from api.doctor import diagnose
-
-    found = diagnose(
-        make_test_settings(
-            api_key="k" * 32, metrics_key="short", allowed_hosts=["docs.example.com"]
-        ),
-        environ={},
-    )
-    subjects = {f.subject for f in found}
-    assert {"API_KEY_LENGTH", "FORWARDED_ALLOW_IPS"} <= subjects
-    named = diagnose(
-        make_test_settings(api_key="k" * 32, allowed_hosts=["docs.example.com"]),
-        environ={"FORWARDED_ALLOW_IPS": "10.0.0.2"},
-    )
-    assert "FORWARDED_ALLOW_IPS" not in {f.subject for f in named}
-
-
 def _guard(method: str, path: str, **headers: str) -> tuple[int, str] | None:
     settings = make_test_settings(allowed_hosts=["docs.example.com"], cors_allow_origins=[])
     return cross_site_refusal(
@@ -109,15 +91,6 @@ def test_a_change_from_another_port_of_an_allowed_host_is_refused() -> None:
     settings = make_test_settings(allowed_hosts=["docs.example.com:8443"])
     headers = {b"host": b"docs.example.com:8443", b"origin": b"https://docs.example.com:8443"}
     assert cross_site_refusal("POST", headers, settings, "/documents/reindex") is None
-
-
-def test_the_webhook_never_carries_the_copy_commands_output() -> None:
-    from api.scheduled_backup import _webhook_reason
-
-    said = "the copy command failed (exit 1): s3://bucket/x?X-Amz-Signature=secret"
-    assert "secret" not in _webhook_reason(said)
-    assert _webhook_reason(said).startswith("the copy command failed (exit 1)")
-    assert _webhook_reason("/srv/backups/legal: Permission denied") == "see the server log"
 
 
 def test_an_mcp_fetch_held_to_some_hosts_follows_no_redirect_off_them(

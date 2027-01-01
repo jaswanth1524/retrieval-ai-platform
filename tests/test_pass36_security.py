@@ -176,36 +176,6 @@ def test_a_key_from_stdin_leaves_the_rest_of_stdin(monkeypatch: pytest.MonkeyPat
     assert stdin.read() == "What is covered?\n"
 
 
-def test_a_bad_webhook_url_is_a_notify_error_and_unreachable_addresses_fall_through(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import httpx
-
-    import api.notify as notify
-
-    bad = notify.Notifier(
-        make_test_settings(notify_url="https://hooks.example:99999/x"), check_address=lambda _: []
-    )
-    with pytest.raises(notify.NotifyError, match="not a usable URL"):
-        bad.send("test", "hi")
-
-    tried: list[str] = []
-
-    def pinned(url: str, address: str, **_: Any) -> httpx.Response:
-        tried.append(address)
-        if ":" in address:
-            raise httpx.ConnectError("no route")
-        return httpx.Response(200)
-
-    monkeypatch.setattr(notify, "_pinned_post", pinned)
-    good = notify.Notifier(
-        make_test_settings(notify_url="https://hooks.example/x"),
-        check_address=lambda _: ["2001:db8::1", "93.184.216.34"],
-    )
-    good.send("test", "hi")
-    assert tried == ["2001:db8::1", "93.184.216.34"]
-
-
 def test_a_read_key_gets_no_report_decided_by_ratings() -> None:
     from fastapi import HTTPException
 

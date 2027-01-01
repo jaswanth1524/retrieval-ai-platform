@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
-from api.dependencies import get_query_log_store
-from api.query_log import LoggedQuery, QueryLogStore
-from tests.routes_http.support import keyed_client, upload_and_wait
+import pytest
+from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
+
+from api.dependencies import clear_dependency_caches, get_query_log_store
+from api.query_log import LoggedQuery, QueryLogStore, logged_query
+from tests.helpers.servers import ask_question
+from tests.helpers.traces import query_trace, trace_candidate, trace_config
+from tests.routes_http.support import hermetic_app, keyed_client, make_settings, upload_and_wait
 
 FULL = {"X-API-Key": "full-key"}
 READ = {"X-API-Key": "read-key"}
@@ -154,3 +163,130 @@ def test_a_row_says_whether_its_documents_were_cited(tmp_path: Path) -> None:
     store.add(cited)
     store.add(replace(uncited, created_at=2.0))
     assert [row.cited for row in store.recent("", limit=10)] == [False, True]
+
+
+def test_the_log_counts_the_documents_an_answer_cited() -> None:
+    cited = replace(trace_candidate("p1", 0.9), filename="cited.md", source_number=1, cited=True)
+    uncited = replace(trace_candidate("p2", 0.8), filename="other.md", source_number=2)
+    trace = replace(
+        query_trace([cited, uncited], trace_config()),
+        condensed_question="What about part-timers' leave?",
+        question="what about part-timers?",
+    )
+
+    row = logged_query(trace)
+
+    assert row.filenames == ("cited.md",)
+    assert row.kind == "question" and row.top_filename == "cited.md"
+    assert row.retrieval_query == "What about part-timers' leave?"
+    # Nothing cited (or traced before citations were recorded): the prompt's documents.
+    assert logged_query(query_trace([trace_candidate("p1", 0.9)], trace_config())).filenames == (
+        "a.md",
+    )
+
+
+def test_a_summary_is_logged_as_one() -> None:
+    trace = replace(query_trace([], trace_config(filenames=["a.pdf"])), kind="summary")
+    row = logged_query(trace)
+    assert row.kind == "summary" and row.filenames == ("a.pdf",)
+
+
+@pytest.fixture
+def logged(tmp_path: Path) -> Iterator[tuple[TestClient, QueryLogStore]]:
+    clear_dependency_caches()
+    store = QueryLogStore(str(tmp_path / "log.db"), max_rows=100)
+    app = hermetic_app(make_settings(answer_cache_size=16), QdrantClient(":memory:"))
+    app.dependency_overrides[get_query_log_store] = lambda: store
+    with TestClient(app) as client:
+        yield client, store
+    clear_dependency_caches()
+
+
+def test_a_scoped_miss_is_logged_as_a_question_and_rechecked_in_its_scope(
+    logged: tuple[TestClient, QueryLogStore],
+) -> None:
+    client, store = logged
+    assert upload_and_wait(client, "a.txt", b"Intro\nalpha beta gamma")["state"] == "done"
+    assert upload_and_wait(client, "b.txt", b"Intro\nunrelated words here")["state"] == "done"
+    # Nothing on page 99: no candidates at all, still a question, logged with its scope.
+    ask_question(client, "What is alpha?", filenames=["a.txt"], page_min=99)
+    (row,) = store.recent("", limit=10)
+    assert row.kind == "question" and row.status == "insufficient_context"
+    assert row.scope == {"filenames": ["a.txt"], "narrowing": {"page_min": 99}}
+
+    # Asked over b.txt only and declined there; a whole-workspace search would find
+    # a.txt on top and call it covered.
+    store.add(
+        LoggedQuery(
+            2e9,
+            "",
+            "What is alpha?",
+            "insufficient_context",
+            0.99,
+            "sync",
+            None,
+            top_filename="b.txt",
+            scope={"filenames": ["b.txt"]},
+        )
+    )
+    rechecked = client.post("/query-log/recheck").json()
+    assert rechecked["checked"] == 2 and rechecked["covered_now"] == 0
+    assert {item["top_filename"] for item in rechecked["items"]} == {"b.txt", None}
+
+
+def test_a_cached_answer_is_logged_each_time_it_is_served(
+    logged: tuple[TestClient, QueryLogStore],
+) -> None:
+    client, store = logged
+    assert upload_and_wait(client, "a.txt", b"Intro\nalpha beta gamma")["state"] == "done"
+    first = ask_question(client, "What is alpha?")
+    again = ask_question(client, "What is alpha?")
+    assert again["cached"] is True
+    rows = store.recent("", limit=10)
+    assert [row.cached for row in rows] == [True, False]
+    assert rows[0].trace_id == first["trace_id"] and rows[0].question == "What is alpha?"
+
+    summary = {"mode": "summarize", "filenames": ["a.txt"]}
+    for _ in range(2):
+        assert client.post("/questions/summary", json=summary).status_code == 200
+    latest = store.recent("", limit=1)[0]
+    assert latest.kind == "summary" and latest.cached
+
+
+def test_old_logged_questions_and_ratings_go_after_their_retention_days(tmp_path: Any) -> None:
+    import time
+
+    from api.feedback import FeedbackStore
+    from api.query_log import LoggedQuery, QueryLogStore
+
+    old = time.time() - 40 * 86_400
+
+    def logged(created_at: float, question: str) -> LoggedQuery:
+        return LoggedQuery(
+            created_at=created_at,
+            workspace="",
+            question=question,
+            status="answered",
+            top_score=0.5,
+            mode="question",
+            trace_id=None,
+        )
+
+    log = QueryLogStore(str(tmp_path / "q.db"), 1000, max_age_days=30)
+    log.add(logged(old, "stale"))  # the first insert removes it at once: older than 30 days
+    log.add(logged(time.time(), "fresh"))
+    assert [q.question for q in log.recent("", limit=10)] == ["fresh"]
+    kept = QueryLogStore(str(tmp_path / "k.db"), 1000)
+    kept.add(logged(old, "stale"))
+    assert [q.question for q in kept.recent("", limit=10)] == ["stale"]
+
+    ratings = FeedbackStore(str(tmp_path / "f.db"), max_rows=100, max_age_days=30)
+    first = dict(answer_excerpt="a", cited_filenames=[], rating="up", citation_source_number=None)
+    ratings.add(trace_id=None, question="old", **first)  # type: ignore[arg-type]
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "f.db") as conn:
+        conn.execute("UPDATE feedback SET created_at = ?", (old,))
+    ratings.add(trace_id=None, question="new", **first)  # type: ignore[arg-type]
+    with sqlite3.connect(tmp_path / "f.db") as conn:
+        assert [r[0] for r in conn.execute("SELECT question FROM feedback")] == ["new"]

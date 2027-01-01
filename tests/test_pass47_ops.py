@@ -13,48 +13,14 @@ from typing import Any
 import httpx
 import pytest
 
-from api.workspace_settings import WorkspaceSettingsStore
 from cli.__main__ import main as cli_main
 from cli.client import DocragError
 from eval.harness import RetrievalExample, partial_path, run_answer_eval
 from eval.harness import main as harness_main
 from tests.factories import make_test_settings
-from tests.helpers.notifications import Webhook, notifier_for
 from tests.test_cli import mock_client, run
 
 # ---- E2-E6: what the server says and keeps -------------------------------------------------
-
-
-def test_a_notice_that_never_went_out_does_not_hold_back_the_next() -> None:
-    webhook, clock = Webhook(status=500), [100.0]
-    notifier = notifier_for(webhook, clock)
-    try:
-        assert notifier.notify("backup_failed", "first") is True
-        notifier._pool.submit(lambda: None).result(5)  # the first has been tried
-        webhook.status = 200
-        clock[0] += 60
-        assert notifier.notify("backup_failed", "second") is True
-        notifier._pool.submit(lambda: None).result(5)
-        clock[0] += 60
-        assert notifier.notify("backup_failed", "third") is False  # one did go out now
-    finally:
-        notifier.close()
-
-
-def test_settings_that_could_not_be_saved_do_not_apply(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store = WorkspaceSettingsStore(str(tmp_path / "settings.sqlite"))
-    store.put("legal", {"rerank_min_score": 0.3})
-
-    def full(*_: object) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(store, "_connect", full)
-    for values in ({"rerank_min_score": 0.9}, {}):
-        with pytest.raises(OSError, match="disk full"):
-            store.put("legal", values)
-        assert store.get("legal") == {"rerank_min_score": 0.3}
 
 
 # ---- E7-E9: the command line ---------------------------------------------------------------

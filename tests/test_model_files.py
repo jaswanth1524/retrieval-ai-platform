@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from api.model_files import colocate, colocate_model_files, model_directory
 
@@ -62,3 +65,57 @@ def test_a_fastembed_model_is_found_through_its_wrapper(tmp_path: Path) -> None:
     assert model_directory(object()) is None
     colocate(object())
     assert colocate_model_files(tmp_path / "missing") == 0
+
+
+def test_a_link_to_nothing_is_left_alone(tmp_path: Path) -> None:
+    from api.model_files import colocate_model_files
+
+    root = tmp_path
+    (root / "dangling").symlink_to(root / "missing.onnx")
+    assert colocate_model_files(root) == 0
+    assert (root / "dangling").is_symlink()
+
+
+def test_a_copy_is_made_where_a_hard_link_cant_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import api.model_files as model_files
+
+    root = tmp_path
+    blob = root / "blobs" / "ab"
+    blob.parent.mkdir()
+    blob.write_bytes(b"weights")
+    snapshot = root / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "model.onnx_data").symlink_to(blob)
+
+    def no_hard_links(*_: object) -> None:
+        raise OSError("cross-device link")
+
+    monkeypatch.setattr(model_files.os, "link", no_hard_links)
+    assert model_files.colocate_model_files(snapshot) == 1
+    data = snapshot / "model.onnx_data"
+    assert not data.is_symlink() and data.read_bytes() == b"weights"
+
+
+def test_a_read_only_snapshot_is_logged_not_raised(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import api.model_files as model_files
+
+    root = tmp_path
+    (root / "blob").write_bytes(b"w")
+    (root / "model.onnx").symlink_to(root / "blob")
+
+    def refuse(*_: object) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(model_files.os, "replace", refuse)
+    with caplog.at_level(logging.WARNING, logger="api.model_files"):
+        assert model_files.colocate_model_files(root) == 0
+    assert "Could not move" in caplog.text
+    assert not list(root.glob(".*.docrag-link"))
+    # A directory that can't be listed replaces nothing.
+    assert model_files.colocate_model_files(root / "absent" / "x") == 0

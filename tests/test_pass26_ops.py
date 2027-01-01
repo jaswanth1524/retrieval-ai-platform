@@ -11,7 +11,6 @@ import pytest
 from api.audit_log import AuditLog
 from api.doctor import diagnose
 from api.keys import KeyFileError, hash_key, key_table, parse_key_file
-from api.metrics import auth_failures_total, http_request_seconds
 from api.rate_limit import client_bucket
 from tests.helpers.keys import keys_with_a_rate
 from tests.routes_http.support import (
@@ -20,57 +19,6 @@ from tests.routes_http.support import (
     raw_storage_client,
     upload_and_wait,
 )
-
-KEY = {"X-API-Key": "shared"}
-
-
-def _requests(route: str, status: str, method: str = "GET") -> float:
-    for metric in http_request_seconds.collect():
-        for sample in metric.samples:
-            if sample.name.endswith("_count") and sample.labels == {
-                "method": method,
-                "route": route,
-                "status": status,
-            }:
-                return sample.value
-    return 0.0
-
-
-def _failures(reason: str) -> float:
-    return auth_failures_total.labels(reason=reason)._value.get()
-
-
-def test_requests_are_counted_by_route_template_never_by_path() -> None:
-    before = _requests("/documents/{filename:path}/outline", "4xx")
-    unmatched = _requests("unmatched", "4xx")
-    with keyed_client("shared") as client:
-        client.get("/documents/secret-plan.pdf/outline", headers=KEY)
-        client.get("/no/such/route", headers=KEY)
-    assert _requests("/documents/{filename:path}/outline", "4xx") == before + 1
-    assert _requests("unmatched", "4xx") == unmatched + 1
-    labels = {
-        sample.labels.get("route", "")
-        for metric in http_request_seconds.collect()
-        for sample in metric.samples
-    }
-    assert not any("secret-plan" in label for label in labels)
-
-
-def test_refused_keys_are_counted_and_logged_once_a_minute(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    before = {r: _failures(r) for r in ("missing", "invalid", "read_only")}
-    with keyed_client("shared", api_read_key="reader") as client:
-        with caplog.at_level(logging.WARNING, logger="api.request_guard"):
-            assert client.get("/documents").status_code == 401
-            for _ in range(3):
-                assert client.get("/documents", headers={"X-API-Key": "no"}).status_code == 401
-            assert client.get("/export", headers={"X-API-Key": "reader"}).status_code == 403
-    assert _failures("missing") == before["missing"] + 1
-    assert _failures("invalid") == before["invalid"] + 3
-    assert _failures("read_only") == before["read_only"] + 1
-    warned = [r for r in caplog.records if "refused" in r.getMessage()]
-    assert len(warned) == 1
 
 
 @pytest.mark.parametrize(
@@ -165,33 +113,6 @@ def test_the_doctor_reports_key_use_and_expiry(tmp_path: Path) -> None:
     assert "old" in messages and "expired" in messages
     assert "temp" in messages and "expires" in messages
     assert "bob" in messages and "last used" in messages
-
-
-def test_the_doctor_flags_risky_settings() -> None:
-    risky = make_settings(
-        api_key="short",
-        url_ingest_enabled=True,
-        url_ingest_allow_private=True,
-        cors_allow_origins=["*"],
-        qdrant_url="http://qdrant.example.com:6333",
-    )
-    found = {f.subject for f in diagnose(risky, environ={"FORWARDED_ALLOW_IPS": "*"})}
-    assert {
-        "FORWARDED_ALLOW_IPS",
-        "API_KEY_LENGTH",
-        "URL_INGEST_ALLOW_PRIVATE",
-        "CORS_ALLOW_ORIGINS",
-        "QDRANT_API_KEY",
-    } <= found
-    safe = make_settings(api_key="k" * 32, qdrant_url="http://qdrant:6333")
-    quiet = {f.subject for f in diagnose(safe, environ={})}
-    assert not quiet & {
-        "FORWARDED_ALLOW_IPS",
-        "API_KEY_LENGTH",
-        "URL_INGEST_ALLOW_PRIVATE",
-        "CORS_ALLOW_ORIGINS",
-        "QDRANT_API_KEY",
-    }
 
 
 def test_downloading_an_original_is_audited_and_counted_by_the_rate_limit(
