@@ -159,3 +159,100 @@ Paths are under `frontend/tests/`.
 
 | Old file | Now in |
 | --- | --- |
+| `frontend/tests/api/pass26Upload.test.ts` | `frontend/tests/api/uploads.test.ts` |
+| `frontend/tests/components/pass7.test.tsx` | `frontend/tests/components/DocumentCard.test.tsx`, `frontend/tests/components/FeedbackPanel.test.tsx`, `frontend/tests/components/ServerActivity.test.tsx`, `frontend/tests/components/ServerNotices.test.tsx`, `frontend/tests/components/SummaryDialog.test.tsx`, `frontend/tests/components/TracesPanel.test.tsx`, `frontend/tests/components/inspectorTabs.test.tsx`, `frontend/tests/components/threadScroll.test.tsx`, `frontend/tests/components/unfinishedAnswers.test.tsx`, `frontend/tests/components/weakSupport.test.tsx`, `frontend/tests/hooks/useCorpusAutoRefresh.test.ts` |
+| `frontend/tests/components/pass9.test.tsx` | `frontend/tests/components/ServerActivity.test.tsx`, `frontend/tests/components/autoCitedAnswer.test.tsx`, `frontend/tests/components/notFoundAnswer.test.tsx`, `frontend/tests/components/threadAnnouncements.test.tsx`, `frontend/tests/components/waitingForModel.test.tsx`, `frontend/tests/utils/appHelpers.test.ts` |
+| `frontend/tests/components/pass11.test.tsx` | `frontend/tests/components/SearchPanel.test.tsx`, `frontend/tests/components/ServerNotices.test.tsx`, `frontend/tests/components/TracesPanel.test.tsx`, `frontend/tests/components/UnansweredPanel.test.tsx`, `frontend/tests/components/VersionHistory.test.tsx`, `frontend/tests/components/answerSettings.test.tsx`, `frontend/tests/components/composerScope.test.tsx` |
+| `frontend/tests/components/pass12.test.tsx` | `frontend/tests/components/CitationCard.test.tsx`, `frontend/tests/components/SearchPanel.test.tsx`, `frontend/tests/components/ServerActivity.test.tsx`, `frontend/tests/components/ServerNotices.test.tsx`, `frontend/tests/components/composerScope.test.tsx`, `frontend/tests/components/inspectorTabs.test.tsx`, `frontend/tests/components/savedAnswers.test.tsx`, `frontend/tests/components/viewerPassages.test.tsx` |
+| `frontend/tests/components/pass13.test.tsx` | `frontend/tests/components/DocumentCard.test.tsx`, `frontend/tests/components/FilePreview.test.tsx`, `frontend/tests/components/SearchPanel.test.tsx`, `frontend/tests/components/ServerActivity.test.tsx`, `frontend/tests/components/TracesPanel.test.tsx`, `frontend/tests/components/answerSettings.test.tsx`, `frontend/tests/components/savedAnswers.test.tsx` |
+| `frontend/tests/components/pass14.test.tsx` | `frontend/tests/components/answerNotes.test.tsx`, `frontend/tests/components/savedAnswers.test.tsx`, `frontend/tests/components/threadAnnouncements.test.tsx`, `frontend/tests/hooks/useDialog.test.tsx`, `frontend/tests/utils/clipboard.test.ts` |
+| `frontend/tests/components/pass15.test.tsx` | `frontend/tests/components/CitationCard.test.tsx`, `frontend/tests/components/ConversationList.test.tsx`, `frontend/tests/components/answerNotes.test.tsx`, `frontend/tests/components/askingAgain.test.tsx`, `frontend/tests/hooks/unchangedListing.test.ts` |
+| `frontend/tests/components/pass15Features.test.tsx` | `frontend/tests/components/ConversationList.test.tsx`, `frontend/tests/components/DocumentCard.test.tsx`, `frontend/tests/components/ReviewPanel.test.tsx`, `frontend/tests/components/SummaryDialog.test.tsx`, `frontend/tests/components/ToastRow.test.tsx`, `frontend/tests/components/answerVersions.test.tsx` |
+| `frontend/tests/components/pass17.test.tsx` | `frontend/tests/components/ReviewPanel.test.tsx`, `frontend/tests/components/answerVersions.test.tsx`, `frontend/tests/components/recentlyDeleted.test.tsx`, `frontend/tests/components/savedRecheck.test.tsx`, `frontend/tests/components/scoreReport.test.tsx`, `frontend/tests/components/unfinishedAnswers.test.tsx`, `frontend/tests/components/viewerOutline.test.tsx`, `frontend/tests/components/viewerPassages.test.tsx`, `frontend/tests/hooks/storedConversations.test.ts` |
+| `frontend/tests/components/pass18.test.tsx` | `frontend/tests/components/composerText.test.tsx`, `frontend/tests/components/recentlyDeleted.test.tsx`, `frontend/tests/components/savedRecheck.test.tsx`, `frontend/tests/utils/searchHistory.test.ts`, `frontend/tests/utils/usage.test.ts` |
+| `frontend/tests/components/pass18Collected.test.tsx` | `frontend/tests/components/collected.test.tsx` |
+| `frontend/tests/components/pass18Remaining.test.tsx` | `frontend/tests/components/ConversationList.test.tsx`, `frontend/tests/components/FilePreview.test.tsx`, `frontend/tests/components/answerVersions.test.tsx`, `frontend/tests/components/backups.test.tsx`, `frontend/tests/components/savedAnswers.test.tsx`, `frontend/tests/components/whyThisAnswer.test.tsx` |
+| `frontend/tests/components/pass18Ui.test.tsx` | `frontend/tests/components/ChatHeader.test.tsx`, `frontend/tests/components/adminTools.test.tsx`, `frontend/tests/components/answerNotes.test.tsx`, `frontend/tests/components/savedAnswers.test.tsx`, `frontend/tests/utils/readingMemory.test.ts` |
+| `frontend/tests/components/pass20Composer.test.tsx` | `frontend/tests/components/composerScope.test.tsx`, `frontend/tests/components/composerText.test.tsx`, `frontend/tests/components/unfinishedAnswers.test.tsx` |
+| `frontend/tests/components/pass21Bulk.test.tsx` | `frontend/tests/components/selectConversations.test.tsx` |
+| `frontend/tests/components/pass21Calibrate.test.tsx` | `frontend/tests/components/scoreReport.test.tsx` |
+| `frontend/tests/components/pass21Card.test.tsx` | `frontend/tests/components/DocumentCard.test.tsx` |
+| `frontend/tests/components/pass21Composer.test.tsx` | `frontend/tests/components/composerScope.test.tsx`, `frontend/tests/components/composerText.test.tsx` |
+| `frontend/tests/components/pass21Recheck.test.tsx` | `frontend/tests/components/savedRecheck.test.tsx` |
+| `frontend/tests/components/pass21SelfCheck.test.tsx` | `frontend/tests/components/selfCheck.test.tsx` |
+| `frontend/tests/components/pass21Templates.test.tsx` | `frontend/tests/components/questionTemplates.test.tsx` |
+| `frontend/tests/components/pass22Fixes.test.tsx` | `frontend/tests/components/savedRecheck.test.tsx`, `frontend/tests/components/selectConversations.test.tsx`, `frontend/tests/components/selfCheck.test.tsx`, `frontend/tests/hooks/useViewerTrail.test.ts` |
+| `frontend/tests/components/pass23Fixes.test.tsx` | `frontend/tests/components/composerText.test.tsx`, `frontend/tests/components/savedRecheck.test.tsx`, `frontend/tests/components/selectConversations.test.tsx`, `frontend/tests/components/viewerPassages.test.tsx` |
+| `frontend/tests/components/pass24Shares.test.tsx` | `frontend/tests/components/shares.test.tsx` |
+| `frontend/tests/components/pass24Workspaces.test.tsx` | `frontend/tests/components/WorkspaceBar.test.tsx` |
+| `frontend/tests/components/pass26Continue.test.tsx` | `frontend/tests/components/unfinishedAnswers.test.tsx` |
+| `frontend/tests/components/pass26CorpusOrder.test.tsx` | `frontend/tests/components/longLists.test.tsx` |
+| `frontend/tests/components/pass27Chat.test.tsx` | `frontend/tests/components/IconRail.test.tsx`, `frontend/tests/components/streamingAnswer.test.tsx`, `frontend/tests/components/threadAnnouncements.test.tsx` |
+| `frontend/tests/components/pass27Retry.test.ts` | `frontend/tests/hooks/retryRestore.test.ts` |
+| `frontend/tests/components/pass28Features.test.tsx` | `frontend/tests/components/BatchDialog.test.tsx`, `frontend/tests/components/UrlIngestForm.test.tsx`, `frontend/tests/components/VerifyDialog.test.tsx`, `frontend/tests/components/backups.test.tsx`, `frontend/tests/hooks/useCommands.test.ts`, `frontend/tests/utils/folderFiles.test.ts` |
+| `frontend/tests/components/pass28Fixes.test.tsx` | `frontend/tests/components/FeedbackPanel.test.tsx`, `frontend/tests/components/ToastRow.test.tsx`, `frontend/tests/components/TracesPanel.test.tsx`, `frontend/tests/components/adminTools.test.tsx`, `frontend/tests/components/backups.test.tsx`, `frontend/tests/components/moveServer.test.tsx`, `frontend/tests/hooks/appHooks.test.tsx` |
+| `frontend/tests/components/pass28Span.test.tsx` | `frontend/tests/components/otherWorkspaces.test.tsx`, `frontend/tests/hooks/unchangedListing.test.ts` |
+| `frontend/tests/components/pass30Warming.test.tsx` | `frontend/tests/components/ServerNotices.test.tsx`, `frontend/tests/components/otherTabAnswer.test.tsx` |
+| `frontend/tests/components/pass31OtherTab.test.tsx` | `frontend/tests/components/SearchPanel.test.tsx`, `frontend/tests/components/otherTabAnswer.test.tsx` |
+| `frontend/tests/components/pass33Fixes.test.tsx` | `frontend/tests/api/requestErrors.test.ts`, `frontend/tests/api/sse.test.ts`, `frontend/tests/components/collected.test.tsx`, `frontend/tests/components/originalPreview.test.tsx` |
+| `frontend/tests/components/pass33Inert.test.tsx` | `frontend/tests/hooks/useDialog.test.tsx` |
+| `frontend/tests/components/pass33LiveText.test.tsx` | `frontend/tests/components/streamingAnswer.test.tsx` |
+| `frontend/tests/components/pass33Viewer.test.tsx` | `frontend/tests/components/viewerWorkspace.test.tsx` |
+| `frontend/tests/components/pass34Fixes.test.tsx` | `frontend/tests/components/BatchDialog.test.tsx`, `frontend/tests/components/VerifyDialog.test.tsx`, `frontend/tests/components/originalPreview.test.tsx`, `frontend/tests/components/viewerOutline.test.tsx`, `frontend/tests/hooks/usePanelList.test.ts`, `frontend/tests/utils/readingMemory.test.ts` |
+| `frontend/tests/components/pass35Fixes.test.tsx` | `frontend/tests/components/BatchDialog.test.tsx`, `frontend/tests/components/CommandPalette.test.tsx`, `frontend/tests/hooks/workspaceAccess.test.ts`, `frontend/tests/utils/pool.test.ts` |
+| `frontend/tests/components/pass36Fixes.test.tsx` | `frontend/tests/api/requestErrors.test.ts`, `frontend/tests/components/VerifyDialog.test.tsx`, `frontend/tests/hooks/useCommands.test.ts`, `frontend/tests/utils/stateLabels.test.ts` |
+| `frontend/tests/components/pass37Fixes.test.tsx` | `frontend/tests/components/ChatHeader.test.tsx`, `frontend/tests/components/shares.test.tsx`, `frontend/tests/hooks/traceCache.test.ts` |
+| `frontend/tests/components/pass37LowFixes.test.tsx` | `frontend/tests/api/sse.test.ts`, `frontend/tests/hooks/streamHandlers.test.ts`, `frontend/tests/hooks/traceCache.test.ts`, `frontend/tests/hooks/usePanelList.test.ts` |
+| `frontend/tests/components/pass38Fixes.test.tsx` | `frontend/tests/components/otherWorkspaces.test.tsx`, `frontend/tests/hooks/traceCache.test.ts`, `frontend/tests/hooks/useDialog.test.tsx`, `frontend/tests/hooks/useLinks.test.ts`, `frontend/tests/utils/stateLabels.test.ts` |
+| `frontend/tests/components/pass39Thread.test.tsx` | `frontend/tests/components/threadScroll.test.tsx` |
+| `frontend/tests/components/pass40Fixes.test.tsx` | `frontend/tests/components/askingAgain.test.tsx`, `frontend/tests/components/longLists.test.tsx` |
+| `frontend/tests/components/pass42Extraction.test.tsx` | `frontend/tests/components/ExtractionDialog.test.tsx` |
+| `frontend/tests/components/pass42Features.test.tsx` | `frontend/tests/components/VersionHistory.test.tsx`, `frontend/tests/components/duplicateCopies.test.tsx` |
+| `frontend/tests/components/pass42PdfQuote.test.tsx` | `frontend/tests/components/PdfQuotePane.test.tsx` |
+| `frontend/tests/components/pass42ViewerFallback.test.tsx` | `frontend/tests/components/quotePaneFallback.test.tsx` |
+| `frontend/tests/components/pass42ViewerTarget.test.tsx` | `frontend/tests/components/quotePaneTarget.test.tsx` |
+| `frontend/tests/components/pass43Extraction.test.tsx` | `frontend/tests/components/ExtractionDialog.test.tsx` |
+| `frontend/tests/components/pass43PdfLoad.test.tsx` | `frontend/tests/components/pdfLoadRetry.test.tsx` |
+| `frontend/tests/components/pass46Fixes.test.tsx` | `frontend/tests/components/BatchDialog.test.tsx`, `frontend/tests/components/SearchPanel.test.tsx`, `frontend/tests/components/ServerActivity.test.tsx`, `frontend/tests/components/TracesPanel.test.tsx`, `frontend/tests/components/backups.test.tsx`, `frontend/tests/components/collected.test.tsx`, `frontend/tests/components/composerText.test.tsx`, `frontend/tests/components/dialogJobs.test.tsx`, `frontend/tests/components/savedRecheck.test.tsx`, `frontend/tests/components/selectConversations.test.tsx`, `frontend/tests/components/threadScroll.test.tsx`, `frontend/tests/components/whyThisAnswer.test.tsx` |
+| `frontend/tests/components/pass46Focus.test.tsx` | `frontend/tests/components/cancelledDelete.test.tsx`, `frontend/tests/components/savedAnswers.test.tsx` |
+| `frontend/tests/components/pass47Fixes.test.tsx` | `frontend/tests/components/CitationCard.test.tsx`, `frontend/tests/components/ConfirmInline.test.tsx`, `frontend/tests/components/ServerActivity.test.tsx`, `frontend/tests/components/VerifyDialog.test.tsx`, `frontend/tests/components/backups.test.tsx`, `frontend/tests/components/composerText.test.tsx`, `frontend/tests/components/dialogJobs.test.tsx`, `frontend/tests/components/shares.test.tsx`, `frontend/tests/components/unfinishedAnswers.test.tsx`, `frontend/tests/components/viewerPassages.test.tsx` |
+| `frontend/tests/components/pass47Pdf.test.tsx` | `frontend/tests/components/pdfSecondQuote.test.tsx` |
+| `frontend/tests/components/pass49Calculation.test.tsx` | `frontend/tests/components/calculatedAnswer.test.tsx` |
+| `frontend/tests/hooks/pass14.test.ts` | `frontend/tests/hooks/askScope.test.ts`, `frontend/tests/hooks/importConversations.test.ts` |
+| `frontend/tests/hooks/pass14Store.test.ts` | `frontend/tests/hooks/listingBeforeHistory.test.ts` |
+| `frontend/tests/hooks/pass18Continue.test.ts` | `frontend/tests/hooks/continueAnswer.test.ts` |
+| `frontend/tests/hooks/pass18Trash.test.ts` | `frontend/tests/hooks/trashedConversations.test.ts` |
+| `frontend/tests/hooks/pass20Continue.test.ts` | `frontend/tests/hooks/continueAnswer.test.ts`, `frontend/tests/hooks/regenerate.test.ts` |
+| `frontend/tests/hooks/pass21Continue.test.ts` | `frontend/tests/hooks/continueAnswer.test.ts` |
+| `frontend/tests/hooks/pass21LeaveGuard.test.ts` | `frontend/tests/hooks/useLeaveGuard.test.ts` |
+| `frontend/tests/hooks/pass21Links.test.ts` | `frontend/tests/hooks/useLinks.test.ts` |
+| `frontend/tests/hooks/pass21Store.test.ts` | `frontend/tests/hooks/chatStoreTabs.test.ts` |
+| `frontend/tests/hooks/pass21ViewerTrail.test.ts` | `frontend/tests/hooks/useViewerTrail.test.ts` |
+| `frontend/tests/hooks/pass22Features.test.tsx` | `frontend/tests/components/otherTabAnswer.test.tsx`, `frontend/tests/components/questionTemplates.test.tsx`, `frontend/tests/hooks/useSavedAnswerWatch.test.tsx` |
+| `frontend/tests/hooks/pass23Merge.test.ts` | `frontend/tests/hooks/otherTabMerge.test.ts` |
+| `frontend/tests/hooks/pass23Watch.test.tsx` | `frontend/tests/hooks/useSavedAnswerWatch.test.tsx` |
+| `frontend/tests/hooks/pass25Shares.test.ts` | `frontend/tests/hooks/useShares.test.ts` |
+| `frontend/tests/hooks/pass26Store.test.ts` | `frontend/tests/hooks/chatStoreRecords.test.ts` |
+| `frontend/tests/hooks/pass27Store.test.ts` | `frontend/tests/hooks/chatStoreRecords.test.ts` |
+| `frontend/tests/hooks/pass46Corpus.test.ts` | `frontend/tests/hooks/listingRaces.test.ts` |
+| `frontend/tests/hooks/pass46Load.test.ts` | `frontend/tests/hooks/reloadAfterRename.test.ts` |
+| `frontend/tests/hooks/pass46Merge.test.ts` | `frontend/tests/hooks/compactCopyMerge.test.ts` |
+| `frontend/tests/hooks/pass47Hooks.test.ts` | `frontend/tests/api/apiKeyStorage.test.ts`, `frontend/tests/api/requestErrors.test.ts`, `frontend/tests/hooks/saveWarnings.test.ts`, `frontend/tests/hooks/useSavedAnswerWatch.test.tsx`, `frontend/tests/hooks/workspaceAccess.test.ts` |
+| `frontend/tests/hooks/pass47Tabs.test.ts` | `frontend/tests/hooks/compactCopyMerge.test.ts`, `frontend/tests/hooks/listingRaces.test.ts`, `frontend/tests/hooks/useScopePresets.test.ts` |
+| `frontend/tests/pass46App.test.tsx` | `frontend/tests/AppNotices.test.tsx`, `frontend/tests/AppSavedScopes.test.tsx` |
+| `frontend/tests/styles/pass46Panels.test.ts` | `frontend/tests/styles/darkPanels.test.ts` |
+| `frontend/tests/utils/pass11.test.ts` | `frontend/tests/utils/exportAnswers.test.ts`, `frontend/tests/utils/folderFiles.test.ts`, `frontend/tests/utils/ingestNotes.test.ts`, `frontend/tests/utils/narrowing.test.ts`, `frontend/tests/utils/usage.test.ts` |
+| `frontend/tests/utils/pass12.test.ts` | `frontend/tests/hooks/savedAnswerStorage.test.ts`, `frontend/tests/utils/conversationList.test.ts`, `frontend/tests/utils/dates.test.ts`, `frontend/tests/utils/narrowing.test.ts`, `frontend/tests/utils/searchFilters.test.ts`, `frontend/tests/utils/snippet.test.ts`, `frontend/tests/utils/tags.test.ts`, `frontend/tests/utils/uploadValidation.test.ts` |
+| `frontend/tests/utils/pass13.test.ts` | `frontend/tests/hooks/savedAnswerStorage.test.ts`, `frontend/tests/utils/csv.test.ts`, `frontend/tests/utils/ingestNotes.test.ts`, `frontend/tests/utils/narrowing.test.ts`, `frontend/tests/utils/questions.test.ts`, `frontend/tests/utils/searchFilters.test.ts` |
+| `frontend/tests/utils/pass14Features.test.ts` | `frontend/tests/utils/citationFreshness.test.ts`, `frontend/tests/utils/exportAnswers.test.ts`, `frontend/tests/utils/ingestNotes.test.ts`, `frontend/tests/utils/scopePresets.test.ts` |
+| `frontend/tests/utils/pass15.test.ts` | `frontend/tests/hooks/storedConversations.test.ts`, `frontend/tests/utils/answerVersions.test.ts`, `frontend/tests/utils/conversationList.test.ts`, `frontend/tests/utils/deepLink.test.ts`, `frontend/tests/utils/find.test.ts`, `frontend/tests/utils/review.test.ts`, `frontend/tests/utils/uploadValidation.test.ts`, `frontend/tests/utils/usage.test.ts` |
+| `frontend/tests/utils/pass16.test.ts` | `frontend/tests/hooks/storedConversations.test.ts`, `frontend/tests/utils/answerVersions.test.ts`, `frontend/tests/utils/deepLink.test.ts`, `frontend/tests/utils/ingestNotes.test.ts` |
+| `frontend/tests/utils/pass20.test.ts` | `frontend/tests/hooks/chatStoreTabs.test.ts`, `frontend/tests/utils/answerVersions.test.ts`, `frontend/tests/utils/deepLink.test.ts`, `frontend/tests/utils/review.test.ts` |
+| `frontend/tests/utils/pass20History.test.ts` | `frontend/tests/utils/historyBackup.test.ts` |
+| `frontend/tests/utils/pass21Trash.test.ts` | `frontend/tests/utils/trash.test.ts` |
+| `frontend/tests/utils/pass24Keys.test.ts` | `frontend/tests/utils/keyAccess.test.ts` |
+| `frontend/tests/utils/pass42PdfQuote.test.ts` | `frontend/tests/utils/pdfQuote.test.ts` |
+| `frontend/tests/utils/pass42SectionDiff.test.ts` | `frontend/tests/utils/textDiff.test.ts` |
+| `frontend/tests/utils/pass45.test.ts` | `frontend/tests/utils/extraction.test.ts`, `frontend/tests/utils/textDiff.test.ts` |
+| `frontend/tests/utils/pass46.test.ts` | `frontend/tests/utils/collected.test.ts`, `frontend/tests/utils/exportAnswers.test.ts` |
+| `frontend/tests/utils/pass53.test.ts` | `frontend/tests/utils/csv.test.ts`, `frontend/tests/utils/dates.test.ts`, `frontend/tests/utils/exportAnswers.test.ts`, `frontend/tests/utils/relativeTime.test.ts` |
