@@ -39,7 +39,7 @@ const big = () => new File([new Uint8Array(UPLOAD_PROGRESS_MIN_BYTES)], 'big.txt
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('pass 26: upload progress', () => {
+describe('upload progress', () => {
   it('reports the bytes sent of a large file, and answers as an upload does', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXhr);
     const sent = vi.fn();
@@ -74,7 +74,7 @@ describe('pass 26: upload progress', () => {
   });
 });
 
-describe('pass 33: uploads and job polls', () => {
+describe('uploads and job polls', () => {
   it('settles an upload the server answered with no content', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXhr);
     const result = api.uploadDocument(big(), undefined, undefined, undefined, vi.fn());

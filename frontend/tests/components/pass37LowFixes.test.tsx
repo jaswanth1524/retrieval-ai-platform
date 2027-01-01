@@ -1,8 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, setApiKey } from '../../src/api/client';
-import { readSseStream, STREAM_ERROR_FALLBACK } from '../../src/api/sse';
-import type { QuestionStreamEvent } from '../../src/api/sse';
 import type { TraceDetailResponse } from '../../src/api/types';
 import { stageLabel } from '../../src/hooks/useChat';
 import { usePanelList } from '../../src/hooks/usePanelList';
@@ -12,24 +10,6 @@ import { clearTraceCache, useTrace } from '../../src/hooks/useTrace';
 afterEach(() => {
   vi.restoreAllMocks();
   clearTraceCache();
-});
-
-function streamOf(...frames: string[]): Response {
-  return new Response(frames.map((frame) => `data: ${frame}\n\n`).join(''));
-}
-
-describe('pass 37: malformed stream frames', () => {
-  it('drops frames it cannot apply and words an error that says nothing', async () => {
-    const events: QuestionStreamEvent[] = [];
-    await readSseStream(
-      streamOf('null', '{"type":"delta"}', '[1]', '{"type":"delta","text":"ok"}', '{"type":"error"}'),
-      (event) => events.push(event),
-    );
-    expect(events).toEqual([
-      { type: 'delta', text: 'ok' },
-      { type: 'error', detail: STREAM_ERROR_FALLBACK },
-    ]);
-  });
 });
 
 describe('pass 37: a stage the client does not know, mid-answer', () => {

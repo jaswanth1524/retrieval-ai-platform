@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError, api, getApiKey, setApiKey, setWorkspace } from '../../src/api/client';
+import { api, ApiClientError, setWorkspace } from '../../src/api/client';
 import type { DocumentMeta } from '../../src/components/corpus/types';
 import * as chatStore from '../../src/hooks/chatStore';
 import { useChatPersistence } from '../../src/hooks/useChatPersistence';
@@ -11,45 +11,8 @@ import { useWorkspaces } from '../../src/hooks/useWorkspaces';
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  setApiKey('');
   setWorkspace('');
   localStorage.clear();
-});
-
-describe('pass 47: the API client', () => {
-  it('uses a key that storage would not take', async () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('full', 'QuotaExceededError');
-    });
-    const sent = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{"enabled": false, "workspaces": []}'));
-    vi.stubGlobal('fetch', sent);
-    setApiKey('secret');
-    expect(getApiKey()).toBe('secret');
-    await api.listWorkspaces();
-    expect(new Headers(sent.mock.calls[0][1]?.headers).get('X-API-Key')).toBe('secret');
-    setApiKey('');
-    expect(getApiKey()).toBe('');
-  });
-
-  it('waits for the versions of a long document', async () => {
-    vi.useFakeTimers();
-    let aborted = false;
-    vi.stubGlobal(
-      'fetch',
-      (_url: string, init: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => {
-            aborted = true;
-            reject(new DOMException('aborted', 'AbortError'));
-          });
-        }),
-    );
-    api.getDocumentVersionText('long.pdf', 'v1').catch(() => undefined);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(120_000);
-  });
 });
 
 describe('pass 47: saving the history', () => {

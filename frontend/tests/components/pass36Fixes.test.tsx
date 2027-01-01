@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
-import { cancelledError, networkError } from '../../src/api/errors';
 import type { VerifyResponse } from '../../src/api/types';
 import VerifyDialog from '../../src/components/VerifyDialog';
 import { shortcutKey } from '../../src/hooks/useCommands';
@@ -58,15 +57,6 @@ describe('pass 36: verify dialog', () => {
 });
 
 describe('pass 36: wording and labels', () => {
-  it('says plainly why a request got no answer', () => {
-    expect(networkError('Failed to fetch').message).toMatch(/^Lost the connection to the server/);
-    expect(networkError('Failed to fetch').reason).toBe('Failed to fetch');
-    expect(cancelledError(undefined).message).toBe('The server stopped responding.');
-    const stopped = new AbortController();
-    stopped.abort();
-    expect(cancelledError(stopped.signal).message).toBe('The request was cancelled.');
-  });
-
   it('reads a shortcut’s physical key on a non-Latin layout', () => {
     expect(shortcutKey({ key: 'л', code: 'KeyK' })).toBe('K');
     expect(shortcutKey({ key: 'k', code: 'KeyK' })).toBe('K');

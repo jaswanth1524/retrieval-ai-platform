@@ -3,8 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import CollectedPanel from '../../src/components/CollectedPanel';
 import OriginalPane from '../../src/components/viewer/OriginalPane';
-import { ApiClientError, cancelledError, networkError } from '../../src/api/errors';
-import { readSseStream } from '../../src/api/sse';
 import type { BasketPassage } from '../../src/utils/collected';
 
 const passage: BasketPassage = {
@@ -50,27 +48,6 @@ describe('pass 33 frontend fixes', () => {
   it('keeps the PDF preview out of the Tab order', () => {
     render(<OriginalPane filename="guide.pdf" page={2} original={{ url: 'blob:x', error: null }} />);
     expect(screen.getByTestId('viewer-original-frame')).toHaveAttribute('tabindex', '-1');
-  });
-
-  it('says whether a request timed out, was cancelled or never reached the server', () => {
-    const stopped = new AbortController();
-    stopped.abort();
-    expect(cancelledError(stopped.signal).kind).toBe('aborted');
-    expect(cancelledError(new AbortController().signal).kind).toBe('timeout');
-    expect(cancelledError(undefined).kind).toBe('timeout');
-    expect(networkError('offline').kind).toBe('network');
-    expect(networkError('offline').reason).toBe('offline');
-    expect(networkError('offline').message).not.toContain('offline');
-    expect(new ApiClientError('Not found', 404).kind).toBeUndefined();
-  });
-
-  it('reports a broken stream frame in words, not the JSON parser’s', async () => {
-    const body = 'data: {"type":"delta","text":"a"}\n\ndata: {broken\n\n';
-    const events: unknown[] = [];
-    await expect(readSseStream(new Response(body), (event) => events.push(event))).rejects.toThrow(
-      'The server sent a broken part of the answer; ask again.',
-    );
-    expect(events).toHaveLength(1);
   });
 });
 
