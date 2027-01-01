@@ -1,4 +1,4 @@
-"""Pass 44: MULTI_HOP_RETRIEVAL, a second search for what the best passage points to."""
+"""MULTI_HOP_RETRIEVAL, a second search for what the best passage points to."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ from tests.factories import in_memory_qdrant, make_test_settings
 from tests.helpers.second_search import OneVectorEmbedder
 
 QUESTION = "Who leads the team that runs Project Kestrel?"
+
+
 PROJECT = (
     "Project Heron is the support portal. Project Kestrel is the new data warehouse. "
     "It is run by the data platform team. Project Wren is the brand refresh."

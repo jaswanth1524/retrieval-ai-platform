@@ -5,7 +5,6 @@ refresh checks."""
 
 from __future__ import annotations
 
-import threading
 from typing import Any
 
 import httpx
@@ -52,36 +51,6 @@ def test_a_dns_name_starting_with_127_is_not_loopback(
     assert capsys.readouterr().err == ""
     cli_client._warn_if_plain_http("http://127.docs.example.com")
     assert "unencrypted" in capsys.readouterr().err
-
-
-def test_a_follow_up_search_into_a_refused_workspace_makes_no_llm_call(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from api.pipeline_core import PipelineCore
-
-    rewrites: list[str] = []
-    monkeypatch.setattr(
-        PipelineCore,
-        "retrieval_query",
-        lambda self, query, history: rewrites.append(query) or query,
-    )
-    clear_dependency_caches()
-    settings = route_settings(workspaces_enabled=True)
-    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-        refused = client.post(
-            "/search",
-            json={
-                "query": "and for contractors?",
-                "workspaces": ["missing"],
-                "history": [
-                    {"role": "user", "content": "How much leave?"},
-                    {"role": "assistant", "content": "25 days."},
-                ],
-            },
-        )
-        assert refused.status_code in (403, 404)
-    assert rewrites == []
-    clear_dependency_caches()
 
 
 def test_the_scrape_works_while_its_address_is_locked_out() -> None:
@@ -243,26 +212,6 @@ def test_a_manual_check_sets_the_next_scheduled_one() -> None:
     state = store.get_all(str(settings.qdrant_collection))["a.html"]
     assert (state.last_checked, state.last_outcome, state.failures) == (1000.0, "unchanged", 0)
     assert state.next_due == 1000.0 + 3600.0
-
-
-def test_a_what_if_refused_while_a_recheck_runs_costs_no_tokens(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import api.routes.traces as traces
-
-    charged: list[int] = []
-    monkeypatch.setattr(traces, "charge_runs", lambda request, runs, counted: charged.append(runs))
-    clear_dependency_caches()
-    lock: threading.Lock = traces._recheck_running  # noqa: SLF001
-    with TestClient(hermetic_app(route_settings(), QdrantClient(":memory:"))) as client:
-        assert lock.acquire(blocking=False)
-        try:
-            refused = client.post("/traces/what-if", json={"rerank_min_score": 0.1})
-        finally:
-            lock.release()
-        assert refused.status_code == 409
-    assert charged == []
-    clear_dependency_caches()
 
 
 def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:

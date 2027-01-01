@@ -2,40 +2,6 @@
 
 from __future__ import annotations
 
-from tests.factories import make_test_settings
-from tests.helpers.answers import (
-    retrieved_chunk,
-    scored_chunk,
-)
-
-
-def test_explain_judges_a_file_by_the_passage_that_got_furthest() -> None:
-    from api.explain import explain
-    from api.pipeline import RetrievalPhase
-
-    settings = make_test_settings(rerank_min_score=0.3, rerank_top_k=2, rerank_candidates=3)
-    # b.md's first fused passage scores under the bar; its second is returned.
-    fused = [retrieved_chunk("b1", "b.md"), retrieved_chunk("a1"), retrieved_chunk("b2", "b.md")]
-    scored = [
-        scored_chunk("a1", 0.9),
-        scored_chunk("b2", 0.7, "b.md"),
-        scored_chunk("b1", 0.1, "b.md"),
-    ]
-    phase = RetrievalPhase(
-        context_chunks=scored[:2],
-        fused_candidates=fused,
-        scored_chunks=scored,
-        embed_ms=0,
-        search_ms=0,
-        rerank_ms=0,
-    )
-    found = explain(phase, settings, filename="b.md")
-    assert (found.outcome, found.chunk_id, found.returned_rank) == ("returned", "b2", 2)
-
-    missing = explain(phase, settings, chunk_id="gone", narrowed=True)
-    assert missing.outcome == "not_retrieved" and "limited" in missing.detail
-    assert "limited" not in explain(phase, settings, chunk_id="gone").detail
-
 
 def test_answer_rows_say_when_an_answer_was_cut_and_what_it_cost() -> None:
     from eval.answer_eval import AnswerRow, answer_metrics

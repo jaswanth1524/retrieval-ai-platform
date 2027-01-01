@@ -18,6 +18,7 @@ from api.llm import ChatMessage, GenerationSlot
 from api.pipeline import RagPipeline
 from api.settings import AppSettings
 from tests.routes_http.support import hermetic_app, make_settings
+from tests.test_pipeline import make_settings as pipeline_settings
 
 BODY = {
     "query": "And for contractors?",
@@ -121,3 +122,14 @@ def test_a_client_that_leaves_is_not_searched_for(
     assert model.calls == (0 if model_is_busy else 1)
     assert slots.try_acquire()  # its place among the questions is free
     clear_dependency_caches()
+
+
+def test_the_qdrant_client_takes_its_timeout_only_when_set(monkeypatch: Any) -> None:
+    from api import qdrant_schema
+
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(qdrant_schema, "QdrantClient", lambda **kw: seen.append(kw))
+    qdrant_schema.make_qdrant_client(pipeline_settings())
+    qdrant_schema.make_qdrant_client(pipeline_settings(qdrant_timeout_seconds=30))
+    assert seen[0]["timeout"] is None
+    assert seen[1]["timeout"] == 30

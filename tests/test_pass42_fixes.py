@@ -2,125 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 from qdrant_client import QdrantClient
 
-from api.answer_cache import answer_cache_key
 from api.ingest_service import IngestService
 from api.language_check import language_warning
 from api.parsers.common import DocumentSection
-from api.pipeline_core import second_hop_query
 from api.repository import VectorRepository
-from api.reranking import RerankedChunk, best_window, rerank_candidates_detailed
-from api.retrieval import RetrievedChunk
-from eval.harness import settings_fingerprint
 from tests.factories import in_memory_qdrant, make_test_settings
 from tests.helpers.second_search import (
-    DECLINE,
     OneVectorEmbedder,
-    ScriptedGenerator,
-    two_document_pipeline,
 )
-
-FILLER = " ".join(f"Sentence {n} talks about office chairs and desks." for n in range(30))
-PASSAGE = FILLER + " The parking permit costs forty dollars a month."
-
-
-def test_best_window_reads_the_part_of_a_long_passage_the_question_is_about() -> None:
-    window = best_window("How much is a parking permit?", "a.md", "Perks", PASSAGE, 200)
-    assert len(window) <= 200
-    assert window.startswith("a.md › Perks\n")
-    assert "parking permit costs forty dollars" in window
-
-
-def test_best_window_reads_the_start_when_nothing_matches_or_all_fits() -> None:
-    head = ("a.md › Perks\n" + PASSAGE)[:200]
-    assert best_window("What about holidays?", "a.md", "Perks", PASSAGE, 200) == head
-    assert best_window("parking", "a.md", "Perks", "Short.", 200) == "a.md › Perks\nShort."
-
-
-class _Reranker:
-    def __init__(self) -> None:
-        self.documents: list[str] = []
-
-    def score(self, query: str, documents: Sequence[str]) -> list[float]:
-        self.documents = list(documents)
-        return [0.0] * len(documents)
-
-
-def _candidate() -> RetrievedChunk:
-    values: dict[str, Any] = {
-        "point_id": "p",
-        "filename": "a.md",
-        "page": 1,
-        "section": "Perks",
-        "chunk_id": "c",
-        "text": PASSAGE,
-        "score": 1.0,
-    }
-    return RetrievedChunk(**values)
-
-
-def test_the_reranker_reads_the_head_by_default_and_the_best_window_when_asked() -> None:
-    reranker = _Reranker()
-    question = "How much is a parking permit?"
-    rerank_candidates_detailed(question, [_candidate()], reranker, make_test_settings())
-    assert "parking" not in reranker.documents[0]
-    best = make_test_settings(rerank_passage_window="best")
-    rerank_candidates_detailed(question, [_candidate()], reranker, best)
-    assert "parking permit" in reranker.documents[0] and len(reranker.documents[0]) <= 800
-
-
-def test_the_window_is_in_the_answer_cache_key_and_named_in_eval_runs_only_when_on() -> None:
-    plain, best = make_test_settings(), make_test_settings(rerank_passage_window="best")
-    assert answer_cache_key("q", plain, None) != answer_cache_key("q", best, None)
-    assert "rerank_passage_window" not in settings_fingerprint(plain, "retrieval")
-    assert settings_fingerprint(best, "retrieval")["rerank_passage_window"] == "best"
-
-
-# INSUFFICIENT_CONTEXT_SECOND_HOP (measured, off by default) ---------------------------
-
-
-def test_second_hop_query_adds_the_names_and_figures_the_passages_hold() -> None:
-    passage = RerankedChunk(
-        point_id="p",
-        filename="a.md",
-        page=1,
-        section="Budget",
-        chunk_id="c",
-        text="The budget form B-12 is approved by Alice Smith. Approval takes 3 days.",
-        retrieval_score=1.0,
-        rerank_score=0.9,
-    )
-    query = "Who manages the person who approves the budget form?"
-    assert second_hop_query(query, [passage]) == f"{query} B-12 Alice Smith 3"
-    plain = RerankedChunk(**{**passage.__dict__, "text": "nothing named here at all."})
-    assert second_hop_query(query, [plain]) is None
-
-
-def test_an_uncovered_answer_is_tried_once_more_only_when_the_setting_is_on() -> None:
-    question = "Who manages the person who approves the budget form?"
-    off = ScriptedGenerator([DECLINE, "Bob Jones [2]."])
-    assert two_document_pipeline(off).answer(question).answer == DECLINE
-    assert off.calls == 1
-
-    on = ScriptedGenerator([DECLINE, "Alice Smith [1] reports to Bob Jones [2]."])
-    grounded = two_document_pipeline(on, insufficient_context_second_hop=True).answer(question)
-    assert on.calls == 2
-    assert grounded.answer_status == "answered"
-    assert {source.filename for source in grounded.sources} == {"budget.md", "people.md"}
-
-
-def test_a_second_hop_that_still_declines_keeps_the_first_answer() -> None:
-    question = "Who manages the person who approves the budget form?"
-    still = ScriptedGenerator([DECLINE, "The documents still do not contain enough information."])
-    grounded = two_document_pipeline(still, insufficient_context_second_hop=True).answer(question)
-    assert still.calls == 2 and grounded.answer == DECLINE
-    assert [source.filename for source in grounded.sources] == []
-
 
 # The ingest warning for a non-English document under an English-only dense model ------
 

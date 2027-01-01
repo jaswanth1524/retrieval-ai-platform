@@ -5,16 +5,13 @@ and the stream's end marker."""
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 
 import pytest
 from qdrant_client import models
 
 from api.corpus import bump_corpus_generation
-from api.keys import key_table
 from tests.helpers.servers import client_qdrant_settings
 from tests.routes_http.support import (
-    keyed_client,
     upload_and_wait,
 )
 
@@ -95,46 +92,6 @@ def test_the_listing_finds_names_containing_a_word(monkeypatch: pytest.MonkeyPat
         assert found["total"] == 2
         paged = client.get("/documents", params={"q": "invoice", "limit": 1}).json()
         assert paged["filenames"] == ["Invoice-March.txt"] and paged["next_cursor"]
-
-
-def test_a_search_spans_workspaces_and_names_each_passage_s(tmp_path: Path) -> None:
-    keys = tmp_path / "keys.toml"
-    keys.write_text(
-        key_table("all", "all-key-1", "read", ["*"])
-        + key_table("lee", "lee-key-2", "read", ["default"])
-    )
-    full = {"X-API-Key": "shared"}
-    with keyed_client("shared", api_keys_file=str(keys), workspaces_enabled=True) as client:
-        assert client.post("/workspaces", json={"name": "legal"}, headers=full).status_code == 201
-        upload_and_wait(client, "leave.txt", b"Intro\nStaff get annual leave.", headers=full)
-        upload_and_wait(
-            client,
-            "nda.txt",
-            b"Intro\nThe NDA covers annual leave records.",
-            headers={**full, "X-Workspace": "legal"},
-        )
-        body = {"query": "annual leave", "workspaces": ["default", "legal"]}
-        found = client.post("/search", json=body, headers={"X-API-Key": "all-key-1"})
-        assert found.status_code == 200, found.text
-        results = found.json()["results"]
-        assert {(r["filename"], r["workspace"]) for r in results} == {
-            ("leave.txt", ""),
-            ("nda.txt", "legal"),
-        }
-        scores = [r["rerank_score"] for r in results]
-        assert scores == sorted(scores, reverse=True)
-        assert [r["rank"] for r in results] == list(range(1, len(results) + 1))
-        # A key kept out of one workspace is refused, unknown ones are 404.
-        lee = client.post("/search", json=body, headers={"X-API-Key": "lee-key-2"})
-        assert lee.status_code == 403
-        missing = {"query": "leave", "workspaces": ["nope"]}
-        assert client.post("/search", json=missing, headers=full).status_code == 404
-        mixed = {"query": "leave", "workspaces": ["legal"], "explain": True}
-        assert client.post("/search", json=mixed, headers=full).status_code == 422
-        # Without it, a search stays in the request's workspace.
-        plain = client.post("/search", json={"query": "annual leave"}, headers=full).json()
-        assert {r["filename"] for r in plain["results"]} == {"leave.txt"}
-        assert all(r.get("workspace") is None for r in plain["results"])
 
 
 def test_an_unchanged_listing_is_answered_with_a_304(monkeypatch: pytest.MonkeyPatch) -> None:

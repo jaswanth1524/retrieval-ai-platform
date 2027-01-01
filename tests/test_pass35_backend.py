@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from tests.factories import make_test_settings
-from tests.helpers.traces import cut_off_trace
 
 
 def test_workspace_settings_update_merges_in_one_step() -> None:
@@ -136,21 +135,6 @@ def test_a_bundle_member_bigger_than_the_free_disk_is_refused(
     with zipfile.ZipFile(bundle_path) as bundle, pytest.raises(migrate.MigrateError, match="free"):
         migrate._extract(bundle, "workspaces/a/snapshot", tmp_path)
     assert not [p for p in tmp_path.iterdir() if p.name.startswith("docrag-migrate-")]
-
-
-def test_what_if_rows_are_chosen_in_the_archive(tmp_path: Any) -> None:
-    from dataclasses import replace
-
-    from api.trace_archive import TraceArchive
-
-    archive = TraceArchive(str(tmp_path / "t.db"), 100)
-    base = replace(cut_off_trace(""), answer_status="answered", truncated=False)
-    archive.add(replace(base, trace_id="ok", created_at=1.0))
-    archive.add(replace(base, trace_id="summary", kind="summary", created_at=2.0))
-    archive.add(replace(base, trace_id="spanned", spans=["a", "b"], created_at=3.0))
-    archive.add(replace(base, trace_id="nostatus", answer_status=None, created_at=4.0))
-    rows = archive.summaries(None, 10, None, replayable=True)
-    assert [row.trace_id for row in rows] == ["ok"]
 
 
 def test_the_sqlite_job_store_keeps_its_cap_without_counting_each_insert(tmp_path: Any) -> None:

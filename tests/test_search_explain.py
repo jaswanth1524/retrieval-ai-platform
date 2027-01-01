@@ -1,14 +1,11 @@
-"""Pass 17: answer-path fixes."""
+"""Explaining a search: where an expected passage was lost."""
 
 from __future__ import annotations
 
 from qdrant_client import QdrantClient
 
 from tests.factories import make_test_settings
-from tests.helpers.answers import (
-    retrieved_chunk,
-    scored_chunk,
-)
+from tests.helpers.answers import retrieved_chunk, scored_chunk
 
 
 def test_a_search_explains_where_an_expected_passage_was_lost() -> None:
@@ -73,3 +70,31 @@ def test_search_explain_reports_leg_ranks_and_the_explanation_over_http() -> Non
         assert asked["explanation"]["outcome"] == "returned"
         assert asked["results"][0]["dense_rank"] == 1
     clear_dependency_caches()
+
+
+def test_explain_judges_a_file_by_the_passage_that_got_furthest() -> None:
+    from api.explain import explain
+    from api.pipeline import RetrievalPhase
+
+    settings = make_test_settings(rerank_min_score=0.3, rerank_top_k=2, rerank_candidates=3)
+    # b.md's first fused passage scores under the bar; its second is returned.
+    fused = [retrieved_chunk("b1", "b.md"), retrieved_chunk("a1"), retrieved_chunk("b2", "b.md")]
+    scored = [
+        scored_chunk("a1", 0.9),
+        scored_chunk("b2", 0.7, "b.md"),
+        scored_chunk("b1", 0.1, "b.md"),
+    ]
+    phase = RetrievalPhase(
+        context_chunks=scored[:2],
+        fused_candidates=fused,
+        scored_chunks=scored,
+        embed_ms=0,
+        search_ms=0,
+        rerank_ms=0,
+    )
+    found = explain(phase, settings, filename="b.md")
+    assert (found.outcome, found.chunk_id, found.returned_rank) == ("returned", "b2", 2)
+
+    missing = explain(phase, settings, chunk_id="gone", narrowed=True)
+    assert missing.outcome == "not_retrieved" and "limited" in missing.detail
+    assert "limited" not in explain(phase, settings, chunk_id="gone").detail

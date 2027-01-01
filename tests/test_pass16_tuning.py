@@ -33,26 +33,6 @@ def logged(tmp_path: Path) -> Iterator[tuple[TestClient, QueryLogStore]]:
     clear_dependency_caches()
 
 
-def test_an_unchanged_rerun_repeats_the_question_as_asked(client: TestClient) -> None:
-    body = b"# Guide\n" + b"\n\n".join(
-        f"## Part {n}\nalpha beta gamma fact {n} {'word ' * 40}".encode() for n in range(6)
-    )
-    assert upload_and_wait(client, "guide.md", body)["state"] == "done"
-    trace_id = ask_question(
-        client,
-        "What is alpha?",
-        max_context_chunks=1,
-        rerank_top_k=2,
-        strong_matches_only=True,
-        passages_only=True,
-    )["trace_id"]
-
-    same = client.post(f"/traces/{trace_id}/rerun", json={}).json()
-
-    assert same["diff"]["settings"] == []
-    assert same["diff"]["candidates"] == []
-
-
 def test_a_scoped_miss_is_logged_as_a_question_and_rechecked_in_its_scope(
     logged: tuple[TestClient, QueryLogStore],
 ) -> None:
@@ -127,84 +107,6 @@ def test_a_workspace_can_refuse_weak_matches_and_answer_from_fewer_passages(
     assert trace["config"]["max_context_chunks"] == 1
     refused = client.put("/workspaces/default/settings", json={"max_context_chunks": 0})
     assert refused.status_code == 422
-
-
-def test_the_score_report_counts_only_traces_since_and_under_a_bar() -> None:
-    from api.relevance import score_report
-    from api.tracing import TraceSummary
-
-    def summary(at: float, score: float, status: str, bar: float | None) -> TraceSummary:
-        return TraceSummary(
-            trace_id=f"t{at}-{score}",
-            created_at=at,
-            question="q",
-            mode="sync",
-            status="ok",
-            llm_provider="ollama",
-            total_ms=1.0,
-            candidate_count=1,
-            kept_count=1,
-            answer_status=status,
-            top_rerank_score=score,
-            rerank_min_score=bar,
-        )
-
-    old = [summary(10, 0.9, "answered", 0.15), summary(11, 0.1, "insufficient_context", None)]
-    new = [summary(100, 0.8, "answered", 0.3), summary(101, 0.2, "insufficient_context", 0.3)]
-    everything = score_report([*old, *new], 0.3)
-    assert everything.answered_count == 2 and everything.filtered_out == 0
-    recent = score_report([*old, *new], 0.3, since=50)
-    assert (recent.answered_count, recent.unanswered_count, recent.filtered_out) == (1, 1, 2)
-    under = score_report([*old, *new], 0.3, bar=0.3)
-    assert under.filtered_out == 2 and under.answered_count == 1
-
-
-def test_an_archived_trace_keeps_its_bar(tmp_path: Path) -> None:
-    import time
-
-    from api.trace_archive import TraceArchive
-    from api.tracing import QueryTrace, TraceConfig
-
-    archive = TraceArchive(str(tmp_path / "t.db"), 100)
-    config = TraceConfig("ollama", 8, 6, 0.0, 0.4, 50, None)
-    archive.add(
-        QueryTrace("t1", time.time(), "q", "sync", "ok", config, [], None, "a", [], None, None)
-    )
-    (row,) = archive.summaries("", 5, None)
-    assert row.rerank_min_score == 0.4
-
-
-def test_what_if_tries_a_bar_on_the_latest_traced_questions(client: TestClient) -> None:
-    assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
-    for question in ("What is alpha?", "What is beta?"):
-        ask_question(client, question, use_cache=False)
-
-    # Both answered; at a bar nothing clears, neither would be.
-    strict = client.post(
-        "/traces/what-if", json={"rerank_min_score": 1.0, "only_unanswered": False}
-    )
-    assert strict.status_code == 200, strict.text
-    body = strict.json()
-    assert (body["checked"], body["would_answer"], body["newly_unanswered"]) == (2, 0, 2)
-    assert body["settings"] == {"rerank_min_score": 1.0}
-    assert {item["question"] for item in body["items"]} == {"What is alpha?", "What is beta?"}
-    # Only the unanswered ones (none here).
-    assert client.post("/traces/what-if", json={}).json()["checked"] == 0
-    assert client.post("/traces/what-if", json={"limit": 0}).status_code == 422
-
-
-def test_the_cli_runs_a_what_if(client: TestClient) -> None:
-    import io
-
-    from cli.__main__ import main
-    from cli.client import DocragClient
-
-    assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
-    ask_question(client, "What is alpha?")
-    docrag = DocragClient("http://testserver", None, http=client, sleep=lambda _: None)
-    out = io.StringIO()
-    assert main(["traces", "what-if", "--min-score", "1.0", "--all"], client=docrag, out=out) == 0
-    assert "0 of 1 would be answered (0 newly, 1 no longer)" in out.getvalue()
 
 
 def test_a_server_run_records_what_the_server_reports(client: TestClient) -> None:

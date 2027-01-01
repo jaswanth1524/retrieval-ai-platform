@@ -142,3 +142,37 @@ def test_the_report_diff_and_recheck_routes(tmp_path: Path) -> None:
         # Asked twice, searched once; the document now answers it.
         assert body["checked"] == 1 and body["covered_now"] == 1
         assert body["items"][0]["top_filename"] == "g.txt"
+
+
+def test_a_streamed_no_context_answer_reports_weak_matches_like_the_sync_route() -> None:
+    from fastapi.testclient import TestClient
+    from qdrant_client import QdrantClient
+
+    from api.dependencies import clear_dependency_caches
+    from tests.helpers.answers import sse_events
+    from tests.routes_http.support import hermetic_app, upload_and_wait
+    from tests.routes_http.support import make_settings as route_settings
+
+    clear_dependency_caches()
+    app = hermetic_app(route_settings(rerank_min_score=0.99), QdrantClient(":memory:"))
+    with TestClient(app) as client:
+        assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
+        events = sse_events(client.post("/questions/stream", json={"question": "zzz?"}).text)
+        done = next(e for e in events if e["type"] == "done")
+        sync = client.post("/questions", json={"question": "zzz?", "use_cache": False}).json()
+        assert done["answer_status"] == sync["answer_status"]
+        assert "weak_matches" in done and done["weak_matches"] == sync["weak_matches"]
+    clear_dependency_caches()
+
+
+def test_the_untuned_floor_warning_names_a_measured_bar(caplog) -> None:  # type: ignore[no-untyped-def]
+    import logging
+
+    from api.settings import AppSettings
+
+    with caplog.at_level(logging.WARNING, logger="api.settings"):
+        AppSettings(_env_file=None, reranker_model="Xenova/ms-marco-MiniLM-L-6-v2")  # type: ignore[call-arg]
+        AppSettings(_env_file=None, reranker_model="BAAI/bge-reranker-base")  # type: ignore[call-arg]
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("best bar was 0.004" in message for message in messages)
+    assert any("calibrate" in message and "bge-reranker-base" in message for message in messages)

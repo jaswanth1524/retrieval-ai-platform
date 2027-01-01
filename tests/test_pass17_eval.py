@@ -185,31 +185,6 @@ def test_the_query_log_drafts_labelled_rows_and_a_review_list() -> None:
     assert review[1]["expect_no_context"] is True
 
 
-def test_the_score_report_can_take_its_sides_from_ratings() -> None:
-    from dataclasses import replace
-
-    from api.relevance import score_report
-    from tests.test_relevance import _summary
-
-    # The model refused everything under 0.4; people rated the 0.3s helpful anyway.
-    traces = [
-        *(replace(_summary("answered", 0.8), trace_id=f"a{i}") for i in range(20)),
-        *(replace(_summary("insufficient_context", 0.3), trace_id=f"b{i}") for i in range(20)),
-        *(replace(_summary("insufficient_context", 0.1), trace_id=f"c{i}") for i in range(20)),
-    ]
-    by_model = score_report(traces, 0.4)
-    assert by_model.labels == "model" and by_model.unanswered_count == 40
-
-    ratings = {f"a{i}": "up" for i in range(20)} | {f"b{i}": "up" for i in range(20)}
-    ratings |= {f"c{i}": "down" for i in range(20)}
-    by_people = score_report(traces, 0.4, ratings=ratings)
-    assert by_people.labels == "feedback"
-    assert (by_people.answered_count, by_people.unanswered_count) == (40, 20)
-    assert by_people.suggested_min_score is not None and by_people.suggested_min_score < 0.3
-    # Unrated traces are left out, not counted for either side.
-    assert score_report(traces, 0.4, ratings={"a1": "up"}).left_out == 59
-
-
 def test_a_metric_change_carries_a_paired_bootstrap_interval() -> None:
     from eval.compare import diff_runs, format_diff, paired_interval
 

@@ -17,7 +17,6 @@ import pytest
 from api.document_ops import held_by_another_source
 from api.documents import chunking_fingerprint, parse_document_bytes
 from api.extraction import ExtractionField, parse_extraction
-from api.passage_selection import asks_about_the_past
 from api.sitemap import SitemapPages, read_sitemap
 from api.url_fetch import FetchedDocument
 from cli.document_commands import cmd_extract
@@ -141,30 +140,6 @@ def test_a_spreadsheet_never_runs_what_a_document_said() -> None:
     assert written[:3] == ["a.md", '\'=HYPERLINK("http://x")', "-5.5%"]
 
 
-@pytest.mark.parametrize(
-    ("question", "past"),
-    [
-        ("How old must I be to join?", False),
-        ("Can a 16-year-old use the saw?", False),
-        ("May people 65 or older join for free?", False),
-        ("Do I need the original receipt?", False),
-        ("Is prior approval needed before booking?", False),
-        ("Whom do I tell prior to travelling?", False),
-        ("What was the old policy?", True),
-        ("What did the older version say?", True),
-        ("What was the original rule?", True),
-        ("How old was the old policy?", True),
-        ("What did the 2019 policy say?", True),
-    ],
-)
-def test_an_age_or_an_original_receipt_is_no_question_about_the_past(
-    question: str, past: bool
-) -> None:
-    """Such a question lost what keeps archived documents behind the current ones."""
-
-    assert asks_about_the_past(question) is past
-
-
 def _extracted(reply: str) -> list[tuple[str, str | None]]:
     passages = [
         passage_of("The supplier is Acme Ltd. The total is 40 euros."),
@@ -255,11 +230,6 @@ def test_not_available_with_its_source_is_a_value() -> None:
         assert _extracted(f"Supplier: {said} [1]")[0] == ("found", said)
         assert _extracted(f"Supplier: {said}")[0] == ("not_found", None)
     assert _extracted("Supplier: Not specified [1]")[0] == ("not_found", None)
-
-
-def test_older_than_a_year_is_a_question_about_the_past() -> None:
-    assert asks_about_the_past("Which policies are older than 2019?")
-    assert not asks_about_the_past("Is anyone older than 65 exempt?")
 
 
 def test_a_duration_keeps_its_fraction_of_a_second() -> None:

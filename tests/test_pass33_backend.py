@@ -28,17 +28,6 @@ def test_a_big_import_in_one_workspace_keeps_anothers_change_history() -> None:
     assert changed_since(before, "pass33_quiet") is None
 
 
-def test_the_qdrant_client_takes_its_timeout_only_when_set(monkeypatch: Any) -> None:
-    from api import qdrant_schema
-
-    seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(qdrant_schema, "QdrantClient", lambda **kw: seen.append(kw))
-    qdrant_schema.make_qdrant_client(make_settings())
-    qdrant_schema.make_qdrant_client(make_settings(qdrant_timeout_seconds=30))
-    assert seen[0]["timeout"] is None
-    assert seen[1]["timeout"] == 30
-
-
 def test_a_rate_limit_counts_each_question_of_a_batch() -> None:
     # One token per request let a 20-question batch cost what one question does.
     from tests.routes_http.support import keyed_client

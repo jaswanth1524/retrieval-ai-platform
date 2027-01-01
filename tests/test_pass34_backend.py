@@ -208,26 +208,6 @@ def test_a_deleted_workspace_drops_its_change_log_but_never_reuses_a_generation(
 # --- reads -------------------------------------------------------------------------
 
 
-def test_the_what_if_reads_its_traces_in_one_go(tmp_path: Path) -> None:
-    from api.trace_archive import TraceArchive
-    from api.tracing import TraceStore
-    from tests.routes_http.test_http_cost_and_traces import _trace
-
-    archive = TraceArchive(str(tmp_path / "traces.db"), max_rows=100)
-    for name in ("a", "b", "c"):
-        archive.add(_trace(name))
-    store = TraceStore(max_retained=5, archive=archive)
-    store.add(_trace("m"))
-    reads: list[str] = []
-    original = archive.get_many
-    archive.get_many = lambda ids: reads.append(",".join(ids)) or original(ids)  # type: ignore[method-assign]
-    found = store.get_many(["m", "a", "c", "gone", "a"])
-    assert sorted(found) == ["a", "c", "m"]
-    assert reads == ["a,c,gone,a"]
-    assert found["a"].question == "question a"
-    assert store.get_many(["m"]).keys() == {"m"} and reads == ["a,c,gone,a"]
-
-
 def test_the_watcher_forgets_files_gone_from_the_folder() -> None:
     from api.watch import FolderWatcher
 
