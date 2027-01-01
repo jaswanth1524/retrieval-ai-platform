@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe('pass 42: the marked-quote pane failing to load', () => {
+describe('the marked-quote pane failing to load', () => {
   it('falls back to the browser viewer at the page instead of failing the dialog', async () => {
     render(
       <DocumentViewer

@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe('pass 42: the marked page waits for the cited passage', () => {
+describe('the marked page waits for the cited passage', () => {
   it('draws no page until it knows which one the passage is on', async () => {
     let resolve: (value: unknown) => void = () => {};
     vi.mocked(api.getDocumentContent).mockImplementation(

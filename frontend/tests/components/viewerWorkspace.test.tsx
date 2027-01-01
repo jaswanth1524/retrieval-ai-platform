@@ -15,7 +15,7 @@ const getContentMock = vi.mocked(api.getDocumentContent);
 
 afterEach(() => getContentMock.mockReset());
 
-describe('pass 33: the viewer and workspaces', () => {
+describe('the viewer and workspaces', () => {
   it('reads the same document and passage again from another workspace', async () => {
     getContentMock.mockImplementation(async (filename, _signal, page = {}) => ({
       filename,

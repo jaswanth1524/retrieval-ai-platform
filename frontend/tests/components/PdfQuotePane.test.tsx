@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import PdfQuotePane from '../../src/components/viewer/PdfQuotePane';
 
 const pdf = vi.hoisted(() => ({ fail: false, items: [] as string[], pageDelay: 0 }));
 
@@ -40,8 +41,6 @@ vi.mock('pdfjs-dist', () => {
   };
 });
 
-import PdfQuotePane from '../../src/components/viewer/PdfQuotePane';
-
 function blob(): Blob {
   const data = new Blob(['%PDF-1.4']);
   // jsdom's Blob has no arrayBuffer().
@@ -49,7 +48,7 @@ function blob(): Blob {
   return data;
 }
 
-describe('pass 42: the cited quote marked on the original PDF page', () => {
+describe('the cited quote marked on the original PDF page', () => {
   beforeEach(() => {
     pdf.fail = false;
     pdf.pageDelay = 0;
@@ -112,8 +111,7 @@ describe('pass 42: the cited quote marked on the original PDF page', () => {
   });
 });
 
-
-describe('pass 42: a render the viewer moved on from', () => {
+describe('a render the viewer moved on from', () => {
   it('leaves the pages to the newer render', async () => {
     pdf.fail = false;
     pdf.items = ['Flights must be booked at least', 'fourteen days ahead.'];

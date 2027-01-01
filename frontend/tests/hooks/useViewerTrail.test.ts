@@ -12,7 +12,7 @@ function useHarness() {
 
 const place = (chunkId: string): SourceView => ({ filename: 'a.txt', chunkId });
 
-describe('pass 21: back and forward in the viewer', () => {
+describe('back and forward in the viewer', () => {
   it('goes back through the passages opened, and forward again', () => {
     const { result } = renderHook(useHarness);
     act(() => result.current.setView(place('c1')));
@@ -40,5 +40,27 @@ describe('pass 21: back and forward in the viewer', () => {
     act(() => result.current.setView(null));
     act(() => result.current.setView(place('c3')));
     expect(result.current.trail.back).toBeUndefined();
+  });
+});
+
+describe('two Backs at once', () => {
+  it('two Backs in a row land two places back', () => {
+    const { result } = renderHook(() => {
+      const [view, setView] = useState<SourceView | null>(null);
+      return { view, setView, trail: useViewerTrail(view, setView) };
+    });
+    const place = (chunkId: string): SourceView => ({ filename: 'a.txt', chunkId });
+    act(() => result.current.setView(place('c1')));
+    act(() => result.current.setView(place('c2')));
+    act(() => result.current.setView(place('c3')));
+    act(() => {
+      result.current.trail.back?.();
+      result.current.trail.back?.();
+    });
+    expect(result.current.view?.chunkId).toBe('c1');
+    act(() => result.current.trail.forward?.());
+    expect(result.current.view?.chunkId).toBe('c2');
+    act(() => result.current.trail.forward?.());
+    expect(result.current.view?.chunkId).toBe('c3');
   });
 });

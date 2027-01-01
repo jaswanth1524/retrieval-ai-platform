@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import PdfQuotePane from '../../src/components/viewer/PdfQuotePane';
 
 // pdf.js whose first load fails (a chunk that couldn't be fetched), the next works.
 const load = vi.hoisted(() => ({ calls: 0 }));
@@ -38,15 +39,13 @@ vi.mock('pdfjs-dist', () => {
   };
 });
 
-import PdfQuotePane from '../../src/components/viewer/PdfQuotePane';
-
 function blob(): Blob {
   const data = new Blob(['%PDF-1.4']);
   Object.defineProperty(data, 'arrayBuffer', { value: async () => new ArrayBuffer(8) });
   return data;
 }
 
-describe('pass 43: a failed pdf.js load is tried again', () => {
+describe('a failed pdf.js load is tried again', () => {
   it('reads the next PDF after one load failed', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const first = vi.fn();

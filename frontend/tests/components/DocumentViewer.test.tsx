@@ -604,7 +604,7 @@ describe('DocumentViewer find', () => {
   });
 });
 
-describe('pass 22: stepping through the passages opened', () => {
+describe('stepping through the passages opened', () => {
   it('keeps focus in the viewer when the button pressed has nowhere further to go', async () => {
     getContentMock.mockResolvedValue(CONTENT);
     const onBack = vi.fn();
@@ -623,7 +623,7 @@ describe('pass 22: stepping through the passages opened', () => {
   });
 });
 
-describe('pass 34: a load cut off by a jump', () => {
+describe('a load cut off by a jump', () => {
   it('leaves the load buttons usable after a jump to another passage mid-load', async () => {
     const chunks = Array.from({ length: 200 }, (_, i) => makeChunk(i));
     const paged = servePaged(chunks);

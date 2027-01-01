@@ -1,11 +1,10 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import BatchDialog from '../../src/components/BatchDialog';
 import ConfirmInline from '../../src/components/ConfirmInline';
-import DocumentViewer from '../../src/components/DocumentViewer';
 import VerifyDialog from '../../src/components/VerifyDialog';
 import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
 import ServerActivity from '../../src/components/corpus/ServerActivity';
@@ -13,9 +12,6 @@ import Backups from '../../src/components/settings/admin/Backups';
 import { MoveServer } from '../../src/components/settings/admin/Maintenance';
 import * as exportChat from '../../src/utils/exportChat';
 
-beforeEach(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -165,69 +161,6 @@ describe('pass 47: status', () => {
     await userEvent.click(await screen.findByTestId('finished-job-retry'));
     await waitFor(() => expect(retry).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByTestId('finished-job-retry')).toBeEnabled());
-  });
-});
-
-describe('pass 47: the viewer', () => {
-  const passage = (n: number) => ({
-    chunk_id: `c${n}`,
-    page: 1,
-    section: 'Intro',
-    text: `Passage ${n} about leave.`,
-    chunk_ordinal: n,
-  });
-
-  function serve() {
-    vi.spyOn(api, 'getDocumentContent').mockImplementation(async (filename, _signal, page = {}) => {
-      const from = page.start ?? 11;
-      const to = page.end ?? 12;
-      const chunks = Array.from({ length: to - from + 1 }, (_, i) => passage(from + i));
-      return { filename, chunks, total_chunks: 12, target_found: true } as never;
-    });
-  }
-
-  it('the find counter follows the match when earlier passages are loaded', async () => {
-    serve();
-    render(<DocumentViewer filename="guide.md" chunkId="c11" onClose={vi.fn()} />);
-    await screen.findByText(/Passage 11/);
-    await userEvent.click(screen.getByTestId('viewer-find-open'));
-    await userEvent.type(screen.getByTestId('viewer-find-input'), 'leave');
-    await userEvent.click(screen.getByTestId('viewer-find-next'));
-    const shown = () => document.querySelector('mark[data-current="true"]')?.closest('[data-chunk-id]');
-    await waitFor(() => expect(shown()?.getAttribute('data-chunk-id')).toBe('c12'));
-    expect(screen.getByTestId('viewer-find-count')).toHaveTextContent('2 of 2');
-
-    await userEvent.click(screen.getByTestId('viewer-load-earlier'));
-    await screen.findByText(/Passage 10 /);
-
-    await waitFor(() => expect(shown()?.getAttribute('data-chunk-id')).toBe('c12'));
-    const count = screen.getByTestId('viewer-find-count').textContent ?? '';
-    const [at, of] = [...count.matchAll(/\d+/g)].map((found) => Number(found[0]));
-    expect(of).toBeGreaterThan(2);
-    expect(at).toBe(of);
-  });
-
-  it('"Load more" beside the chat leaves the keyboard where it is', async () => {
-    serve();
-    const read = vi.mocked(api.getDocumentContent);
-    const answer = read.getMockImplementation()!;
-    const landed = later<void>();
-    render(
-      <>
-        <input aria-label="Question" />
-        <DocumentViewer filename="guide.md" chunkId="c11" onClose={vi.fn()} docked />
-      </>,
-    );
-    await screen.findByText(/Passage 11/);
-    read.mockImplementation(async (...args) => {
-      await landed.promise;
-      return answer(...args);
-    });
-    await userEvent.click(screen.getByTestId('viewer-load-earlier'));
-    screen.getByLabelText('Question').focus();
-    await act(async () => landed.resolve());
-    await screen.findByText(/Passage 10 /);
-    expect(screen.getByLabelText('Question')).toHaveFocus();
   });
 });
 

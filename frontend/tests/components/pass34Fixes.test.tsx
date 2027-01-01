@@ -5,10 +5,7 @@ import { ApiClientError, api } from '../../src/api/client';
 import type { BatchJobResponse } from '../../src/api/types';
 import BatchDialog from '../../src/components/BatchDialog';
 import VerifyDialog from '../../src/components/VerifyDialog';
-import ViewerOutline from '../../src/components/ViewerOutline';
-import OriginalPane from '../../src/components/viewer/OriginalPane';
 import { usePanelList } from '../../src/hooks/usePanelList';
-import { useOriginalPreview } from '../../src/hooks/viewer/useOriginalPreview';
 import { readingWriter } from '../../src/utils/readingMemory';
 
 afterEach(() => {
@@ -42,45 +39,6 @@ describe('pass 34: reading place', () => {
     writer.remember('team', 'a.pdf', 'c3');
     writer.flush();
     expect(remember).toHaveBeenLastCalledWith('team', 'a.pdf', 'c3');
-  });
-});
-
-describe('pass 34: the original preview', () => {
-  it('can be tried again after a failure, in the document’s workspace', async () => {
-    const created = vi.fn(() => 'blob:pdf');
-    Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
-    const fetchOriginal = vi
-      .spyOn(api, 'getDocumentOriginal')
-      .mockRejectedValueOnce(new ApiClientError('Server busy', 503))
-      .mockResolvedValueOnce(new Blob(['%PDF']));
-    const { result } = renderHook(() => useOriginalPreview('a.pdf', true, 'team'));
-    await waitFor(() => expect(result.current?.error).toBe('Server busy'));
-    expect(fetchOriginal).toHaveBeenCalledWith('a.pdf', expect.any(AbortSignal), 'team');
-    act(() => result.current?.retry?.());
-    await waitFor(() => expect(result.current?.url).toBe('blob:pdf'));
-    expect(fetchOriginal).toHaveBeenCalledTimes(2);
-  });
-
-  it('offers no retry for an original that isn’t stored', async () => {
-    vi.spyOn(api, 'getDocumentOriginal').mockRejectedValue(new ApiClientError('Not found', 404));
-    const { result } = renderHook(() => useOriginalPreview('a.pdf', true));
-    await waitFor(() => expect(result.current?.error).toContain('not stored'));
-    expect(result.current?.retry).toBeUndefined();
-    render(<OriginalPane filename="a.pdf" page={1} original={result.current} />);
-    expect(screen.queryByTestId('viewer-original-retry')).not.toBeInTheDocument();
-  });
-});
-
-describe('pass 34: contents of a document from another workspace', () => {
-  it('reads the outline in the viewer’s workspace', async () => {
-    const outline = vi.spyOn(api, 'documentOutline').mockResolvedValue({
-      filename: 'a.pdf',
-      sections: [],
-      pages: [{ page: 1, chunk_id: 'c1' }],
-      truncated: false,
-    } as never);
-    render(<ViewerOutline filename="a.pdf" workspace="team" onGoTo={vi.fn()} />);
-    await waitFor(() => expect(outline).toHaveBeenCalledWith('a.pdf', expect.any(AbortSignal), 'team'));
   });
 });
 

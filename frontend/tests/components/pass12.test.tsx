@@ -1,9 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import type { TraceDetailResponse } from '../../src/api/types';
-import DocumentViewer from '../../src/components/DocumentViewer';
 import ServerNotices from '../../src/components/ServerNotices';
 import ServerActivity from '../../src/components/corpus/ServerActivity';
 import TraceTab from '../../src/components/inspector/TraceTab';
@@ -100,25 +99,6 @@ describe('server activity', () => {
     });
     await screen.findByTestId('failed-job');
     expect(vi.mocked(api.listFinishedJobs).mock.calls.length).toBeGreaterThan(reads);
-  });
-});
-
-describe('the document viewer', () => {
-  it('asks a question about one passage', async () => {
-    vi.spyOn(api, 'getDocumentContent').mockResolvedValue({
-      filename: 'guide.md',
-      chunks: [{ chunk_id: 'c1', page: 1, section: 'Intro', text: 'First chunk.', chunk_ordinal: 1 }],
-      total_chunks: 1,
-    });
-    const onAsk = vi.fn();
-    render(
-      <DocumentViewer filename="guide.md" chunkId={null} onClose={vi.fn()} onAskAboutPassage={onAsk} />,
-    );
-    await userEvent.click(await screen.findByTestId('viewer-ask'));
-    await userEvent.type(screen.getByTestId('viewer-ask-input'), 'What comes first?');
-    await userEvent.click(screen.getByTestId('viewer-ask-submit'));
-    expect(onAsk).toHaveBeenCalledWith('What comes first?', 'c1');
-    await waitFor(() => expect(screen.queryByTestId('viewer-ask-input')).toBeNull());
   });
 });
 

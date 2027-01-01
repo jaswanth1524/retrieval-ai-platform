@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import PdfQuotePane from '../../src/components/viewer/PdfQuotePane';
 
 // The shared worker: a document opened while the last one is still closing is refused.
 const worker = vi.hoisted(() => ({ closing: false }));
@@ -30,8 +31,6 @@ vi.mock('pdfjs-dist', () => {
     }),
   };
 });
-
-import PdfQuotePane from '../../src/components/viewer/PdfQuotePane';
 
 it('pass 47: a second quote of the same PDF is marked too', async () => {
   Element.prototype.scrollIntoView = vi.fn();
