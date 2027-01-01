@@ -46,23 +46,6 @@ def test_a_restore_never_overwrites_a_document_indexed_while_it_waited() -> None
         precondition()
 
 
-def test_a_re_index_that_read_an_original_since_replaced_is_refused(tmp_path: Any) -> None:
-    from api.document_ops import original_still_stored
-    from api.ingestion import IngestionError
-    from api.raw_documents import RawDocumentStore
-
-    store = RawDocumentStore(tmp_path)
-    store.save("a.txt", b"old text")
-    check = original_still_stored(store, "a.txt", store.identity("a.txt"))
-    check()  # unchanged: the re-index goes ahead
-    store.save("a.txt", b"the newer upload's text")
-    with pytest.raises(IngestionError, match="newer version was kept"):
-        check()
-    store.remove_current("a.txt")
-    with pytest.raises(IngestionError, match="deleted"):
-        check()
-
-
 def test_a_backup_after_the_index_is_lost_keeps_the_originals_and_the_last_full_backup(
     tmp_path: Any,
 ) -> None:
@@ -127,77 +110,6 @@ def test_a_backup_after_the_index_is_lost_keeps_the_originals_and_the_last_full_
     assert third.exists() and not first.exists()
 
 
-def test_a_zip64_record_claiming_more_entries_than_the_end_record_is_caught() -> None:
-    import struct
-    import zipfile
-
-    from api.zip_safety import central_directory, too_many_entries
-    from tests.helpers.files import zip_of
-
-    plain = zip_of({"a.txt": b"a", "b.txt": b"b"})
-    at = plain.rfind(b"PK\x05\x06")
-    directory_size, directory_offset = struct.unpack_from("<LL", plain, at + 12)
-    claimed = 5_000_000
-    record = struct.pack(
-        "<4sQHHLLQQQQ",
-        b"PK\x06\x06",
-        44,
-        45,
-        45,
-        0,
-        0,
-        claimed,
-        claimed,
-        directory_size,
-        directory_offset,
-    )
-    locator = struct.pack("<4sLQL", b"PK\x06\x07", 0, at, 1)
-    # The end record still says 2 entries; zipfile believes the zip64 record.
-    crafted = plain[:at] + record + locator + plain[at:]
-    # zipfile takes the zip64 record's directory, as the guard now does.
-    assert len(zipfile.ZipFile(io.BytesIO(crafted)).infolist()) == 2
-    entries, _ = central_directory(io.BytesIO(crafted)) or (0, 0)
-    assert entries == claimed
-    assert too_many_entries(io.BytesIO(crafted), 1000)
-    assert not too_many_entries(io.BytesIO(plain), 1000)
-
-
-def test_a_migration_bundle_with_too_many_entries_is_refused_before_it_is_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import api.routes.migrate as migrate_routes
-    from tests.helpers.files import zip_of
-    from tests.helpers.servers import running_server
-
-    with running_server(monkeypatch) as client:
-        monkeypatch.setattr(migrate_routes, "BUNDLE_MAX_MEMBERS", 10)
-        bundle = zip_of({f"f{i}": b"" for i in range(20)})
-        response = client.post(
-            "/admin/migrate/import", files={"file": ("bundle.zip", bundle, "application/zip")}
-        )
-        assert response.status_code == 400 and "more than 10 entries" in response.text
-
-
-def test_an_upload_bigger_than_the_room_where_it_is_received_is_refused_first(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from fastapi.testclient import TestClient
-
-    import api.request_guard as guard
-    from api.dependencies import clear_dependency_caches
-    from tests.routes_http.support import hermetic_app
-    from tests.routes_http.support import make_settings as route_settings
-
-    clear_dependency_caches()
-    monkeypatch.setattr(guard, "receiving_room", lambda directory: 2 * 1024 * 1024)
-    with TestClient(hermetic_app(route_settings(), QdrantClient(":memory:"))) as client:
-        big = client.post("/import", files={"file": ("b.zip", b"x" * (3 * 1024 * 1024))})
-        assert big.status_code == 507 and "API_TMPDIR" in big.json()["detail"]
-        small = client.post("/documents", files={"file": ("a.txt", b"Intro\nalpha")})
-        assert small.status_code == 202
-    clear_dependency_caches()
-
-
 def test_an_index_with_no_document_left_is_a_lost_one_however_small_the_corpus() -> None:
     from api.consistency import ConsistencyReport, looks_like_a_lost_index
 
@@ -209,33 +121,6 @@ def test_an_index_with_no_document_left_is_a_lost_one_however_small_the_corpus()
         documents=3, originals_kept=True, originals_without_document=["a", "b"]
     )
     assert not looks_like_a_lost_index(leftovers, 5)
-
-
-def test_temp_files_left_anywhere_in_the_originals_store_are_swept(tmp_path: Any) -> None:
-    import os
-    import time
-
-    from api.raw_documents import RawDocumentStore
-
-    store = RawDocumentStore(str(tmp_path))
-    store.save("a.txt", b"a")
-    stale = [
-        tmp_path / ".versions" / "a.txt" / ".restore-abcd1234",
-        tmp_path / ".meta" / "docs" / ".upload-abcd1234",
-        tmp_path / ".upload-zyxw9876",
-    ]
-    for path in stale:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"partial")
-        os.utime(path, (time.time() - 7200, time.time() - 7200))
-    kept = tmp_path / "docs" / ".restore-notes.txt"  # an original's own name
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    kept.write_bytes(b"x")
-    os.utime(kept, (time.time() - 7200, time.time() - 7200))
-
-    RawDocumentStore(str(tmp_path))
-    assert not any(path.exists() for path in stale)
-    assert kept.exists() and (tmp_path / "a.txt").exists()
 
 
 def test_a_second_archive_download_waits_for_the_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,42 +143,6 @@ def test_a_second_archive_download_waits_for_the_first(monkeypatch: pytest.Monke
             documents_write._archive_fetches.release()  # noqa: SLF001
         assert busy.status_code == 503 and busy.headers["Retry-After"] == "30"
     clear_dependency_caches()
-
-
-def test_a_re_index_applied_first_never_makes_an_earlier_admitted_upload_fail() -> None:
-    from api.ingest_jobs import IngestRequest, run_ingest_job
-    from api.ingest_service import DocumentIngestOutcome
-    from api.ingestion import ingest_sequencer
-    from api.jobs import IngestJobStore
-
-    settings = make_settings()
-
-    class _Service:
-        def __init__(self) -> None:
-            self.settings = settings
-            self.repository = None
-
-        def ingest(
-            self, filename: str, content: bytes, on_progress: Any, on_indexed: Any, **kwargs: Any
-        ) -> Any:
-            kwargs["precondition"]()
-            on_indexed()
-            return DocumentIngestOutcome(
-                filename=filename, sections_parsed=1, chunks_ingested=1, collection_name="c"
-            )
-
-    store = IngestJobStore(max_retained=10)
-    name = "race-pass20.txt"
-    upload_seq = ingest_sequencer.admit(name)
-    reindex_seq = ingest_sequencer.admit(name)
-    for request, sequence in (
-        (IngestRequest(name, b"old", kind="reindex", ordered=False), reindex_seq),
-        (IngestRequest(name, b"new", kind="upload"), upload_seq),
-    ):
-        job = store.create(name, "")
-        run_ingest_job(store, job.id, _Service(), request, sequence)  # type: ignore[arg-type]
-        done = store.get(job.id)
-        assert done is not None and done.state == "done", done
 
 
 def test_the_settings_check_says_when_the_temp_directory_is_too_small_for_an_import() -> None:

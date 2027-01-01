@@ -1,4 +1,4 @@
-"""Pass 42: a stored version's text, for comparing it with the current original."""
+"""A stored version's text, for comparing it with the current original."""
 
 from __future__ import annotations
 

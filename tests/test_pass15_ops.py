@@ -8,8 +8,6 @@ import functools
 import os
 import threading
 import time
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -18,15 +16,9 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api.auto_reindex import StaleReindexer
-from api.background import OwnedJobs
-from api.chunking import HeuristicTokenCounter
 from api.corpus import corpus_generation
 from api.dependencies import clear_dependency_caches
-from api.document_ops import reindex_stale
-from api.ingest_jobs import IngestQueue
 from api.ingest_service import IngestService
-from api.jobs import IngestBacklog, IngestJobStore
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.scheduled_backup import BackupStatus, ScheduledBackup
@@ -36,17 +28,9 @@ from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
     make_settings,
-    upload_and_wait,
     wait_for_job,
 )
 from tests.test_url_fetch import _coded, _gzipped, fetch, resolver, transport
-
-
-@pytest.fixture
-def executor() -> Iterator[ThreadPoolExecutor]:
-    pool = ThreadPoolExecutor(max_workers=1)
-    yield pool
-    pool.shutdown(wait=True)
 
 
 def _finished(client: TestClient, job_id: str) -> dict[str, Any]:
@@ -56,71 +40,7 @@ def _finished(client: TestClient, job_id: str) -> dict[str, Any]:
 # --- URL retry ---------------------------------------------------------------------
 
 
-def test_a_retry_never_replaces_an_upload_made_since_the_job_failed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dependency_caches()
-    app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
-    serving = {"body": b""}  # empty first: the job fails
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=serving["body"], headers={"content-type": "text/plain"})
-
-    fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
-    monkeypatch.setattr("api.routes.documents_jobs.fetch_document", fake)
-    with TestClient(app) as client:
-        accepted = client.post(
-            "/documents/from-url", json={"url": "https://example.com/page.txt"}
-        ).json()
-        assert _finished(client, accepted["job_id"])["state"] == "failed"
-        # Someone uploads their own page.txt; then the old job's Retry is clicked.
-        assert upload_and_wait(client, "page.txt", b"Intro\nmine")["state"] == "done"
-        serving["body"] = b"Intro\nthe URL's"
-        retried = client.post(f"/documents/jobs/{accepted['job_id']}/retry")
-
-        assert retried.status_code == 409 and "replaced since" in retried.json()["detail"]
-        text = client.get("/documents/page.txt/content").json()["chunks"][0]["text"]
-        assert "mine" in text
-    clear_dependency_caches()
-
-
 # --- versions survive a failed save -------------------------------------------------
-
-
-def test_a_failed_save_removes_the_current_original_but_keeps_its_versions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    clear_dependency_caches()
-    settings = make_settings(raw_document_dir=str(tmp_path), raw_document_versions=3)
-    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-        assert upload_and_wait(client, "p.txt", b"Intro\none")["state"] == "done"
-        assert upload_and_wait(client, "p.txt", b"Intro\ntwo")["state"] == "done"
-        assert len(client.get("/documents/p.txt/versions").json()["versions"]) == 1
-
-        def disk_full(self: RawDocumentStore, filename: str, content: bytes) -> None:
-            raise OSError(28, "No space left on device")
-
-        monkeypatch.setattr(RawDocumentStore, "save", disk_full)
-        assert upload_and_wait(client, "p.txt", b"Intro\nthree")["state"] == "done"
-
-        assert client.get("/documents/p.txt/original").status_code == 404
-        # "two" joined "one" there: it is no longer what is indexed, but still right.
-        assert len(client.get("/documents/p.txt/versions").json()["versions"]) == 2
-    monkeypatch.undo()
-    clear_dependency_caches()
-
-
-def test_remove_current_leaves_the_history(tmp_path: Path) -> None:
-    store = RawDocumentStore(str(tmp_path), keep_versions=2)
-    store.save("a.txt", b"one")
-    store.save("a.txt", b"two")
-
-    assert store.remove_current("a.txt") and not store.remove_current("a.txt")
-    assert store.read("a.txt") is None
-    assert [store.read_version("a.txt", v.version) for v in store.versions("a.txt")] == [b"one"]
 
 
 # --- parse timeouts are transient ---------------------------------------------------
@@ -268,73 +188,7 @@ def test_the_limit_holds_across_members() -> None:
 # --- evicted jobs -------------------------------------------------------------------
 
 
-def test_a_job_the_store_let_go_is_reported_as_forgotten() -> None:
-    store = IngestJobStore(100)
-    job = store.create("a.txt")
-    owned: OwnedJobs[str] = OwnedJobs()
-    owned.add(store, job.id, "a")
-    forgotten: list[str] = []
-    store._jobs.clear()  # noqa: SLF001 - evicted
-
-    assert owned.running(on_forgotten=forgotten.append) == 0
-    assert forgotten == ["a"]
-
-
-def test_the_reindexer_backs_off_a_document_whose_job_was_evicted(
-    tmp_path: Path, executor: ThreadPoolExecutor
-) -> None:
-    settings = make_settings(raw_document_dir=str(tmp_path), auto_reindex_stale=True)
-    repository = VectorRepository(QdrantClient(":memory:"))
-    store = RawDocumentStore(str(tmp_path), 0)
-    counter = HeuristicTokenCounter()
-    service = IngestService(repository, FakeEmbeddingProvider(), settings, counter)
-    service.ingest("a.txt", b"Intro\nalpha beta")
-    store.save("a.txt", b"Intro\nalpha beta")
-    current = settings.model_copy(update={"chunk_size_tokens": 30})
-    jobs = IngestJobStore(100)
-    pool = IngestQueue(
-        jobs,
-        executor,
-        IngestBacklog(10_000_000),
-        IngestService(repository, FakeEmbeddingProvider(), current, counter),
-    )
-    reindexer = StaleReindexer(
-        current, repository, lambda: [WorkspaceTarget(current, store, pool)], jobs, counter
-    )
-    # Never runs: the queue's executor is busy, and its job is evicted before it ends.
-    blocker = threading.Event()
-    executor.submit(blocker.wait)
-    try:
-        assert reindexer.run_once() == 1
-        jobs._jobs.clear()  # noqa: SLF001
-        assert reindexer.run_once() == 0  # held back, not queued again at once
-    finally:
-        blocker.set()
-
-
 # --- re-import and stale documents without originals --------------------------------
-
-
-def test_a_stale_document_with_no_original_is_named(
-    tmp_path: Path, executor: ThreadPoolExecutor
-) -> None:
-    settings = make_settings(raw_document_dir=str(tmp_path))
-    repository = VectorRepository(QdrantClient(":memory:"))
-    counter = HeuristicTokenCounter()
-    IngestService(repository, FakeEmbeddingProvider(), settings, counter).ingest(
-        "a.txt", b"Intro\nalpha"
-    )
-    current = settings.model_copy(update={"chunk_size_tokens": 30})
-    queue = IngestQueue(
-        IngestJobStore(100),
-        executor,
-        IngestBacklog(10_000_000),
-        IngestService(repository, FakeEmbeddingProvider(), current, counter),
-    )
-
-    outcome = reindex_stale(repository, current, queue, RawDocumentStore(str(tmp_path), 0), counter)
-
-    assert outcome.jobs == [] and outcome.no_original == ["a.txt"]
 
 
 def test_importing_while_a_document_is_being_indexed_skips_it(

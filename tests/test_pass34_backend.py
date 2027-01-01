@@ -186,25 +186,6 @@ def test_a_queued_import_cancelled_never_fetches_when_the_worker_reaches_it(
     assert fetched == [] and not status.begun and sitemap._pending == {}
 
 
-def test_a_deleted_workspace_drops_its_change_log_but_never_reuses_a_generation() -> None:
-    from api import corpus
-
-    corpus.bump_corpus_generation(["a.txt"], collection="gone_ws")
-    before = corpus.corpus_generation("gone_ws")
-    corpus.bump_corpus_generation(["b.txt"], collection="gone_ws")
-    assert corpus.changed_since(before, "gone_ws") == {"b.txt"}
-    corpus.forget_corpus("gone_ws")
-    assert "gone_ws" not in corpus._changes
-    after = corpus.corpus_generation("gone_ws")
-    assert after > before
-    # Cached from the old one: not known what changed, so it is never reused.
-    assert corpus.changed_since(before, "gone_ws") is None
-    assert corpus.changed_since(after, "gone_ws") == frozenset()
-    # Created again: its own changes are tracked as before.
-    corpus.bump_corpus_generation(["c.txt"], collection="gone_ws")
-    assert corpus.changed_since(after, "gone_ws") == {"c.txt"}
-
-
 # --- reads -------------------------------------------------------------------------
 
 

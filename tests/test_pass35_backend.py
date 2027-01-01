@@ -120,16 +120,3 @@ def test_a_bundle_member_bigger_than_the_free_disk_is_refused(
     with zipfile.ZipFile(bundle_path) as bundle, pytest.raises(migrate.MigrateError, match="free"):
         migrate._extract(bundle, "workspaces/a/snapshot", tmp_path)
     assert not [p for p in tmp_path.iterdir() if p.name.startswith("docrag-migrate-")]
-
-
-def test_the_sqlite_job_store_keeps_its_cap_without_counting_each_insert(tmp_path: Any) -> None:
-    from api.jobs import SqliteIngestJobStore
-
-    store = SqliteIngestJobStore(str(tmp_path / "jobs.db"), 3)
-    ids = []
-    for index in range(6):
-        job = store.create(f"f{index}.md")
-        store.update(job.id, state="done")
-        ids.append(job.id)
-    kept = [job_id for job_id in ids if store.get(job_id) is not None]
-    assert kept == ids[-3:] and store._rows == 3

@@ -1,5 +1,5 @@
-"""Pass 51: a job's name is free when it says it is done, and a delete stops the first
-upload still waiting for its turn."""
+"""A job's name is free when it says it is done, and a delete stops the first upload still
+waiting for its turn."""
 
 from __future__ import annotations
 

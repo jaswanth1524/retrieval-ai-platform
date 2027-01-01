@@ -3,11 +3,6 @@ code before, except those that say they guard what already worked)."""
 
 from __future__ import annotations
 
-import zipfile
-
-import pytest
-
-from api.routes.documents_write import _silently_skipped
 from tests.test_url_fetch import fetch, ok
 
 # ---- B1: every text of an email ------------------------------------------------------------
@@ -52,19 +47,3 @@ def test_a_fetched_file_is_re_encoded_only_when_it_is_read_as_text() -> None:
 
 
 # ---- B13: hidden folders in a zip ---------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("name", "skipped"),
-    [
-        ("notes/.obsidian/templates.md", True),
-        (".git/HEAD.txt", True),
-        ("a\\.trash\\old.md", True),
-        ("__MACOSX/a.md", True),
-        ("notes/.hidden.md", True),
-        ("./notes/a.md", False),
-        ("notes/v1.2/a.md", False),
-    ],
-)
-def test_a_zips_hidden_folders_are_left_out(name: str, skipped: bool) -> None:
-    assert _silently_skipped(zipfile.ZipInfo(name)) is skipped

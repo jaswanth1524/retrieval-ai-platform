@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,6 +17,7 @@ from qdrant_client import QdrantClient
 from api import ingest_service
 from api.auto_reindex import StaleReindexer
 from api.chunking import HeuristicTokenCounter
+from api.document_ops import reindex_stale
 from api.documents import DocumentError
 from api.ingest_jobs import IngestQueue
 from api.ingest_service import IngestService
@@ -259,3 +261,57 @@ def test_other_failures_are_retried_after_a_growing_backoff(tmp_path: Path) -> N
     reindexer._note_outcome(queued, "failed", "server", "again")  # noqa: SLF001
     reindexer._note_outcome(queued, "done", None, None)  # noqa: SLF001
     assert not skip("a.txt")
+
+
+def test_the_reindexer_backs_off_a_document_whose_job_was_evicted(
+    tmp_path: Path, executor: ThreadPoolExecutor
+) -> None:
+    settings = make_settings(raw_document_dir=str(tmp_path), auto_reindex_stale=True)
+    repository = VectorRepository(QdrantClient(":memory:"))
+    store = RawDocumentStore(str(tmp_path), 0)
+    counter = HeuristicTokenCounter()
+    service = IngestService(repository, FakeEmbeddingProvider(), settings, counter)
+    service.ingest("a.txt", b"Intro\nalpha beta")
+    store.save("a.txt", b"Intro\nalpha beta")
+    current = settings.model_copy(update={"chunk_size_tokens": 30})
+    jobs = IngestJobStore(100)
+    pool = IngestQueue(
+        jobs,
+        executor,
+        IngestBacklog(10_000_000),
+        IngestService(repository, FakeEmbeddingProvider(), current, counter),
+    )
+    reindexer = StaleReindexer(
+        current, repository, lambda: [WorkspaceTarget(current, store, pool)], jobs, counter
+    )
+    # Never runs: the queue's executor is busy, and its job is evicted before it ends.
+    blocker = threading.Event()
+    executor.submit(blocker.wait)
+    try:
+        assert reindexer.run_once() == 1
+        jobs._jobs.clear()  # noqa: SLF001
+        assert reindexer.run_once() == 0  # held back, not queued again at once
+    finally:
+        blocker.set()
+
+
+def test_a_stale_document_with_no_original_is_named(
+    tmp_path: Path, executor: ThreadPoolExecutor
+) -> None:
+    settings = make_settings(raw_document_dir=str(tmp_path))
+    repository = VectorRepository(QdrantClient(":memory:"))
+    counter = HeuristicTokenCounter()
+    IngestService(repository, FakeEmbeddingProvider(), settings, counter).ingest(
+        "a.txt", b"Intro\nalpha"
+    )
+    current = settings.model_copy(update={"chunk_size_tokens": 30})
+    queue = IngestQueue(
+        IngestJobStore(100),
+        executor,
+        IngestBacklog(10_000_000),
+        IngestService(repository, FakeEmbeddingProvider(), current, counter),
+    )
+
+    outcome = reindex_stale(repository, current, queue, RawDocumentStore(str(tmp_path), 0), counter)
+
+    assert outcome.jobs == [] and outcome.no_original == ["a.txt"]

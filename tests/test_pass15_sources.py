@@ -40,70 +40,8 @@ def client() -> Iterator[TestClient]:
     clear_dependency_caches()
 
 
-def _job_state(client: TestClient, job_id: str) -> str:
-    return str(client.get(f"/documents/jobs/{job_id}").json()["state"])
-
-
 def _listed(client: TestClient) -> dict[str, Any]:
     return dict(client.get("/documents").json())
-
-
-def test_a_zip_indexes_each_supported_member_as_its_own_document(client: TestClient) -> None:
-    content = _zip(
-        {
-            "team/guide.md": b"# Guide\nalpha",
-            "team/notes.txt": b"Intro\nbeta",
-            "other/guide.md": b"# Guide\na second copy",
-            "photo.bin": b"\0\1",
-            ".DS_Store": b"x",
-            "__MACOSX/team/._guide.md": b"x",
-            "../escape.txt": b"Intro\nnamed by its base name only",
-        }
-    )
-
-    response = client.post(
-        "/documents/archive",
-        files={"file": ("docs.zip", content, "application/zip")},
-        data={"tags": ["team"]},
-    )
-
-    assert response.status_code == 202, response.text
-    body = response.json()
-    assert sorted(job["filename"] for job in body["jobs"]) == [
-        "escape.txt",
-        "guide.md",
-        "notes.txt",
-    ]
-    assert {item["name"]: item["reason"] for item in body["skipped"]} == {
-        "other/guide.md": "Another file in the zip has the same name.",
-        "photo.bin": "Not a supported document type.",
-    }
-    # The jobs, not the listing: the in-memory Qdrant can't be read while a job writes.
-    for job in body["jobs"]:
-        wait_until(lambda path=job["job_id"]: _job_state(client, path) == "done")
-    assert len(_listed(client)["filenames"]) == 3
-    assert _listed(client)["tags"]["notes.txt"] == ["team"]
-
-
-def test_a_zip_that_is_not_one_or_too_big_is_refused(client: TestClient) -> None:
-    bad = client.post("/documents/archive", files={"file": ("x.zip", b"no", "application/zip")})
-    assert bad.status_code == 400
-    many = _zip({f"f{n}.txt": b"Intro\nx" for n in range(11)})
-    refused = client.post("/documents/archive", files={"file": ("m.zip", many, "application/zip")})
-    assert refused.status_code == 400 and "MAX_ARCHIVE_MEMBERS" in refused.text
-
-
-def test_a_member_that_expands_past_the_limit_is_skipped() -> None:
-    clear_dependency_caches()
-    settings = make_settings(max_upload_bytes=2000)
-    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-        bomb = _zip({"big.txt": b"a" * 100_000, "ok.txt": b"Intro\nsmall"})
-        body = client.post(
-            "/documents/archive", files={"file": ("b.zip", bomb, "application/zip")}
-        ).json()
-        assert [job["filename"] for job in body["jobs"]] == ["ok.txt"]
-        assert body["skipped"][0]["name"] == "big.txt"
-    clear_dependency_caches()
 
 
 def test_feeds_and_sitemaps_list_their_pages() -> None:

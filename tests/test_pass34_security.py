@@ -6,35 +6,12 @@ import os
 import stat
 import time
 from collections import namedtuple
-from io import BytesIO
 from pathlib import Path
 from typing import Any
-from zipfile import ZIP_STORED, ZipFile
 
 import pytest
 
-from api.parsers.common import ZIP_DOCUMENT_MAX_ENTRIES, DocumentParseError
 from tests.factories import make_test_settings
-
-
-def _crowded_zip(entries: int) -> bytes:
-    buffer = BytesIO()
-    with ZipFile(buffer, "w", ZIP_STORED) as archive:
-        for number in range(entries):
-            archive.writestr(f"{number}", b"")
-    return buffer.getvalue()
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["a.docx", "a.xlsx", "a.pptx", "a.odt", "a.ods", "a.odp", "a.epub"],
-)
-def test_a_zip_document_of_endless_entries_is_refused_before_it_is_opened(name: str) -> None:
-    from api.documents import parse_document_bytes
-
-    content = _crowded_zip(ZIP_DOCUMENT_MAX_ENTRIES + 1)
-    with pytest.raises(DocumentParseError, match="more than 10000 files"):
-        parse_document_bytes(name, content, make_test_settings())
 
 
 def test_mcp_refuses_system_and_special_files(

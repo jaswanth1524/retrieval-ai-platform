@@ -149,56 +149,6 @@ def test_sitemap_import_status_leaves_out_the_query_string() -> None:
     assert _import_response(status).url == "https://cdn.example/sitemap.xml"
 
 
-def test_an_unsized_upload_that_fills_the_room_left_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Without Content-Length the room was never checked: a chunked body filled a tmpfs
-    # /tmp (the container's memory) instead of getting a 507.
-    from fastapi.testclient import TestClient
-
-    import api.request_guard as guard
-    from api.dependencies import clear_dependency_caches
-    from tests.routes_http.support import hermetic_app
-    from tests.routes_http.support import make_settings as route_settings
-
-    mb = 1024 * 1024
-    clear_dependency_caches()
-
-    def chunks(count: int) -> Any:
-        # A file part that keeps going, so the form parser keeps spooling it.
-        yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="b.zip"\r\n\r\n'
-        for _ in range(count):
-            yield b"x" * mb
-
-    with TestClient(hermetic_app(route_settings(), QdrantClient(":memory:"))) as client:
-        # Plenty of room: a chunked body goes through to the route (which refuses the
-        # junk for itself), however small the room is next to a check interval.
-        monkeypatch.setattr(guard, "receiving_room", lambda directory: 16 * mb)
-        fits = client.post(
-            "/import",
-            content=chunks(4),
-            headers={"content-type": "multipart/form-data; boundary=b"},
-        )
-        assert fits.status_code != 507
-        # All but full: refused.
-        monkeypatch.setattr(guard, "receiving_room", lambda directory: mb // 2)
-        refused = client.post(
-            "/import",
-            content=chunks(4),
-            headers={"content-type": "multipart/form-data; boundary=b"},
-        )
-        assert refused.status_code == 507 and "API_TMPDIR" in refused.json()["detail"]
-    # As the room shrinks the checks come closer together (half the room left), and the
-    # body is refused only once less than 1 MB is free.
-    room = iter([6 * mb, 3 * mb, mb // 2])
-    monkeypatch.setattr(guard, "receiving_room", lambda directory: next(room))
-    assert guard._unsized_spool_room(2 * mb) == (None, 5 * mb)
-    assert guard._unsized_spool_room(5 * mb + 1) == (None, 6 * mb + 1 + mb // 2)
-    refusal, again = guard._unsized_spool_room(7 * mb)
-    assert refusal is not None and again is None
-    clear_dependency_caches()
-
-
 def test_a_url_refresh_still_re_indexes_a_page_chunked_under_other_settings() -> None:
     from api.documents import CHUNKER_VERSION
     from api.repository import DocumentMetadata
@@ -219,37 +169,6 @@ def test_a_url_refresh_still_re_indexes_a_page_chunked_under_other_settings() ->
     assert _same_as_indexed(fetched, meta, "size-448")
     # CHUNK_SIZE_TOKENS changed since: the same bytes still go through the job.
     assert not _same_as_indexed(fetched, meta, "size-256")
-
-
-def test_the_details_backfill_never_overwrites_details_written_meanwhile(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # It wrote from the listing's snapshot without the filename lock: a tag change
-    # landing in between was overwritten with the tags from before it.
-    import api.original_details as original_details
-    from api.raw_documents import RawDocumentStore
-    from api.repository import DocumentMetadata
-
-    settings = make_test_settings()
-    store = RawDocumentStore(str(tmp_path))
-    store.save("a.md", b"# A")
-    store.save("b.md", b"# B")
-    snapshot = {
-        "a.md": DocumentMetadata(1, 1, 3, None, tags=("old",)),
-        "b.md": DocumentMetadata(1, 1, 3, None, tags=("b",)),
-    }
-    real_lock = original_details.filename_write_lock
-
-    def tag_change_first(key: str) -> Any:
-        # A tag change that took a.md's lock first, and wrote its details under it.
-        if key.endswith("a.md") and not store.has_details("a.md"):
-            store.save_details("a.md", {"tags": ["new"]})
-        return real_lock(key)
-
-    monkeypatch.setattr(original_details, "filename_write_lock", tag_change_first)
-    assert original_details.record_missing_details(snapshot, store, settings) == 1
-    assert store.details("a.md")["tags"] == ["new"]
-    assert store.details("b.md")["tags"] == ["b"]
 
 
 def test_the_cli_waits_out_a_sane_retry_after_only() -> None:

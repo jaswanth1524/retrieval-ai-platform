@@ -39,19 +39,6 @@ def test_a_url_refresh_re_indexes_a_page_the_word_heuristic_sized() -> None:
     assert _same_as_indexed(fetched, meta, "fp", "heuristic")
 
 
-def test_the_ingest_service_says_how_it_sizes_chunks() -> None:
-    from api.chunking import HeuristicTokenCounter
-    from api.ingest_service import IngestService
-
-    def service(counter: object) -> IngestService:
-        return IngestService(None, None, make_test_settings(), counter)  # type: ignore[arg-type]
-
-    assert service(HeuristicTokenCounter()).counter_mode == "heuristic"
-    # Not loaded yet (no mode, or "unknown"): judged as if the tokenizer will load.
-    assert service(SimpleNamespace(mode="unknown")).counter_mode == "hf"
-    assert service(SimpleNamespace()).counter_mode == "hf"
-
-
 def _index(count: int) -> bytes:
     return (
         b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'

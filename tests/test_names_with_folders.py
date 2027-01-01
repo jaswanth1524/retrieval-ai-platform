@@ -1,4 +1,4 @@
-"""Pass 18: document names with folders (reports/2024/q1.txt), opt-in per source."""
+"""Document names with folders (reports/2024/q1.txt), opt-in per source."""
 
 from __future__ import annotations
 

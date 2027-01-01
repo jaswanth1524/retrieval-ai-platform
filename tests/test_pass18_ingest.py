@@ -16,24 +16,9 @@ from qdrant_client import QdrantClient
 from api.dependencies import clear_dependency_caches
 from api.url_fetch import fetch_document
 from tests.factories import make_test_settings
-from tests.helpers.files import backup_zip, zip_of
+from tests.helpers.files import backup_zip
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
 from tests.test_url_fetch import resolver, transport
-
-
-def test_a_zips_directory_is_sized_before_it_is_read() -> None:
-    from api.zip_safety import central_directory, too_many_entries
-
-    small = io.BytesIO(zip_of({f"f{i}.txt": b"" for i in range(40)}))
-    entries, size = central_directory(small) or (0, 0)
-    assert entries == 40 and size > 40 * 46 and small.tell() == 0
-    assert not too_many_entries(small, 40) and too_many_entries(small, 39)
-    # A count that lies is caught by the directory's size.
-    lying = bytearray(small.getvalue())
-    at = lying.rfind(b"PK\x05\x06")
-    lying[at + 8 : at + 12] = (1).to_bytes(2, "little") * 2
-    assert too_many_entries(io.BytesIO(bytes(lying)), 5, name_bytes=8)
-    assert central_directory(io.BytesIO(b"not a zip")) is None
 
 
 def test_a_backup_this_server_wrote_restores_past_the_upload_entry_cap(
@@ -95,24 +80,6 @@ def test_a_cancelled_restore_queues_nothing_more_and_leaves_the_feedback() -> No
         stop=lambda: len(queued) >= 1,
     )
     assert queued == ["a.txt"] and outcome.deferred == []
-
-
-def test_an_archive_listing_far_more_entries_than_documents_is_refused_unread() -> None:
-    clear_dependency_caches()
-    app = hermetic_app(make_settings(max_archive_members=2), QdrantClient(":memory:"))
-    with TestClient(app) as client:
-        huge = zip_of({f"__MACOSX/f{i}": b"" for i in range(60)})
-        refused = client.post(
-            "/documents/archive", files={"file": ("huge.zip", huge, "application/zip")}
-        )
-        assert refused.status_code == 400 and "MAX_ARCHIVE_MEMBERS" in refused.json()["detail"]
-        # A Finder zip (an entry of metadata per file) is still taken.
-        finder = zip_of({"a.txt": b"Intro\nalpha", "__MACOSX/._a.txt": b"x", "docs/": b""})
-        taken = client.post(
-            "/documents/archive", files={"file": ("ok.zip", finder, "application/zip")}
-        )
-        assert taken.status_code == 202 and len(taken.json()["jobs"]) == 1
-    clear_dependency_caches()
 
 
 def test_an_original_dated_before_1980_is_exported(tmp_path: Path) -> None:
@@ -186,32 +153,6 @@ def test_a_background_restore_the_index_refuses_leaves_no_spooled_file(
         assert refused.status_code == 409
     assert list(tmp_path.glob("docrag-restore-*")) == []
     clear_dependency_caches()
-
-
-def test_an_import_that_ends_on_an_error_says_failed_and_one_never_run_cleans_up() -> None:
-    import api.imports as imports
-
-    def broken(status: imports.BackgroundImport) -> None:
-        raise RuntimeError("the index can't be written")
-
-    cleaned: list[str] = []
-    failed = imports.start("restore", "b.zip", "", "c", broken, lambda: cleaned.append("ran"))
-    wait_until(lambda: failed.finished_at is not None)
-    assert failed.state == "failed" and "can't be written" in failed.problems[0]
-    assert cleaned == ["ran"]
-
-    import threading
-
-    gate = threading.Event()
-    first = imports.start("archive", "1.zip", "", "c", lambda status: gate.wait(5))
-    queued = imports.start(
-        "archive", "2.zip", "", "c", lambda status: None, lambda: cleaned.append("queued")
-    )
-    imports.shutdown()
-    gate.set()
-    # Never started: ended at shutdown, its spooled file removed.
-    assert queued.finished_at is not None and "queued" in cleaned
-    wait_until(lambda: first.finished_at is not None)
 
 
 def test_a_deleted_workspaces_backups_are_set_aside(tmp_path: Path) -> None:
@@ -318,19 +259,6 @@ def test_a_sitemap_index_cannot_send_the_server_to_other_hosts() -> None:
     found = read_sitemap("https://site.example/sitemap.xml", fetch, same_host=True, limit=10)
     assert found.urls == ["https://site.example/a.html"]
     assert "https://internal.example/secret.xml" not in fetched
-
-
-def test_a_background_import_leaves_room_for_interactive_work() -> None:
-    from api.jobs import IngestBacklog
-
-    backlog = IngestBacklog(max_bytes=1000, max_jobs=4)
-    assert backlog.has_spare_room(900)  # an empty queue takes anything
-    for _ in range(3):
-        assert backlog.try_reserve(100)
-    # Three of four places taken: an upload still fits, a background import waits.
-    assert backlog.has_room(100) and not backlog.has_spare_room(100)
-    backlog.release(100)
-    assert backlog.has_spare_room(100) and not backlog.has_spare_room(600)
 
 
 def test_the_settings_check_says_when_ollama_lacks_the_model() -> None:

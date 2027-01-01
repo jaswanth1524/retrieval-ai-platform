@@ -8,21 +8,14 @@ import io
 import json
 import os
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
-from api.dependencies import clear_dependency_caches
-from api.documents import parse_document_bytes
-from api.parsers.common import DocumentParseError
 from cli.admin_commands import verify_bundle
 from cli.client import DocragClient, DocragError
 from cli.document_commands import cmd_sync, sync_tag
-from tests.routes_http.support import hermetic_app, make_settings
 
 # ---- docrag sync --delete ----------------------------------------------------------------
 
@@ -94,69 +87,6 @@ def _zip(members: dict[str, bytes]) -> bytes:
         for name, content in members.items():
             archive.writestr(name, content)
     return out.getvalue()
-
-
-def _future_version(content: bytes) -> bytes:
-    """A directory entry asking for a zip version no reader has: NotImplementedError."""
-
-    raw = bytearray(content)
-    raw[raw.find(b"PK\x01\x02") + 6] = 200
-    return bytes(raw)
-
-
-def _undecodable_name(content: bytes) -> bytes:
-    """A name flagged UTF-8 that isn't: UnicodeDecodeError."""
-
-    raw = bytearray(content)
-    at = raw.find(b"PK\x01\x02")
-    raw[at + 9] |= 0x08
-    raw[at + 46] = 0xFF
-    return bytes(raw)
-
-
-_DAMAGE = [_future_version, _undecodable_name]
-
-
-@pytest.fixture
-def client() -> Iterator[TestClient]:
-    clear_dependency_caches()
-    with TestClient(hermetic_app(make_settings(), QdrantClient(":memory:"))) as test_client:
-        yield test_client
-    clear_dependency_caches()
-
-
-@pytest.mark.parametrize("damage", _DAMAGE)
-@pytest.mark.parametrize(
-    ("path", "data"),
-    [
-        ("/documents/archive", {}),
-        ("/documents/archive", {"background": "true"}),
-        ("/import", {}),
-        ("/import", {"background": "true"}),
-        ("/admin/migrate/import", {}),
-    ],
-)
-def test_a_zip_the_library_trips_over_is_refused(
-    client: TestClient, path: str, data: dict[str, str], damage: Any
-) -> None:
-    # Each was a 500.
-    content = damage(_zip({"manifest.json": b"{}"}))
-    response = client.post(path, files={"file": ("a.zip", content, "application/zip")}, data=data)
-    assert response.status_code == 400 and "isn't a zip" in response.text
-
-
-@pytest.mark.parametrize("damage", _DAMAGE)
-def test_verifying_such_a_backup_says_so(client: TestClient, damage: Any) -> None:
-    content = damage(_zip({"manifest.json": b"{}"}))
-    response = client.post("/backups/verify", files={"file": ("a.zip", content)})
-    assert response.status_code == 200 and response.json()["ok"] is False
-
-
-@pytest.mark.parametrize("damage", _DAMAGE)
-@pytest.mark.parametrize("suffix", ["docx", "pptx", "xlsx", "odt", "ods", "odp", "epub"])
-def test_such_a_document_is_a_document_error(suffix: str, damage: Any) -> None:
-    with pytest.raises(DocumentParseError):
-        parse_document_bytes(f"a.{suffix}", damage(_zip({"content.xml": b"<a/>"})))
 
 
 def _damaged_member(content: bytes, name: bytes) -> bytes:

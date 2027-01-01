@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+import functools
+from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
+
+from api.background import OwnedJobs
+from api.dependencies import clear_dependency_caches
 from api.jobs import (
     INTERRUPTED_JOB_ERROR,
     IngestBacklog,
@@ -9,6 +20,10 @@ from api.jobs import (
     SqliteIngestJobStore,
 )
 from api.metrics import ingest_jobs_evicted_total
+from api.url_fetch import fetch_document
+from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_for_job
+from tests.test_url_fetch import resolver, transport
+from tests.test_watch import Clock, JobRecorder, retrying_watcher, write
 
 
 def test_ingest_job_store_create_returns_queued_job() -> None:
@@ -411,3 +426,115 @@ def test_a_deleted_workspaces_finished_jobs_are_forgotten(tmp_path: Path) -> Non
         # Running work is never dropped (the delete route refuses while there is any).
         assert store.get(running.id) is not None
         assert store.get(kept.id) is not None
+
+
+def _finished(client: TestClient, job_id: str) -> dict[str, Any]:
+    return wait_for_job(client, job_id)
+
+
+def test_a_retry_never_replaces_an_upload_made_since_the_job_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_dependency_caches()
+    app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
+    serving = {"body": b""}  # empty first: the job fails
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=serving["body"], headers={"content-type": "text/plain"})
+
+    fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
+    monkeypatch.setattr("api.routes.documents_jobs.fetch_document", fake)
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/documents/from-url", json={"url": "https://example.com/page.txt"}
+        ).json()
+        assert _finished(client, accepted["job_id"])["state"] == "failed"
+        # Someone uploads their own page.txt; then the old job's Retry is clicked.
+        assert upload_and_wait(client, "page.txt", b"Intro\nmine")["state"] == "done"
+        serving["body"] = b"Intro\nthe URL's"
+        retried = client.post(f"/documents/jobs/{accepted['job_id']}/retry")
+
+        assert retried.status_code == 409 and "replaced since" in retried.json()["detail"]
+        text = client.get("/documents/page.txt/content").json()["chunks"][0]["text"]
+        assert "mine" in text
+    clear_dependency_caches()
+
+
+def test_a_job_the_store_let_go_is_reported_as_forgotten() -> None:
+    store = IngestJobStore(100)
+    job = store.create("a.txt")
+    owned: OwnedJobs[str] = OwnedJobs()
+    owned.add(store, job.id, "a")
+    forgotten: list[str] = []
+    store._jobs.clear()  # noqa: SLF001 - evicted
+
+    assert owned.running(on_forgotten=forgotten.append) == 0
+    assert forgotten == ["a"]
+
+
+def test_the_ingest_pool_has_ingest_workers_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    from api import dependencies
+
+    monkeypatch.setenv("INGEST_WORKERS", "5")
+    dependencies.clear_dependency_caches()
+    try:
+        assert dependencies.get_ingest_executor()._max_workers == 5
+    finally:
+        dependencies.get_ingest_executor().shutdown(wait=False)
+        dependencies.clear_dependency_caches()
+
+
+def test_a_failed_job_is_counted_by_what_started_it() -> None:
+    from prometheus_client import REGISTRY
+
+    def failures(kind: str) -> float:
+        value = REGISTRY.get_sample_value("docrag_ingest_job_failures_total", {"kind": kind})
+        return value or 0.0
+
+    before = failures("upload")
+    clear_dependency_caches()
+    with TestClient(hermetic_app(make_settings(), QdrantClient(":memory:"))) as client:
+        assert upload_and_wait(client, "empty.txt", b"   ")["state"] == "failed"
+    assert failures("upload") == before + 1
+
+
+def test_the_sqlite_job_store_keeps_its_cap_without_counting_each_insert(tmp_path: Any) -> None:
+    from api.jobs import SqliteIngestJobStore
+
+    store = SqliteIngestJobStore(str(tmp_path / "jobs.db"), 3)
+    ids = []
+    for index in range(6):
+        job = store.create(f"f{index}.md")
+        store.update(job.id, state="done")
+        ids.append(job.id)
+    kept = [job_id for job_id in ids if store.get(job_id) is not None]
+    assert kept == ids[-3:] and store._rows == 3
+
+
+def test_a_job_cancelled_while_queued_says_so() -> None:
+    from api.ingest_jobs import finish_ingest_future
+
+    updates: list[dict[str, Any]] = []
+    store = SimpleNamespace(update=lambda job_id, **fields: updates.append(fields))
+    future: Future[None] = Future()
+    future.cancel()
+    finish_ingest_future(future, lambda: None, store, "j1", cancelled=True)  # type: ignore[arg-type]
+    assert updates[0]["error_type"] == "cancelled"
+
+
+def test_a_cancelled_retry_is_no_longer_listed_as_retrying(tmp_path: Path) -> None:
+    write(tmp_path / "a.txt", "A")
+    recorder, clock = JobRecorder(), Clock()
+    folder = retrying_watcher(tmp_path, recorder, clock)
+    folder.scan_once()
+    folder.scan_once()
+    recorder.finish("job-1", "failed", "Qdrant is unavailable")
+    folder.scan_once()
+    clock.now += 10
+    assert folder.scan_once()["indexed"] == ["a.txt"]
+    recorder.finish("job-2", "failed", "Cancelled", cancelled=True)
+
+    folder.scan_once()
+
+    assert folder.status().retrying == []

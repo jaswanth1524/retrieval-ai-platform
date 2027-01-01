@@ -7,39 +7,24 @@ import json
 import subprocess
 import sys
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
-from api.dependencies import clear_dependency_caches
 from api.rebuild import _tags
 from api.workspace_settings import WorkspaceSettingsStore
 from api.workspaces import WorkspaceClosingError
 from cli.__main__ import main as cli_main
-from cli.client import DocragClient, DocragError
+from cli.client import DocragError
 from eval.harness import RetrievalExample, partial_path, run_answer_eval
 from eval.harness import main as harness_main
 from tests.factories import make_test_settings
 from tests.helpers.notifications import Webhook, notifier_for
-from tests.routes_http.support import hermetic_app, make_settings
 from tests.test_cli import mock_client, run
 from tests.test_watch import Clock, JobRecorder, retrying_watcher, write
-
-
-@pytest.fixture
-def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DocragClient]:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    clear_dependency_caches()
-    with TestClient(hermetic_app(make_settings(), QdrantClient(":memory:"))) as http:
-        yield DocragClient("http://testserver", None, http=http, sleep=lambda _: None)
-    clear_dependency_caches()
-
 
 # ---- E2-E6: what the server says and keeps -------------------------------------------------
 
@@ -82,23 +67,6 @@ def test_a_rebuild_leaves_tags_open_when_none_were_recorded() -> None:
     assert _tags({"tags": ["hr"]}) == ("hr",)
 
 
-def test_a_cancelled_retry_is_no_longer_listed_as_retrying(tmp_path: Path) -> None:
-    write(tmp_path / "a.txt", "A")
-    recorder, clock = JobRecorder(), Clock()
-    folder = retrying_watcher(tmp_path, recorder, clock)
-    folder.scan_once()
-    folder.scan_once()
-    recorder.finish("job-1", "failed", "Qdrant is unavailable")
-    folder.scan_once()
-    clock.now += 10
-    assert folder.scan_once()["indexed"] == ["a.txt"]
-    recorder.finish("job-2", "failed", "Cancelled", cancelled=True)
-
-    folder.scan_once()
-
-    assert folder.status().retrying == []
-
-
 def test_the_watcher_waits_out_a_workspace_that_is_closed_for_a_moment(tmp_path: Path) -> None:
     write(tmp_path / "a.txt", "A")
     recorder = JobRecorder()
@@ -109,17 +77,6 @@ def test_the_watcher_waits_out_a_workspace_that_is_closed_for_a_moment(tmp_path:
     assert folder.scan_once()["deferred"] == ["a.txt"]
     recorder.refuse = None
     assert folder.scan_once()["indexed"] == ["a.txt"]
-
-
-def test_a_listing_held_behind_a_compressing_proxy_is_a_304(server: DocragClient) -> None:
-    tag = server._http.get("/documents").headers["etag"]
-
-    def status(held: str) -> int:
-        return server._http.get("/documents", headers={"If-None-Match": held}).status_code
-
-    assert status(f"W/{tag}") == 304
-    assert status(f'"other", W/{tag}') == 304
-    assert status('W/"other"') == 200
 
 
 # ---- E7-E9: the command line ---------------------------------------------------------------
@@ -148,23 +105,6 @@ def test_migrate_verify_reads_the_shares_and_the_audit_log(tmp_path: Path, membe
 
     code, said = run(client, "migrate", "verify", str(bundle))
     assert code == 1 and "can't be read" in said
-
-
-def test_a_file_renamed_by_case_only_is_indexed_once(server: DocragClient, tmp_path: Path) -> None:
-    folder = tmp_path / "docs"
-    folder.mkdir()
-    (folder / "Report.txt").write_text("Intro\nthe report")
-    assert run(server, "sync", str(folder), "--delete")[0] == 0
-    (folder / "Report.txt").rename(folder / "report.txt")
-
-    # The new spelling first; the old one goes once the new one is there.
-    assert run(server, "sync", str(folder), "--delete")[0] == 0
-    assert "report.txt" in server.documents()["filenames"]
-    assert run(server, "sync", str(folder), "--delete")[0] == 0
-
-    assert server.documents()["filenames"] == ["report.txt"]
-    assert run(server, "sync", str(folder), "--delete")[0] == 0
-    assert server.documents()["filenames"] == ["report.txt"]
 
 
 def test_a_key_file_saved_by_notepad_works(

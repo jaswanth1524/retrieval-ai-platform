@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 
 from tests.helpers.backup_admin import admin  # noqa: F401 - the fixture
 
@@ -26,91 +25,6 @@ def test_an_export_that_cant_open_its_scratch_file_lets_go_of_the_lock(
         with pytest.raises(OSError):
             client.get("/admin/migrate/export")
         assert not backup_routes._export_running.locked()
-
-
-def test_duplicate_groups_leave_out_incomplete_copies_and_put_the_best_one_first() -> None:
-    from api.repository import DocumentMetadata
-    from api.routes.documents_read import duplicate_groups
-
-    def meta(**values: Any) -> DocumentMetadata:
-        return DocumentMetadata(
-            chunk_count=values.pop("chunk_count", 3),
-            page_count=1,
-            byte_size=10,
-            uploaded_at=None,
-            content_sha256="same",
-            document_chunks=3,
-            **values,
-        )
-
-    metadata = {
-        "a.txt": meta(),
-        "b.txt": meta(tags=("hr",)),
-        "c.txt": meta(source_url="https://example.com/c"),
-        # A write cut off part way: same hash, fewer points than it meant to write.
-        "0-partial.txt": meta(chunk_count=1, tags=("hr", "x"), incomplete=True),
-    }
-    assert duplicate_groups(metadata) == [["b.txt", "c.txt", "a.txt"]]
-
-
-def test_dedupe_goes_on_past_a_copy_it_cant_delete() -> None:
-    import argparse
-    import io
-    import json
-
-    from cli.client import DocragError
-    from cli.document_commands import cmd_dedupe
-
-    class _Client:
-        deleted: list[str] = []
-
-        def duplicates(self) -> dict[str, Any]:
-            return {"groups": [{"filenames": ["a", "b", "c"]}]}
-
-        def delete(self, name: str) -> None:
-            if name == "b":
-                raise DocragError("409: busy")
-            self.deleted.append(name)
-
-    out = io.StringIO()
-    code = cmd_dedupe(_Client(), argparse.Namespace(delete=True, json=True), out)  # type: ignore[arg-type]
-    report = json.loads(out.getvalue())
-    assert code == 1 and report["deleted"] == ["c"] and list(report["failed"]) == ["b"]
-
-
-def test_a_background_archive_whose_record_cant_be_written_leaves_no_spool_file(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    import io
-    import zipfile
-
-    from qdrant_client import QdrantClient
-
-    import api.routes.documents_write as documents_write
-    from api.dependencies import clear_dependency_caches
-    from tests.routes_http.support import hermetic_app, make_settings
-
-    spool = tmp_path / "spool"
-    spool.mkdir()
-
-    def full_disk(*args: Any, **kwargs: Any) -> Any:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(documents_write, "remember", full_disk)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("a.txt", "Intro\nalpha")
-    clear_dependency_caches()
-    app = hermetic_app(make_settings(import_spool_dir=str(spool)), QdrantClient(":memory:"))
-    with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post(
-            "/documents/archive",
-            data={"background": "true"},
-            files={"file": ("d.zip", buffer.getvalue(), "application/zip")},
-        )
-        assert response.status_code == 500
-    assert not [p for p in spool.rglob("*") if p.is_file()]
-    clear_dependency_caches()
 
 
 def test_restore_says_which_names_it_didnt_restore_and_fails() -> None:
@@ -252,34 +166,6 @@ def test_a_restore_dry_run_lists_what_it_would_do_and_changes_nothing(admin: Any
     assert dry["dry_run"] is True and dry["jobs"] == []
     assert dry["would_restore"] == ["a.txt"] and dry["skipped"] == ["b.txt"]
     assert client.get("/documents").json()["filenames"] == ["b.txt"]
-
-
-def test_dedupe_merge_gives_the_kept_copy_every_tag_first() -> None:
-    import argparse
-    import io
-
-    from cli.document_commands import cmd_dedupe
-
-    calls: list[Any] = []
-
-    class _Client:
-        def duplicates(self) -> dict[str, Any]:
-            return {"groups": [{"filenames": ["a", "b"]}]}
-
-        def documents(self) -> dict[str, Any]:
-            return {"tags": {"a": ["hr"], "b": ["legal", "hr"]}}
-
-        def set_tags(self, name: str, tags: list[str]) -> list[str]:
-            calls.append(("tags", name, tags))
-            return tags
-
-        def delete(self, name: str) -> None:
-            calls.append(("delete", name))
-
-    out = io.StringIO()
-    args = argparse.Namespace(delete=True, merge=True, json=False)
-    assert cmd_dedupe(_Client(), args, out) == 0  # type: ignore[arg-type]
-    assert calls == [("tags", "a", ["hr", "legal"]), ("delete", "b")]
 
 
 def test_migrate_verify_reads_a_bundle_through_and_finds_damage(

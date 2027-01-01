@@ -1,16 +1,19 @@
-"""Pass 46: storage and ingestion (each test fails on the code before)."""
+"""Listing documents: pages, filters, page counts, and an unchanged listing answered with a 304."""
 
 from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient, models
 
 import api.repository as repository_module
+from api.dependencies import clear_dependency_caches
 from api.documents import DocumentChunk, UnsupportedDocumentError, normalize_filename
 from api.embeddings import EmbeddedText
 from api.ingestion import build_point
@@ -18,9 +21,84 @@ from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.settings import AppSettings
 from api.watch import names_on_disk, scan_folder
+from cli.client import DocragClient
 from tests.factories import in_memory_qdrant, make_test_settings
-from tests.helpers.servers import running_server
-from tests.routes_http.support import upload_and_wait, wait_for_job
+from tests.helpers.servers import client_qdrant_settings, running_server, server_and_qdrant
+from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_for_job
+
+
+def test_the_listing_pages_by_name_and_filters_by_prefix_and_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with server_and_qdrant(monkeypatch) as (client, _):
+        for name in ("a1.txt", "a2.txt", "b1.txt", "b2.txt", "c1.txt"):
+            upload_and_wait(client, name, f"Intro\n{name}".encode())
+        assert client.patch("/documents/b1.txt/tags", json={"tags": ["HR"]}).status_code == 200
+        assert client.patch("/documents/c1.txt/tags", json={"tags": ["hr"]}).status_code == 200
+
+        whole = client.get("/documents").json()
+        assert len(whole["filenames"]) == 5 and whole["total"] is None
+
+        first = client.get("/documents", params={"limit": 2}).json()
+        assert first["filenames"] == ["a1.txt", "a2.txt"] and first["total"] == 5
+        assert set(first["chunk_counts"]) == {"a1.txt", "a2.txt"}
+        second = client.get("/documents", params={"limit": 2, "cursor": first["next_cursor"]})
+        assert second.json()["filenames"] == ["b1.txt", "b2.txt"]
+        last = client.get("/documents", params={"limit": 2, "cursor": "b2.txt"}).json()
+        assert last["filenames"] == ["c1.txt"] and last["next_cursor"] is None
+
+        by_prefix = client.get("/documents", params={"prefix": "b"}).json()
+        assert by_prefix["filenames"] == ["b1.txt", "b2.txt"] and by_prefix["total"] == 2
+        by_tag = client.get("/documents", params={"tag": "hr"}).json()
+        assert by_tag["filenames"] == ["b1.txt", "c1.txt"]
+        assert client.get("/documents", params={"limit": 0}).status_code == 422
+
+
+def test_missing_documents_are_the_ones_not_indexed_with_those_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+
+    with server_and_qdrant(monkeypatch) as (client, _):
+        upload_and_wait(client, "a.txt", b"Intro\nalpha")
+        same = hashlib.sha256(b"Intro\nalpha").hexdigest()
+        asked = {
+            "documents": [
+                {"name": "a.txt", "sha256": same},
+                {"name": "b.txt", "sha256": same},
+            ]
+        }
+        assert client.post("/documents/missing", json=asked).json() == {"missing": ["b.txt"]}
+        changed = {"documents": [{"name": "a.txt", "sha256": "0" * 64}]}
+        assert client.post("/documents/missing", json=changed).json() == {"missing": ["a.txt"]}
+        bad = {"documents": [{"name": "a.txt", "sha256": "xyz"}]}
+        assert client.post("/documents/missing", json=bad).status_code == 422
+
+
+def test_the_listing_finds_names_containing_a_word(monkeypatch: pytest.MonkeyPatch) -> None:
+    for client, _, _ in client_qdrant_settings(monkeypatch):
+        for name in ("Invoice-March.txt", "notes.txt", "april-invoice.txt"):
+            assert upload_and_wait(client, name, b"Intro\nalpha")["state"] == "done"
+        found = client.get("/documents", params={"q": "INVOICE"}).json()
+        assert found["filenames"] == ["Invoice-March.txt", "april-invoice.txt"]
+        assert found["total"] == 2
+        paged = client.get("/documents", params={"q": "invoice", "limit": 1}).json()
+        assert paged["filenames"] == ["Invoice-March.txt"] and paged["next_cursor"]
+
+
+def test_an_unchanged_listing_is_answered_with_a_304(monkeypatch: pytest.MonkeyPatch) -> None:
+    for client, _, _ in client_qdrant_settings(monkeypatch):
+        upload_and_wait(client, "a.txt", b"Intro\nalpha")
+        first = client.get("/documents")
+        etag = first.headers["etag"]
+        assert first.status_code == 200 and "X-Workspace" in first.headers["vary"]
+        again = client.get("/documents", headers={"If-None-Match": etag})
+        assert again.status_code == 304 and again.content == b""
+        upload_and_wait(client, "b.txt", b"Intro\nbeta")
+        changed = client.get("/documents", headers={"If-None-Match": etag})
+        assert changed.status_code == 200 and changed.headers["etag"] != etag
+        assert "b.txt" in changed.json()["filenames"]
+
 
 # ---- B1: deleting a folder's name ---------------------------------------------------------
 
@@ -178,3 +256,23 @@ def test_a_refreshed_entry_is_not_overwritten_by_a_listing_read_before_it(
     refresher.join(5)
 
     assert repository.filename_metadata(settings)["u.txt"].source_refresh_minutes == 60
+
+
+@pytest.fixture
+def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DocragClient]:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    clear_dependency_caches()
+    with TestClient(hermetic_app(make_settings(), QdrantClient(":memory:"))) as http:
+        yield DocragClient("http://testserver", None, http=http, sleep=lambda _: None)
+    clear_dependency_caches()
+
+
+def test_a_listing_held_behind_a_compressing_proxy_is_a_304(server: DocragClient) -> None:
+    tag = server._http.get("/documents").headers["etag"]
+
+    def status(held: str) -> int:
+        return server._http.get("/documents", headers={"If-None-Match": held}).status_code
+
+    assert status(f"W/{tag}") == 304
+    assert status(f'"other", W/{tag}') == 304
+    assert status('W/"other"') == 200

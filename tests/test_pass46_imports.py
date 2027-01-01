@@ -5,24 +5,20 @@ from __future__ import annotations
 
 import io
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
-import grpc
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from qdrant_client.http.exceptions import ResponseHandlingException
 
 from api.dependencies import clear_dependency_caches
 from api.documents import parse_document_bytes
-from api.ingest_jobs import ingest_error_type, job_error_message
 from api.routes import documents_url
 from tests.factories import wait_until
 from tests.helpers.servers import sitemap_client
-from tests.routes_http.support import FakeInactiveRpcError, wait_for_job
+from tests.routes_http.support import wait_for_job
 from tests.test_url_fetch import fetch, ok
 
 Pages = dict[str, tuple[bytes, dict[str, str]]]
@@ -409,59 +405,3 @@ def test_the_scheduled_refresh_reads_a_long_name_in_folders() -> None:
 
 
 # ---- F11: a zip whose import can't be recorded leaves nothing behind ----------------
-
-
-@pytest.mark.parametrize("from_url", [False, True])
-def test_a_zip_that_cannot_be_recorded_is_not_left_in_the_spool(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, from_url: bool
-) -> None:
-    import functools
-
-    from qdrant_client import QdrantClient
-
-    from api.url_fetch import fetch_document
-    from tests.routes_http.support import hermetic_app, make_settings
-    from tests.test_url_fetch import resolver, transport
-
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("notes.txt", b"Intro\nfirst")
-
-    def full_disk(*args: Any, **kwargs: Any) -> Any:
-        raise OSError(28, "No space left on device")
-
-    fake: Callable[..., Any] = functools.partial(
-        fetch_document,
-        resolve=resolver({}),
-        transport=transport(ok(buffer.getvalue(), "application/zip")),
-    )
-    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
-    monkeypatch.setattr("api.routes.documents_write.remember", full_disk)
-    spool = tmp_path / "spool"
-    app = hermetic_app(
-        make_settings(url_ingest_enabled=True, import_spool_dir=str(spool)),
-        QdrantClient(":memory:"),
-    )
-    with TestClient(app, raise_server_exceptions=False) as client:
-        if from_url:
-            response = client.post(
-                "/documents/archive-from-url", json={"url": "https://x.example/d.zip"}
-            )
-        else:
-            response = client.post(
-                "/documents/archive",
-                files={"file": ("d.zip", buffer.getvalue(), "application/zip")},
-                data={"background": "true"},
-            )
-    assert response.status_code == 500
-    assert [path for path in spool.rglob("*") if path.is_file()] == []
-
-
-def test_a_document_that_failed_because_qdrant_went_away_says_so() -> None:
-    """The Qdrant client's own errors: they read "unexpected server error"."""
-
-    dropped = FakeInactiveRpcError(grpc.StatusCode.UNAVAILABLE)
-    for lost in (ResponseHandlingException(ConnectionError("x")), dropped):
-        assert job_error_message(lost) == "The vector store is unavailable. Try again shortly."
-        assert ingest_error_type(lost) == "vector_store_unavailable"
-    assert "unexpected" in job_error_message(RuntimeError("/etc/secret"))

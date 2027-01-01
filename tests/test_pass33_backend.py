@@ -7,27 +7,6 @@ from typing import Any
 from tests.test_pipeline import make_settings
 
 
-def test_a_big_import_in_one_workspace_keeps_anothers_change_history() -> None:
-    from api.corpus import (
-        _CHANGE_LOG_SIZE,
-        bump_corpus_generation,
-        changed_since,
-        corpus_generation,
-    )
-
-    bump_corpus_generation(["a.md"], collection="pass33_quiet")
-    before = corpus_generation("pass33_quiet")
-    bump_corpus_generation(["b.md"], collection="pass33_quiet")
-    for n in range(_CHANGE_LOG_SIZE + 10):
-        bump_corpus_generation([f"{n}.md"], collection="pass33_busy")
-    assert changed_since(before, "pass33_quiet") == frozenset({"b.md"})
-    # The busy one's own oldest changes have left its log: not known.
-    assert changed_since(before, "pass33_busy") is None
-    # A bump naming no collection still counts for every one.
-    bump_corpus_generation(None)
-    assert changed_since(before, "pass33_quiet") is None
-
-
 def test_a_rate_limit_counts_each_question_of_a_batch() -> None:
     # One token per request let a 20-question batch cost what one question does.
     from tests.routes_http.support import keyed_client
@@ -65,36 +44,6 @@ def test_a_cost_past_the_bucket_takes_the_whole_bucket() -> None:
     now[0] += 60.0
     assert limiter.take("c", cost=3) == 0.0
     assert limiter.take("c", cost=2) > 0
-
-
-def test_a_background_import_past_the_waiting_limit_is_refused(monkeypatch: Any) -> None:
-    import pytest
-    from fastapi import HTTPException
-
-    from api import imports
-    from api.storage import require_import_room
-
-    monkeypatch.setattr(imports, "waiting_imports", lambda: 2)
-    require_import_room(make_settings(max_waiting_imports=3))
-    require_import_room(make_settings(max_waiting_imports=0))  # no limit
-    with pytest.raises(HTTPException) as refused:
-        require_import_room(make_settings(max_waiting_imports=2))
-    assert refused.value.status_code == 429
-    assert refused.value.headers == {"Retry-After": "30"}
-
-
-def test_every_background_import_route_checks_the_waiting_limit(monkeypatch: Any) -> None:
-    from api import imports
-    from tests.routes_http.support import keyed_client
-
-    monkeypatch.setattr(imports, "waiting_imports", lambda: 99)
-    zipped = {"file": ("a.zip", b"PK\x05\x06" + b"\x00" * 18, "application/zip")}
-    with keyed_client("", max_waiting_imports=2) as client:
-        assert (
-            client.post("/documents/archive", files=zipped, data={"background": "true"}).status_code
-            == 429
-        )
-        assert client.post("/import", files=zipped, data={"background": "true"}).status_code == 429
 
 
 def test_mcp_add_file_sends_no_hidden_file_without_a_root(monkeypatch: Any, tmp_path: Any) -> None:

@@ -11,19 +11,14 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api import imports
-from api.chunking import HeuristicTokenCounter
-from api.dependencies import clear_dependency_caches
 from api.metrics import backup_last_success_timestamp
 from api.restore import BackupCheck, DrillDocument, drill_backup
 from api.routes import migrate as migrate_routes
 from api.scheduled_backup import ScheduledBackup, save_check
-from api.startup import recovery, targets
 from tests.factories import make_test_settings, wait_until
 from tests.helpers.files import backup_of
 from tests.helpers.servers import packed_server, running_server
 from tests.routes_http.support import (
-    FakeEmbeddingProvider,
     hermetic_app,
     make_settings,
     upload_and_wait,
@@ -81,29 +76,6 @@ def test_a_move_keeps_the_settings_a_workspace_already_has(
 
 
 # ---- C2: Qdrant not up yet at a restart ---------------------------------------------------
-
-
-@pytest.mark.parametrize("kind", ["restore", "archive"])
-def test_an_interrupted_import_is_kept_while_qdrant_is_down(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
-) -> None:
-
-    clear_dependency_caches()
-    settings = make_settings(import_spool_dir=str(tmp_path))
-    down = QdrantClient(url="http://127.0.0.1:9", timeout=1, check_compatibility=False)
-    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: down)
-    monkeypatch.setattr(targets, "get_qdrant_client", lambda: down)
-    monkeypatch.setattr(recovery, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
-    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr("api.startup.recovery.QDRANT_WAIT_SECONDS", 0.0, raising=False)
-    spool = imports.spool_upload(io.BytesIO(backup_of({"a.txt": b"x"})), "docrag-import-", tmp_path)
-    record = imports.remember(tmp_path, {"kind": kind, "name": "corpus.zip"}, spool)
-
-    assert recovery.resume_imports(settings) == []
-
-    assert spool.exists() and record.exists()
-    clear_dependency_caches()
 
 
 # ---- C3: a drill of a damaged backup ------------------------------------------------------

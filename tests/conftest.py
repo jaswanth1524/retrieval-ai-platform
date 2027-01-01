@@ -42,7 +42,7 @@ from collections.abc import Generator  # noqa: E402
 import fastapi.dependencies.models  # noqa: E402
 import pytest  # noqa: E402
 
-from api.dependencies import get_app_settings  # noqa: E402
+from api.dependencies import clear_dependency_caches, get_app_settings  # noqa: E402
 from api.ingestion import ingest_sequencer  # noqa: E402
 from api.settings import AppSettings  # noqa: E402
 from tests.factories import let_indexing_finish  # noqa: E402
@@ -115,6 +115,16 @@ def _settings_without_dotenv(monkeypatch: pytest.MonkeyPatch) -> Generator[None]
     get_app_settings.cache_clear()
     yield
     get_app_settings.cache_clear()
+
+
+@pytest.fixture
+def fresh_caches() -> Generator[None]:
+    """The process-wide collaborators (api.dependencies) made anew for this test, and
+    dropped after it."""
+
+    clear_dependency_caches()
+    yield
+    clear_dependency_caches()
 
 
 @pytest.fixture(autouse=True)

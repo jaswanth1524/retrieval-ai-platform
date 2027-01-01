@@ -133,49 +133,6 @@ def test_readiness_is_answered_from_a_moment_ago(monkeypatch: pytest.MonkeyPatch
     assert len(calls) == 1
 
 
-def test_bulk_reindex_admits_a_document_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fastapi import HTTPException
-
-    import api.document_ops as ops
-    from api.jobs import IngestBacklog
-    from api.repository import DocumentMetadata
-
-    asked: list[dict[str, Any]] = []
-
-    class Queue:
-        backlog = IngestBacklog(10**6)
-
-        def enqueue(self, **kwargs: Any) -> Any:
-            asked.append(kwargs)
-            raise HTTPException(status_code=409, detail="busy")
-
-    class Store:
-        def identity(self, name: str) -> Any:
-            return None
-
-        def size(self, name: str) -> int:
-            return 1
-
-        def read(self, name: str) -> bytes:
-            return b"x"
-
-    class Repository:
-        def ensure_writable(self, settings: Any) -> None:
-            pass
-
-        def filename_metadata(self, settings: Any) -> dict[str, DocumentMetadata]:
-            return {"a.md": DocumentMetadata(1, 1, 1, None, incomplete=True)}
-
-    monkeypatch.setattr(ops, "staleness", lambda settings, counter: lambda name, meta: False)
-    monkeypatch.setattr(ops, "indexing_now", lambda settings: set())
-    monkeypatch.setattr(ops, "read_within_backlog", lambda queue, size, read: read())
-    monkeypatch.setattr(ops, "original_still_stored", lambda store, name, identity: None)
-    outcome = ops.reindex_stale(Repository(), route_settings(), Queue(), Store(), None)  # type: ignore[arg-type]
-    assert asked[0]["alone"] is True
-    # Taken by a job admitted meanwhile: in progress, not failed.
-    assert outcome.in_progress == ["a.md"] and outcome.failed == []
-
-
 def test_a_refresh_that_downloads_the_bytes_indexed_queues_nothing() -> None:
     from api.repository import DocumentMetadata
     from api.url_fetch import FetchedDocument

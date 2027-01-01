@@ -4,85 +4,14 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from qdrant_client import models
 
-from api.documents import DocumentChunk
-from api.embeddings import EmbeddedText
-from api.ingestion import _contextual_embedding_text, _embed_all
 from eval import bench
-from tests.factories import make_test_settings
 from tests.helpers.bench import stream_transport
-
-
-class LengthEmbedder:
-    """Embeds each text as [its length, 0, 0]; records each batch it was given."""
-
-    def __init__(self) -> None:
-        self.batches: list[list[str]] = []
-
-    def embed_texts(self, texts: Sequence[str]) -> list[EmbeddedText]:
-        self.batches.append(list(texts))
-        return [
-            EmbeddedText(
-                dense=[float(len(text)), 0.0, 0.0],
-                sparse=models.SparseVector(indices=[len(text)], values=[1.0]),
-            )
-            for text in texts
-        ]
-
-
-def chunk(index: int, words: int) -> DocumentChunk:
-    return DocumentChunk(
-        filename="guide.md",
-        page=1,
-        section="Intro",
-        chunk_id=f"c{index}",
-        text=" ".join(["word"] * words),
-    )
-
-
-def test_ingest_embeds_shortest_first_and_keeps_each_chunks_own_vector() -> None:
-    settings = make_test_settings(ingest_batch_size=2, qdrant_dense_vector_size=3)
-    chunks = [chunk(0, 50), chunk(1, 3), chunk(2, 20), chunk(3, 1), chunk(4, 9)]
-    embedder = LengthEmbedder()
-    progress: list[tuple[int, int]] = []
-
-    stored = _embed_all(
-        chunks, settings, embedder, None, lambda done, total: progress.append((done, total))
-    )
-
-    sent = [text for batch in embedder.batches for text in batch]
-    assert [len(text) for text in sent] == sorted(len(text) for text in sent)
-    assert [len(batch) for batch in embedder.batches] == [2, 2, 1]
-    # Each chunk's vector is the one computed from its own text, in input order.
-    for position, item in enumerate(chunks):
-        assert stored[position].dense[0] == len(_contextual_embedding_text(item))
-    assert progress == [(2, 5), (4, 5), (5, 5)]
-
-
-def test_ingest_sorting_leaves_reused_vectors_in_place() -> None:
-    from api.ingestion import _StoredEmbedding
-
-    settings = make_test_settings(ingest_batch_size=8, qdrant_dense_vector_size=3)
-    chunks = [chunk(0, 40), chunk(1, 2), chunk(2, 10)]
-    kept = _StoredEmbedding.of(
-        EmbeddedText(dense=[-1.0, 0.0, 0.0], sparse=models.SparseVector(indices=[0], values=[1.0]))
-    )
-    embedder = LengthEmbedder()
-
-    stored = _embed_all(chunks, settings, embedder, None, None, reused={1: kept})
-
-    assert embedder.batches == [
-        [_contextual_embedding_text(chunks[2]), _contextual_embedding_text(chunks[0])]
-    ]
-    assert stored[1].dense[0] == -1.0
-    assert stored[0].dense[0] == len(_contextual_embedding_text(chunks[0]))
 
 
 def test_bench_percentiles_and_sizes() -> None:
