@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import ConfirmInline from '../../src/components/ConfirmInline';
 
@@ -44,5 +45,36 @@ describe('ConfirmInline', () => {
     );
     expect(screen.getByTestId('yes')).toHaveTextContent('Confirm');
     expect(screen.getByTestId('yes')).toBeDisabled();
+  });
+});
+
+describe('Cancel', () => {
+  it('Cancel gives the focus back to the button that asked', async () => {
+    function Row() {
+      const [asking, setAsking] = useState(false);
+      return (
+        <div>
+          {asking ? (
+            <ConfirmInline
+              confirmLabel="Delete"
+              returnTo="row-delete"
+              onConfirm={vi.fn()}
+              onCancel={() => setAsking(false)}
+            />
+          ) : (
+            <button type="button" onClick={() => setAsking(true)} data-testid="row-delete">
+              Delete
+            </button>
+          )}
+        </div>
+      );
+    }
+    render(<Row />);
+    await userEvent.click(screen.getByTestId('row-delete'));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByTestId('row-delete')).toHaveFocus());
+    await userEvent.click(screen.getByTestId('row-delete'));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByTestId('row-delete')).toHaveFocus());
   });
 });

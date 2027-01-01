@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import ToastRow from '../../src/components/ToastRow';
 import type { Toast } from '../../src/hooks/useToasts';
 
@@ -30,5 +31,47 @@ describe('ToastRow', () => {
     expect(within(polite).getByText('Saved')).toBeInTheDocument();
     expect(assertive.parentElement?.closest('[aria-live]')).toBeNull();
     expect(polite.querySelector('[aria-live], [role="alert"]')).toBeNull();
+  });
+});
+
+describe('toasts with two answers', () => {
+  it('run the one pressed and go away', async () => {
+    const make = vi.fn();
+    const only = vi.fn();
+    const dismiss = vi.fn();
+    render(
+      <ToastRow
+        toasts={[
+          {
+            id: 't1',
+            tone: 'warn',
+            title: '5 conversations, room for 2',
+            action: { label: 'Make room', run: make },
+            secondary: { label: 'Import only 2', run: only },
+          },
+        ]}
+        onDismiss={dismiss}
+      />,
+    );
+    await userEvent.click(screen.getByTestId('toast-secondary'));
+    expect(only).toHaveBeenCalledTimes(1);
+    expect(make).not.toHaveBeenCalled();
+    expect(dismiss).toHaveBeenCalledWith('t1');
+  });
+});
+
+describe('a toast’s action', () => {
+  it('a toast offers its action and goes once it is used', async () => {
+    const run = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <ToastRow
+        toasts={[{ id: 't', title: 'Deleted “Plans”', tone: 'info', action: { label: 'Undo', run } }]}
+        onDismiss={onDismiss}
+      />,
+    );
+    await userEvent.click(screen.getByTestId('toast-action'));
+    expect(run).toHaveBeenCalledOnce();
+    expect(onDismiss).toHaveBeenCalledWith('t');
   });
 });

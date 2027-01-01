@@ -160,3 +160,29 @@ describe('CommandPalette', () => {
     );
   });
 });
+
+describe('its list as commands change', () => {
+  it('moves the highlight off a command that becomes disabled', async () => {
+    const commands: Command[] = [
+      { id: 'a', glyph: '·', label: 'Alpha', run: vi.fn() },
+      { id: 'b', glyph: '·', label: 'Beta', run: vi.fn() },
+    ];
+    const { rerender } = render(<CommandPalette commands={commands} onClose={vi.fn()} />);
+    const changed = [{ ...commands[0], disabled: true }, commands[1]];
+    rerender(<CommandPalette commands={changed} onClose={vi.fn()} />);
+    await userEvent.keyboard('{Enter}');
+    expect(commands[1].run).toHaveBeenCalled();
+    expect(commands[0].run).not.toHaveBeenCalled();
+  });
+
+  it('says how many commands match the search', async () => {
+    render(
+      <CommandPalette
+        commands={[{ id: 'a', glyph: '·', label: 'Alpha', run: vi.fn() }]}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.type(screen.getByTestId('palette-input'), 'alp');
+    expect(screen.getByText('1 command')).toBeInTheDocument();
+  });
+});

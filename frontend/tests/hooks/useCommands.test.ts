@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { type CommandActions, type CommandState, useCommands } from '../../src/hooks/useCommands';
+import { type CommandActions, type CommandState, shortcutKey, useCommands } from '../../src/hooks/useCommands';
 import { isShortcutModifier } from '../../src/utils/platform';
 
 function state(overrides: Partial<CommandState> = {}): CommandState {
@@ -168,7 +168,7 @@ describe('isShortcutModifier', () => {
   });
 });
 
-describe('pass 7 commands and keys', () => {
+describe('commands for panels and answers', () => {
   it('lists documents to read or summarize, up to a cap', () => {
     const run = { ...actions(), readDocument: vi.fn(), summarize: vi.fn() };
     const palette = { otherDialogOpen: false, togglePalette: vi.fn(), closePalette: vi.fn() };
@@ -219,5 +219,50 @@ describe('pass 7 commands and keys', () => {
     expect(run.showShortcuts).toHaveBeenCalledTimes(1);
     expect(run.toggleInspector).toHaveBeenCalledTimes(2);
     localStorage.removeItem('docrag-single-key-shortcuts');
+  });
+});
+
+describe('answer and panel keys', () => {
+  const state: CommandState = {
+    pending: false,
+    configLoaded: true,
+    inspectorOpen: false,
+    mode: 'reader',
+    theme: 'dark',
+    hasTurns: true,
+    conversations: [],
+    activeConversationId: null,
+    readOnly: false,
+    restoring: false,
+    exportingBackup: false,
+  };
+
+  it('r c + - press the answer buttons; t s b open panels', () => {
+    const run = {
+      browseTraces: vi.fn(),
+      showSavedAnswers: vi.fn(),
+      showCollected: vi.fn(),
+      pressAnswerAction: vi.fn(),
+    } as unknown as CommandActions;
+    const palette = { otherDialogOpen: false, togglePalette: vi.fn(), closePalette: vi.fn() };
+    renderHook(() => useCommands(state, run, palette));
+    for (const key of ['r', 'c', '+', '-', 't', 's', 'b']) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    }
+    expect(run.pressAnswerAction).toHaveBeenNthCalledWith(1, 'regenerate');
+    expect(run.pressAnswerAction).toHaveBeenNthCalledWith(2, 'continue');
+    expect(run.pressAnswerAction).toHaveBeenNthCalledWith(3, 'up');
+    expect(run.pressAnswerAction).toHaveBeenNthCalledWith(4, 'down');
+    expect(run.browseTraces).toHaveBeenCalledTimes(1);
+    expect(run.showSavedAnswers).toHaveBeenCalledTimes(1);
+    expect(run.showCollected).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('shortcuts on another keyboard layout', () => {
+  it('reads a shortcut’s physical key on a non-Latin layout', () => {
+    expect(shortcutKey({ key: 'л', code: 'KeyK' })).toBe('K');
+    expect(shortcutKey({ key: 'k', code: 'KeyK' })).toBe('K');
+    expect(shortcutKey({ key: 'Enter', code: 'Enter' })).toBe('Enter');
   });
 });

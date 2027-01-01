@@ -1,9 +1,6 @@
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
-import CommandPalette from '../../src/components/CommandPalette';
-import type { Command } from '../../src/components/CommandPalette';
 import { useWorkspaces } from '../../src/hooks/useWorkspaces';
 import { createLimiter } from '../../src/utils/pool';
 
@@ -39,32 +36,6 @@ describe('pass 35: upload limiter', () => {
     releases.shift()?.();
     await Promise.all([first, second, third]);
     expect(most).toBe(1);
-  });
-});
-
-describe('pass 35: command palette', () => {
-  it('moves the highlight off a command that becomes disabled', async () => {
-    const commands: Command[] = [
-      { id: 'a', glyph: '·', label: 'Alpha', run: vi.fn() },
-      { id: 'b', glyph: '·', label: 'Beta', run: vi.fn() },
-    ];
-    const { rerender } = render(<CommandPalette commands={commands} onClose={vi.fn()} />);
-    const changed = [{ ...commands[0], disabled: true }, commands[1]];
-    rerender(<CommandPalette commands={changed} onClose={vi.fn()} />);
-    await userEvent.keyboard('{Enter}');
-    expect(commands[1].run).toHaveBeenCalled();
-    expect(commands[0].run).not.toHaveBeenCalled();
-  });
-
-  it('says how many commands match the search', async () => {
-    render(
-      <CommandPalette
-        commands={[{ id: 'a', glyph: '·', label: 'Alpha', run: vi.fn() }]}
-        onClose={vi.fn()}
-      />,
-    );
-    await userEvent.type(screen.getByTestId('palette-input'), 'alp');
-    expect(screen.getByText('1 command')).toBeInTheDocument();
   });
 });
 
