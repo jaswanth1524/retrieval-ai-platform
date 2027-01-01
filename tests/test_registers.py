@@ -260,6 +260,11 @@ def test_only_a_finished_extraction_and_only_so_many(client: Any) -> None:
     assert job is not None
     running = client.post("/registers", json=unknown | {"extraction_id": job.id}, headers=FULL)
     assert running.status_code == 409 and "still running" in running.json()["detail"]
+    # Stopped: kept, the server would go on reading what its user had it leave.
+    for state in ("cancelled", "failed"):
+        job.state = state
+        stopped = client.post("/registers", json=unknown | {"extraction_id": job.id}, headers=FULL)
+        assert stopped.status_code == 409 and "didn't finish" in stopped.json()["detail"]
     extraction.extraction_store().discard(job.id)
 
     store = get_register_store(client.settings)

@@ -367,6 +367,13 @@ describe('keeping an extraction', () => {
     expect(sent).toEqual({ name: 'Contracts', extraction_id: 'x1', tags: ['supplier'] });
   });
 
+  it.each(['cancelled', 'failed'])('is not offered for an extraction that ended %s', async (state) => {
+    instead = () => respond({ ...done, state });
+    render(<ExtractionDialog filenames={[]} resumeId="x1" onClose={vi.fn()} onKept={vi.fn()} />);
+    expect(await screen.findByTestId('extraction-csv')).toBeInTheDocument();
+    expect(screen.queryByTestId('register-keep')).toBeNull();
+  });
+
   it('is not offered where registers are off', async () => {
     instead = () => respond(done);
     render(<ExtractionDialog filenames={[]} resumeId="x1" onClose={vi.fn()} />);

@@ -295,7 +295,7 @@ export default function ExtractionDialog({
             </div>
           </div>
         )}
-        {onKept && job !== null && !running && job.rows.length > 0 && (
+        {onKept && job?.state === 'done' && job.rows.length > 0 && (
           <KeepAsRegister extractionId={job.extraction_id} workspace={workspace} onKept={onKept} />
         )}
         {error && (

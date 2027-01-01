@@ -185,13 +185,18 @@ def _job(extraction_id: str, settings: AppSettings, owner: str | None) -> BatchJ
 def finished_extraction(
     extraction_id: str, settings: AppSettings, owner: str | None
 ) -> tuple[list[ExtractionField], list[str], list[ExtractionRow]]:
-    """The fields, documents and rows of an extraction that has ended, to keep as a
+    """The fields, documents and rows of an extraction that finished, to keep as a
     register."""
 
     job = _job(extraction_id, settings, owner)
     if not job.finished:
         raise HTTPException(
             status_code=409, detail="The extraction is still running: keep it once it has ended."
+        )
+    if job.state != "done":
+        # A register reads what its extraction didn't: documents the user had stopped.
+        raise HTTPException(
+            status_code=409, detail="The extraction didn't finish: run it again to keep it."
         )
     return _fields[job.id], job.questions, list(job.answers)
 
