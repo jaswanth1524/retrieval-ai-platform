@@ -1,4 +1,4 @@
-"""Pass 49: figures worked out over a whole spreadsheet (api/table_query.py)."""
+"""Figures worked out over a whole spreadsheet (api/table_query.py)."""
 
 from __future__ import annotations
 

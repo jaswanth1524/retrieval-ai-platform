@@ -1,11 +1,13 @@
-"""Pass 49: files read with what their text means: a table's title, percentages and
-currencies, Word's automatic numbers, struck-out text left out, the names in data XML."""
+"""Spreadsheets read with what their cells mean: a title row, percentages, currencies, codes
+and durations."""
 
 from __future__ import annotations
 
+import datetime
 import io
 from typing import Any
 
+import openpyxl
 import pytest
 
 from api.documents import (
@@ -21,9 +23,6 @@ from tests.factories import make_test_settings
 def _read(name: str, content: bytes, **settings: Any) -> list[tuple[str, str]]:
     sections = parse_document_bytes(name, content, make_test_settings(**settings))
     return [(section.section, section.text) for section in sections]
-
-
-# --- titles above a table's header ------------------------------------------------------
 
 
 def _xlsx(fill: Any) -> bytes:
@@ -92,9 +91,6 @@ def test_numbers_are_told_from_names() -> None:
     assert not any(looks_numeric(text) for text in ("Jan 2026", "Q1", "", "%", "1 2"))
 
 
-# --- percent, currency, formulas --------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("value", "number_format", "shown"),
     [
@@ -134,18 +130,6 @@ def test_formulas_saved_without_a_value_are_warned_about() -> None:
         _read("g.xlsx", _rows(["=1+1"], ["=2+2"]))
 
 
-# --- Word's automatic numbers -----------------------------------------------------------
-
-
-# --- struck-out text --------------------------------------------------------------------
-
-
-# --- data XML ---------------------------------------------------------------------------
-
-
-# --- a version per file type ------------------------------------------------------------
-
-
 def test_only_the_changed_types_have_another_fingerprint() -> None:
     settings = make_test_settings()
     plain = chunking_fingerprint(settings)
@@ -182,3 +166,55 @@ def test_an_index_from_before_lists_only_the_changed_types_as_stale() -> None:
     is_stale = staleness(settings, object())
     names = ["a.pdf", "b.docx", "c.md", "d.XLSX"]
     assert [name for name in names if is_stale(name, before)] == ["b.docx", "d.XLSX"]
+
+
+def _sheet(value: object, number_format: str) -> str:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["Item", "Shown"])
+    sheet.append(["Bolt", value])
+    sheet["B2"].number_format = number_format
+    out = io.BytesIO()
+    book.save(out)
+    return parse_document_bytes("s.xlsx", out.getvalue())[0].text.split("Shown: ")[1]
+
+
+@pytest.mark.parametrize(
+    ("value", "number_format", "shown"),
+    [
+        (7, "00000", "00007"),
+        (1234, "000000", "001234"),
+        (123456, "0000", "123456"),
+        (7, "0", "7"),
+        (-7, "000", "-007"),
+        (7.5, "000", "7.5"),
+        (7, "General", "7"),
+    ],
+)
+def test_a_code_keeps_the_zeros_its_format_shows(
+    value: float, number_format: str, shown: str
+) -> None:
+    """Part 00007 and postal code 01234 were indexed as 7 and 1234."""
+
+    assert _sheet(value, number_format) == shown
+
+
+def test_only_excel_files_are_read_again_for_it() -> None:
+    settings = make_test_settings()
+    changed = {chunking_fingerprint(settings, name) for name in ("a.xlsx", "a.XLSM")}
+    assert len(changed) == 1
+    assert chunking_fingerprint(settings, "a.csv") not in changed
+
+
+@pytest.mark.parametrize(
+    ("hours", "shown"), [(30, "30:00:00"), (1.5, "1:30:00"), (100.25, "100:15:00")]
+)
+def test_a_duration_over_a_day_reads_in_hours(hours: float, shown: str) -> None:
+    """30 hours under [h]:mm:ss was indexed as "1 day, 6:00:00"."""
+
+    assert _sheet(datetime.timedelta(hours=hours), "[h]:mm:ss") == shown
+
+
+def test_a_duration_keeps_its_fraction_of_a_second() -> None:
+    assert _sheet(datetime.timedelta(seconds=83.45), "[mm]:ss.00") == "0:01:23.45"

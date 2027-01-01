@@ -5,17 +5,14 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
-import datetime
 import io
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import openpyxl
 import pytest
 
 from api.document_ops import held_by_another_source
-from api.documents import chunking_fingerprint, parse_document_bytes
 from api.extraction import ExtractionField, parse_extraction
 from api.sitemap import SitemapPages, read_sitemap
 from api.url_fetch import FetchedDocument
@@ -68,54 +65,6 @@ def test_a_feed_item_with_only_a_permalink_is_listed() -> None:
         )
     )
     assert found.urls == ["https://example.com/a", "https://example.com/b"]
-
-
-def _sheet(value: object, number_format: str) -> str:
-    book = openpyxl.Workbook()
-    sheet = book.active
-    assert sheet is not None
-    sheet.append(["Item", "Shown"])
-    sheet.append(["Bolt", value])
-    sheet["B2"].number_format = number_format
-    out = io.BytesIO()
-    book.save(out)
-    return parse_document_bytes("s.xlsx", out.getvalue())[0].text.split("Shown: ")[1]
-
-
-@pytest.mark.parametrize(
-    ("value", "number_format", "shown"),
-    [
-        (7, "00000", "00007"),
-        (1234, "000000", "001234"),
-        (123456, "0000", "123456"),
-        (7, "0", "7"),
-        (-7, "000", "-007"),
-        (7.5, "000", "7.5"),
-        (7, "General", "7"),
-    ],
-)
-def test_a_code_keeps_the_zeros_its_format_shows(
-    value: float, number_format: str, shown: str
-) -> None:
-    """Part 00007 and postal code 01234 were indexed as 7 and 1234."""
-
-    assert _sheet(value, number_format) == shown
-
-
-def test_only_excel_files_are_read_again_for_it() -> None:
-    settings = make_test_settings()
-    changed = {chunking_fingerprint(settings, name) for name in ("a.xlsx", "a.XLSM")}
-    assert len(changed) == 1
-    assert chunking_fingerprint(settings, "a.csv") not in changed
-
-
-@pytest.mark.parametrize(
-    ("hours", "shown"), [(30, "30:00:00"), (1.5, "1:30:00"), (100.25, "100:15:00")]
-)
-def test_a_duration_over_a_day_reads_in_hours(hours: float, shown: str) -> None:
-    """30 hours under [h]:mm:ss was indexed as "1 day, 6:00:00"."""
-
-    assert _sheet(datetime.timedelta(hours=hours), "[h]:mm:ss") == shown
 
 
 def test_a_spreadsheet_never_runs_what_a_document_said() -> None:
@@ -230,7 +179,3 @@ def test_not_available_with_its_source_is_a_value() -> None:
         assert _extracted(f"Supplier: {said} [1]")[0] == ("found", said)
         assert _extracted(f"Supplier: {said}")[0] == ("not_found", None)
     assert _extracted("Supplier: Not specified [1]")[0] == ("not_found", None)
-
-
-def test_a_duration_keeps_its_fraction_of_a_second() -> None:
-    assert _sheet(datetime.timedelta(seconds=83.45), "[mm]:ss.00") == "0:01:23.45"

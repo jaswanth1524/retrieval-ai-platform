@@ -1,8 +1,9 @@
-"""Pass 49: SPREADSHEET_CALCULATIONS in questions, and POST /documents/{name}/calculate."""
+"""SPREADSHEET_CALCULATIONS in questions, and POST /documents/{name}/calculate."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,15 +13,15 @@ from api.calculation import Calculation, TableFilter, TableQuery
 from api.citations import SourceCitation, unsupported_numbers
 from api.doctor import diagnose
 from api.generation import GenerationError
-from api.prompting import fit_prompt_to_context_window, format_context_chunk
-from api.question_calculations import (
-    asks_for_calculation,
-    plan_calculation,
-    query_from_reply,
-)
+from api.llm import reset_finish_reason
+from api.prompting import ChatMessage, fit_prompt_to_context_window, format_context_chunk
+from api.question_calculations import asks_for_calculation, plan_calculation, query_from_reply
 from api.reranking import RerankedChunk
+from api.settings import AppSettings
 from api.table_query import SheetColumns
 from api.verify import self_check
+from cli.__main__ import main
+from cli.client import DocragClient
 from cli.question_commands import _saved_answer
 from tests.factories import make_test_settings
 from tests.helpers.calculations import (
@@ -287,3 +288,124 @@ def test_a_sentence_for_a_title_or_a_header_does_not_fail_the_answer(tmp_path: P
         assert source["calculation"]["value"] == "4"
         url = "/documents/wide.csv/calculate"
         assert client.post(url, json={"operation": "count"}).json()["value"] == "2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("whole", [False, True])
+async def test_an_agent_can_recheck_a_calculated_answer(tmp_path: Path, whole: bool) -> None:
+    """The figure is in no row, so without its calculation a right answer read "No longer
+    holds". ``ask`` shows the calculation's request; ``recheck_answer`` takes it back."""
+
+    pytest.importorskip("mcp")
+    from cli.mcp_server import build_server
+    from tests.test_mcp_server import text_of
+
+    with asking(tmp_path, PlanningGenerator(), answer_cache_size=0) as client:
+        assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
+        server = build_server(lambda: DocragClient("http://testserver", http=client))
+        shown = text_of(await server.call_tool("ask", {"question": QUESTION}))
+        (line,) = [each for each in shown.splitlines() if "calculation: {" in each]
+        source = ask_about_sales(client)["sources"][0]
+        query = source["calculation"] if whole else json.loads(line.split("calculation: ", 1)[1])
+        cited = {key: source[key] for key in ("source_number", "filename", "chunk_id")}
+        arguments = {"answer": ANSWER, "sources": [{**cited, "calculation": query}]}
+        checked = text_of(await server.call_tool("recheck_answer", arguments))
+        assert "Still holds." in checked
+
+
+@pytest.mark.asyncio
+async def test_an_answer_shared_over_mcp_keeps_its_calculation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The figure stands in no row: without its calculation the share showed it beside
+    rows that don't hold it."""
+
+    pytest.importorskip("mcp")
+    from cli.mcp_server import build_server
+    from tests.test_mcp_server import text_of
+
+    settings = {"answer_cache_size": 0, "shares_enabled": True}
+    with asking(tmp_path, PlanningGenerator(), **settings) as client:
+        assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
+        answered = ask_about_sales(client)
+        server = build_server(
+            lambda: DocragClient("http://testserver", http=client), allow_writes=True
+        )
+        made = text_of(await server.call_tool("create_share", {"trace_id": answered["trace_id"]}))
+        share = client.get(f"/shares/{made.split()[2]}").json()
+        (source,) = [each for each in share["conversation"][0]["sources"] if each["calculation"]]
+        (sent,) = [each for each in answered["sources"] if each["calculation"]]
+        assert source["calculation"] == sent["calculation"]
+        # Read back as text, the figure is explained there too.
+        worked_out = f"Calculated: {sent['calculation']['text']}"
+        assert worked_out in text_of(
+            await server.call_tool("read_share", {"share_id": made.split()[2]})
+        )
+        shown = DocragClient("http://testserver", http=client)
+        assert main(["shares", "show", made.split()[2]], client=shown) == 0
+        assert worked_out in capsys.readouterr().out
+        # A saved ``ask --json`` shared from the command line keeps it as well.
+        saved = tmp_path / "saved.json"
+        saved.write_text(json.dumps(answered | {"question": QUESTION}))
+        assert main(["shares", "create", str(saved), "--json"], client=shown) == 0
+        again = client.get(f"/shares/{json.loads(capsys.readouterr().out)['id']}").json()
+        kept = [each["calculation"] for each in again["conversation"][0]["sources"]]
+        assert sent["calculation"] in kept
+
+
+class _CutOff(PlanningGenerator):
+    """Stops at the token limit before the figure, then writes the rest."""
+
+    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterator[str]:
+        if self.prompts:
+            yield " 1,300 [1]."
+            reset_finish_reason("stop")
+            return
+        self.prompts.append(messages[-1]["content"])
+        yield "The total of Q1 for the North region is"
+        reset_finish_reason("length")
+
+
+def test_a_calculated_answer_that_is_continued_keeps_its_calculation(tmp_path: Path) -> None:
+    def done_of(text: str) -> dict[str, Any]:
+        events = [json.loads(line[5:]) for line in text.splitlines() if line.startswith("data:")]
+        (done,) = [event for event in events if event["type"] == "done"]
+        return dict(done)
+
+    with asking(tmp_path, _CutOff(), answer_cache_size=0, auto_continue_max=0) as client:
+        assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
+        first = done_of(client.post("/questions/stream", json={"question": QUESTION}).text)
+        assert first["truncated"]
+        done = done_of(
+            client.post("/questions/continue", json={"trace_id": first["trace_id"]}).text
+        )
+        assert "1,300" in done["answer"] and not done["truncated"]
+        assert any(each["calculation"] for each in done["sources"])
+        assert not done["unsupported_numbers"], done["unsupported_numbers"]
+        # Shared, rated or continued again: from the new trace.
+        trace = client.get(f"/traces/{done['trace_id']}").json()
+        assert any(each["calculation"] for each in trace["candidates"])
+
+
+@pytest.mark.parametrize(
+    ("answer", "unsupported"),
+    [
+        # As gpt-4o-mini words it (found live).
+        (
+            "Altogether that comes to 1,300, as calculated from every row of the sheet "
+            '"sales.csv" [1].',
+            0,
+        ),
+        ("The total of Q1 for the North region is 1,300 [1].", 0),
+        ("Reindeer graze quietly beside frozen Arctic rivers [1].", 1),
+    ],
+)
+def test_a_claim_resting_on_the_calculation_is_supported(
+    tmp_path: Path, answer: str, unsupported: int
+) -> None:
+    """The check read the passage's rows alone, so a right answer that said where its
+    figure came from was marked as resting on nothing."""
+
+    with asking(tmp_path, PlanningGenerator(answer=answer), citation_retry_enabled=False) as made:
+        assert upload_and_wait(made, "sales.csv", SALES)["state"] == "done"
+        assert ask_about_sales(made)["unsupported_claims"] == unsupported

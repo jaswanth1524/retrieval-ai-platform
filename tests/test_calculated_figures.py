@@ -1,4 +1,4 @@
-"""Pass 51: a calculated figure is right or refused (api/table_query.py)."""
+"""A calculated figure is right or refused (api/table_query.py)."""
 
 from __future__ import annotations
 

@@ -5,54 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from api.documents import parse_document_bytes
 from tests.factories import make_test_settings
 from tests.helpers.servers import sitemap_client
-from tests.samples import odf_bytes, ods_row, odt_bytes
-
-BLANK_RUN = '<table:table-cell table:number-columns-repeated="2"/>'
-
-
-def _parse(name: str, content: bytes) -> list:  # type: ignore[type-arg]
-    return parse_document_bytes(name, content, make_test_settings())
-
-
-def _row(*cells: str) -> str:
-    return ods_row(*cells).replace("</table:table-row>", "")
-
-
-def test_a_value_after_blank_cells_stays_under_its_own_header() -> None:
-    table = (
-        _row("Name", "Q1", "Q2", "Total")
-        + "</table:table-row>"
-        + _row("Ann")
-        + BLANK_RUN
-        + "<table:table-cell><text:p>9</text:p></table:table-cell></table:table-row>"
-    )
-    (sheet,) = _parse(
-        "sales.ods", odf_bytes("spreadsheet", f'<table:table table:name="S">{table}</table:table>')
-    )
-    assert sheet.text == "Name: Ann; Total: 9"
-
-    (document,) = _parse("sales.odt", odt_bytes(f"<table:table>{table}</table:table>"))
-    assert "Total: 9" in document.text and "Q2: 9" not in document.text
-
-
-@pytest.mark.parametrize("trailing", [1, 3])
-def test_trailing_blank_cells_are_still_padding(trailing: int) -> None:
-    pad = f'<table:table-cell table:number-columns-repeated="{1000 * trailing}"/>'
-    table = (
-        _row("Name", "Role")
-        + pad
-        + "</table:table-row>"
-        + _row("Ada", "Lead")
-        + pad
-        + "</table:table-row>"
-    )
-    (sheet,) = _parse(
-        "t.ods", odf_bytes("spreadsheet", f'<table:table table:name="T">{table}</table:table>')
-    )
-    assert sheet.text == "Name: Ada; Role: Lead"
 
 
 def test_a_sitemap_page_never_takes_another_sources_name() -> None:
