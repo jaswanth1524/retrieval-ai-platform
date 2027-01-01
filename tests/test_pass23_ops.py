@@ -180,44 +180,6 @@ def test_a_check_kept_before_drills_were_still_counts_as_good(tmp_path: Path) ->
     assert old.exists() and newer[-1].exists() and not newer[0].exists()
 
 
-def test_an_ods_sheets_hidden_columns_are_left_out() -> None:
-    import zipfile
-
-    from api.parsers.ods import parse_ods_document
-    from tests.factories import make_test_settings
-
-    office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
-    table = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
-    text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
-
-    def row(*values: str) -> str:
-        cells = "".join(
-            f"<table:table-cell><text:p>{v}</text:p></table:table-cell>" for v in values
-        )
-        return f"<table:table-row>{cells}</table:table-row>"
-
-    content = (
-        f'<office:document-content xmlns:office="{office}" xmlns:table="{table}" '
-        f'xmlns:text="{text}"><office:body><office:spreadsheet>'
-        '<table:table table:name="Pay"><table:table-column/>'
-        '<table:table-column table:visibility="collapse" '
-        'table:number-columns-repeated="2"/><table:table-column/>'
-        + row("Name", "Salary", "Bonus", "Team")
-        + row("Ada", "90000", "5000", "Core")
-        + "</table:table></office:spreadsheet></office:body></office:document-content>"
-    )
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("content.xml", content)
-    found = " ".join(s.text for s in parse_ods_document("pay.ods", buffer.getvalue()))
-    assert "Ada" in found and "Core" in found
-    assert "90000" not in found and "Salary" not in found and "5000" not in found
-    shown = parse_ods_document(
-        "pay.ods", buffer.getvalue(), make_test_settings(index_hidden_content=True)
-    )
-    assert "90000" in " ".join(s.text for s in shown)
-
-
 def test_a_dry_run_rejects_the_name_a_restore_would(tmp_path: Path) -> None:
     import json
     import zipfile

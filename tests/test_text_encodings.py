@@ -1,4 +1,4 @@
-"""Pass 52: text files in other alphabets that aren't UTF-8."""
+"""Text files in other alphabets that aren't UTF-8."""
 
 from __future__ import annotations
 
@@ -9,10 +9,16 @@ from api.parsers.common import DocumentParseError
 from api.parsers.text import read_text
 
 RUSSIAN = "Договор аренды вступает в силу с первого января. Ключи хранятся у администратора.\n"
+
+
 GREEK = "Η σύμβαση μίσθωσης ισχύει από την πρώτη Ιανουαρίου. Η στάθμευση είναι δωρεάν.\n"
+
+
 JAPANESE = (
     "賃貸契約は一月一日から有効です。来客用の駐車場は無料です。鍵は管理者が保管しています。\n"
 )
+
+
 CHINESE = "租赁合同自一月一日起生效。访客停车免费。钥匙由大楼管理员保管，休假须提前两周商定。\n"
 
 

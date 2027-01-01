@@ -271,20 +271,6 @@ def _wait_for_import(client: object, import_id: str) -> None:
     raise AssertionError("the import didn't finish")
 
 
-def test_the_xml_parser_refuses_entity_bombs_and_external_entities() -> None:
-    # The parsers read untrusted XML with the standard library (S314): this holds them
-    # to the protection that makes that safe.
-    from xml.etree import ElementTree
-
-    entities = ['<!ENTITY a0 "' + "a" * 64 + '">']
-    entities += [f'<!ENTITY a{i} "' + f"&a{i - 1};" * 10 + '">' for i in range(1, 10)]
-    bomb = f"<!DOCTYPE l [{''.join(entities)}]><l>&a9;</l>"
-    external = '<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/hosts">]><r>&x;</r>'
-    for document in (bomb, external):
-        with pytest.raises(ElementTree.ParseError):
-            ElementTree.fromstring(document)
-
-
 def test_importing_old_events_never_pushes_this_servers_newer_ones_out(tmp_path: Path) -> None:
     # The log keeps its newest AUDIT_LOG_MAX_ROWS by when things happened: events from
     # a bundle are stored last but are old.

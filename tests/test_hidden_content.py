@@ -1,15 +1,75 @@
-"""Pass 21: hidden content in OpenDocument files and hidden XLSX rows and columns."""
+"""Hidden content in OpenDocument files and hidden XLSX rows and columns."""
 
 from __future__ import annotations
 
 import io
 import zipfile
+from typing import Any
 
 import pytest
 
 from api.documents import parse_document_bytes
 from api.parsers.common import collect_parse_warnings
 from tests.factories import make_test_settings
+
+
+def _office_files() -> dict[str, bytes]:
+    from docx import Document
+    from openpyxl import Workbook
+    from pptx import Presentation
+
+    workbook = Workbook()
+    shown = workbook.active
+    shown.title = "Rates"
+    shown.append(["Item", "Price"])
+    shown.append(["Tea", 2])
+    secret = workbook.create_sheet("Salaries")
+    secret.append(["Name", "Salary"])
+    secret.append(["Ann", 99000])
+    secret.sheet_state = "hidden"
+    xlsx = io.BytesIO()
+    workbook.save(xlsx)
+
+    document = Document()
+    paragraph = document.add_paragraph("Visible policy text. ")
+    paragraph.add_run("Secret bonus pool.").font.hidden = True
+    docx = io.BytesIO()
+    document.save(docx)
+
+    deck = Presentation()
+    for title in ("Roadmap", "Layoffs plan"):
+        slide = deck.slides.add_slide(deck.slide_layouts[5])
+        slide.shapes.title.text = title
+    deck.slides[1]._element.set("show", "0")  # noqa: SLF001
+    pptx = io.BytesIO()
+    deck.save(pptx)
+    return {"r.xlsx": xlsx.getvalue(), "p.docx": docx.getvalue(), "d.pptx": pptx.getvalue()}
+
+
+@pytest.mark.parametrize(
+    ("name", "shown", "secret"),
+    [
+        ("r.xlsx", "Tea", "Ann"),
+        ("p.docx", "Visible policy", "bonus pool"),
+        ("d.pptx", "Roadmap", "Layoffs"),
+    ],
+)
+def test_hidden_office_content_is_left_out_unless_asked_for(
+    name: str, shown: str, secret: str
+) -> None:
+    from api.documents import parse_document_bytes
+    from tests.factories import make_test_settings
+
+    content = _office_files()[name]
+
+    def text(settings: Any) -> str:
+        sections = parse_document_bytes(name, content, settings)
+        return " ".join(f"{s.section} {s.text}" for s in sections)
+
+    default = text(make_test_settings())
+    assert shown in default and secret not in default
+    assert secret in text(make_test_settings(index_hidden_content=True))
+
 
 _NS = (
     'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '

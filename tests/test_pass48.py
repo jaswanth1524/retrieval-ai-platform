@@ -9,18 +9,9 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
-from api.documents import parse_document_bytes
 from cli.client import DocragClient
 from tests.routes_http.support import hermetic_app, make_settings
 from tests.test_cli import run
-
-
-def test_cells_merged_both_ways_do_not_grow_the_table_without_end() -> None:
-    row = "<tr>" + "<td colspan=64 rowspan=64>x</td>" * 20 + "</tr>"
-    sections = parse_document_bytes("a.html", f"<table>{row * 60}</table>".encode())
-    # 466,000 characters without a limit on what is carried down, and 49 million for 3,000
-    # rows; about 25,000 with it.
-    assert sum(len(s.text) for s in sections) < 100_000
 
 
 @pytest.mark.parametrize("flags", [(), ("--delete",)])

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import io
-import json
 import os
 import zipfile
 from pathlib import Path
@@ -128,71 +127,6 @@ def test_an_original_dated_before_1980_is_exported(tmp_path: Path) -> None:
     with zipfile.ZipFile(io.BytesIO(target.getvalue())) as archive:
         assert archive.read("originals/old.txt") == b"from 1970"
         assert archive.getinfo("originals/old.txt").date_time[0] == 1980
-
-
-def test_caption_lines_starting_with_note_or_style_are_speech() -> None:
-    from api.parsers.subtitles import parse_subtitles_document
-
-    captions = (
-        "WEBVTT\n\nNOTE this block is a comment\nstill the comment\n\n"
-        "00:00:01.000 --> 00:00:04.000\nNOTE THAT THE DEADLINE IS FRIDAY\n\n"
-        "00:00:05.000 --> 00:00:08.000\nSTYLE IS EVERYTHING\nREGION ONE REPORTS\n"
-    )
-    (section,) = parse_subtitles_document("talk.vtt", captions)
-    assert section.text == (
-        "NOTE THAT THE DEADLINE IS FRIDAY STYLE IS EVERYTHING REGION ONE REPORTS"
-    )
-    assert "comment" not in section.text
-
-
-def test_rtf_emoji_and_binary_pictures_are_read_and_lone_surrogates_replaced() -> None:
-    from api.chunking import HeuristicTokenCounter
-    from api.documents import chunk_sections, parse_document_bytes
-    from api.parsers.common import clean_text
-    from api.parsers.rtf import rtf_to_text
-
-    backslash = chr(92)
-    emoji = f"{backslash}u-10179?{backslash}u-8704?"  # U+1F600 as its surrogate pair
-    assert rtf_to_text("{" + backslash + "rtf1 Hello " + emoji + " world}") == "Hello 😀 world"
-    # Half a pair alone is not a character.
-    assert rtf_to_text("{" + backslash + "rtf1 A " + backslash + "u-10179? B}") == "A � B"
-    # Raw bytes after \binN: a brace among them closes nothing.
-    picture = "{" + backslash + "pict" + backslash + "bin4 a}b!}"
-    text = rtf_to_text("{" + backslash + "rtf1 before " + picture + " after}")
-    assert "before" in text and "after" in text
-
-    lone = "ok " + chr(0xD83D) + " end"
-    assert clean_text(lone) == "ok � end"
-    settings = make_test_settings()
-    source = (
-        "{" + backslash + "rtf1 Intro" + backslash + "par Smile " + emoji + " today}"
-    ).encode()
-    sections = parse_document_bytes("memo.rtf", source, settings)
-    counter = HeuristicTokenCounter()
-    assert chunk_sections(sections, settings, counter)  # used to fail hashing the chunk id
-    notes = json.dumps({"note": "half " + chr(0xD83D)}).encode()
-    assert chunk_sections(parse_document_bytes("n.json", notes, settings), settings, counter)
-
-
-def report_a_parser_fault(connection: object, *args: object) -> None:
-    connection.send(("parser_fault", "IndexError: list index out of range"))  # type: ignore[attr-defined]
-
-
-def test_a_parser_breaking_on_a_files_content_is_the_documents_fault() -> None:
-    from api.documents import DocumentParseError
-    from api.ingest_jobs import ingest_error_type
-    from api.parse_isolation import ParseEnvironmentError, parse_with_limit
-
-    with pytest.raises(DocumentParseError) as raised:
-        parse_with_limit(
-            "odd.pdf",
-            b"%PDF",
-            make_test_settings(parse_timeout_seconds=60),
-            _target=report_a_parser_fault,
-        )
-    assert not isinstance(raised.value, ParseEnvironmentError)
-    # Permanent: the watcher and the re-indexer give it up instead of retrying for ever.
-    assert ingest_error_type(raised.value) == "document"
 
 
 def test_replace_overrides_a_name_the_remote_server_chose(

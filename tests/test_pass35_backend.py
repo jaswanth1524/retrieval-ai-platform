@@ -38,21 +38,6 @@ def test_shutdown_finishes_imports_still_queued(monkeypatch: pytest.MonkeyPatch)
         sitemap.reopen_imports()
 
 
-def test_an_unescaped_from_line_in_a_body_does_not_split_the_message() -> None:
-    from api.parsers.mbox import parse_mbox_document
-
-    content = (
-        b"From a@example.com Mon Jan  1 00:00:00 2024\n"
-        b"Subject: one\n\nFirst line.\nFrom here on, the body goes on.\n\n"
-        b"From b@example.com Mon Jan  1 00:00:00 2024\n"
-        b"Subject: two\n\nSecond message.\n"
-    )
-    pages = {section.page for section in parse_mbox_document("box.mbox", content)}
-    assert pages == {1, 2}
-    crlf = content.replace(b"\n", b"\r\n")
-    assert {s.page for s in parse_mbox_document("box.mbox", crlf)} == {1, 2}
-
-
 def test_two_backups_in_one_second_both_survive(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

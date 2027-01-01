@@ -1,6 +1,6 @@
-"""Pass 31: the parse child's own body (api/parse_isolation._parse_in_child), run in this
-process over a real pipe — coverage never sees the forkserver child — and how the
-parent reads each answer it can send."""
+"""The parse child's own body (api/parse_isolation._parse_in_child), run in this process over a
+real pipe, since coverage never sees the forkserver child, and how the parent reads each
+answer it can send."""
 
 from __future__ import annotations
 

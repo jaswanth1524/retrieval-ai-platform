@@ -1,15 +1,18 @@
-"""Pass 49: files attached to an email are read as part of it (INDEX_EMAIL_ATTACHMENTS)."""
+"""Files attached to an email are read as part of it (INDEX_EMAIL_ATTACHMENTS)."""
 
 from __future__ import annotations
 
+import io
 import struct
 from email.message import EmailMessage
 from typing import Any
 
+import openpyxl
 import pytest
 
 from api.chunking import HeuristicTokenCounter
 from api.documents import chunk_sections, chunking_fingerprint, parse_document_bytes
+from api.parsers import attachments
 from api.parsers.common import DocumentSection, collect_parse_warnings
 from tests.factories import make_test_settings
 from tests.samples import xlsx_bytes
@@ -172,7 +175,11 @@ def test_the_setting_makes_only_emails_stale() -> None:
 # --- Outlook ------------------------------------------------------------------------------
 
 _FREE, _END, _FAT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD
+
+
 _SECTOR = 512
+
+
 _Tree = dict[str, Any]
 
 
@@ -292,3 +299,66 @@ def test_a_parser_called_on_its_own_reads_no_attachments(name: str) -> None:
     else:
         sections = parse_msg_document(name, _outlook_message())
     assert len(sections) == 2
+
+
+_MAIL = "Subject: Rates\nFrom: a@example.com\nMIME-Version: 1.0\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "said"),
+    [
+        (
+            'Content-Type: text/csv; name="rates.csv"\n'
+            'Content-Disposition: attachment; filename="rates.csv"\n\nItem,Price\nPump,40\n',
+            "Item: Pump; Price: 40",
+        ),
+        ("Content-Type: message/rfc822\n\nSubject: Inner\n\nThe pump costs 40.\n", "pump costs 40"),
+    ],
+)
+def test_an_email_that_is_only_its_attachment_is_read(raw: str, said: str) -> None:
+    content = (_MAIL + raw).encode()
+    on = make_test_settings(index_email_attachments=True)
+    assert said in "\n".join(s.text for s in parse_document_bytes("m.eml", content, on))
+    with collect_parse_warnings() as warnings:
+        parse_document_bytes("m.eml", content, make_test_settings())
+    assert "1 attachment(s) not indexed" in warnings[0]
+
+
+def test_an_email_of_plain_text_has_no_attachment() -> None:
+    with collect_parse_warnings() as warnings:
+        parse_document_bytes("m.eml", (_MAIL + "\nHello.\n").encode(), make_test_settings())
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    ("name", "content_type", "label"),
+    [
+        ("Invoice No. 8841", "vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+        ("invoice", "vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+        ("order", "xml", ".xml"),
+    ],
+)
+def test_an_attachment_without_a_suffix_is_read_by_its_type(
+    monkeypatch: pytest.MonkeyPatch, name: str, content_type: str, label: str
+) -> None:
+    # As in the Docker image, which has no list of file types of the system's.
+    known = attachments.mimetypes.MimeTypes()
+    monkeypatch.setattr(attachments.mimetypes, "guess_extension", known.guess_extension)
+    if label == ".xlsx":
+        book, file = openpyxl.Workbook(), io.BytesIO()
+        for row in (["Item", "Amount"], ["Valve", 412]):
+            book.worksheets[0].append(row)
+        book.save(file)
+        content = file.getvalue()
+    else:
+        content = b"<order><item>Valve</item><amount>412</amount></order>"
+    message = EmailMessage()
+    message["Subject"] = "Boiler"
+    message.set_content("See attached.")
+    message.add_attachment(content, maintype="application", subtype=content_type, filename=name)
+    settings = make_test_settings(index_email_attachments=True)
+    with collect_parse_warnings() as warnings:
+        sections = parse_document_bytes("m.eml", message.as_bytes(), settings)
+    assert not warnings
+    read = [each for each in sections if each.section.startswith(f"{name}{label} › ")]
+    assert read and "412" in read[0].text

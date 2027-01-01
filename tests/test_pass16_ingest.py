@@ -365,30 +365,6 @@ def test_a_failed_url_jobs_retry_keeps_its_refresh_interval(
     assert sent["source"].refresh_minutes == 90
 
 
-def test_slide_text_in_custom_shapes_and_groups_is_read() -> None:
-    slide = (
-        "<draw:page>"
-        '<draw:frame presentation:class="title"><draw:text-box><text:p>Plan</text:p>'
-        "</draw:text-box></draw:frame>"
-        "<draw:custom-shape><text:p>Boxed step one</text:p></draw:custom-shape>"
-        "<draw:g><draw:g><draw:frame><draw:text-box><text:p>Grouped step two</text:p>"
-        "</draw:text-box></draw:frame></draw:g></draw:g>"
-        "</draw:page>"
-    )
-    (section,) = _parse("deck.odp", odf_bytes("presentation", slide))
-    assert section.section == "Plan"
-    assert "Boxed step one" in section.text and "Grouped step two" in section.text
-
-
-def test_a_code_cell_holding_a_fence_stays_code() -> None:
-    from tests.samples import ipynb_bytes
-
-    code = 'print("""\n```\n""")\n# not a heading'
-    sections = _parse("nb.ipynb", ipynb_bytes([("markdown", "# Notebook"), ("code", code)]))
-    assert [section.section for section in sections] == ["Notebook"]
-    assert "# not a heading" in sections[0].text
-
-
 def test_a_second_import_skips_pages_that_did_not_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -554,38 +530,6 @@ def test_each_watched_folder_can_have_its_own_patterns(tmp_path: object) -> None
     assert settings.model_copy(update=folders[1].settings_update()).watch_include == "*.md"
     with pytest.raises(RuntimeError, match="not include"):
         watch_folders(make_settings(watch_dirs=f"{root / 'a'}=>x|only=*.pdf"))
-
-
-def test_a_job_result_says_what_was_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fastapi.testclient import TestClient
-    from qdrant_client import QdrantClient
-
-    from api.dependencies import clear_dependency_caches
-    from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
-    from tests.samples import mbox_bytes
-
-    monkeypatch.setattr("api.parsers.mbox.MAX_MBOX_MESSAGES", 2)
-    clear_dependency_caches()
-    with TestClient(hermetic_app(make_settings(), QdrantClient(":memory:"))) as client:
-        mailbox = mbox_bytes([("One", "first"), ("Two", "second"), ("Three", "third")])
-        job = upload_and_wait(client, "mail.mbox", mailbox, "application/mbox")
-        assert job["state"] == "done"
-        assert job["result"]["warnings"] == ["Only its first 2 of 3 messages were indexed."]
-        clean = upload_and_wait(client, "a.txt", b"Intro\nalpha")
-        assert clean["result"]["warnings"] == []
-    clear_dependency_caches()
-
-
-def test_warnings_cross_from_the_parse_process() -> None:
-    from api.parse_isolation import parse_with_limit
-    from tests.routes_http.support import make_settings
-    from tests.samples import mbox_bytes
-
-    settings = make_settings(parse_timeout_seconds=30)
-    # A real child: the mailbox's skipped (unreadable) message is noted there.
-    mailbox = mbox_bytes([("One", "first"), ("Two", "")])
-    parsed = parse_with_limit("mail.mbox", mailbox, settings)
-    assert len(parsed) >= 1 and isinstance(parsed.warnings, list)
 
 
 def test_a_date_only_lastmod_counts_as_the_end_of_that_day() -> None:

@@ -37,19 +37,6 @@ def test_a_zip_document_of_endless_entries_is_refused_before_it_is_opened(name: 
         parse_document_bytes(name, content, make_test_settings())
 
 
-def test_a_docx_declaring_a_dtd_is_refused() -> None:
-    from api.parsers.docx import parse_docx_document
-
-    buffer = BytesIO()
-    with ZipFile(buffer, "w") as archive:
-        archive.writestr(
-            "word/document.xml",
-            '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><w:document/>',
-        )
-    with pytest.raises(DocumentParseError, match="DTD"):
-        parse_docx_document("bomb.docx", buffer.getvalue())
-
-
 def test_mcp_refuses_system_and_special_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

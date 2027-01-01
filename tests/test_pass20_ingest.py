@@ -211,64 +211,6 @@ def test_an_index_with_no_document_left_is_a_lost_one_however_small_the_corpus()
     assert not looks_like_a_lost_index(leftovers, 5)
 
 
-def _office_files() -> dict[str, bytes]:
-    from docx import Document
-    from openpyxl import Workbook
-    from pptx import Presentation
-
-    workbook = Workbook()
-    shown = workbook.active
-    shown.title = "Rates"
-    shown.append(["Item", "Price"])
-    shown.append(["Tea", 2])
-    secret = workbook.create_sheet("Salaries")
-    secret.append(["Name", "Salary"])
-    secret.append(["Ann", 99000])
-    secret.sheet_state = "hidden"
-    xlsx = io.BytesIO()
-    workbook.save(xlsx)
-
-    document = Document()
-    paragraph = document.add_paragraph("Visible policy text. ")
-    paragraph.add_run("Secret bonus pool.").font.hidden = True
-    docx = io.BytesIO()
-    document.save(docx)
-
-    deck = Presentation()
-    for title in ("Roadmap", "Layoffs plan"):
-        slide = deck.slides.add_slide(deck.slide_layouts[5])
-        slide.shapes.title.text = title
-    deck.slides[1]._element.set("show", "0")  # noqa: SLF001
-    pptx = io.BytesIO()
-    deck.save(pptx)
-    return {"r.xlsx": xlsx.getvalue(), "p.docx": docx.getvalue(), "d.pptx": pptx.getvalue()}
-
-
-@pytest.mark.parametrize(
-    ("name", "shown", "secret"),
-    [
-        ("r.xlsx", "Tea", "Ann"),
-        ("p.docx", "Visible policy", "bonus pool"),
-        ("d.pptx", "Roadmap", "Layoffs"),
-    ],
-)
-def test_hidden_office_content_is_left_out_unless_asked_for(
-    name: str, shown: str, secret: str
-) -> None:
-    from api.documents import parse_document_bytes
-    from tests.factories import make_test_settings
-
-    content = _office_files()[name]
-
-    def text(settings: Any) -> str:
-        sections = parse_document_bytes(name, content, settings)
-        return " ".join(f"{s.section} {s.text}" for s in sections)
-
-    default = text(make_test_settings())
-    assert shown in default and secret not in default
-    assert secret in text(make_test_settings(index_hidden_content=True))
-
-
 def test_temp_files_left_anywhere_in_the_originals_store_are_swept(tmp_path: Any) -> None:
     import os
     import time

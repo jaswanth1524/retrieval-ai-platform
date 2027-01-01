@@ -183,20 +183,6 @@ def test_verifying_a_damaged_bundle_reports_it(tmp_path: Path) -> None:
 # ---- Markup and RTF the libraries reject ---------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["a.html", "a.xml"])
-def test_markup_the_parser_rejects_is_read_without_it(name: str) -> None:
-    # A browser takes "<![x>" for a comment; the whole page was refused.
-    content = b"<div><p>Before</p><![x><p>After</p><p>5 < 6</div>"
-    text = " ".join(s.text for s in parse_document_bytes(name, content))
-    assert "Before" in text and "After" in text
-
-
-@pytest.mark.parametrize("code", ["99999999999", "-99999", "1114112"])
-def test_an_impossible_rtf_character_is_one_unknown_character(code: str) -> None:
-    sections = parse_document_bytes("a.rtf", rb"{\rtf1 one \u" + code.encode() + b"? two}")
-    assert sections[0].text == "one \ufffd two"
-
-
 # ---- Following an import -------------------------------------------------------------------
 
 

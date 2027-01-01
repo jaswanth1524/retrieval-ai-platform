@@ -1,9 +1,10 @@
-"""Pass 42: RERANK_PASSAGE_WINDOW (measured, off by default)."""
+"""What a parser left out, or a model can't read well, reaches the job's result."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from qdrant_client import QdrantClient
 
 from api.ingest_service import IngestService
@@ -11,9 +12,40 @@ from api.language_check import language_warning
 from api.parsers.common import DocumentSection
 from api.repository import VectorRepository
 from tests.factories import in_memory_qdrant, make_test_settings
-from tests.helpers.second_search import (
-    OneVectorEmbedder,
-)
+from tests.helpers.second_search import OneVectorEmbedder
+
+
+def test_a_job_result_says_what_was_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from qdrant_client import QdrantClient
+
+    from api.dependencies import clear_dependency_caches
+    from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
+    from tests.samples import mbox_bytes
+
+    monkeypatch.setattr("api.parsers.mbox.MAX_MBOX_MESSAGES", 2)
+    clear_dependency_caches()
+    with TestClient(hermetic_app(make_settings(), QdrantClient(":memory:"))) as client:
+        mailbox = mbox_bytes([("One", "first"), ("Two", "second"), ("Three", "third")])
+        job = upload_and_wait(client, "mail.mbox", mailbox, "application/mbox")
+        assert job["state"] == "done"
+        assert job["result"]["warnings"] == ["Only its first 2 of 3 messages were indexed."]
+        clean = upload_and_wait(client, "a.txt", b"Intro\nalpha")
+        assert clean["result"]["warnings"] == []
+    clear_dependency_caches()
+
+
+def test_warnings_cross_from_the_parse_process() -> None:
+    from api.parse_isolation import parse_with_limit
+    from tests.routes_http.support import make_settings
+    from tests.samples import mbox_bytes
+
+    settings = make_settings(parse_timeout_seconds=30)
+    # A real child: the mailbox's skipped (unreadable) message is noted there.
+    mailbox = mbox_bytes([("One", "first"), ("Two", "")])
+    parsed = parse_with_limit("mail.mbox", mailbox, settings)
+    assert len(parsed) >= 1 and isinstance(parsed.warnings, list)
+
 
 # The ingest warning for a non-English document under an English-only dense model ------
 

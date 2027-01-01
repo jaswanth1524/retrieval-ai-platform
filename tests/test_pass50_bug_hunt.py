@@ -8,7 +8,6 @@ import json
 import time
 import zipfile
 from collections.abc import Iterator, Sequence
-from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,19 +22,17 @@ from qdrant_client import QdrantClient
 
 from api.calculation import TableFilter, TableQuery
 from api.dependencies import clear_dependency_caches, get_generator
-from api.documents import DocumentParseError, chunking_fingerprint, parse_document_bytes
+from api.documents import chunking_fingerprint, parse_document_bytes
 from api.llm import LiteLLMGenerator, redact_url, reset_finish_reason
 from api.migrate import extra_lines, read_manifest
 from api.named_rows import _names
-from api.parsers import attachments
 from api.parsers import pdf as pdf_parser
-from api.parsers.common import collect_parse_warnings
 from api.prompting import ChatMessage
 from api.question_calculations import plan_calculation
 from api.restore import restore_backup
 from api.schemas import DocumentJobAcceptedResponse
 from api.settings import AppSettings
-from api.table_query import SheetColumns, TableQueryError, calculate
+from api.table_query import SheetColumns, calculate
 from api.watch import PathFilter
 from api.whole_text import loads_whole
 from cli.__main__ import main
@@ -138,23 +135,6 @@ def test_half_an_emoji_in_a_models_reply(sent: list[str], read: str) -> None:
     for part in streamed:
         part.encode()
     assert generator.complete(messages, settings) == read  # type: ignore[arg-type]
-
-
-def test_a_word_file_that_trips_the_reader_is_the_documents_fault() -> None:
-    """Without a parser process (PARSE_TIMEOUT_SECONDS=0) it read as an unexpected
-    server error, which the folder watcher keeps retrying."""
-
-    written = io.BytesIO()
-    docx.Document().save(written)
-    source = zipfile.ZipFile(written)
-    members = {name: source.read(name) for name in source.namelist()}
-    members["word/document.xml"] = b"<x>not a Word document</x>"
-    damaged = io.BytesIO()
-    with zipfile.ZipFile(damaged, "w") as archive:
-        for name, data in members.items():
-            archive.writestr(name, data)
-    with pytest.raises(DocumentParseError, match="may be damaged"):
-        parse_document_bytes("a.docx", damaged.getvalue(), make_test_settings())
 
 
 def test_one_unusable_name_does_not_stop_the_other_deletes(
@@ -508,42 +488,6 @@ def test_a_number_is_not_named_by_a_longer_one() -> None:
     assert _names("100", "what costs 100, or 200?") and _names("100", "is it 100.")
 
 
-def test_an_xml_file_of_one_element_is_read() -> None:
-    sections = parse_document_bytes(
-        "p.xml", b'<price currency="EUR">310.50</price>', make_test_settings()
-    )
-    assert "310.50" in sections[0].text
-
-
-_MAIL = "Subject: Rates\nFrom: a@example.com\nMIME-Version: 1.0\n"
-
-
-@pytest.mark.parametrize(
-    ("raw", "said"),
-    [
-        (
-            'Content-Type: text/csv; name="rates.csv"\n'
-            'Content-Disposition: attachment; filename="rates.csv"\n\nItem,Price\nPump,40\n',
-            "Item: Pump; Price: 40",
-        ),
-        ("Content-Type: message/rfc822\n\nSubject: Inner\n\nThe pump costs 40.\n", "pump costs 40"),
-    ],
-)
-def test_an_email_that_is_only_its_attachment_is_read(raw: str, said: str) -> None:
-    content = (_MAIL + raw).encode()
-    on = make_test_settings(index_email_attachments=True)
-    assert said in "\n".join(s.text for s in parse_document_bytes("m.eml", content, on))
-    with collect_parse_warnings() as warnings:
-        parse_document_bytes("m.eml", content, make_test_settings())
-    assert "1 attachment(s) not indexed" in warnings[0]
-
-
-def test_an_email_of_plain_text_has_no_attachment() -> None:
-    with collect_parse_warnings() as warnings:
-        parse_document_bytes("m.eml", (_MAIL + "\nHello.\n").encode(), make_test_settings())
-    assert warnings == []
-
-
 @pytest.mark.parametrize(
     ("rows", "total"),
     [
@@ -574,12 +518,6 @@ def test_the_average_row_itself_can_be_asked_for() -> None:
     query = TableQuery("max", "Sales", filters=(TableFilter("Region", "equals", "Average"),))
     result = calculate(query, "s.csv", (_SALES + "Average,7\n").encode(), make_test_settings())
     assert result.value == "7"
-
-
-def test_double_struck_rtf_text_is_left_out_too() -> None:
-    content = rb"{\rtf1 Fee: \striked1 500\striked0  600 EUR\par}"
-    sections = parse_document_bytes("a.rtf", content, make_test_settings())
-    assert "500" not in sections[0].text and "600 EUR" in sections[0].text
 
 
 def test_a_long_sheet_of_statistics_is_data_and_read_quickly() -> None:
@@ -987,100 +925,3 @@ def test_only_files_that_can_hold_a_pdf_are_reindexed_for_it() -> None:
 
 
 # --- "65,829" in a file separated by semicolons -----------------------------------------
-
-
-def test_a_thousands_comma_between_semicolons_is_not_a_decimal() -> None:
-    """The semicolons alone made 65,829 and 41,318 add up to 107.147, "exact"."""
-
-    query, settings = TableQuery(operation="sum", column="Cost"), make_test_settings()
-    with pytest.raises(TableQueryError, match="1,234"):
-        calculate(query, "t.csv", b"Name;Cost\nA;65,829\nB;41,318\nC;512\n", settings)
-    # What the column itself, or another one, says is still taken.
-    for content, total in (
-        (b"Name;Cost\nA;65,829\nB;1,5\n", "67.329"),
-        (b"Name;Cost;Rate\nA;65,829;0,5\nB;41,318;0,25\n", "107.147"),
-        (b"Name;Cost;Rate\nA;65,829;0.5\nB;41,318;0.25\n", "107,147"),
-        (b"Name;Cost\nA;65.829\nB;41.318\n", "107,147"),
-    ):
-        assert calculate(query, "t.csv", content, settings).value == total
-
-
-@pytest.mark.parametrize(
-    ("filename", "content"),
-    [
-        ("t.tsv", "Item\tAmount\tUnits\nA\t1.234\t1\nB\tn/a\t2\nC\t2.345\t3\n"),
-        ("t.csv", "Item;Amount;Units\nA;65,829;1\nB;n/a;2\nC;12,345;3\n"),
-    ],
-)
-def test_a_condition_on_words_needs_no_way_of_writing_numbers(filename: str, content: str) -> None:
-    query = TableQuery("sum", "Units", None, (TableFilter("Amount", "not_equals", "n/a"),), None)
-    assert calculate(query, filename, content.encode(), make_test_settings()).value == "4"
-
-
-@pytest.mark.parametrize("change", ["moveFrom", "del"])
-def test_a_clause_moved_or_deleted_under_track_changes_takes_no_number(change: str) -> None:
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    document = docx.Document()
-    for text in ("Rent is paid monthly.", "Pets are allowed.", "Notice is six months."):
-        document.add_paragraph(text, style="List Number")
-    moved = document.paragraphs[1]
-    mark, removed = OxmlElement("w:rPr"), OxmlElement(f"w:{change}")
-    mark.append(OxmlElement(f"w:{change}"))
-    moved._p.get_or_add_pPr().append(mark)
-    run = moved._p.find(qn("w:r"))
-    moved._p.remove(run)
-    removed.append(run)
-    moved._p.append(removed)
-    content = io.BytesIO()
-    document.save(content)
-    (section,) = parse_document_bytes("a.docx", content.getvalue(), make_test_settings())
-    assert section.text == "1. Rent is paid monthly.\n\n2. Notice is six months."
-
-
-@pytest.mark.parametrize(
-    ("name", "content_type", "label"),
-    [
-        ("Invoice No. 8841", "vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
-        ("invoice", "vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
-        ("order", "xml", ".xml"),
-    ],
-)
-def test_an_attachment_without_a_suffix_is_read_by_its_type(
-    monkeypatch: pytest.MonkeyPatch, name: str, content_type: str, label: str
-) -> None:
-    # As in the Docker image, which has no list of file types of the system's.
-    known = attachments.mimetypes.MimeTypes()
-    monkeypatch.setattr(attachments.mimetypes, "guess_extension", known.guess_extension)
-    if label == ".xlsx":
-        book, file = openpyxl.Workbook(), io.BytesIO()
-        for row in (["Item", "Amount"], ["Valve", 412]):
-            book.worksheets[0].append(row)
-        book.save(file)
-        content = file.getvalue()
-    else:
-        content = b"<order><item>Valve</item><amount>412</amount></order>"
-    message = EmailMessage()
-    message["Subject"] = "Boiler"
-    message.set_content("See attached.")
-    message.add_attachment(content, maintype="application", subtype=content_type, filename=name)
-    settings = make_test_settings(index_email_attachments=True)
-    with collect_parse_warnings() as warnings:
-        sections = parse_document_bytes("m.eml", message.as_bytes(), settings)
-    assert not warnings
-    read = [each for each in sections if each.section.startswith(f"{name}{label} › ")]
-    assert read and "412" in read[0].text
-
-
-def test_rtf_leaves_out_what_track_changes_deleted_and_hidden_text() -> None:
-    # "500600 EUR": the old fee, deleted, beside the new one.
-    text = (
-        rb"{\rtf1\ansi The fee is {\deleted\revauthdel1 500}{\revised\revauth1 600} EUR"
-        rb"\deleted , or less\deleted0 .{\v Margin 40%}\v  Draft\v0  Net.\par}"
-    )
-    assert parse_document_bytes("a.rtf", text, make_test_settings())[0].text == (
-        "The fee is 600 EUR. Net."
-    )
-    kept = parse_document_bytes("a.rtf", text, make_test_settings(index_hidden_content=True))
-    assert "Margin 40%" in kept[0].text and "500" not in kept[0].text

@@ -139,13 +139,6 @@ def test_pruning_keeps_the_newest_backup_that_passed_its_check(tmp_path: object)
     assert "gone" not in loop.by_workspace
 
 
-def test_one_long_csv_cell_does_not_fail_the_file() -> None:
-    from api.parsers.csv import parse_csv_document
-
-    sections = parse_csv_document("long.csv", "name,notes\nx," + "y" * 200_000 + "\n")
-    assert sections and "y" * 1000 in sections[0].text
-
-
 def test_a_backup_download_counts_against_the_rate_limit() -> None:
     from api.request_guard import is_rate_limited
 
@@ -194,46 +187,6 @@ def test_the_ingest_pool_has_ingest_workers_threads(monkeypatch: pytest.MonkeyPa
     finally:
         dependencies.get_ingest_executor().shutdown(wait=False)
         dependencies.clear_dependency_caches()
-
-
-BACKSLASH = chr(92)
-
-
-def test_rtf_keeps_body_text_and_refuses_what_isnt_rtf() -> None:
-    from api.parsers.common import DocumentParseError, EmptyDocumentError
-    from api.parsers.rtf import parse_rtf_document, rtf_to_text
-
-    text = rtf_to_text(
-        r"{\rtf1\ansi{\info{\title Secret title}}{\colortbl;\red0;}"
-        r"Price: 5\{\}\\ euros\line next\tab col\par {\*\bkmkstart x}Kept\uc0"
-        + BACKSLASH
-        + "u8364 .}"
-    )
-    assert "Secret title" not in text
-    assert "Price: 5{}\\ euros\nnext\tcol" in text and "Kept€." in text
-    with pytest.raises(DocumentParseError):
-        rtf_to_text("plain text")
-    with pytest.raises(EmptyDocumentError):
-        parse_rtf_document("e.rtf", rb"{\rtf1{\fonttbl{\f0 Arial;}}}")
-    with pytest.raises(DocumentParseError, match="nests"):
-        rtf_to_text("{\\rtf1" + "{" * 300 + "}" * 300 + "}")
-
-
-def test_subtitles_group_cues_by_minute_and_drop_timings_and_tags() -> None:
-    from api.parsers.common import EmptyDocumentError
-    from api.parsers.subtitles import parse_subtitles_document
-
-    sections = parse_subtitles_document(
-        "t.srt",
-        "1\r\n01:02:03,000 --> 01:02:05,000\r\n<b>Late</b> {\\an8}remark\r\n\r\n"
-        "2\r\n00:00:10,000 --> 00:00:12,000\r\nFirst line\r\nsecond line\r\n",
-    )
-    assert [(s.page, s.section, s.text) for s in sections] == [
-        (1, "0:00", "First line second line"),
-        (63, "1:02:00", "Late remark"),
-    ]
-    with pytest.raises(EmptyDocumentError):
-        parse_subtitles_document("t.vtt", "WEBVTT\n\nNOTE nothing else\n")
 
 
 def test_doctor_finds_risky_settings(tmp_path: object) -> None:

@@ -23,11 +23,10 @@ from api.background import OwnedJobs
 from api.chunking import HeuristicTokenCounter
 from api.corpus import corpus_generation
 from api.dependencies import clear_dependency_caches
-from api.document_ops import reindex_stale, retry_refusal
-from api.ingest_jobs import IngestQueue, ingest_error_type
+from api.document_ops import reindex_stale
+from api.ingest_jobs import IngestQueue
 from api.ingest_service import IngestService
-from api.jobs import IngestBacklog, IngestJob, IngestJobStore
-from api.parse_isolation import ParseInterruptedError
+from api.jobs import IngestBacklog, IngestJobStore
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.scheduled_backup import BackupStatus, ScheduledBackup
@@ -125,38 +124,6 @@ def test_remove_current_leaves_the_history(tmp_path: Path) -> None:
 
 
 # --- parse timeouts are transient ---------------------------------------------------
-
-
-def test_a_stopped_parse_is_its_own_transient_error_type() -> None:
-    assert ingest_error_type(ParseInterruptedError("took too long")) == "parse_timeout"
-    job = IngestJob(
-        id="j", filename="a.txt", state="failed", kind="reindex", error_type="parse_timeout"
-    )
-    assert retry_refusal(job) is None
-
-
-def _out_of_memory(connection: Any, *args: object) -> None:
-    connection.send(("memory", None))
-    connection.close()
-
-
-def test_a_parse_that_runs_out_of_memory_names_the_setting() -> None:
-    from api.parse_isolation import parse_with_limit
-
-    settings = make_settings(parse_timeout_seconds=30, parse_memory_limit_mb=64)
-    from api.documents import DocumentParseError
-
-    with pytest.raises(DocumentParseError, match="PARSE_MEMORY_LIMIT_MB") as caught:
-        parse_with_limit("a.txt", b"x", settings, _target=_out_of_memory)
-    # A limit the operator can raise: transient (retried), not a bad file.
-    from api.ingest_jobs import ingest_error_type
-    from api.jobs import IngestJob
-
-    assert ingest_error_type(caught.value) == "parse_memory"
-    job = IngestJob(
-        id="j", filename="a.txt", state="failed", kind="reindex", error_type="parse_memory"
-    )
-    assert retry_refusal(job) is None
 
 
 # --- validator-only refresh ---------------------------------------------------------

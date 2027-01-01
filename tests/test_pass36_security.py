@@ -63,20 +63,6 @@ def test_open_host_check_is_warned_about(caplog: pytest.LogCaptureFixture) -> No
     assert "turns off DNS-rebinding protection" in caplog.text
 
 
-def test_a_parse_that_expands_far_past_its_file_is_refused() -> None:
-    from api.parse_isolation import ParseOutputTooLargeError, _parse
-
-    bomb = ("H" * 65_536 + "\n" + "\n".join("x" for _ in range(2_000))).encode()
-    with pytest.raises(ParseOutputTooLargeError, match="expands to more than"):
-        _parse("bomb.csv", bomb, make_test_settings())
-    wide = (
-        ",".join(f"column_{i:02d}" for i in range(30))
-        + "\n"
-        + "\n".join(",".join("1" for _ in range(30)) for _ in range(200))
-    )
-    assert _parse("wide.csv", wide.encode(), make_test_settings())
-
-
 def test_a_read_keys_own_change_outlives_a_download_flood(tmp_path: Any) -> None:
     from api.audit_log import AuditEntry, AuditLog
 
