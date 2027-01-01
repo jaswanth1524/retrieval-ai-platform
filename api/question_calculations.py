@@ -53,7 +53,26 @@ _RATE_RE = re.compile(
 )
 
 
+# "The most a project may ask for" is a rule too: a sheet of what was asked for doesn't say
+# it, and llama3.1:8b took its largest row. Not the month of May, "can you tell me ...",
+# "the highest you can find" or a can of paint.
+_EXTREME_RE = re.compile(
+    r"\b(?:most|least|highest|lowest|largest|smallest|biggest|greatest|longest|shortest"
+    r"|heaviest|lightest|cheapest|max(?:imum)?|min(?:imum)?)\b",
+    re.IGNORECASE,
+)
+_ALLOWED_RE = re.compile(
+    r"\b(?:allowed|permitted|must"
+    r"|(?<!\bin )(?<!\bof )(?<!\bfor )(?<!\bby )(?<!\band )(?<!\bsince )(?<!\buntil )(?<!\blast )"
+    r"may\s+[a-z]"
+    r"|can\s+(?!(?:you|of|in|on|at|from|with)\b"
+    r"|(?:i\s+|we\s+)?(?:find|see|tell|give|show|get|calculate|work|add)\b)[a-z])"
+)
+
+
 def asks_for_calculation(question: str) -> bool:
+    if (found := _EXTREME_RE.search(question)) and _ALLOWED_RE.search(question, found.end()):
+        return False
     asked = _RATE_RE.sub(" ", question)
     return bool(_ASKS_RE.search(asked) or _PERIOD_RE.search(asked)) or _asks_which_date(asked)
 

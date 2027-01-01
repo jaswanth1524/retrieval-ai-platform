@@ -2398,6 +2398,8 @@ and slides, HTML, EPUB, email and Excel files; only those are listed as out of d
 - An extracted value its source doesn't state is marked `not_in_source`. A failed model call keeps
   the fields and documents already read.
 - A total over the first of two tables on a sheet took in the second (27 for 22).
+- "What is the most a hotel may cost?" got the priciest bill of a sheet, with
+  `SPREADSHEET_CALCULATIONS` on. What is allowed is no calculation.
 - A second search or a calculation that fails leaves the normal answer.
 - Claude 5 and later get room to think (`REASONING_TOKEN_HEADROOM`), and Continue no longer sends
   what current Claude models refuse.
