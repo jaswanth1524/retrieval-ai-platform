@@ -206,7 +206,7 @@ _MEDIAN_RULE = 'operation may also be "median", when the question asks for the m
 # customers" are orders.
 _DIFFERENT_RE = re.compile(
     r"\b(?:how\s+many|number\s+of|count(?:ing)?)\s+(?:the\s+|of\s+the\s+)?"
-    r"(?:different|distinct|unique)\s+(?P<en>[^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*)?)"
+    r"(?:different|distinct|unique)\s+(?:(?:kinds|types|sorts)\s+of\s+)?(?P<en>[^\W\d_][\w-]*(?:\s+[^\W\d_][\w-]*)?)"
     r"|\bwie\s*viele\s+(?:verschiedene|unterschiedliche)\s+(?P<de>[^\W\d_][\w-]*)"
     r"|\b(?:combien\s+de|cu[áa]nt[oa]s|quant[oaie]s?)\s+(?P<ro>[^\W\d_][\w-]*)\s+"
     r"(?:diff[ée]rent[es]*|distinct[eos]*|diferentes|distint[oa]s|divers[ie]|differenti)\b",
@@ -560,22 +560,31 @@ def _asked_group(query: TableQuery, question: str, sheet: SheetColumns | None) -
 def _of_different(
     query: TableQuery, question: str, sheet: SheetColumns | None
 ) -> TableQuery | None:
-    """How many different values, when that is what was asked and the model counted rows
-    (or added something up); None when nothing says which column holds them. As with the
-    median, one nobody asked for is no calculation."""
+    """How many different values, when that is what was asked, of the column the question
+    names, whatever the model took; None when it names none: in a sheet without customers,
+    "how many different customers" was the number of its orders. As with the median, one
+    nobody asked for is no calculation."""
 
     found = _DIFFERENT_RE.search(question)
     if found is None:
         return None if query.operation == "count_distinct" else query
-    if query.operation != "count_distinct":
-        words = (found["en"] or found["de"] or found["ro"]).split()
-        names = [name for name, _ in sheet.columns] if sheet is not None else []
-        for asked in (" ".join(words), words[0]):
-            named = [name for name in names if _singulars(name) & _singulars(asked)]
-            if len(named) == 1:
-                query = replace(query, operation="count_distinct", column=named[0])
-                break
-        else:
+    first, *after = (found["en"] or found["de"] or found["ro"]).split()
+    # "Loyal customers", but not "customers order".
+    asked = [first, *(word for word in after if _singular(word) != word.casefold())]
+    names = [name for name, _ in sheet.columns] if sheet is not None else []
+    for said in (" ".join([first, *after]), *asked):
+        named = [name for name in names if _singulars(name) & _singulars(said)]
+        if len(named) == 1:
+            query = replace(query, operation="count_distinct", column=named[0])
+            break
+    else:
+        # "Sales reps" in a column "Rep": the model's own choice, if the two share a word.
+        column = query.column if query.operation == "count_distinct" else None
+        if column is None or not any(
+            _singulars(part) & _singulars(word)
+            for part in re.findall(r"[^\W_]+", column)
+            for word in asked
+        ):
             return None
     # "How many customers", for each customer, is one each.
     return replace(query, group_by=None) if query.group_by == query.column else query

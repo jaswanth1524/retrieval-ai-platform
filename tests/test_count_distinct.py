@@ -145,6 +145,28 @@ def test_a_question_about_different_values_is_never_a_count_of_rows(
     assert _plan(question, **reply) == expected
 
 
+@pytest.mark.parametrize(
+    ("question", "column", "expected"),
+    [
+        # llama3.1:8b over a sheet without customers: "160 different customers", its orders.
+        ("How many different suppliers ordered in 2026?", "Order", None),
+        ("How many different suppliers order pumps?", "Order", None),
+        # The column the question names, not the one the model took.
+        ("How many different customers ordered?", "Order", "Customer"),
+        ("How many different customers order pumps?", "Order", "Customer"),
+        ("How many different customer names are there?", "Customer", "Customer"),
+        ("How many different loyal customers are there?", "Customer", "Customer"),
+        ("How many different kinds of units are there?", "Units", "Units"),
+        ("Wie viele verschiedene Customers gibt es?", "Customer", "Customer"),
+    ],
+)
+def test_the_column_counted_is_the_one_the_question_names(
+    question: str, column: str, expected: str | None
+) -> None:
+    found = _plan(question, operation="count_distinct", column=column)
+    assert found == (None if expected is None else ("count_distinct", expected, None))
+
+
 def test_only_a_question_about_different_values_brings_the_rule() -> None:
     settings = make_test_settings()
     sheets = describe_tables("orders.csv", ORDERS.encode(), settings)
