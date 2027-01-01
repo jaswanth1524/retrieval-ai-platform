@@ -2376,6 +2376,7 @@ and slides, HTML, EPUB, email and Excel files; only those are listed as out of d
 - A failed job outlives the successful uploads after it. A damaged trace or query log is set aside.
 - Questions that name this year, a later one, or a "form 2040" are no longer taken for questions
   about the past.
+- Weak matches put an archived document after the current ones too; they kept the reranker's order.
 
 ### Fixed (pass 54): data that was lost
 - A full disk no longer costs a document its stored original.

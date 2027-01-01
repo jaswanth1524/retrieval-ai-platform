@@ -1238,7 +1238,7 @@ class PipelineCore(TraceRecording):
             phases.append(in_workspace(phase, name, prefixed=name != first))
         merged, strong = best_across_workspaces(phases, int(effective_settings.rerank_top_k))
         narrow = options.get("narrow")
-        if strong and not (narrow is not None and narrow.chunk_ids):
+        if not (narrow is not None and narrow.chunk_ids):
             # Merged by score alone, an archived document came back ahead of the one that
             # replaced it: each workspace's own order, applied again to the whole.
             ordering = without_recency_for_the_past(

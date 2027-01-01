@@ -87,10 +87,13 @@ def _select_passages(
             outcome.scored,
             float(settings.rerank_relative_floor),
         )
+        diverse_outcome = RerankOutcome(scored=diverse_outcome.scored, kept=trimmed)
+    if for_generation:
+        # Weak matches too: close scores are where an archived document gets ahead.
         diverse_outcome = RerankOutcome(
             scored=diverse_outcome.scored,
             kept=recency_ordered(
-                trimmed,
+                diverse_outcome.kept,
                 float(settings.recency_boost_weight),
                 float(settings.archived_document_penalty),
             ),

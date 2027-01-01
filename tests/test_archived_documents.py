@@ -14,6 +14,7 @@ from api.passage_selection import (
     asks_about_the_past,
     looks_archived,
     recency_ordered,
+    select_passages,
     without_recency_for_the_past,
 )
 from api.reranking import RerankedChunk
@@ -52,6 +53,24 @@ def test_archived_passages_go_after_the_others_only_when_asked() -> None:
     # Nothing archived: unchanged.
     plain = ranked_chunk("plain", 0.9)
     assert recency_ordered([plain, new], 0.0, 0.3) == [plain, new]
+
+
+def test_weak_matches_put_an_archived_document_last_too() -> None:
+    """Under the bar the passages kept the reranker's order: an archived one 0.003 ahead
+    was read, and cited, first."""
+
+    old = ranked_chunk("old", 0.127, "fees_2019_archived.md")
+    new = ranked_chunk("new", 0.124, "fees_2026.md")
+    other = ranked_chunk("other", 0.05, "opening_hours.md")
+    settings = make_test_settings(
+        rerank_min_score=0.15, rerank_fallback_count=3, archived_document_penalty=0.3
+    )
+
+    chosen, weak = select_passages([old, new, other], settings, "What is the fee?")
+    assert weak and [chunk.point_id for chunk in chosen] == ["new", "other", "old"]
+
+    past, _ = select_passages([old, new, other], settings, "What was the previous fee?")
+    assert [chunk.point_id for chunk in past] == ["old", "new", "other"]
 
 
 def test_the_penalty_and_the_boost_add_up() -> None:

@@ -336,9 +336,14 @@ def test_workspaces_that_all_find_nothing_are_not_called_a_weak_match(spanning: 
     assert asked["answer_status"] == "no_context" and asked["weak_matches"] is False
 
 
-def test_an_archived_document_comes_second_across_workspaces_too(spanning: Any) -> None:
+@pytest.mark.parametrize(
+    "by", [{"ninety": 0.9, "eighty": 0.8}, {"ninety": -0.5, "eighty": -1.0}], ids=["strong", "weak"]
+)
+def test_an_archived_document_comes_second_across_workspaces_too(
+    spanning: Any, by: dict[str, float]
+) -> None:
     client, scores = spanning
-    scores.by = {"ninety": 0.9, "eighty": 0.8}
+    scores.by = by
     upload_and_wait(client, "fees_archived.txt", b"Fees\nThe fee is ninety euros.", headers=LEGAL)
     upload_and_wait(client, "fees_current.txt", b"Fees\nThe fee is eighty euros.", headers=KEY)
 
