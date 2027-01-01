@@ -17,7 +17,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from api.settings_unused import unused_settings
 
-# The schema's cap on documents per summary request (api/schemas.py imports it).
+# The schema's cap on documents per summary request (api/schemas imports it).
 SUMMARY_DOCUMENTS_LIMIT = 10
 
 _VALID_LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})

@@ -491,7 +491,7 @@ export function sanitizeScope(value: unknown): ConversationScope | undefined {
   return scope;
 }
 
-// A question spans at most this many workspaces (api/schemas.py SEARCH_WORKSPACES_MAX).
+// A question spans at most this many workspaces (api/schemas SEARCH_WORKSPACES_MAX).
 export const MAX_SCOPE_WORKSPACES = 10;
 
 /** An answer's Reformat style, within what Settings → Answers offers; undefined for

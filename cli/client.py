@@ -35,7 +35,7 @@ JOB_POLL_SECONDS = 1.0
 # the server no longer knows (evicted from its job store, or the server restarted).
 FINISHED_JOB_STATES = ("done", "failed", "unknown")
 # History the server takes (REQUEST_HISTORY_MAX_MESSAGES and _MESSAGE_MAX_CHARS in
-# api/schemas.py), and the total the web UI keeps it to (useChat.buildHistory).
+# api/schemas), and the total the web UI keeps it to (useChat.buildHistory).
 HISTORY_MAX_MESSAGES = 12
 HISTORY_MESSAGE_MAX_CHARS = 4000
 HISTORY_CHAR_BUDGET = 8000

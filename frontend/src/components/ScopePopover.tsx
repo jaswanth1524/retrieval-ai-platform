@@ -4,7 +4,7 @@ import { MAX_SCOPE_FILENAMES } from '../utils/limits';
 import { SCOPE_PRESET_NAME_MAX_CHARS, type ScopePreset } from '../utils/scopePresets';
 import Icon from './Icon';
 
-// The most tags and files one question may be scoped to (api/schemas.py's
+// The most tags and files one question may be scoped to (api/schemas's
 // MAX_TAGS_PER_DOCUMENT and REQUEST_FILENAMES_MAX): one more was a 422 on every
 // question and every passage search, with nothing saying why.
 const MAX_SCOPE_TAGS = 20;

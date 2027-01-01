@@ -1,8 +1,8 @@
-// The longest question (or search query) the API accepts: api/schemas.py's
+// The longest question (or search query) the API accepts: api/schemas's
 // MAX_QUESTION_CHARS. A Python test reads this file to keep the two equal.
 export const MAX_QUESTION_CHARS = 4000;
 
-// The most documents one question or search may be scoped to: api/schemas.py's
+// The most documents one question or search may be scoped to: api/schemas's
 // REQUEST_FILENAMES_MAX, kept equal by the same test. One more is a 422.
 export const MAX_SCOPE_FILENAMES = 500;
 
