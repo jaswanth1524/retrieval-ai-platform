@@ -1245,7 +1245,8 @@ def calculation_lines(result: dict[str, Any], per: str | None = None) -> list[st
     if result.get("rows"):
         said += f" ({result['rows']})"
     if skipped:
-        said += f"; {skipped} without a number skipped"
+        counted = str((result.get("query") or {}).get("operation")).startswith("count")
+        said += f"; {skipped} without a {'value' if counted else 'number'} skipped"
     if result.get("total_rows"):
         said += f"; {result['total_rows']} total row(s) left out"
     lines.append(said)

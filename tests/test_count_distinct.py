@@ -201,3 +201,4 @@ def test_the_command_line_and_the_route_take_it(
         out = io.StringIO()
         assert cmd_calculate(cast(Any, Server()), args, out) == 0
     assert out.getvalue().splitlines()[:3] == ["Norway: 2", "Chile: 2", "All together: 3"]
+    assert "; 1 without a value skipped; 1 total row(s) left out" in out.getvalue()
