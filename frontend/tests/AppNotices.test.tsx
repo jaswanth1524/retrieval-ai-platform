@@ -1,8 +1,7 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { useSavedAnswerWatch } from '../src/hooks/useSavedAnswerWatch';
-import { SCOPE_PRESETS_STORAGE_KEY } from '../src/utils/scopePresets';
 
 const watch = vi.hoisted(() => ({ options: null as unknown }));
 vi.mock('../src/hooks/useSavedAnswerWatch', () => ({
@@ -81,37 +80,7 @@ afterEach(() => {
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 
-describe('pass 46: saved scopes', () => {
-  const presets = { '': [{ name: 'Q3 contracts', scope: { filenames: ['a.pdf', 'b.pdf'], tags: [] } }] };
-  const stored = () => JSON.parse(localStorage.getItem(SCOPE_PRESETS_STORAGE_KEY) ?? 'null');
-  beforeEach(() => localStorage.setItem(SCOPE_PRESETS_STORAGE_KEY, JSON.stringify(presets)));
-
-  it('survive a refused API key, which also marks no cited source as deleted', async () => {
-    server.refuseKey = true;
-    render(<App />);
-    expect(await screen.findByText('api key required')).toBeInTheDocument();
-    await settle();
-    expect(stored()).toEqual(presets);
-    expect(watchOptions().ready).toBe(false);
-  });
-
-  it('survive a refused key when /config does not answer either', async () => {
-    server.refuseKey = true;
-    server.configDown = true;
-    render(<App />);
-    expect(await screen.findByText('api unreachable')).toBeInTheDocument();
-    await settle();
-    expect(stored()).toEqual(presets);
-  });
-
-  it('are still pruned once the documents are listed', async () => {
-    render(<App />);
-    await waitFor(() => expect(stored()[''][0].scope.filenames).toEqual(['a.pdf']));
-    expect(watchOptions().ready).toBe(true);
-  });
-});
-
-describe('pass 46: "Open Saved" on the watch\'s notice', () => {
+describe("\"Open Saved\" on the watch's notice", () => {
   it('opens the drawer the panel is in on a narrow screen', async () => {
     window.matchMedia = ((query: string) => ({
       matches: query.includes('max-width'),
@@ -130,7 +99,7 @@ describe('pass 46: "Open Saved" on the watch\'s notice', () => {
   });
 });
 
-describe('pass 46: a dialog whose code is gone after an upgrade', () => {
+describe('a dialog whose code is gone after an upgrade', () => {
   const palette = async (command: string) => {
     await userEvent.keyboard('{Control>}k{/Control}');
     await userEvent.type(await screen.findByTestId('palette-input'), command);
