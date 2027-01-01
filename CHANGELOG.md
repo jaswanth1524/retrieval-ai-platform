@@ -12,7 +12,7 @@ The version is `version` in `pyproject.toml` (served as the API's OpenAPI versio
 
 Since 0.2.0: documents are harder to lose, wrong figures are harder to miss, more files are
 read as they look, and there is a good deal to switch on. The full list, pass by pass, is in
-[docs/history/CHANGES-0.3.0.md](docs/history/CHANGES-0.3.0.md).
+[docs/history/CHANGES-0.3.0.md](https://github.com/jaswanth1524/retrieval-ai-platform/blob/v0.3.0/docs/history/CHANGES-0.3.0.md).
 
 **Re-index: recommended.** Every document from 0.2.0 is listed as out of date. It keeps
 answering until it is read again: `docrag reindex --stale` where originals are kept (they
@@ -20,7 +20,7 @@ weren't by default), otherwise `docrag ingest` the files again. The embedding mo
 
 ### Upgrading
 
-[Upgrading from 0.2.0](docs/operations.md#upgrading-from-020) has the steps and the way
+[Upgrading from 0.2.0](https://github.com/jaswanth1524/retrieval-ai-platform/blob/v0.3.0/docs/operations.md#upgrading-from-020) has the steps and the way
 back. What can stop working:
 
 - **Server reached by a host name?** Set `ALLOWED_HOSTS=["docs.example.com"]`, or requests

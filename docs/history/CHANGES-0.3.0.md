@@ -2346,8 +2346,9 @@ and slides, HTML, EPUB, email and Excel files; only those are listed as out of d
   UI, `docrag registers` and `/registers`. Only an extraction that finished can be kept.
 - *Each signed-in person's own access*: `[[user]]` in `API_KEYS_FILE` (level, workspaces, expiry,
   rate).
-- Calculations: how many *different* values a column holds (`count_distinct`), and dates written
-  "3 March 2026", in nine languages.
+- Calculations: how many *different* values a column holds (`count_distinct`), when the question
+  names the column, and dates written "3 March 2026", in nine languages. A question reads its
+  spreadsheet once.
 - File types `.ndjson`, `.xhtml`, `.jsx`, `.tsx` and `.ppsx`.
 - `docrag rebuild NAME`, or `POST /admin/rebuild` with `workspace`: a workspace whose index is gone,
   from its originals.
@@ -2401,8 +2402,9 @@ and slides, HTML, EPUB, email and Excel files; only those are listed as out of d
 - "What is the most a hotel may cost?" got the priciest bill of a sheet, with
   `SPREADSHEET_CALCULATIONS` on. What is allowed is no calculation.
 - A second search or a calculation that fails leaves the normal answer.
-- Claude 5 and later get room to think (`REASONING_TOKEN_HEADROOM`), and Continue no longer sends
-  what current Claude models refuse.
+- Claude 5 and later get room to think (`REASONING_TOKEN_HEADROOM`), and Continue with such a
+  model no longer sends what it refuses.
+- "[1] and [2] don't mention X" is read as "not in your documents".
 
 ### Fixed (pass 54): reading files, sites and buckets
 - A passage no longer starts in the middle of a table row or list item of Word, PowerPoint and
