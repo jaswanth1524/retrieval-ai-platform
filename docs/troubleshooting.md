@@ -9,6 +9,9 @@ What goes wrong most often, and what to do. `docrag doctor` lists risky settings
 - **A summary or comparison marked as cut off.** It reached `SUMMARY_MAX_TOKENS` (2048, enough for a list of some 90 entries; 1024 when the model's window is 4,096 tokens or less, where a longer reply leaves the document too little room). Raise it, with `OLLAMA_NUM_CTX` or `LLM_CONTEXT_WINDOW` if that is small.
 - **409 "Questions and uploads are refused until the index matches the configuration".** The embedding model or its tag changed. Put the old settings back, or [rebuild the index](operations.md#changing-the-embedding-model).
 - **The API restarts with exit code 137.** It ran out of memory. Give Docker at least 4 GB and keep `RERANKER_BATCH_SIZE` at or below `RERANK_CANDIDATES`.
+- **400 "This server isn't known by the name …".** Add the name people use to `ALLOWED_HOSTS`, e.g. `ALLOWED_HOSTS=["docs.example.com"]`.
+- **"Ollama has no llama3.1:8b".** Ollama runs, but the model in `LLM_MODEL` isn't there: `ollama pull llama3.1:8b`. `/health/ready`, `docrag status` and the UI say so before the first question.
+- **A setting seems to do nothing.** `docrag doctor`, and the log at startup, list settings that need another one to work.
 - **"API unreachable" in the UI.** Check `docker compose ps` and the API's logs. A blank page after an upgrade is an old tab: reload it.
 - **The API won't start: "… needs a writable directory".** Keep the paths of stores you turn on under `./data/`, the only place the container can write.
 - **Uploads fail with 413 behind nginx, or answers stop after a minute.** Those are the proxy's limits: see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy).

@@ -4,11 +4,11 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 53 review passes; version
-0.2.0. **What each pass built, measured and decided lives in
+DocRAG is feature-complete for its core and has been through 54 review passes; version
+0.3.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
-`CHANGELOG.md` is the user-facing record. `README.md` is the short introduction (keep it
+`CHANGELOG.md` is the user-facing record (0.3.0's detail is in `docs/history/CHANGES-0.3.0.md`). `README.md` is the short introduction (keep it
 under about 900 words); the detail lives in `docs/`: `features.md`, `architecture.md`,
 `cli.md`, `documents.md`, `operations.md`, `troubleshooting.md`, `evaluation.md`,
 `development.md` and the generated `settings.md`. Document a new feature there, not in
@@ -32,12 +32,13 @@ What exists, by area (details in the history):
   `expanded_text or text`, or the checks miss the figure.
 - **Summaries** (`api/summarize.py`, `/questions/summary*`): summarize, compare, brief.
   Structured extraction (`api/extraction.py`, `/extractions`, `EXTRACTION_ENABLED`):
-  fields read out of each document as a cited table, run on `batch_jobs`.
+  fields read out of each document as a cited table, run on `batch_jobs`. Registers
+  (`api/registers.py`, `/registers`, `REGISTER_STORE_PATH`) keep such a table up to date.
 - **Documents**: upload, URL, sitemap, archive, folder watch, background imports;
   parsers under `api/parsers/` behind `documents.PARSERS`; parsing in a forkserver child
   (`api/parse_isolation.py`); chunking (`api/chunking.py`, `CHUNKER_VERSION`); vector reuse;
   dedupe; tags; originals and versions (`api/raw_documents.py`, with
-  `/versions/{v}/text` for comparing); re-index (manual and `AUTO_REINDEX_STALE`); URL
+  `/versions/{v}/text` for comparing); rename (`/documents/{name}/rename`); re-index (manual and `AUTO_REINDEX_STALE`); URL
   refresh; watched folders and an S3-compatible bucket (`api/watch.py`'s `FolderWatcher`
   over a `WatchSource`: `LocalFolder` or `api/s3_source.py`'s SigV4 client).
 - **Workspaces** (`api/workspaces.py`, `X-Workspace`): a collection, originals folder and
@@ -45,7 +46,7 @@ What exists, by area (details in the history):
   `dependencies.get_request_settings`.
 - **Operations**: optional shared `API_KEY` + `API_READ_KEY` (`api/request_guard.py`,
   `api/dependencies.py`), sign-in through a proxy (`TRUSTED_HEADER_USER`, with its
-  secret), scheduled questions (`api/scheduled_questions.py`, `/schedules`; what counts as
+  secret; each person's access in `API_KEYS_FILE`'s `[[user]]`), what runs at startup (`api/startup/`), scheduled questions (`api/scheduled_questions.py`, `/schedules`; what counts as
   another answer is in `api/answer_compare.py`), chat history (`api/chat_history.py`, `/chats`; in the UI
   `hooks/useServerHistory.ts` and `hooks/chat/serverMerge.ts`), OpenTelemetry (`api/otel.py`, the `otel` extra), rate limit, audit log, traces and archive, query log, feedback,
   metrics (`docs/observability/`), readiness and doctor, export/import, scheduled backups,

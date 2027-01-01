@@ -187,30 +187,53 @@ the next one; the list has it at once.
 
 ## Backup
 
-The simplest backup is the app's own: `GET /export` (or "Download a backup" in the ⌘K
-palette, or `docrag export backup.zip`) and, to restore, `POST /import` with that zip ("Restore documents from a
-backup", or `docrag import backup.zip`). It re-indexes from the stored originals, so it needs `RAW_DOCUMENT_DIR` on
-when the backup was made. A restore skips
+Pick by what you would need back:
+
+| | Covers | Needs |
+|---|---|---|
+| `docrag export backup.zip` | one workspace's documents, tags, word list and settings | originals kept |
+| Scheduled backups (`BACKUP_DIR`) | the same for every workspace, one zip each | originals kept |
+| `docrag migrate pack server.zip` | every workspace with its index, history and ratings; on request shares, audit log and chats | a full key for every workspace |
+| A copy of both volumes | everything, the `.env` file apart | a short stop |
+
+Originals are kept by default in Docker (`RAW_DOCUMENT_DIR`). Documents uploaded before that have
+none, and the first two leave them out. Your `.env` and `API_KEYS_FILE` are in none of these:
+copy them yourself, somewhere private.
+
+**One workspace.** `docrag export backup.zip` ("Download a backup" in the ⌘K palette, `GET
+/export`) writes the workspace in use; add `--workspace legal` for another. `docrag import
+backup.zip` ("Restore documents from a backup", `POST /import`) indexes its originals again. A restore skips
 documents already indexed, and one deferred because the indexing queue was full is
 finished by importing the same file again. So is one whose original wasn't kept the first
 time (`RAW_DOCUMENT_DIR` was off, the disk was full): its original is put back when it is
-the file that is indexed. A backup also holds the workspace's word list and its own
-settings, put back where the workspace has none. For a byte-level backup, everything DocRAG
-knows lives in two places:
+the file that is indexed. The word list and settings are put back where the workspace has none.
 
-- **Qdrant** (the `qdrant_storage` volume): the chunks, vectors and tags. Take a snapshot
-  with `curl -X POST http://127.0.0.1:6333/collections/docrag_documents/snapshots` (add
-  `-H "api-key: $QDRANT_API_KEY"` when set); it is written under `/qdrant/snapshots` in
-  the container — copy it out with `docker compose cp qdrant:/qdrant/snapshots ./backup`.
-  Restore by uploading it to `/collections/docrag_documents/snapshots/upload`.
-- **`/app/data`** (the `docrag_data` volume): the sqlite job store, the feedback
-  database, and stored originals (`RAW_DOCUMENT_DIR`). Back it up with the volume, e.g.
-  `docker run --rm -v <project>_docrag_data:/data -v "$PWD":/backup busybox tar czf
-  /backup/docrag-data.tgz -C /data .`.
+**Every workspace, every day.** Set `BACKUP_DIR=./data/backups`. Each workspace gets a zip every
+`BACKUP_INTERVAL_HOURS` (24), and the newest `BACKUP_KEEP` stay. They are on the same disk as the
+documents: have `BACKUP_COPY_COMMAND` copy each one elsewhere.
 
-Registers (`REGISTER_STORE_PATH`) and scheduled questions are in neither the app's backup nor
-a `docrag migrate` bundle: only a copy of the data volume has them. A register can be made
-again from a new extraction, at the cost of its model calls.
+**The whole server.** Stop it, copy both volumes, start it again (`<project>` is the folder's
+name unless you changed it; `docker volume ls` shows both):
+
+```bash
+docker compose stop
+for v in qdrant_storage docrag_data; do
+  docker run --rm -v <project>_$v:/from:ro -v "$PWD":/to busybox tar czf /to/$v.tgz -C /from .
+done
+docker compose start
+```
+
+To put them back, with the stack stopped, empty each volume and unpack its copy:
+
+```bash
+for v in qdrant_storage docrag_data; do
+  docker run --rm -v <project>_$v:/to -v "$PWD":/from:ro busybox \
+    sh -c 'find /to -mindepth 1 -delete && tar xzf /from/'$v'.tgz -C /to'
+done
+```
+
+Registers (`REGISTER_STORE_PATH`) and scheduled questions are only in the copy of the volumes. A
+register can be made again from a new extraction, at the cost of its model calls.
 
 **Rehearsing a restore:** `docrag backup drill NAME` reads, parses and chunks a sample of
 a stored backup's originals (`--sample 0`: all) without indexing anything — proof the
@@ -301,10 +324,46 @@ files again.
 
 ## Upgrading
 
-To upgrade: back up both, then pull the new source and build it (`git pull && docker compose up -d --build`)
-— or, running a published image, set `DOCRAG_VERSION` to the new release and
-`docker compose pull && docker compose up -d`. Bump `QDRANT_IMAGE`
-on its own, after a snapshot — Qdrant reads older storage but not newer. Check
-`CHANGELOG.md` for releases that need a re-index (with originals kept: `docrag reindex --stale`, or ↻ in the
-corpus panel on documents chunked by an older chunker). The IDF modifier is applied to an
-existing collection automatically, with no re-ingest.
+1. Back up [the whole server](#backup), and note the commit you run (`git rev-parse HEAD`). Both
+   are the way back.
+2. Get the new version: `git pull && docker compose up -d --build`, or with a published image
+   set `DOCRAG_VERSION` to the new release, then `docker compose pull && docker compose up -d`.
+3. Read that version's section of [CHANGELOG.md](../CHANGELOG.md). If it asks for a re-index,
+   run `docrag reindex --stale` (originals kept), or upload the files again.
+4. `docrag doctor` names risky settings and ones that do nothing.
+
+### Upgrading from 0.2.0
+
+Before step 2, look at your `.env`:
+
+- **Keep only the lines you changed.** A copy of 0.2.0's `.env.example` holds
+  `PARSE_MEMORY_LIMIT_MB=0`, `QDRANT_IMAGE=qdrant/qdrant:v1.19.1`, `OLLAMA_NUM_CTX=0`,
+  `SUMMARY_MAX_TOKENS=1024`, `RERANK_CANDIDATES=50` and an empty `RAW_DOCUMENT_DIR=`. Left in,
+  they keep the old behaviour, and nothing is stored to re-index from.
+- **`ALLOWED_HOSTS`**: add the names people type to reach the server, e.g.
+  `ALLOWED_HOSTS=["docs.example.com"]`. Behind a proxy it is the public name.
+- **`ALLOWED_REQUEST_PROVIDERS`**: list `openai` or `anthropic` if people choose them per
+  question while another is the default.
+- **Rate limits** count a question across several workspaces once for each, and a batch once per
+  question.
+
+Then, once it runs:
+
+- Every document is listed as out of date and goes on answering. `docrag reindex --stale` reads
+  them again from their originals. **Were originals off** (the default in 0.2.0)? Then there is nothing to read from:
+  upload the files again, a whole folder with `docrag ingest FOLDER` (not `docrag sync`, which
+  skips files that haven't changed). This time they are kept.
+- `docker compose` gives Qdrant's volume to an unprivileged user, once, by itself.
+- Upgrade the `docrag` command after the server: `uv tool install --force ./cli`.
+
+**Going back.** Stop the stack, put both copies back, check out the commit you noted (or set the
+earlier `DOCRAG_VERSION`), put your old `.env` back and start it. What was uploaded since the copy
+is lost that way. In a test with 12 documents and two workspaces, 0.2.0 also read everything 0.3.0
+had written, without the copies: documents, uploads, ratings and workspace settings. But Qdrant
+doesn't promise that an older version reads a newer one's files, so don't rely on it. Browser chats
+look empty in 0.2.0 and are back after upgrading again.
+
+### Later Qdrant versions
+
+Compose names the Qdrant version it was tested with. To use another (`QDRANT_IMAGE`), change it
+on its own, after a backup: Qdrant reads files of the version before, not of a later one.

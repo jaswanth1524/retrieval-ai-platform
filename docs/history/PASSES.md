@@ -890,3 +890,24 @@ later entry says so where it happened).
   - **Feeds** (`sitemap.without_fragment`). A page listed several times takes its latest date (it took the last one listed, and could read as unchanged). A document stored under a link to a part still counts as that page's.
   - **Decided earlier, left alone.** The word list matches "PTO" and not "PTOs" (a test holds it). `left_out` counts repeated entries. A "+" is defused in CSV files.
   - **Held.** 30,000 random inputs each to the UI's snippets, citation links, word list and streaming blocks, 6,000 to its text comparison. The six recorded answer sets and three search sets match their baselines. The new cases asked on gpt-4o-mini and llama3.1:8b: 10 of 10 right on each, and the extraction right.
+- **Pass 54** (2026-12-31, branch `feat/pass-54`): twelve reviewers read one area each, then ten stages. Every fix began with a test that failed on `main`. What to know before changing it:
+  - **Evals** (`states_fact`, `metrics`, `replay`). Figures are matched whole; a missing level or question fails. Every local run is made on one fixed day, so results don't move on 1 January.
+  - **Figures** (`citation_checks`). Scales live in one table shared with `table_query`.
+  - **Extraction** (`not_in_source`). Kept and shown, never dropped.
+  - **Spreadsheets** (`sheet_tables.py`). A second table is certain only from Excel's own ranges, a repeated header, or bold names under a bold first header; otherwise `Table.unsure` refuses figures. Only the XLSX parser splits. None of about 8,700 one-table calculations was refused, nor any of 442 real CSV files; of 7,500 harsher sheets 112 were refused and 1 was wrong.
+  - **Parsed tables** (`tables_kept.py`) are pickled for 300 s (32 MB each, 64 MB in all). Only the server's own parse is ever unpickled.
+  - **Whole rows** (`DocumentSection.whole_rows`) is opt-in per parser. Very long rows and items can still be cut. 8,303 HTML pages read both ways: 8 words lost. The mixed retrieval set scores the same.
+  - **Watched folders** compare `st_dev`; after a restart the earlier disk isn't known, so an empty folder is held too.
+  - **Originals** (`originals_outdated`). Checked against `content_sha256`; 2,000 originals of 1 MB take 0.78 s the first time, 0.014 s after. With not one block free the older original stays and isn't served. With `RAW_DOCUMENT_VERSIONS=0` a replaced original that can't be stored is still removed.
+  - **Imports** (`api/imports.py`) feed every kind through one loop that ends when the jobs have. A document fails after 3 resends (about 14 s) when Qdrant answers but refuses writes. Tried for real: a full disk image, a share detached and attached, Qdrant stopped during a 200-file zip, `kill -9` during a zip and a rebuild, Qdrant wiped with two workspaces.
+  - **Redirects** (`source_final_url`). Signed download addresses are compared and stored without their query. `/latest` and `www` moves are held too. `add-url` again is consent. 60,000 random address pairs: no false alarm.
+  - **Archived documents** (`_NOT_THE_PAST_RE`; the day is passed in). Questions about this year: hit@1 0.625 to 1.000; `recency_current` at weight 1.0: 0.250 to 0.750; handbook, recency and recency history unchanged.
+  - **Conversations** (`serverMerge.joinCopies`). One deleted while answering stays deleted and the new exchange becomes its own; one cleared keeps only the new exchange (`clearedAt`). A star set in another tab can be lost when saves arrive late.
+  - **Rename** indexes under the new name first and deletes the old one last: an interruption leaves both.
+  - **Registers** (`api/registers.py`). A row is hidden only by a certain "no". One reading per content, at most 3 failures; an outage pauses from 60 s, doubling to an hour. Not in backups or moves; answers don't use them (the owner's call).
+  - **Signed-in people.** While the keys file can't be read, nobody signed in is let in.
+  - **File splits.** Startup's collaborators are patched on `api.startup.<module>`; `get_app_settings` and the `start_*` names `lifespan` calls still on `api.main`. `api.schemas` and `client.ts` export every name they did.
+  - **Browser tests of two checkouts** shared port 4173 and tested each other's build: `E2E_PORT`.
+  - **Upgrade from 0.2.0**, with real Qdrant 1.19.1 and 1.20.3: 12 documents, two workspaces, a rating and a workspace setting kept; 0.2.0 read all of it afterwards, on both Qdrant versions.
+  - **Not tested:** the live Claude API, MinIO, real websites, a real Outlook `.msg`, a `.ppsx` saved by PowerPoint, browsers other than Chromium, registers with European numbers on a live server.
+  - **Left as it is:** text files in old encodings aren't listed as out of date, since every text file would be; two tables of words only aren't told apart; held deletions and missing workspaces are confirmed from the command line or the API only.

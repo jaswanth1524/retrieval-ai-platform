@@ -10,7 +10,7 @@
 # Inside the repository, `python -m cli` and `python -m cli.mcp_server` work as before.
 [project]
 name = "docrag-cli"
-version = "0.2.0"
+version = "0.3.0"
 description = "Command line and MCP server for a DocRAG server."
 requires-python = ">=3.12,<3.14"
 license = { text = "MIT" }
