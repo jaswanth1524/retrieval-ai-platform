@@ -20,9 +20,9 @@ from api.repository import VectorRepository
 from api.reranking import RerankingError
 from api.run_coordination import drain, wait_for_model
 from api.tracing import TraceStore
+from tests.helpers.calculations import SALES, PlanningGenerator, ask_about_sales, asking
+from tests.helpers.second_search import DECLINE, ScriptedGenerator, two_document_pipeline
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass42_fixes import DECLINE, _Generator, _pipeline
-from tests.test_pass49_question_calculations import SALES, PlanningGenerator, _ask, _asking
 
 QUESTION = "Who manages the person who approves the budget form?"
 FAILURES = [
@@ -48,15 +48,17 @@ def _failing_after(first: Callable[..., Any], calls: int, failure: Exception) ->
     return call
 
 
-def _second_hop(generator: _Generator) -> RagPipeline:
-    return _pipeline(generator, insufficient_context_second_hop=True, ollama_max_parallel=1)
+def _second_hop(generator: ScriptedGenerator) -> RagPipeline:
+    return two_document_pipeline(
+        generator, insufficient_context_second_hop=True, ollama_max_parallel=1
+    )
 
 
 @pytest.mark.parametrize("failure", FAILURES, ids=lambda failure: type(failure).__name__)
 def test_a_second_search_that_fails_keeps_the_first_answer(
     failure: Exception, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    generator = _Generator([DECLINE, "Alice Smith [1] reports to Bob Jones [2]."])
+    generator = ScriptedGenerator([DECLINE, "Alice Smith [1] reports to Bob Jones [2]."])
     pipeline = _second_hop(generator)
     traces = TraceStore(10)
     pipeline._trace_store = traces
@@ -78,7 +80,7 @@ def test_a_second_search_that_fails_keeps_the_first_answer(
 def test_a_reader_who_leaves_during_the_second_search_stops_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    pipeline = _second_hop(_Generator([DECLINE]))
+    pipeline = _second_hop(ScriptedGenerator([DECLINE]))
     monkeypatch.setattr(
         pipeline,
         "_retrieve_for_answer",
@@ -94,7 +96,7 @@ def test_a_calculation_that_fails_leaves_the_normal_answer(
     failure: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     generator = PlanningGenerator()
-    with _asking(tmp_path, generator, answer_cache_ttl_seconds=600) as client:
+    with asking(tmp_path, generator, answer_cache_ttl_seconds=600) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
         with monkeypatch.context() as patch:
 
@@ -102,11 +104,11 @@ def test_a_calculation_that_fails_leaves_the_normal_answer(
                 raise failure
 
             patch.setattr(VectorRepository, "content_sha256_of", lost)
-            answered = _ask(client)
+            answered = ask_about_sales(client)
         assert answered["answer"] == generator.answer
         assert answered["sources"][0]["calculation"] is None
         # Not from the cache: the store is back, so the figure is worked out.
-        again = _ask(client)
+        again = ask_about_sales(client)
         assert again["cached"] is False and again["sources"][0]["calculation"] is not None
 
 
@@ -116,8 +118,8 @@ def test_a_sheet_that_cannot_be_read_is_no_passing_failure(
     def unreadable(*args: Any, **kwargs: Any) -> Any:
         raise DocumentError("not a table")
 
-    with _asking(tmp_path, PlanningGenerator(), answer_cache_ttl_seconds=600) as client:
+    with asking(tmp_path, PlanningGenerator(), answer_cache_ttl_seconds=600) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
         monkeypatch.setattr("api.pipeline_core.over_tables", unreadable)
-        assert _ask(client)["cached"] is False
-        assert _ask(client)["cached"] is True
+        assert ask_about_sales(client)["cached"] is False
+        assert ask_about_sales(client)["cached"] is True

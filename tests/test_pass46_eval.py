@@ -15,9 +15,9 @@ from eval.extraction_eval import ExpectedField, extraction_metrics, run, score_v
 from eval.harness import RetrievalExample, main, run_answer_eval
 from eval.ragas_runner import EvaluationExample, run_ragas_evaluation
 from eval.replay import RecordingGenerator, ReplayGenerator
+from tests.helpers.eval_runs import Collab
 from tests.test_eval_harness import ScriptedGenerator, make_settings
 from tests.test_extraction_eval import _Server
-from tests.test_pass18_eval import Collab
 
 # ---- harness diff -------------------------------------------------------------------------
 

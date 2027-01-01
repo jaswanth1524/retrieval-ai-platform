@@ -12,27 +12,10 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches, get_generator
-from api.extraction import ExtractionField, field_groups, parse_extraction
+from api.extraction import field_groups, parse_extraction
 from api.reranking import RerankedChunk
+from tests.helpers.extraction import FIELDS, PASSAGES, contract_passage
 from tests.routes_http.support import FakeGenerator, hermetic_app, make_settings, upload_and_wait
-
-FIELDS = [ExtractionField("value", "the contract value"), ExtractionField("start_date")]
-
-
-def _chunk(number: int, text: str) -> RerankedChunk:
-    return RerankedChunk(
-        point_id=f"p{number}",
-        filename="c.md",
-        page=1,
-        section="Terms",
-        chunk_id=f"c{number}",
-        text=text,
-        retrieval_score=1.0,
-        rerank_score=1.0,
-    )
-
-
-PASSAGES = [_chunk(1, "The total value is 40,000 EUR."), _chunk(2, "Work starts on 1 March 2026.")]
 
 
 def test_each_field_is_read_with_its_sources_or_marked_missing_or_unsupported() -> None:
@@ -55,7 +38,7 @@ def test_each_field_is_read_with_its_sources_or_marked_missing_or_unsupported() 
 
 
 def test_a_long_document_is_read_through_each_fields_best_passages() -> None:
-    whole = [_chunk(n, f"passage {n} " + "x" * 50) for n in range(1, 11)]
+    whole = [contract_passage(n, f"passage {n} " + "x" * 50) for n in range(1, 11)]
     assert field_groups(whole, 10_000, FIELDS, lambda _query: []) == [(FIELDS, whole)]
     searched: list[str] = []
 
@@ -236,7 +219,7 @@ def test_a_value_that_says_not_found_is_still_a_value() -> None:
     (value, missing) = parse_extraction(
         "value: Page not found (404) [1]\nstart_date: NOT FOUND.",
         FIELDS,
-        [_chunk(1, "The server answers: Page not found (404).")],
+        [contract_passage(1, "The server answers: Page not found (404).")],
     )
     assert (value.status, value.value) == ("found", "Page not found (404)")
     assert missing.status == "not_found"

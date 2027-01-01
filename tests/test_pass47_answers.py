@@ -14,15 +14,14 @@ from qdrant_client import QdrantClient
 from api.dependencies import clear_dependency_caches, get_generator
 from api.generation import GenerationError
 from api.ingest_service import IngestService
-from api.llm import note_fallback, reset_finish_reason
 from api.openai_format import ChatChunks, answer_alone
 from api.provider_health import check_ollama_reachable
 from api.repository import VectorRepository
+from tests.helpers.answers import LEAVE_DOC, CutOff, sse_events
+from tests.helpers.files import dated_docx
+from tests.helpers.second_search import DECLINE, ScriptedGenerator, two_document_pipeline
 from tests.routes_http.support import hermetic_app, upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, route_settings
-from tests.test_pass26_answers import _docx_dated
-from tests.test_pass42_fixes import DECLINE, _Generator, _pipeline
+from tests.routes_http.support import make_settings as route_settings
 from tests.test_pipeline import (
     StaticEmbeddingProvider,
     WordTokenCounter,
@@ -56,27 +55,7 @@ def test_a_repeated_source_line_does_not_send_the_answer_twice(streamed: str) ->
 # ---- C2, C3, C6: Continue --------------------------------------------------------------------
 
 
-class _Cut:
-    """An answer cut off at the token limit, then further replies, each with how it ended."""
-
-    def __init__(self, first: str, *later: str | tuple[str, str]) -> None:
-        replies = [said if isinstance(said, tuple) else (said, "stop") for said in later]
-        self.says = [(first, "length"), *replies]
-        self.calls = 0
-
-    def complete(self, messages: Any, settings: Any) -> str:
-        return "".join(self.stream(messages, settings))
-
-    def stream(self, messages: Any, settings: Any) -> Iterator[str]:
-        text, end = self.says[self.calls]
-        self.calls += 1
-        if self.calls > 1:
-            note_fallback("the-other-model")
-        yield text
-        reset_finish_reason(end)
-
-
-def _continued(generator: _Cut, document: bytes = _DOC, **asked: Any) -> dict[str, Any]:
+def _continued(generator: CutOff, document: bytes = LEAVE_DOC, **asked: Any) -> dict[str, Any]:
     settings = asked.pop("settings", {})
     clear_dependency_caches()
     app = hermetic_app(
@@ -90,7 +69,7 @@ def _continued(generator: _Cut, document: bytes = _DOC, **asked: Any) -> dict[st
                 "/questions", json={"question": "How much annual leave?", **asked}
             ).json()
             reply = client.post("/questions/continue", json={"trace_id": first["trace_id"]})
-            done = next(e for e in _sse_events(reply.text) if e["type"] == "done")
+            done = next(e for e in sse_events(reply.text) if e["type"] == "done")
             done["trace"] = client.get(f"/traces/{done['trace_id']}").json()
             return done
     finally:
@@ -102,7 +81,7 @@ def test_a_continued_answer_ends_as_the_reply_that_was_kept(continued: str, retr
     """The one kept is the citation retry's, which has a finish of its own: cut off, it
     was reported whole and Continue went away."""
 
-    generator = _Cut(
+    generator = CutOff(
         "Purple elephants dance",
         "Nothing cited here either.",  # the first answer's own retry, not kept
         (" across violet meadows.", continued),
@@ -115,14 +94,14 @@ def test_a_continued_answer_ends_as_the_reply_that_was_kept(continued: str, retr
 
 
 def test_a_continued_answers_trace_names_the_model_that_wrote_it() -> None:
-    done = _continued(_Cut("Staff take annual leave of", " 28 days [1]."))
+    done = _continued(CutOff("Staff take annual leave of", " 28 days [1]."))
     assert done["trace"]["fallback_model"] == "the-other-model"
 
 
 def test_a_continued_answer_is_held_to_the_pages_it_was_asked_about() -> None:
     document = b"# Leave\nStaff take 28 days of annual leave.\n\n# Trips\nA meal costs 45 euros."
     done = _continued(
-        _Cut("Staff take 28 days [1].", " A day of annual leave costs 45 euros [1]."),
+        CutOff("Staff take 28 days [1].", " A day of annual leave costs 45 euros [1]."),
         document,
         section="Leave",
         settings={"answer_self_check": True, "min_section_words": 0, "context_neighbor_radius": 1},
@@ -135,13 +114,13 @@ def test_a_continued_answer_is_held_to_the_pages_it_was_asked_about() -> None:
 
 
 def test_a_second_hop_that_fails_keeps_the_first_answer() -> None:
-    class Fails(_Generator):
+    class Fails(ScriptedGenerator):
         def complete(self, messages: Any, settings: Any) -> str:
             if self.calls:
                 raise GenerationError("the model went away")
             return super().complete(messages, settings)
 
-    pipeline = _pipeline(Fails([DECLINE]), insufficient_context_second_hop=True)
+    pipeline = two_document_pipeline(Fails([DECLINE]), insufficient_context_second_hop=True)
     grounded = pipeline.answer("Who manages the person who approves the budget form?")
     assert grounded.answer == DECLINE and grounded.sources == []
 
@@ -196,7 +175,7 @@ def test_a_search_kept_as_asked_is_not_reported_as_rewritten(
     monkeypatch.setattr(PipelineCore, "retrieval_query", lambda self, query, *_: query.strip())
     app = hermetic_app(route_settings(), QdrantClient(":memory:"))
     with TestClient(app) as client:
-        upload_and_wait(client, "leave.txt", _DOC)
+        upload_and_wait(client, "leave.txt", LEAVE_DOC)
         history = [{"role": "user", "content": "Leave?"}, {"role": "assistant", "content": "Yes."}]
         found = client.post("/search", json={"query": " How much leave? ", "history": history})
     clear_dependency_caches()
@@ -206,7 +185,7 @@ def test_a_search_kept_as_asked_is_not_reported_as_rewritten(
 def test_a_picked_passage_keeps_its_date_in_the_prompt() -> None:
     prompts: list[Sequence[Any]] = []
 
-    class Reads(_Cut):
+    class Reads(CutOff):
         def stream(self, messages: Any, settings: Any) -> Iterator[str]:
             prompts.append(messages)
             yield "Staff take 28 days [1]."
@@ -219,7 +198,7 @@ def test_a_picked_passage_keeps_its_date_in_the_prompt() -> None:
     app.dependency_overrides[get_generator] = lambda: Reads("", "")
     with TestClient(app) as client:
         when = datetime(2026, 3, 1)
-        upload_and_wait(client, "leave.docx", _docx_dated(when, when, "28 days of leave."))
+        upload_and_wait(client, "leave.docx", dated_docx(when, when, "28 days of leave."))
         hit = client.post("/search", json={"query": "leave"}).json()["results"][0]
         client.post(
             "/questions",

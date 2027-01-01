@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from api.dependencies import clear_dependency_caches
+from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _client
 
 # One passage whose fact sits well past the 200-character citation excerpt.
 _LONG = (
@@ -19,13 +18,13 @@ _LONG = (
 
 def test_the_self_check_reads_the_whole_cited_passage_not_its_excerpt() -> None:
     answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with _client(answer, chunk_size_tokens=400) as client:
+    with answering_client(answer, chunk_size_tokens=400) as client:
         assert upload_and_wait(client, "leave.txt", _LONG)["state"] == "done"
         sync = client.post("/questions", json={"question": "leave?"}).json()
         assert len(sync["sources"]) == 1 and "28 days" not in sync["sources"][0]["text"]
         assert [c["status"] for c in sync["verification"]] == ["supported"]
         assert "28 days" in sync["verification"][0]["quote"]
-        events = _sse_events(
+        events = sse_events(
             client.post("/questions/stream", json={"question": "leave?", "use_cache": False}).text
         )
         done: dict[str, Any] = next(e for e in events if e["type"] == "done")
@@ -54,13 +53,15 @@ def test_a_recheck_searches_a_changed_document_once_per_sentence(monkeypatch: An
         return original(self, question, *args, **kwargs)
 
     answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with _client(answer, chunk_size_tokens=200) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(answer, chunk_size_tokens=200) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         body = _saved(client, answer)
         # The same changed passage cited under many numbers: one search, not one each.
         source = body["sources"][0]
         body["sources"] = [{**source, "source_number": n} for n in range(1, 11)]
-        assert upload_and_wait(client, "leave.txt", _DOC.replace(b"28", b"35"))["state"] == "done"
+        assert (
+            upload_and_wait(client, "leave.txt", LEAVE_DOC.replace(b"28", b"35"))["state"] == "done"
+        )
         monkeypatch.setattr(PipelineCore, "retrieve", counting)
         changed = client.post("/questions/recheck", json=body).json()
         assert [s["state"] for s in changed["sources"]] == ["changed"] * 10
@@ -71,8 +72,8 @@ def test_a_recheck_searches_a_changed_document_once_per_sentence(monkeypatch: An
 
 def test_a_recheck_says_when_it_left_sentences_unchecked() -> None:
     answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with _client(answer, chunk_size_tokens=200) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(answer, chunk_size_tokens=200) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         body = _saved(client, " ".join([answer] * 25))
         result = client.post("/questions/recheck", json=body).json()
         assert len(result["sentences"]) == 20 and result["more"] is True

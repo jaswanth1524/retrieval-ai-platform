@@ -9,9 +9,8 @@ import pytest
 from api.continuation import drop_restart, join_continuation
 from api.dependencies import clear_dependency_caches, get_generator
 from api.llm import reset_finish_reason
+from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _client
 
 # As captured: the 40-token limit cut just after "[", and the model, asked to go on,
 # started at the next item.
@@ -113,17 +112,17 @@ _WHOLE = (
 @pytest.mark.parametrize("auto", [0, 1])
 def test_a_stream_cut_at_a_bracket_continues_into_readable_text(auto: int) -> None:
     # OpenAI takes no prefill, so the continuation is asked for in words.
-    with _client(
+    with answering_client(
         "unused", llm_provider="openai", openai_api_key="x", auto_continue_max=auto
     ) as client:
         generator = _CutAtBracket()
         client.app.dependency_overrides[get_generator] = lambda: generator
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
-        events = _sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
+        events = sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
         done = next(e for e in events if e["type"] == "done")
         if not auto:
             assert done["truncated"]
-            events = _sse_events(
+            events = sse_events(
                 client.post("/questions/continue", json={"trace_id": done["trace_id"]}).text
             )
             done = next(e for e in events if e["type"] == "done")

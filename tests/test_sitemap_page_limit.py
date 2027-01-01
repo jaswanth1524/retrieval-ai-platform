@@ -16,7 +16,7 @@ from api.url_fetch import FetchedDocument, UrlFetchError
 from cli.__main__ import main
 from cli.client import DocragClient
 from tests.factories import nothing_indexing, wait_until
-from tests.test_pass16_ingest import _sitemap_app
+from tests.helpers.servers import sitemap_client
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +66,7 @@ def run(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Site], tuple[Test
     opened: list[TestClient] = []
 
     def start(site: Site) -> tuple[TestClient, Run]:
-        client = _sitemap_app(monkeypatch, site)
+        client = sitemap_client(monkeypatch, site)
         assert isinstance(client, TestClient)
         client.__enter__()
         opened.append(client)

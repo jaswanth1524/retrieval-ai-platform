@@ -26,9 +26,8 @@ from api.glossary import (
 from cli.__main__ import main
 from cli.client import DocragClient
 from tests.factories import make_test_settings
+from tests.helpers.servers import running_server, settings_client
 from tests.routes_http.support import upload_and_wait, wait_until
-from tests.test_pass15_tuning import _client
-from tests.test_pass18_migrate import _server
 
 PTO = GlossaryEntry("PTO", "annual leave")
 
@@ -42,7 +41,7 @@ def _fresh_stores() -> Iterator[None]:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    yield from _client(answer_cache_size=16, workspaces_enabled=True)
+    yield from settings_client(answer_cache_size=16, workspaces_enabled=True)
 
 
 def test_a_term_is_matched_as_a_whole_word_in_any_letter_case() -> None:
@@ -175,13 +174,13 @@ def test_deleting_a_workspace_deletes_its_list(client: TestClient) -> None:
 def test_a_migration_bundle_carries_the_lists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "old")) as old:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "old")) as old:
         old.put("/workspaces/default/glossary", json=_entries(("PTO", "annual leave")))
         bundle = old.get("/admin/migrate/export").content
     with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["workspaces"][0]["glossary"] == [["PTO", "annual leave"]]
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "new")) as new:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "new")) as new:
         started = new.post("/admin/migrate/import", files={"file": ("b.zip", bundle)}).json()
         path = f"/documents/imports/{started['import_id']}"
         wait_until(lambda: new.get(path).json()["state"] not in ("queued", "running"))

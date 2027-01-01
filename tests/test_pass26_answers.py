@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +17,7 @@ from api.repository import PassageFilter
 from api.reranking import RerankedChunk, rerank_candidates_detailed
 from api.retrieval import RetrievedChunk
 from tests.factories import make_test_settings
+from tests.helpers.files import dated_docx
 from tests.samples import pdf_bytes
 
 OPTIONS = {
@@ -183,22 +183,8 @@ def test_a_figure_on_a_text_page_is_read_only_when_asked(
     assert ("[Image text]\n42 widgets" in section.text) is on
 
 
-def _docx_dated(
-    created: datetime, modified: datetime, text: str = "The allowance is sixty euros."
-) -> bytes:
-    import docx
-
-    document = docx.Document()
-    document.add_paragraph(text)
-    document.core_properties.created = created
-    document.core_properties.modified = modified
-    out = io.BytesIO()
-    document.save(out)
-    return out.getvalue()
-
-
 def test_a_documents_own_date_is_read_from_its_properties() -> None:
-    content = _docx_dated(datetime(2018, 1, 5), datetime(2019, 3, 20))
+    content = dated_docx(datetime(2018, 1, 5), datetime(2019, 3, 20))
     expected = datetime(2019, 3, 20, tzinfo=UTC).timestamp()
     assert document_date("a.docx", content) == expected
     [section] = parse_document_bytes("a.docx", content, make_test_settings())
@@ -224,7 +210,7 @@ def test_a_documents_date_is_filtered_on_and_shown_only_when_asked(on: bool) -> 
             ("new.docx", 2025, "The hotel allowance now covers breakfast in cities."),
         ):
             when = datetime(year, 6, 1)
-            job = upload_and_wait(client, name, _docx_dated(when, when, text))
+            job = upload_and_wait(client, name, dated_docx(when, when, text))
             assert job["state"] == "done", job
         upload_and_wait(client, "undated.txt", b"Intro\nThe allowance is sixty euros.")
 

@@ -34,8 +34,8 @@ from cli import mcp_server
 from cli.client import DocragError
 from cli.document_commands import cmd_extract, follow_extraction
 from tests.factories import make_test_settings
+from tests.helpers.s3 import Bucket, bucket_source
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
-from tests.test_pass42_s3 import Bucket, _source
 
 
 def _chunk(number: int, text: str, expanded: str | None = None) -> RerankedChunk:
@@ -303,7 +303,7 @@ def test_what_follows_a_list_is_not_part_of_it() -> None:
 def test_an_excluded_folder_of_a_bucket_is_left_out() -> None:
     from api.watch import PathFilter
 
-    source = _source(
+    source = bucket_source(
         Bucket({"team/a.md": b"a", "team/drafts/b.md": b"b", "team/x/drafts/y/c.md": b"c"})
     )
     scan = source.scan(40, PathFilter((), ("drafts",)), keep_paths=True)

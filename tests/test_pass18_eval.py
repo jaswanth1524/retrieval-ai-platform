@@ -20,23 +20,11 @@ from eval.harness import (
     with_model,
 )
 from eval.replay import RecordingGenerator, ReplayGenerator, ReplayMissError, answer_regressions
+from tests.helpers.eval_runs import Collab
 from tests.test_eval_harness import (
-    AnsweringRepository,
-    FakeEmbeddingProvider,
-    FakeReranker,
     ScriptedGenerator,
-    _point,
     make_settings,
 )
-
-
-class Collab:
-    def __init__(self, generator: Any) -> None:
-        self.repository = AnsweringRepository([_point("c1", "a.md"), _point("c2", "b.md")])
-        self.embedding_provider = FakeEmbeddingProvider()
-        self.reranker = FakeReranker(["c1", "c2"])
-        self.generator = generator
-        self.settings = make_settings()
 
 
 def _example(question: str, **fields: Any) -> RetrievalExample:

@@ -13,9 +13,8 @@ import pytest
 from api.continuation import continue_text
 from api.dependencies import clear_dependency_caches
 from api.llm import reset_finish_reason
+from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _client
 
 
 def test_a_continuation_that_finishes_the_cut_word_is_joined_without_a_space() -> None:
@@ -66,14 +65,14 @@ class _FailsOnContinue:
 
 def test_a_continue_that_fails_part_way_leaves_a_trace_to_continue_from() -> None:
     _FailsOnContinue.calls = 0
-    with _client("unused", llm_auto_continue=0) as client:
+    with answering_client("unused", llm_auto_continue=0) as client:
         from api.dependencies import get_generator
 
         client.app.dependency_overrides[get_generator] = lambda: _FailsOnContinue()
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
-        first = _sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
+        first = sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
         done = next(e for e in first if e["type"] == "done")
-        events = _sse_events(
+        events = sse_events(
             client.post("/questions/continue", json={"trace_id": done["trace_id"]}).text
         )
         assert any(e["type"] == "error" for e in events)

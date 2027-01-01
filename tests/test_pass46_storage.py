@@ -19,8 +19,8 @@ from api.repository import VectorRepository
 from api.settings import AppSettings
 from api.watch import names_on_disk, scan_folder
 from tests.factories import in_memory_qdrant, make_test_settings
+from tests.helpers.servers import running_server
 from tests.routes_http.support import upload_and_wait, wait_for_job
-from tests.test_pass18_migrate import _server
 
 # ---- B1: deleting a folder's name ---------------------------------------------------------
 
@@ -93,7 +93,9 @@ def test_one_name_that_is_not_utf8_does_not_stop_a_watched_folder(
 def test_a_reindex_keeps_tags_edited_by_hand(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _server(monkeypatch, front_matter_tags=True, raw_document_dir=str(tmp_path)) as client:
+    with running_server(
+        monkeypatch, front_matter_tags=True, raw_document_dir=str(tmp_path)
+    ) as client:
         source = b"---\ntags: [draft]\n---\n# Policy\n\nTravel is refunded.\n"
         upload_and_wait(client, "policy.md", source)
         assert client.get("/documents").json()["tags"]["policy.md"] == ["draft"]

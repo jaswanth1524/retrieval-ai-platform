@@ -6,45 +6,26 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient, models
+from qdrant_client import models
 
 from api.corpus import bump_corpus_generation
-from api.dependencies import clear_dependency_caches
 from api.keys import key_table
+from tests.helpers.servers import client_qdrant_settings
 from tests.routes_http.support import (
-    hermetic_app,
     keyed_client,
-    make_settings,
     upload_and_wait,
     wait_until,
 )
-
-
-def _client(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> Iterator[Any]:
-    clear_dependency_caches()
-    qdrant = QdrantClient(":memory:")
-    settings = make_settings(**overrides)
-    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    try:
-        with TestClient(hermetic_app(settings, qdrant)) as client:
-            yield client, qdrant, settings
-    finally:
-        monkeypatch.undo()
-        clear_dependency_caches()
 
 
 def test_a_partly_indexed_document_is_missing_though_its_hash_matches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     content = b"Intro\n" + " ".join(f"Sentence {n} is here." for n in range(40)).encode()
-    for client, qdrant, settings in _client(monkeypatch):
+    for client, qdrant, settings in client_qdrant_settings(monkeypatch):
         assert upload_and_wait(client, "long.txt", content)["state"] == "done"
         asked = {"documents": [{"name": "long.txt", "sha256": hashlib.sha256(content).hexdigest()}]}
         assert client.post("/documents/missing", json=asked).json() == {"missing": []}
@@ -119,7 +100,7 @@ def test_a_read_key_reads_and_cancels_only_its_own_batches(tmp_path: Path) -> No
 
 
 def test_an_upload_with_if_absent_never_replaces(monkeypatch: pytest.MonkeyPatch) -> None:
-    for client, _, _ in _client(monkeypatch):
+    for client, _, _ in client_qdrant_settings(monkeypatch):
         assert upload_and_wait(client, "a.txt", b"Intro\nalpha")["state"] == "done"
         refused = client.post(
             "/documents", files={"file": ("a.txt", b"Intro\nbeta")}, data={"if_absent": "true"}
@@ -164,7 +145,7 @@ def test_the_stream_ends_even_when_closing_its_source_fails() -> None:
 
 
 def test_the_listing_finds_names_containing_a_word(monkeypatch: pytest.MonkeyPatch) -> None:
-    for client, _, _ in _client(monkeypatch):
+    for client, _, _ in client_qdrant_settings(monkeypatch):
         for name in ("Invoice-March.txt", "notes.txt", "april-invoice.txt"):
             assert upload_and_wait(client, name, b"Intro\nalpha")["state"] == "done"
         found = client.get("/documents", params={"q": "INVOICE"}).json()
@@ -215,7 +196,7 @@ def test_a_search_spans_workspaces_and_names_each_passage_s(tmp_path: Path) -> N
 
 
 def test_an_unchanged_listing_is_answered_with_a_304(monkeypatch: pytest.MonkeyPatch) -> None:
-    for client, _, _ in _client(monkeypatch):
+    for client, _, _ in client_qdrant_settings(monkeypatch):
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
         first = client.get("/documents")
         etag = first.headers["etag"]
@@ -233,7 +214,7 @@ def test_if_absent_is_checked_where_the_job_is_admitted(monkeypatch: pytest.Monk
     from api.ingestion import ingest_sequencer
     from api.workspaces import document_key
 
-    for client, _, settings in _client(monkeypatch):
+    for client, _, settings in client_qdrant_settings(monkeypatch):
         # The route's early check sees nothing (it ran before another upload of the
         # name was admitted): the admission must still refuse.
         monkeypatch.setattr(write_routes, "known_filenames", lambda repository, s: [])

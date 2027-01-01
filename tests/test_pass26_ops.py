@@ -17,6 +17,7 @@ from api.metrics import auth_failures_total, http_request_seconds
 from api.rate_limit import client_bucket
 from api.schemas import SharedTurn
 from api.shares import ShareStore
+from tests.helpers.keys import keys_with_a_rate
 from tests.routes_http.support import (
     keyed_client,
     make_settings,
@@ -90,19 +91,10 @@ def test_ipv6_clients_share_a_bucket_per_64(address: str, bucket: str) -> None:
     assert client_bucket(address) == bucket
 
 
-def _keys(tmp_path: Path, extra: str = "") -> str:
-    path = tmp_path / "keys.toml"
-    path.write_text(
-        key_table("bob", "bob-key", "full", ["*"])
-        + "rate_per_minute = 2\n"
-        + key_table("dana", "dana-key", "full", ["*"])
-        + extra
-    )
-    return str(path)
-
-
 def test_a_named_key_has_its_own_bucket_and_may_have_its_own_rate(tmp_path: Path) -> None:
-    with keyed_client("shared", api_keys_file=_keys(tmp_path), rate_limit_per_minute=3) as client:
+    with keyed_client(
+        "shared", api_keys_file=keys_with_a_rate(tmp_path), rate_limit_per_minute=3
+    ) as client:
 
         def post(key: str) -> int:
             return client.post(
@@ -116,7 +108,7 @@ def test_a_named_key_has_its_own_bucket_and_may_have_its_own_rate(tmp_path: Path
 
 
 def test_a_keys_own_rate_applies_with_the_server_limit_off(tmp_path: Path) -> None:
-    with keyed_client("shared", api_keys_file=_keys(tmp_path)) as client:
+    with keyed_client("shared", api_keys_file=keys_with_a_rate(tmp_path)) as client:
         codes = [
             client.post(
                 "/search", json={"query": "q"}, headers={"X-API-Key": "bob-key"}
@@ -158,7 +150,9 @@ def test_keys_expire_can_be_disabled_and_rotate_with_two_hashes(tmp_path: Path) 
 
 def test_the_doctor_reports_key_use_and_expiry(tmp_path: Path) -> None:
     soon = date.today() + timedelta(days=3)
-    path = _keys(tmp_path, key_table("old", "old-key", "read", ["*"]) + "expires = 2020-01-01\n")
+    path = keys_with_a_rate(
+        tmp_path, key_table("old", "old-key", "read", ["*"]) + "expires = 2020-01-01\n"
+    )
     Path(path).write_text(
         Path(path).read_text()
         + key_table("temp", "t", "read", ["*"])

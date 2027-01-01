@@ -314,9 +314,9 @@ def test_a_rebuild_interrupted_by_the_shutdown_stays_unfinished_and_a_cancelled_
 
 
 def test_a_server_bundle_is_resumed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.test_pass18_migrate import _packed
+    from tests.helpers.servers import packed_server
 
-    bundle = _packed(tmp_path, monkeypatch)
+    bundle = packed_server(tmp_path, monkeypatch)
     clear_dependency_caches()
     server = Server(tmp_path, monkeypatch, workspaces_enabled=True)
     try:

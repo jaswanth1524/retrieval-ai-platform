@@ -32,8 +32,9 @@ from api.table_query import (
     describe_tables,
 )
 from tests.factories import make_test_settings
+from tests.helpers.calculations import PlanningGenerator, asking
+from tests.routes_http.support import upload_and_wait
 from tests.test_cli import mock_client, run
-from tests.test_pass49_question_calculations import PlanningGenerator, _asking, upload_and_wait
 
 ORDERS = """Order,Day,Region,Amount
 1,2025-12-30,North,100
@@ -485,7 +486,7 @@ def test_a_question_per_month_is_answered_from_the_whole_sheet(tmp_path: Path) -
     }
     generator = PlanningGenerator(plan, "April 2026 was highest, with 200 [1].")
     generator.complete = _planned_by_prefix(generator)  # type: ignore[method-assign]
-    with _asking(tmp_path, generator) as client:
+    with asking(tmp_path, generator) as client:
         assert upload_and_wait(client, "orders.csv", ORDERS.encode())["state"] == "done"
         asked = {"question": "Which month had the highest total Amount?"}
         done = client.post("/questions", json=asked).json()

@@ -185,10 +185,10 @@ def test_the_command_line_and_the_route_take_it(
 ) -> None:
     from cli.__main__ import build_parser
     from cli.document_commands import cmd_calculate
+    from tests.helpers.calculations import PlanningGenerator, asking
     from tests.routes_http.support import upload_and_wait
-    from tests.test_pass49_question_calculations import PlanningGenerator, _asking
 
-    with _asking(tmp_path, PlanningGenerator()) as client:
+    with asking(tmp_path, PlanningGenerator()) as client:
         assert upload_and_wait(client, "orders.csv", ORDERS.encode())["state"] == "done"
 
         class Server:

@@ -22,7 +22,6 @@ from api.audit_log import AuditEntry, AuditLog
 from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches, get_audit_log
 from api.documents import DocumentSource
-from api.embeddings import EmbeddingError
 from api.ingest_service import IngestService
 from api.jobs import SqliteIngestJobStore
 from api.metrics import backup_last_ok
@@ -36,13 +35,14 @@ from cli.__main__ import main as cli_main
 from cli.client import DocragClient
 from cli.document_commands import sync_tag
 from tests.factories import let_indexing_finish
+from tests.helpers.keys import ALICE, CAROL, keys_file
+from tests.helpers.servers import no_models_yet
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
     keyed_client,
     make_settings,
 )
-from tests.test_pass24_keys import ALICE, CAROL, _keys_file
 from tests.test_scheduled_backup import _setup as backup_setup
 from tests.test_url_refresh import _setup as refresh_setup
 
@@ -258,28 +258,11 @@ def test_one_failed_listing_does_not_leave_backups_failing(tmp_path: Path) -> No
 # ---- A4, A5 and A6: a restart while something isn't there yet ------------------------------
 
 
-def _no_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_model() -> Any:
-        raise EmbeddingError("could not be loaded")
-
-    monkeypatch.setattr(loops, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(targets, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(watchers, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(loops, "get_embedding_provider", no_model)
-    monkeypatch.setattr(recovery, "get_embedding_provider", no_model)
-    monkeypatch.setattr(targets, "get_embedding_provider", no_model)
-    monkeypatch.setattr(watchers, "get_embedding_provider", no_model)
-    monkeypatch.setattr(loops, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(watchers, "get_token_counter", lambda: HeuristicTokenCounter())
-
-
 def test_an_interrupted_import_is_kept_while_the_model_cant_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_dependency_caches()
-    _no_models(monkeypatch)
+    no_models_yet(monkeypatch)
     spool = imports.spool_upload(io.BytesIO(b"zip"), "docrag-import-", tmp_path)
     record = imports.remember(tmp_path, {"kind": "archive", "name": "corpus.zip"}, spool)
 
@@ -293,7 +276,7 @@ def test_backups_go_on_while_the_model_cant_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_dependency_caches()
-    _no_models(monkeypatch)
+    no_models_yet(monkeypatch)
     monkeypatch.setattr(ScheduledBackup, "start", lambda self: None)
     backup = loops.start_scheduled_backup(
         make_settings(backup_dir=str(tmp_path / "backups"), backup_interval_hours=1)
@@ -402,7 +385,7 @@ def test_a_limited_key_neither_sees_nor_stops_a_move_of_the_server(tmp_path: Pat
     with keyed_client(
         "shared",
         extra_overrides={get_audit_log: lambda: log},
-        api_keys_file=_keys_file(tmp_path),
+        api_keys_file=keys_file(tmp_path),
         workspaces_enabled=True,
     ) as client:
         started = imports.start("migrate", "bundle.zip", "", "docs", move)

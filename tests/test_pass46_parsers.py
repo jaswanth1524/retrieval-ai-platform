@@ -17,8 +17,8 @@ from api.documents import parse_document_bytes
 from api.parsers.common import DocumentSection, collect_parse_warnings
 from api.parsers.pdf import strip_running_lines
 from tests.factories import make_test_settings
+from tests.helpers.files import compound_file
 from tests.samples import odf_bytes, ods_row, odt_bytes, pdf_bytes
-from tests.test_pass28_formats import compound_file
 
 
 def _all(sections: list[DocumentSection]) -> str:

@@ -163,9 +163,9 @@ def test_continuing_with_a_provider_since_refused_is_a_400_before_the_stream() -
 
     from api.dependencies import clear_dependency_caches, get_app_settings, get_generator
     from api.llm import reset_finish_reason
+    from tests.helpers.answers import sse_events
     from tests.routes_http.support import hermetic_app, upload_and_wait
     from tests.routes_http.support import make_settings as route_settings
-    from tests.test_pass17_answers import _sse_events
 
     class _Cut:
         def complete(self, messages: Sequence[Any], settings: AppSettings) -> str:
@@ -181,7 +181,7 @@ def test_continuing_with_a_provider_since_refused_is_a_400_before_the_stream() -
     app.dependency_overrides[get_generator] = lambda: _Cut()
     with TestClient(app) as client:
         assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
-        first = _sse_events(client.post("/questions/stream", json={"question": "alpha?"}).text)
+        first = sse_events(client.post("/questions/stream", json={"question": "alpha?"}).text)
         done = next(e for e in first if e["type"] == "done")
         assert done["truncated"] is True
         # The operator has since moved to another provider and allows no other.
@@ -199,15 +199,15 @@ def test_a_streamed_no_context_answer_reports_weak_matches_like_the_sync_route()
     from qdrant_client import QdrantClient
 
     from api.dependencies import clear_dependency_caches
+    from tests.helpers.answers import sse_events
     from tests.routes_http.support import hermetic_app, upload_and_wait
     from tests.routes_http.support import make_settings as route_settings
-    from tests.test_pass17_answers import _sse_events
 
     clear_dependency_caches()
     app = hermetic_app(route_settings(rerank_min_score=0.99), QdrantClient(":memory:"))
     with TestClient(app) as client:
         assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
-        events = _sse_events(client.post("/questions/stream", json={"question": "zzz?"}).text)
+        events = sse_events(client.post("/questions/stream", json={"question": "zzz?"}).text)
         done = next(e for e in events if e["type"] == "done")
         sync = client.post("/questions", json={"question": "zzz?", "use_cache": False}).json()
         assert done["answer_status"] == sync["answer_status"]
@@ -319,9 +319,9 @@ def test_an_answer_finished_before_a_later_step_failed_is_not_offered_to_continu
 
     from api.answer_stream import StreamingAnswers
     from api.dependencies import clear_dependency_caches, get_generator
+    from tests.helpers.answers import sse_events
     from tests.routes_http.support import hermetic_app, upload_and_wait
     from tests.routes_http.support import make_settings as route_settings
-    from tests.test_pass17_answers import _sse_events
 
     class _Done:
         def complete(self, messages: Sequence[Any], settings: AppSettings) -> str:
@@ -340,7 +340,7 @@ def test_an_answer_finished_before_a_later_step_failed_is_not_offered_to_continu
     with TestClient(app) as client:
         assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
         monkeypatch.setattr(StreamingAnswers, "_stream_finish", broken)
-        events = _sse_events(client.post("/questions/stream", json={"question": "alpha?"}).text)
+        events = sse_events(client.post("/questions/stream", json={"question": "alpha?"}).text)
         trace_id = next(e for e in events if e["type"] == "sources")["trace_id"]
         assert any(e["type"] == "error" for e in events)
         refused = client.post("/questions/continue", json={"trace_id": trace_id})

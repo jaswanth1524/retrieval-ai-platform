@@ -110,9 +110,9 @@ def _ask(enabled: bool, stream: bool = False) -> tuple[list[str], _Model, Any]:
             assert upload_and_wait(client, name, text)["state"] == "done"
         question = "What do the leave policy, the expense policy and the equipment policy say?"
         if stream:
-            from tests.test_pass17_answers import _sse_events
+            from tests.helpers.answers import sse_events
 
-            events = _sse_events(client.post("/questions/stream", json={"question": question}).text)
+            events = sse_events(client.post("/questions/stream", json={"question": question}).text)
             done = next(e for e in events if e["type"] == "done")
             trace = client.get(f"/traces/{done['trace_id']}").json()
             sources = [

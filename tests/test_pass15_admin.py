@@ -6,7 +6,6 @@ from __future__ import annotations
 import io
 import threading
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -14,61 +13,21 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
-from api.raw_documents import VERSIONS_DIR, RawDocumentStore
-from api.repository import VectorRepository
+from api.raw_documents import VERSIONS_DIR
 from api.restore import verify_backup
 from api.scheduled_backup import ScheduledBackup
-from api.workspace_target import WorkspaceTarget
 from cli.__main__ import main
 from cli.client import DocragClient
+from tests.helpers.backup_admin import (
+    Clock,
+    admin,  # noqa: F401 - the fixture
+)
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_for_job
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1_700_000_000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-@pytest.fixture
-def admin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[TestClient, ScheduledBackup, Clock, Path]]:
-    clear_dependency_caches()
-    raw = tmp_path / "raw"
-    settings = make_settings(
-        raw_document_dir=str(raw),
-        raw_document_versions=2,
-        backup_dir=str(tmp_path / "backups"),
-        backup_interval_hours=24,
-        backup_keep=3,
-    )
-    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    # The test drives its own loop (below), one pass at a time.
-    monkeypatch.setattr("api.main.start_scheduled_backup", lambda _settings: None)
-    qdrant = QdrantClient(":memory:")
-    app = hermetic_app(settings, qdrant)
-    clock = Clock()
-    with TestClient(app) as client:
-        backup = ScheduledBackup(
-            settings,
-            VectorRepository(qdrant),
-            lambda: [WorkspaceTarget(settings, RawDocumentStore(str(raw), 2))],
-            None,
-            threading.Lock(),
-            clock=clock,
-        )
-        app.state.backup = backup
-        yield client, backup, clock, raw
-    monkeypatch.undo()
-    clear_dependency_caches()
-
-
 def test_backups_are_listed_verified_run_on_demand_and_restored(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path], caplog: pytest.LogCaptureFixture
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client, backup, clock, _ = admin
     assert upload_and_wait(client, "guide.txt", b"Intro\none")["state"] == "done"
@@ -112,7 +71,7 @@ def test_backups_are_listed_verified_run_on_demand_and_restored(
 
 
 def test_a_damaged_backup_is_named_by_verify(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path],
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
 ) -> None:
     client, backup, _, _ = admin
     assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
@@ -142,7 +101,7 @@ def test_a_damaged_backup_is_named_by_verify(
 
 
 def test_a_backups_check_is_still_listed_after_a_restart(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path],
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
 ) -> None:
     import os
 
@@ -221,7 +180,7 @@ def test_the_routes_need_backup_dir(tmp_path: Path) -> None:
 
 
 def test_the_consistency_report_names_what_disagrees(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path],
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
 ) -> None:
     client, _, _, raw = admin
     assert upload_and_wait(client, "kept.txt", b"Intro\nkept")["state"] == "done"
@@ -242,7 +201,8 @@ def test_the_consistency_report_names_what_disagrees(
 
 
 def test_the_cli_lists_verifies_and_checks(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path], tmp_path: Path
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
+    tmp_path: Path,
 ) -> None:
     client, backup, _, raw = admin
     assert upload_and_wait(client, "guide.txt", b"Intro\nalpha")["state"] == "done"
@@ -268,7 +228,7 @@ def test_the_cli_lists_verifies_and_checks(
 
 
 def test_a_stored_backup_is_downloaded_and_deleted(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path],
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
 ) -> None:
     from api.scheduled_backup import check_path
 
@@ -289,7 +249,8 @@ def test_a_stored_backup_is_downloaded_and_deleted(
 
 
 def test_the_cli_downloads_and_deletes_a_backup(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path], tmp_path: Path
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
+    tmp_path: Path,
 ) -> None:
     client, backup, _, _ = admin
     assert upload_and_wait(client, "guide.txt", b"Intro\nalpha")["state"] == "done"
@@ -304,7 +265,7 @@ def test_the_cli_downloads_and_deletes_a_backup(
 
 
 def test_repair_puts_right_only_what_is_asked(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path],
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
 ) -> None:
     client, _, _, raw = admin
     assert upload_and_wait(client, "kept.txt", b"Intro\nkept")["state"] == "done"
@@ -328,7 +289,7 @@ def test_repair_puts_right_only_what_is_asked(
 
 
 def test_the_cli_repairs_on_request(
-    admin: tuple[TestClient, ScheduledBackup, Clock, Path],
+    admin: tuple[TestClient, ScheduledBackup, Clock, Path],  # noqa: F811
 ) -> None:
     client, _, _, raw = admin
     assert upload_and_wait(client, "kept.txt", b"Intro\nkept")["state"] == "done"

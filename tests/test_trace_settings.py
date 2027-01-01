@@ -9,7 +9,7 @@ from api.relevance import trace_diff
 from api.schemas import TraceConfigResponse
 from api.tracing import TraceConfig
 from tests.factories import make_test_settings
-from tests.test_pass15_answers import _candidate, _trace
+from tests.helpers.traces import query_trace, trace_candidate
 
 CHANGED = {
     "multi_hop_retrieval": "entities",
@@ -40,8 +40,8 @@ def test_the_steps_that_change_what_is_found_are_recorded_and_compared() -> None
     assert {name: getattr(after, name) for name in CHANGED} == CHANGED
     shown = TraceConfigResponse.model_validate(dataclasses.asdict(after)).model_dump()
     assert {name: shown[name] for name in CHANGED} == CHANGED
-    candidates = [_candidate("p1", 0.9)]
-    diff = trace_diff(_trace(candidates, before), _trace(candidates, after))
+    candidates = [trace_candidate("p1", 0.9)]
+    diff = trace_diff(query_trace(candidates, before), query_trace(candidates, after))
     assert {change.name for change in diff.settings} == set(CHANGED)
 
 
@@ -54,7 +54,10 @@ def test_a_trace_from_before_they_were_recorded_still_loads_and_compares() -> No
     old = TraceConfig(**stored)
     assert old.multi_hop_retrieval is None
     assert TraceConfigResponse.model_validate(dataclasses.asdict(old)).rerank_passage_window is None
-    candidates = [_candidate("p1", 0.9)]
+    candidates = [trace_candidate("p1", 0.9)]
     assert (
-        trace_diff(_trace(candidates, old), _trace(candidates, _recorded(CHANGED))).settings == []
+        trace_diff(
+            query_trace(candidates, old), query_trace(candidates, _recorded(CHANGED))
+        ).settings
+        == []
     )

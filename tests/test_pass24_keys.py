@@ -12,19 +12,8 @@ from api.dependencies import get_audit_log, key_grant
 from api.keys import KeyFileError, key_table, parse_key_file
 from api.main import app as main_app
 from api.routes.deps import SettingsDep
+from tests.helpers.keys import ALICE, BOB, CAROL, keys_file
 from tests.routes_http.support import keyed_client, make_settings
-
-ALICE, BOB, CAROL = "alice-key-1", "bob-key-2", "carol-key-3"
-
-
-def _keys_file(tmp_path: Path) -> str:
-    path = tmp_path / "keys.toml"
-    path.write_text(
-        key_table("alice", ALICE, "full", ["*"])
-        + key_table("bob", BOB, "read", ["legal"])
-        + key_table("carol", CAROL, "full", ["default", "hr"])
-    )
-    return str(path)
 
 
 def test_the_file_holds_hashes_and_is_checked_strictly() -> None:
@@ -48,7 +37,7 @@ def test_the_file_holds_hashes_and_is_checked_strictly() -> None:
 
 
 def test_a_keys_file_alone_turns_the_key_check_on(tmp_path: Path) -> None:
-    settings = make_settings(api_keys_file=_keys_file(tmp_path))
+    settings = make_settings(api_keys_file=keys_file(tmp_path))
     assert settings.auth_required
     assert key_grant(settings, None) is None
     grant = key_grant(settings, CAROL.encode())
@@ -56,7 +45,7 @@ def test_a_keys_file_alone_turns_the_key_check_on(tmp_path: Path) -> None:
 
 
 def test_api_key_and_file_keys_work_side_by_side(tmp_path: Path) -> None:
-    with keyed_client("shared", api_keys_file=_keys_file(tmp_path)) as client:
+    with keyed_client("shared", api_keys_file=keys_file(tmp_path)) as client:
         assert client.get("/access", headers={"X-API-Key": "shared"}).json() == {
             "access": "full",
             "key_name": "full",
@@ -72,7 +61,7 @@ def test_api_key_and_file_keys_work_side_by_side(tmp_path: Path) -> None:
 
 def test_a_key_is_kept_to_its_workspaces(tmp_path: Path) -> None:
     with keyed_client(
-        "shared", api_keys_file=_keys_file(tmp_path), workspaces_enabled=True
+        "shared", api_keys_file=keys_file(tmp_path), workspaces_enabled=True
     ) as client:
         for name in ("legal", "hr"):
             created = client.post("/workspaces", json={"name": name}, headers={"X-API-Key": ALICE})
@@ -107,7 +96,7 @@ def test_audit_entries_name_the_key(tmp_path: Path) -> None:
     with keyed_client(
         "shared",
         extra_overrides={get_audit_log: lambda: log},
-        api_keys_file=_keys_file(tmp_path),
+        api_keys_file=keys_file(tmp_path),
         workspaces_enabled=True,
     ) as client:
         assert (
@@ -230,7 +219,7 @@ def test_a_file_key_that_is_the_shared_key_is_refused(tmp_path: Path) -> None:
 
 def test_another_workspaces_job_reads_as_not_found_for_a_limited_key(tmp_path: Path) -> None:
     with keyed_client(
-        "shared", api_keys_file=_keys_file(tmp_path), workspaces_enabled=True
+        "shared", api_keys_file=keys_file(tmp_path), workspaces_enabled=True
     ) as client:
         full = {"X-API-Key": "shared"}
         assert client.post("/workspaces", json={"name": "hr"}, headers=full).status_code == 201
@@ -256,7 +245,7 @@ def test_feedback_and_the_query_log_name_the_key(tmp_path: Path) -> None:
     with keyed_client(
         "shared",
         extra_overrides={get_feedback_store: lambda: feedback},
-        api_keys_file=_keys_file(tmp_path),
+        api_keys_file=keys_file(tmp_path),
         feedback_enabled=True,
     ) as client:
         rated = client.post(

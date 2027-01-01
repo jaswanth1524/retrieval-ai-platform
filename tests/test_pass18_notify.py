@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
@@ -15,33 +13,13 @@ from api import notify as notify_module
 from api.dependencies import clear_dependency_caches
 from api.notify import Notifier, NotifyError, chosen_events, notify, set_notifier
 from tests.factories import make_test_settings
+from tests.helpers.notifications import Webhook, notifier_for
 from tests.routes_http.support import hermetic_app, make_settings
-
-
-class Webhook:
-    def __init__(self, status: int = 200) -> None:
-        self.status = status
-        self.calls: list[dict[str, Any]] = []
-        self.arrived = threading.Event()
-
-    def __call__(self, url: str, **kwargs: Any) -> httpx.Response:
-        self.calls.append({"url": url, **kwargs})
-        self.arrived.set()
-        return httpx.Response(self.status, request=httpx.Request("POST", url))
-
-
-def _notifier(webhook: Webhook, clock: list[float], **settings: object) -> Notifier:
-    return Notifier(
-        make_test_settings(notify_url="https://hooks.example.com/T0/secret", **settings),
-        post=webhook,
-        clock=lambda: clock[0],
-        check_address=lambda url: None,
-    )
 
 
 def test_an_event_is_posted_once_per_interval_and_repeats_are_counted() -> None:
     webhook, clock = Webhook(), [100.0]
-    notifier = _notifier(webhook, clock)
+    notifier = notifier_for(webhook, clock)
     try:
         assert notifier.notify("backup_failed", "first") is True
         assert webhook.arrived.wait(5)
@@ -63,7 +41,7 @@ def test_an_event_is_posted_once_per_interval_and_repeats_are_counted() -> None:
 
 def test_only_chosen_events_are_sent_and_an_unknown_name_is_refused() -> None:
     webhook = Webhook()
-    notifier = _notifier(webhook, [0.0], notify_events="backup_failed, watch_gave_up")
+    notifier = notifier_for(webhook, [0.0], notify_events="backup_failed, watch_gave_up")
     try:
         assert notifier.notify("reindex_failed", "x") is False
     finally:
@@ -76,7 +54,7 @@ def test_only_chosen_events_are_sent_and_an_unknown_name_is_refused() -> None:
 
 def test_ntfy_gets_plain_text_and_a_failure_never_names_the_secret_path() -> None:
     webhook = Webhook(status=500)
-    notifier = _notifier(webhook, [0.0], notify_format="text")
+    notifier = notifier_for(webhook, [0.0], notify_format="text")
     try:
         with pytest.raises(NotifyError) as failure:
             notifier.send("test", "hello")
@@ -153,7 +131,7 @@ def test_the_test_route_sends_now_and_says_how_it_went(monkeypatch: pytest.Monke
     try:
         with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
             assert client.post("/admin/notify-test").status_code == 404
-            set_notifier(_notifier(webhook, [0.0]))
+            set_notifier(notifier_for(webhook, [0.0]))
             assert client.post("/admin/notify-test").json() == {"sent": True, "error": None}
             webhook.status = 403
             assert client.post("/admin/notify-test").json() == {

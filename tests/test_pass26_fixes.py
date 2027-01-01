@@ -8,9 +8,8 @@ from typing import Any
 import pytest
 
 from api.dependencies import clear_dependency_caches
+from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _client
 
 _CUT = "Staff take annual leave of 28 days [1] after asking their manager"
 
@@ -35,13 +34,13 @@ def _continue_with(second: str, finish: str = "length") -> dict[str, Any]:
                 yield text
             reset_finish_reason("length" if type(self).calls == 1 else finish)
 
-    with _client("unused", llm_auto_continue=0) as client:
+    with answering_client("unused", llm_auto_continue=0) as client:
         client.app.dependency_overrides[get_generator] = lambda: _Cut()
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
-        first = _sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
+        first = sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
         done = next(e for e in first if e["type"] == "done")
         assert done["truncated"] is True
-        events = _sse_events(
+        events = sse_events(
             client.post("/questions/continue", json={"trace_id": done["trace_id"]}).text
         )
     clear_dependency_caches()

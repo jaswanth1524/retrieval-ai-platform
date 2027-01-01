@@ -6,22 +6,24 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from qdrant_client import QdrantClient, models
+from qdrant_client import QdrantClient
 
 from api.answer_cache import answer_cache_key
-from api.embeddings import EmbeddedText
 from api.ingest_service import IngestService
 from api.language_check import language_warning
-from api.llm import ChatMessage
 from api.parsers.common import DocumentSection
-from api.pipeline import RagPipeline
 from api.pipeline_core import second_hop_query
 from api.repository import VectorRepository
 from api.reranking import RerankedChunk, best_window, rerank_candidates_detailed
 from api.retrieval import RetrievedChunk
-from api.settings import AppSettings
 from eval.harness import settings_fingerprint
 from tests.factories import in_memory_qdrant, make_test_settings
+from tests.helpers.second_search import (
+    DECLINE,
+    OneVectorEmbedder,
+    ScriptedGenerator,
+    two_document_pipeline,
+)
 
 FILLER = " ".join(f"Sentence {n} talks about office chairs and desks." for n in range(30))
 PASSAGE = FILLER + " The parking permit costs forty dollars a month."
@@ -99,69 +101,14 @@ def test_second_hop_query_adds_the_names_and_figures_the_passages_hold() -> None
     assert second_hop_query(query, [plain]) is None
 
 
-class _NameReranker:
-    """Scores the reporting line high only once the query names who it is about."""
-
-    def score(self, query: str, documents: Sequence[str]) -> list[float]:
-        asked = set(query.casefold().split())
-        return [-10.0 if "reports" in d and "alice" not in asked else 1.0 for d in documents]
-
-
-class _Embedder:
-    def embed_texts(self, texts: Sequence[str]) -> list[EmbeddedText]:
-        return [
-            EmbeddedText(
-                dense=[1.0, 0.0, 0.0], sparse=models.SparseVector(indices=[1], values=[1.0])
-            )
-            for _ in texts
-        ]
-
-
-class _Generator:
-    def __init__(self, answers: list[str]) -> None:
-        self.answers = answers
-        self.calls = 0
-
-    def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        self.calls += 1
-        return self.answers[min(self.calls - 1, len(self.answers) - 1)]
-
-    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Any:
-        yield self.complete(messages, settings)
-
-
-def _pipeline(generator: _Generator, **settings: Any) -> RagPipeline:
-    config = make_test_settings(
-        **in_memory_qdrant("second_hop"),
-        chunk_size_tokens=40,
-        chunk_overlap_tokens=0,
-        rerank_fallback_count=0,
-        **settings,
-    )
-    repository = VectorRepository(QdrantClient(":memory:"))
-    ingest = IngestService(repository, _Embedder(), config)
-    ingest.ingest("budget.md", b"# Budget\nThe budget form is approved by Alice Smith.")
-    ingest.ingest("people.md", b"# People\nAlice Smith reports to Bob Jones.")
-    return RagPipeline(
-        repository=repository,
-        embedding_provider=_Embedder(),
-        reranker=_NameReranker(),
-        generator=generator,
-        settings=config,
-    )
-
-
-DECLINE = "The provided documents do not contain enough information to answer this."
-
-
 def test_an_uncovered_answer_is_tried_once_more_only_when_the_setting_is_on() -> None:
     question = "Who manages the person who approves the budget form?"
-    off = _Generator([DECLINE, "Bob Jones [2]."])
-    assert _pipeline(off).answer(question).answer == DECLINE
+    off = ScriptedGenerator([DECLINE, "Bob Jones [2]."])
+    assert two_document_pipeline(off).answer(question).answer == DECLINE
     assert off.calls == 1
 
-    on = _Generator([DECLINE, "Alice Smith [1] reports to Bob Jones [2]."])
-    grounded = _pipeline(on, insufficient_context_second_hop=True).answer(question)
+    on = ScriptedGenerator([DECLINE, "Alice Smith [1] reports to Bob Jones [2]."])
+    grounded = two_document_pipeline(on, insufficient_context_second_hop=True).answer(question)
     assert on.calls == 2
     assert grounded.answer_status == "answered"
     assert {source.filename for source in grounded.sources} == {"budget.md", "people.md"}
@@ -169,8 +116,8 @@ def test_an_uncovered_answer_is_tried_once_more_only_when_the_setting_is_on() ->
 
 def test_a_second_hop_that_still_declines_keeps_the_first_answer() -> None:
     question = "Who manages the person who approves the budget form?"
-    still = _Generator([DECLINE, "The documents still do not contain enough information."])
-    grounded = _pipeline(still, insufficient_context_second_hop=True).answer(question)
+    still = ScriptedGenerator([DECLINE, "The documents still do not contain enough information."])
+    grounded = two_document_pipeline(still, insufficient_context_second_hop=True).answer(question)
     assert still.calls == 2 and grounded.answer == DECLINE
     assert [source.filename for source in grounded.sources] == []
 
@@ -200,10 +147,12 @@ def test_the_warning_reaches_the_ingest_result() -> None:
     settings = make_test_settings(**in_memory_qdrant("language"))
     repository = VectorRepository(QdrantClient(":memory:"))
     content = Path("eval/corpus_multilingual/securite_informatique.md").read_bytes()
-    outcome = IngestService(repository, _Embedder(), settings).ingest("securite.md", content)
+    outcome = IngestService(repository, OneVectorEmbedder(), settings).ingest(
+        "securite.md", content
+    )
     assert any("isn't English" in warning for warning in outcome.warnings)
     english = Path("eval/corpus_handbook/security_policy.md").read_bytes()
-    plain = IngestService(repository, _Embedder(), settings).ingest("security.md", english)
+    plain = IngestService(repository, OneVectorEmbedder(), settings).ingest("security.md", english)
     assert plain.warnings == ()
 
 

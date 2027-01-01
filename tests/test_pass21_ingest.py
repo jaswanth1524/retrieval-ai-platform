@@ -15,9 +15,9 @@ def test_a_zip64_locator_pointing_at_junk_does_not_hide_the_record_zipfile_reads
     # offset the locator gives: a guard that read only at that offset kept the end
     # record's small count while zipfile built every entry the record claimed.
     from api.zip_safety import central_directory, too_many_entries
-    from tests.test_pass18_ingest import _zip
+    from tests.helpers.files import zip_of
 
-    plain = _zip({"a.txt": b"a", "b.txt": b"b"})
+    plain = zip_of({"a.txt": b"a", "b.txt": b"b"})
     at = plain.rfind(b"PK\x05\x06")
     directory_size, directory_offset = struct.unpack_from("<LL", plain, at + 12)
     claimed = 5_000_000
@@ -54,10 +54,10 @@ def test_docrag_migrate_pack_background_works_from_another_workspace(
 ) -> None:
     from cli.__main__ import main
     from cli.client import DocragClient
+    from tests.helpers.servers import running_server
     from tests.routes_http.support import upload_and_wait
-    from tests.test_pass18_migrate import _server
 
-    with _server(
+    with running_server(
         monkeypatch, raw_document_dir=str(tmp_path / "raw"), workspaces_enabled=True
     ) as client:
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
@@ -108,11 +108,11 @@ def test_a_background_import_keeps_the_received_file_instead_of_copying_it(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import api.routes.backup as backup_routes
+    from tests.helpers.files import backup_zip
+    from tests.helpers.servers import running_server
     from tests.routes_http.support import wait_until
-    from tests.test_pass18_ingest import _backup
-    from tests.test_pass18_migrate import _server
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
 
         def no_copy(*args: Any, **kwargs: Any) -> Any:
             raise AssertionError("copied the upload a second time")
@@ -120,7 +120,7 @@ def test_a_background_import_keeps_the_received_file_instead_of_copying_it(
         monkeypatch.setattr(backup_routes, "spool_upload", no_copy)
         started = client.post(
             "/import",
-            files={"file": ("b.zip", _backup(["a.txt", "b.txt"]))},
+            files={"file": ("b.zip", backup_zip(["a.txt", "b.txt"]))},
             data={"background": "true"},
         )
         assert started.status_code == 202, started.text

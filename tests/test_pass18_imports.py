@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import os
 import time
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -16,20 +15,13 @@ from api import imports
 from api.chunking import HeuristicTokenCounter
 from api.dependencies import clear_dependency_caches
 from api.startup import recovery, targets
+from tests.helpers.files import zip_of
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
     make_settings,
     wait_until,
 )
-
-
-def _zip(files: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
 
 
 def test_an_import_stopped_by_shutdown_keeps_its_file_and_one_cancelled_does_not(
@@ -104,7 +96,7 @@ def test_an_import_a_restart_cut_off_runs_again_at_startup(
             # Sent in the background: kept under IMPORT_SPOOL_DIR while it runs, gone after.
             sent = client.post(
                 "/documents/archive",
-                files={"file": ("first.zip", _zip({"a.txt": b"Intro\nalpha"}))},
+                files={"file": ("first.zip", zip_of({"a.txt": b"Intro\nalpha"}))},
                 data={"background": "true"},
             )
             assert sent.status_code == 202, sent.text
@@ -114,7 +106,7 @@ def test_an_import_a_restart_cut_off_runs_again_at_startup(
 
             # What a restart mid-import leaves: the spooled zip and its record.
             spool = imports.spool_upload(
-                io.BytesIO(_zip({"b.txt": b"Intro\nbeta", "c.txt": b"Intro\ngamma"})),
+                io.BytesIO(zip_of({"b.txt": b"Intro\nbeta", "c.txt": b"Intro\ngamma"})),
                 "docrag-import-",
                 spool_dir,
             )

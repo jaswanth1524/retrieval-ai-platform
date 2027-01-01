@@ -26,9 +26,9 @@ from cli.client import DocragClient, DocragError
 from eval.harness import RetrievalExample, partial_path, run_answer_eval
 from eval.harness import main as harness_main
 from tests.factories import make_test_settings
+from tests.helpers.notifications import Webhook, notifier_for
 from tests.routes_http.support import hermetic_app, make_settings
 from tests.test_cli import mock_client, run
-from tests.test_pass18_notify import Webhook, _notifier
 from tests.test_watch import Clock, JobRecorder, retrying_watcher, write
 
 
@@ -46,7 +46,7 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DocragCl
 
 def test_a_notice_that_never_went_out_does_not_hold_back_the_next() -> None:
     webhook, clock = Webhook(status=500), [100.0]
-    notifier = _notifier(webhook, clock)
+    notifier = notifier_for(webhook, clock)
     try:
         assert notifier.notify("backup_failed", "first") is True
         notifier._pool.submit(lambda: None).result(5)  # the first has been tried

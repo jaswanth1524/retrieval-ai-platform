@@ -5,39 +5,23 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
-from api.dependencies import clear_dependency_caches
 from api.workspace_settings import WorkspaceSettingsStore
-from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
-
-
-def _client(**overrides: Any) -> Iterator[TestClient]:
-    clear_dependency_caches()
-    settings = make_settings(**overrides)
-    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-        yield client
-    clear_dependency_caches()
+from tests.helpers.servers import ask_question, settings_client
+from tests.routes_http.support import upload_and_wait
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    yield from _client(trace_leg_ranks=True, answer_cache_size=16, workspaces_enabled=True)
-
-
-def _ask(client: TestClient, question: str, **body: Any) -> dict[str, Any]:
-    response = client.post("/questions", json={"question": question, **body})
-    assert response.status_code == 200, response.text
-    return dict(response.json())
+    yield from settings_client(trace_leg_ranks=True, answer_cache_size=16, workspaces_enabled=True)
 
 
 def test_a_trace_is_run_again_under_another_bar_and_compared(client: TestClient) -> None:
     assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
-    answered = _ask(client, "What is alpha?")
+    answered = ask_question(client, "What is alpha?")
     trace_id = answered["trace_id"]
 
     rerun = client.post(f"/traces/{trace_id}/rerun", json={"rerank_min_score": 1.0})
@@ -59,7 +43,7 @@ def test_a_trace_is_run_again_under_another_bar_and_compared(client: TestClient)
 
 def test_candidates_carry_their_leg_ranks_and_prompt_numbers(client: TestClient) -> None:
     assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
-    trace_id = _ask(client, "What is alpha?")["trace_id"]
+    trace_id = ask_question(client, "What is alpha?")["trace_id"]
 
     candidates = client.get(f"/traces/{trace_id}").json()["candidates"]
 
@@ -90,7 +74,7 @@ def test_a_workspace_bar_applies_to_its_questions_only_and_empties_its_cache(
     assert client.get("/answer-cache", headers=ws).json()["entries"] == []
 
     legal = client.post("/questions", json={"question": "What is alpha?"}, headers=ws).json()
-    default = _ask(client, "What is alpha?")
+    default = ask_question(client, "What is alpha?")
     # Nothing clears a bar of 1.0 there: answered from the closest passages only.
     assert legal["weak_matches"] is True
     assert default["weak_matches"] is False and default["sources"]
@@ -125,8 +109,8 @@ def test_workspace_settings_survive_a_restart(tmp_path: Path) -> None:
 
 def test_the_answer_cache_lists_and_clears_this_workspace(client: TestClient) -> None:
     assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta")["state"] == "done"
-    _ask(client, "What is alpha?")
-    _ask(client, "What is beta?")
+    ask_question(client, "What is alpha?")
+    ask_question(client, "What is beta?")
 
     listing = client.get("/answer-cache").json()
     assert listing["enabled"] is True and listing["max_entries"] == 16
@@ -136,11 +120,11 @@ def test_the_answer_cache_lists_and_clears_this_workspace(client: TestClient) ->
     ]
     assert client.delete("/answer-cache").json() == {"removed": 2}
     assert client.get("/answer-cache").json()["entries"] == []
-    assert _ask(client, "What is alpha?")["cached"] is False
+    assert ask_question(client, "What is alpha?")["cached"] is False
 
 
 def test_the_answer_cache_view_says_when_it_is_off() -> None:
-    for client in _client(answer_cache_size=0):
+    for client in settings_client(answer_cache_size=0):
         assert client.get("/answer-cache").json()["enabled"] is False
         assert client.delete("/answer-cache").json() == {"removed": 0}
 
@@ -152,7 +136,7 @@ def test_the_cli_runs_a_trace_again(client: TestClient) -> None:
     from cli.client import DocragClient
 
     assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
-    trace_id = _ask(client, "What is alpha?")["trace_id"]
+    trace_id = ask_question(client, "What is alpha?")["trace_id"]
     docrag = DocragClient("http://testserver", None, http=client, sleep=lambda _: None)
 
     out = io.StringIO()

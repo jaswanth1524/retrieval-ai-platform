@@ -21,30 +21,17 @@ from api.documents import chunking_fingerprint, parse_document_bytes
 from api.extraction import ExtractionField, parse_extraction
 from api.named_rows import named_rows
 from api.passage_selection import asks_about_the_past
-from api.reranking import RerankedChunk
 from api.sitemap import SitemapPages, read_sitemap
 from api.table_query import calculate
 from api.url_fetch import FetchedDocument
 from api.verify import check_sentence
 from cli.document_commands import cmd_extract
 from tests.factories import make_test_settings
-
-
-def _passage(text: str, filename: str = "a.md") -> RerankedChunk:
-    return RerankedChunk(
-        point_id="1",
-        filename=filename,
-        page=1,
-        section="S",
-        chunk_id="c1",
-        text=text,
-        retrieval_score=1.0,
-        rerank_score=1.0,
-    )
+from tests.helpers.answers import passage_of
 
 
 def _status(passage: str, claim: str) -> str:
-    return check_sentence(claim, lambda _: [_passage(passage)]).status
+    return check_sentence(claim, lambda _: [passage_of(passage)]).status
 
 
 @pytest.mark.parametrize(
@@ -122,9 +109,9 @@ def test_a_percentage_is_not_found_in_another_ones_decimals(
 
 def test_a_wrong_percentage_is_named_once() -> None:
     said = "The fee for a late payment is {} of the invoice total."
-    check = check_sentence(said.format("7%"), lambda _: [_passage(said.format("5%"))])
+    check = check_sentence(said.format("7%"), lambda _: [passage_of(said.format("5%"))])
     assert check.missing_numbers == ("7",)
-    check = check_sentence(said.format("5%"), lambda _: [_passage(said.format("0.5%"))])
+    check = check_sentence(said.format("5%"), lambda _: [passage_of(said.format("0.5%"))])
     assert check.missing_numbers == ("5%",)
 
 
@@ -132,7 +119,7 @@ def test_a_non_breaking_hyphen_names_the_same_row() -> None:
     """gpt-5-mini writes "M\u2011102", and so does Word."""
 
     rows = "\n".join(f"Asset: M-10{n}; Site: Porto; Cost: {n}00" for n in range(1, 5))
-    found = named_rows("What did M\u2011102 cost?", [_passage(rows)])
+    found = named_rows("What did M\u2011102 cost?", [passage_of(rows)])
     assert [row for _, row in found] == ["Asset: M-102; Site: Porto; Cost: 200"]
 
 
@@ -284,8 +271,8 @@ def test_an_age_or_an_original_receipt_is_no_question_about_the_past(
 
 def _extracted(reply: str) -> list[tuple[str, str | None]]:
     passages = [
-        _passage("The supplier is Acme Ltd. The total is 40 euros."),
-        dataclasses.replace(_passage("The start date is 1 May 2026."), chunk_id="c2"),
+        passage_of("The supplier is Acme Ltd. The total is 40 euros."),
+        dataclasses.replace(passage_of("The start date is 1 May 2026."), chunk_id="c2"),
     ]
     fields = [ExtractionField(name) for name in ("Supplier", "Total", "Start date")]
     return [(each.status, each.value) for each in parse_extraction(reply, fields, passages)]
@@ -372,7 +359,8 @@ def test_a_table_is_read_whichever_way_it_lies(reply: str) -> None:
 
 def test_a_percentage_in_a_heading_backs_the_claim() -> None:
     passage = dataclasses.replace(
-        _passage("New members pay less for the first order of the season."), section="20% discount"
+        passage_of("New members pay less for the first order of the season."),
+        section="20% discount",
     )
     for said, status in (("20%", "supported"), ("30%", "numbers_differ")):
         claim = f"New members pay {said} less for the first order of the season [1]."

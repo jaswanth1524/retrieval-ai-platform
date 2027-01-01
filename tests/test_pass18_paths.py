@@ -4,35 +4,18 @@ from __future__ import annotations
 
 import io
 import zipfile
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
-from api.dependencies import clear_dependency_caches
 from api.documents import UnsupportedDocumentError, normalize_document_name, validate_document_name
 from api.raw_documents import RawDocumentStore
 from api.watch import names_on_disk, scan_folder
-from tests.routes_http.support import hermetic_app, make_settings, wait_for_job, wait_until
+from tests.helpers.servers import running_server
+from tests.routes_http.support import wait_for_job, wait_until
 
 NAME = "reports/2024/q1.txt"
-
-
-@contextmanager
-def _server(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> Iterator[TestClient]:
-    clear_dependency_caches()
-    settings = make_settings(**overrides)
-    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    try:
-        with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-            yield client
-    finally:
-        monkeypatch.undo()
-        clear_dependency_caches()
 
 
 def _upload(client: TestClient, name: str, content: bytes) -> dict[str, object]:
@@ -73,7 +56,7 @@ def test_a_name_with_folders_works_through_every_document_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = tmp_path / "raw"
-    with _server(monkeypatch, raw_document_dir=str(raw), raw_document_versions=3) as client:
+    with running_server(monkeypatch, raw_document_dir=str(raw), raw_document_versions=3) as client:
         assert _upload(client, NAME, b"Intro\nfirst quarter numbers")["state"] == "done"
         assert _upload(client, "reports/2025/q1.txt", b"Intro\nnext year")["state"] == "done"
         listing = client.get("/documents").json()
@@ -138,12 +121,12 @@ def test_a_name_with_folders_works_through_every_document_route(
 def test_a_backup_carries_names_with_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "a")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "a")) as client:
         _upload(client, NAME, b"Intro\nfirst quarter numbers")
         backup = client.get("/export").content
     with zipfile.ZipFile(io.BytesIO(backup)) as archive:
         assert f"originals/{NAME}" in archive.namelist()
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "b")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "b")) as client:
         restored = client.post("/import", files={"file": ("b.zip", backup)})
         assert restored.status_code == 202, restored.text
         assert [job["filename"] for job in restored.json()["jobs"]] == [NAME]
@@ -155,7 +138,7 @@ def test_a_zip_keeps_its_paths_when_asked(tmp_path: Path, monkeypatch: pytest.Mo
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("2024/readme.txt", b"Intro\nthe 2024 notes")
         archive.writestr("2025/readme.txt", b"Intro\nthe 2025 notes")
-    with _server(monkeypatch) as client:
+    with running_server(monkeypatch) as client:
         plain = client.post("/documents/archive", files={"file": ("z.zip", buffer.getvalue())})
         assert [job["filename"] for job in plain.json()["jobs"]] == ["readme.txt"]
         kept = client.post(
@@ -206,7 +189,7 @@ def test_a_name_and_a_folder_of_the_same_name_cannot_both_be_stored(
     refuse_near_duplicate_name("a.txt.d/b.txt", ["a.txt"])  # only a whole part clashes
 
     raw = tmp_path / "raw"
-    with _server(monkeypatch, raw_document_dir=str(raw), raw_document_versions=2) as client:
+    with running_server(monkeypatch, raw_document_dir=str(raw), raw_document_versions=2) as client:
         assert _upload(client, "a.txt", b"Intro\nthe file")["state"] == "done"
         refused = client.post(
             "/documents", files={"file": ("b.txt", b"x")}, data={"name": "a.txt/b.txt"}

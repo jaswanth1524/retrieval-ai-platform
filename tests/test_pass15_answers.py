@@ -30,13 +30,12 @@ from api.routes.traces import _recheck_rows
 from api.settings import AppSettings
 from api.summarize import SummaryRequest
 from api.tracing import (
-    QueryTrace,
-    TraceCandidate,
-    TraceConfig,
     TraceSummary,
     build_trace_candidates,
 )
 from tests.factories import make_test_settings
+from tests.helpers.answers import FailingGenerator, scored_file
+from tests.helpers.traces import query_trace, trace_candidate, trace_config
 from tests.test_summarize import FakeRepository, ScriptedGenerator, _payload, _summarizer
 
 # --- re-check -----------------------------------------------------------------------
@@ -54,19 +53,6 @@ def _row(question: str, **fields: Any) -> LoggedQuery:
     }
     values.update(fields)
     return LoggedQuery(**values)
-
-
-def _scored(filename: str, score: float) -> RerankedChunk:
-    return RerankedChunk(
-        point_id=filename,
-        filename=filename,
-        page=1,
-        section="",
-        chunk_id=f"{filename}-1",
-        text="text",
-        retrieval_score=0.5,
-        rerank_score=score,
-    )
 
 
 class _Phase:
@@ -92,11 +78,11 @@ class _Pipeline:
 def test_a_refusal_over_the_same_passage_is_not_covered_now() -> None:
     pipeline = _Pipeline(
         {
-            "same?": _Phase(_scored("a.md", 0.81)),
-            "better?": _Phase(_scored("a.md", 0.9)),
-            "elsewhere?": _Phase(_scored("new.md", 0.5)),
-            "never?": _Phase(_scored("a.md", 0.3)),
-            "still weak?": _Phase(_scored("a.md", 0.05), below=True),
+            "same?": _Phase(scored_file("a.md", 0.81)),
+            "better?": _Phase(scored_file("a.md", 0.9)),
+            "elsewhere?": _Phase(scored_file("new.md", 0.5)),
+            "never?": _Phase(scored_file("a.md", 0.3)),
+            "still weak?": _Phase(scored_file("a.md", 0.05), below=True),
         }
     )
     rows = [
@@ -122,7 +108,7 @@ def test_a_refusal_over_the_same_passage_is_not_covered_now() -> None:
 def test_the_recheck_searches_the_rewrite_skips_summaries_and_isolates_errors() -> None:
     pipeline = _Pipeline(
         {
-            "What about part-timers' leave?": _Phase(_scored("leave.md", 0.7)),
+            "What about part-timers' leave?": _Phase(scored_file("leave.md", 0.7)),
             "broken?": RuntimeError("qdrant down"),
         }
     )
@@ -208,65 +194,18 @@ def test_the_report_leaves_out_other_rerankers_picked_passages_and_summaries() -
 # --- trace diff ---------------------------------------------------------------------
 
 
-def _candidate(point_id: str, score: float, selected: bool = True) -> TraceCandidate:
-    return TraceCandidate(
-        point_id=point_id,
-        filename="a.md",
-        page=1,
-        section="",
-        chunk_id=point_id,
-        retrieval_score=0.5,
-        rerank_score=score,
-        kept=True,
-        drop_reason=None,
-        selected_for_context=selected,
-        neighbor_expanded=False,
-    )
-
-
-def _trace(candidates: list[TraceCandidate], config: TraceConfig | None = None) -> QueryTrace:
-    return QueryTrace(
-        trace_id="t",
-        created_at=0.0,
-        question="q",
-        mode="stream",
-        status="ok",
-        config=config,
-        candidates=candidates,
-        prompt_messages=None,
-        answer="a",
-        cited_source_numbers=[],
-        timings=None,
-        error=None,
-    )
-
-
-def _config(**fields: Any) -> TraceConfig:
-    values: dict[str, Any] = {
-        "llm_provider": "ollama",
-        "rerank_top_k": 5,
-        "max_context_chunks": 5,
-        "llm_temperature": 0.1,
-        "rerank_min_score": 0.15,
-        "fused_top_n": 20,
-        "filenames": None,
-    }
-    values.update(fields)
-    return TraceConfig(**values)
-
-
 def test_a_score_that_moved_is_a_change_and_an_unrecorded_setting_is_not() -> None:
-    a = _trace([_candidate("p1", 0.9), _candidate("p2", 0.5)], _config())
-    b = _trace(
-        [_candidate("p1", 0.6), _candidate("p2", 0.505)],
-        _config(rerank_candidates=50, reranker_onnx_file="model_int8.onnx"),
+    a = query_trace([trace_candidate("p1", 0.9), trace_candidate("p2", 0.5)], trace_config())
+    b = query_trace(
+        [trace_candidate("p1", 0.6), trace_candidate("p2", 0.505)],
+        trace_config(rerank_candidates=50, reranker_onnx_file="model_int8.onnx"),
     )
 
     diff = trace_diff(a, b)
 
     assert [c.point_id for c in diff.candidates] == ["p1"]
     assert diff.settings == []
-    c = _trace([_candidate("p1", 0.9)], _config(rerank_candidates=20))
+    c = query_trace([trace_candidate("p1", 0.9)], trace_config(rerank_candidates=20))
     assert [s.name for s in trace_diff(b, c).settings] == ["rerank_candidates"]
 
 
@@ -282,21 +221,16 @@ def test_the_degraded_mark_is_per_answer() -> None:
     assert not was_degraded()
 
 
-class _Failing:
-    def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        raise GenerationError("provider down")
-
-    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterator[str]:
-        raise GenerationError("provider down")
-
-
 def test_a_failed_citation_retry_marks_the_answer_degraded() -> None:
     begin_usage()
     prompt: list[ChatMessage] = [
         {"role": "system", "content": "Answer from the sources."},
         {"role": "user", "content": "Sources:\n[1] a\n\nQuestion: q"},
     ]
-    assert retry_uncited_answer(prompt, "An answer.", _Failing(), make_test_settings(), 3) is None
+    assert (
+        retry_uncited_answer(prompt, "An answer.", FailingGenerator(), make_test_settings(), 3)
+        is None
+    )
     assert was_degraded()
 
 
@@ -436,10 +370,10 @@ def test_notes_cut_off_at_the_limit_are_counted(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_the_log_counts_the_documents_an_answer_cited() -> None:
-    cited = replace(_candidate("p1", 0.9), filename="cited.md", source_number=1, cited=True)
-    uncited = replace(_candidate("p2", 0.8), filename="other.md", source_number=2)
+    cited = replace(trace_candidate("p1", 0.9), filename="cited.md", source_number=1, cited=True)
+    uncited = replace(trace_candidate("p2", 0.8), filename="other.md", source_number=2)
     trace = replace(
-        _trace([cited, uncited], _config()),
+        query_trace([cited, uncited], trace_config()),
         condensed_question="What about part-timers' leave?",
         question="what about part-timers?",
     )
@@ -450,11 +384,13 @@ def test_the_log_counts_the_documents_an_answer_cited() -> None:
     assert row.kind == "question" and row.top_filename == "cited.md"
     assert row.retrieval_query == "What about part-timers' leave?"
     # Nothing cited (or traced before citations were recorded): the prompt's documents.
-    assert logged_query(_trace([_candidate("p1", 0.9)], _config())).filenames == ("a.md",)
+    assert logged_query(query_trace([trace_candidate("p1", 0.9)], trace_config())).filenames == (
+        "a.md",
+    )
 
 
 def test_a_summary_is_logged_as_one() -> None:
-    trace = replace(_trace([], _config(filenames=["a.pdf"])), kind="summary")
+    trace = replace(query_trace([], trace_config(filenames=["a.pdf"])), kind="summary")
     row = logged_query(trace)
     assert row.kind == "summary" and row.filenames == ("a.pdf",)
 
@@ -475,7 +411,7 @@ def _retrieved(point_id: str) -> RetrievedChunk:
 
 
 def test_candidates_carry_their_prompt_number_and_whether_they_were_cited() -> None:
-    chunks = [_scored(name, score) for name, score in (("p1", 0.9), ("p2", 0.8), ("p3", 0.7))]
+    chunks = [scored_file(name, score) for name, score in (("p1", 0.9), ("p2", 0.8), ("p3", 0.7))]
     candidates = build_trace_candidates(
         [_retrieved("p1"), _retrieved("p2"), _retrieved("p3")],
         chunks,
@@ -505,7 +441,7 @@ def test_follow_ups_are_asked_for_in_the_answer_language() -> None:
             yield ""
 
     settings = make_test_settings(followup_count=2, answer_language="German")
-    out = generate_followups("q", "a", [_scored("a.md", 0.9)], Recording(), settings)
+    out = generate_followups("q", "a", [scored_file("a.md", 0.9)], Recording(), settings)
 
     assert out == ["Wie viele Tage?"]
     assert seen[0][0]["content"].endswith("Write the questions in German.")

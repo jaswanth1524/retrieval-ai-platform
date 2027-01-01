@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,20 +13,13 @@ from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches, get_query_log_store
 from api.query_log import LoggedQuery, QueryLogStore
+from tests.helpers.servers import ask_question, settings_client
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
-
-
-def _client(**overrides: Any) -> Iterator[TestClient]:
-    clear_dependency_caches()
-    settings = make_settings(**overrides)
-    with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-        yield client
-    clear_dependency_caches()
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    yield from _client(answer_cache_size=16)
+    yield from settings_client(answer_cache_size=16)
 
 
 @pytest.fixture
@@ -41,18 +33,12 @@ def logged(tmp_path: Path) -> Iterator[tuple[TestClient, QueryLogStore]]:
     clear_dependency_caches()
 
 
-def _ask(client: TestClient, question: str, **body: Any) -> dict[str, Any]:
-    response = client.post("/questions", json={"question": question, **body})
-    assert response.status_code == 200, response.text
-    return dict(response.json())
-
-
 def test_an_unchanged_rerun_repeats_the_question_as_asked(client: TestClient) -> None:
     body = b"# Guide\n" + b"\n\n".join(
         f"## Part {n}\nalpha beta gamma fact {n} {'word ' * 40}".encode() for n in range(6)
     )
     assert upload_and_wait(client, "guide.md", body)["state"] == "done"
-    trace_id = _ask(
+    trace_id = ask_question(
         client,
         "What is alpha?",
         max_context_chunks=1,
@@ -74,7 +60,7 @@ def test_a_scoped_miss_is_logged_as_a_question_and_rechecked_in_its_scope(
     assert upload_and_wait(client, "a.txt", b"Intro\nalpha beta gamma")["state"] == "done"
     assert upload_and_wait(client, "b.txt", b"Intro\nunrelated words here")["state"] == "done"
     # Nothing on page 99: no candidates at all, still a question, logged with its scope.
-    _ask(client, "What is alpha?", filenames=["a.txt"], page_min=99)
+    ask_question(client, "What is alpha?", filenames=["a.txt"], page_min=99)
     (row,) = store.recent("", limit=10)
     assert row.kind == "question" and row.status == "insufficient_context"
     assert row.scope == {"filenames": ["a.txt"], "narrowing": {"page_min": 99}}
@@ -104,8 +90,8 @@ def test_a_cached_answer_is_logged_each_time_it_is_served(
 ) -> None:
     client, store = logged
     assert upload_and_wait(client, "a.txt", b"Intro\nalpha beta gamma")["state"] == "done"
-    first = _ask(client, "What is alpha?")
-    again = _ask(client, "What is alpha?")
+    first = ask_question(client, "What is alpha?")
+    again = ask_question(client, "What is alpha?")
     assert again["cached"] is True
     rows = store.recent("", limit=10)
     assert [row.cached for row in rows] == [True, False]
@@ -132,11 +118,11 @@ def test_a_workspace_can_refuse_weak_matches_and_answer_from_fewer_passages(
     assert saved.status_code == 200, saved.text
     assert saved.json()["effective"]["max_context_chunks"] == 1
 
-    refused = _ask(client, "What is alpha?")
+    refused = ask_question(client, "What is alpha?")
     # Nothing clears 1.0 and the fallback is off here: not answered from weak matches.
     assert refused["weak_matches"] is False and refused["answer_status"] == "no_context"
     client.put("/workspaces/default/settings", json={"max_context_chunks": 1})
-    answered = _ask(client, "What is alpha?")
+    answered = ask_question(client, "What is alpha?")
     trace = client.get(f"/traces/{answered['trace_id']}").json()
     assert trace["config"]["max_context_chunks"] == 1
     refused = client.put("/workspaces/default/settings", json={"max_context_chunks": 0})
@@ -191,7 +177,7 @@ def test_an_archived_trace_keeps_its_bar(tmp_path: Path) -> None:
 def test_what_if_tries_a_bar_on_the_latest_traced_questions(client: TestClient) -> None:
     assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
     for question in ("What is alpha?", "What is beta?"):
-        _ask(client, question, use_cache=False)
+        ask_question(client, question, use_cache=False)
 
     # Both answered; at a bar nothing clears, neither would be.
     strict = client.post(
@@ -214,7 +200,7 @@ def test_the_cli_runs_a_what_if(client: TestClient) -> None:
     from cli.client import DocragClient
 
     assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta gamma")["state"] == "done"
-    _ask(client, "What is alpha?")
+    ask_question(client, "What is alpha?")
     docrag = DocragClient("http://testserver", None, http=client, sleep=lambda _: None)
     out = io.StringIO()
     assert main(["traces", "what-if", "--min-score", "1.0", "--all"], client=docrag, out=out) == 0

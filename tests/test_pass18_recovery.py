@@ -2,39 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
-from api.dependencies import clear_dependency_caches
-from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
-
-
-@contextmanager
-def _server(
-    monkeypatch: pytest.MonkeyPatch, **overrides: object
-) -> Iterator[tuple[TestClient, QdrantClient]]:
-    clear_dependency_caches()
-    qdrant = QdrantClient(":memory:")
-    settings = make_settings(**overrides)
-    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    try:
-        with TestClient(hermetic_app(settings, qdrant)) as client:
-            yield client, qdrant
-    finally:
-        monkeypatch.undo()
-        clear_dependency_caches()
-
-
-def _lose_the_index(qdrant: QdrantClient) -> None:
-    # Behind the API's back: its cached listing still shows every document.
-    for collection in qdrant.get_collections().collections:
-        qdrant.delete_collection(collection.name)
+from tests.helpers.servers import lose_the_index, server_and_qdrant
+from tests.routes_http.support import upload_and_wait, wait_until
 
 
 def _import_finished(client: TestClient, import_id: str) -> Callable[[], bool]:
@@ -49,7 +24,7 @@ def test_a_lost_index_is_rebuilt_from_the_originals_with_their_tags_and_dates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = tmp_path / "raw"
-    with _server(monkeypatch, raw_document_dir=str(raw)) as (client, qdrant):
+    with server_and_qdrant(monkeypatch, raw_document_dir=str(raw)) as (client, qdrant):
         for index in range(3):
             upload_and_wait(client, f"d{index}.txt", f"Intro\ndocument {index}".encode())
         assert (
@@ -59,7 +34,7 @@ def test_a_lost_index_is_rebuilt_from_the_originals_with_their_tags_and_dates(
         # An original kept by a release before details were: indexed as a plain upload.
         (raw / "old.txt").write_bytes(b"Intro\nan older original")
 
-        _lose_the_index(qdrant)
+        lose_the_index(qdrant)
         assert len(client.get("/documents").json()["filenames"]) == 3  # cached
         # The check reads the index as it is now, not the cache.
         assert len(client.get("/admin/consistency").json()["originals_without_document"]) == 4
@@ -82,7 +57,7 @@ def test_a_lost_index_is_rebuilt_from_the_originals_with_their_tags_and_dates(
 
 
 def test_a_rebuild_needs_stored_originals(monkeypatch: pytest.MonkeyPatch) -> None:
-    with _server(monkeypatch) as (client, _):
+    with server_and_qdrant(monkeypatch) as (client, _):
         refused = client.post("/admin/rebuild")
         assert refused.status_code == 409 and "RAW_DOCUMENT_DIR" in refused.json()["detail"]
 
@@ -91,7 +66,7 @@ def test_details_follow_the_original_and_older_originals_get_theirs_at_a_listing
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = tmp_path / "raw"
-    with _server(monkeypatch, raw_document_dir=str(raw)) as (client, _):
+    with server_and_qdrant(monkeypatch, raw_document_dir=str(raw)) as (client, _):
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
         details = raw / ".meta" / "a.txt"
         assert details.is_file()
@@ -121,7 +96,9 @@ def test_a_nearly_full_disk_refuses_writes_before_they_start(
         "api.storage.shutil.disk_usage", lambda path: usage(10**12, 10**12, free["bytes"])
     )
     raw = tmp_path / "raw"
-    with _server(monkeypatch, raw_document_dir=str(raw), min_free_bytes=100 * 1024 * 1024) as (
+    with server_and_qdrant(
+        monkeypatch, raw_document_dir=str(raw), min_free_bytes=100 * 1024 * 1024
+    ) as (
         client,
         _,
     ):
@@ -144,7 +121,7 @@ def test_a_document_past_the_passage_limit_fails_and_a_preview_says_so_first(
     from api import ingestion
 
     ingestion._embed_rate = None  # whatever an earlier test's ingest measured
-    with _server(
+    with server_and_qdrant(
         monkeypatch, max_chunks_per_document=3, chunk_size_tokens=32, chunk_overlap_tokens=0
     ) as (client, _):
         preview = client.post("/documents/preview", files={"file": ("long.txt", text.encode())})
@@ -202,7 +179,7 @@ def test_the_index_size_is_read_from_qdrant_and_exported(monkeypatch: pytest.Mon
     from api import metrics
     from api.repository import VectorRepository
 
-    with _server(monkeypatch) as (client, qdrant):
+    with server_and_qdrant(monkeypatch) as (client, qdrant):
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
         from api.dependencies import get_app_settings
 
@@ -218,7 +195,7 @@ def test_the_index_size_is_read_from_qdrant_and_exported(monkeypatch: pytest.Mon
 def test_the_listing_pages_by_name_and_filters_by_prefix_and_tag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with _server(monkeypatch) as (client, _):
+    with server_and_qdrant(monkeypatch) as (client, _):
         for name in ("a1.txt", "a2.txt", "b1.txt", "b2.txt", "c1.txt"):
             upload_and_wait(client, name, f"Intro\n{name}".encode())
         assert client.patch("/documents/b1.txt/tags", json={"tags": ["HR"]}).status_code == 200
@@ -247,7 +224,7 @@ def test_missing_documents_are_the_ones_not_indexed_with_those_bytes(
 ) -> None:
     import hashlib
 
-    with _server(monkeypatch) as (client, _):
+    with server_and_qdrant(monkeypatch) as (client, _):
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
         same = hashlib.sha256(b"Intro\nalpha").hexdigest()
         asked = {

@@ -16,27 +16,13 @@ from api.continuation import _drop_restart, drop_restart
 from api.dependencies import clear_dependency_caches, get_generator, get_reranker
 from api.llm import reset_finish_reason
 from api.prompting import clip_text
-from api.reranking import RerankedChunk
 from api.verify import recheck, self_check, sentences_of
+from tests.helpers.answers import LEAVE_DOC, Says, policy_passage, sse_events
 from tests.routes_http.support import hermetic_app, keyed_client, upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _Says, route_settings
+from tests.routes_http.support import make_settings as route_settings
 
 KEY = {"X-API-Key": "shared"}
 LEGAL = {**KEY, "X-Workspace": "legal"}
-
-
-def _chunk(text: str, number: int = 1, filename: str = "policy.md") -> RerankedChunk:
-    return RerankedChunk(
-        point_id=f"p{number}",
-        filename=filename,
-        page=1,
-        section="S",
-        chunk_id=f"c{number}",
-        text=text,
-        retrieval_score=1.0,
-        rerank_score=1.0,
-    )
 
 
 # ---- Several workspaces (H1, H5, H6, H8) --------------------------------------------------
@@ -64,7 +50,7 @@ def spanning() -> Iterator[Any]:
     scores = _Scores({})
     with keyed_client(
         "shared",
-        {get_generator: lambda: _Says("It is so [1]."), get_reranker: lambda: scores},
+        {get_generator: lambda: Says("It is so [1]."), get_reranker: lambda: scores},
         workspaces_enabled=True,
         citation_retry_enabled=False,
         followups_enabled=False,
@@ -250,15 +236,15 @@ def test_an_answer_with_the_same_words_stays_an_answer(language: str) -> None:
 
 
 def test_a_recheck_of_unchanged_sources_finds_nothing_wrong() -> None:
-    now = _chunk("The current policy allows fourteen days of remote work a year.", 1)
-    old = _chunk("The archived policy allowed ten days of remote work a year.", 2)
+    now = policy_passage("The current policy allows fourteen days of remote work a year.", 1)
+    old = policy_passage("The archived policy allowed ten days of remote work a year.", 2)
     both = "The current policy allows 14 days of remote work, the archived policy 10 days [1][2]."
     checks, _ = recheck(both, {1: [now], 2: [old]})
     assert [check.status for check in checks] == ["supported"]
     checks, _ = recheck("The documents do not mention parental leave.", {1: [now]})
     assert [check.status for check in checks] == ["no_claim"]
     # One that did change is still found.
-    changed = _chunk("The archived policy allowed twelve days of remote work a year.", 2)
+    changed = policy_passage("The archived policy allowed twelve days of remote work a year.", 2)
     checks, _ = recheck(both, {1: [now], 2: [changed]})
     assert [check.status for check in checks] == ["numbers_differ"]
 
@@ -286,11 +272,11 @@ def test_a_recheck_of_unchanged_sources_finds_nothing_wrong() -> None:
     ],
 )
 def test_numbers_are_read_as_written(source: str, answer: str, wrong: int) -> None:
-    assert unsupported_numbers(answer, [_chunk(source)]) == wrong
+    assert unsupported_numbers(answer, [policy_passage(source)]) == wrong
 
 
 def test_a_year_named_in_a_japanese_question_is_known() -> None:
-    source = _chunk("リモートワーク規程では週に2日まで在宅勤務ができます。")
+    source = policy_passage("リモートワーク規程では週に2日まで在宅勤務ができます。")
     answer = "2021 年のリモートワーク規程では週に2日まで在宅勤務ができます[1]。"
     assert unsupported_numbers(answer, [source], "2021年のリモートワーク規程は？") == 0
     assert unsupported_numbers(answer, [source], "リモートワーク規程は？") == 1
@@ -350,7 +336,9 @@ def test_follow_up_questions_may_end_in_a_full_width_mark() -> None:
             )
 
     settings = make_test_settings(followup_count=5)
-    found = generate_followups("年假？", "28天[1]。", [_chunk("年假28天。")], Writes(), settings)  # type: ignore[arg-type]
+    found = generate_followups(
+        "年假？", "28天[1]。", [policy_passage("年假28天。")], Writes(), settings
+    )  # type: ignore[arg-type]
     assert found == ["年假可以结转吗？", "この休暇は繰り越せますか？", "How many days carry over?"]
 
 
@@ -406,11 +394,11 @@ def test_continue_goes_on_from_the_model_s_words_not_a_marker_added_at_the_cut(
     generator = CutInASentence()
     app.dependency_overrides[get_generator] = lambda: generator
     with TestClient(app) as client:
-        upload_and_wait(client, "leave.txt", _DOC)
+        upload_and_wait(client, "leave.txt", LEAVE_DOC)
         first = client.post("/questions", json={"question": "How much annual leave?"}).json()
         assert first["citation_backfilled"] and same(first["answer"]).endswith("leave of [1]")
         reply = client.post("/questions/continue", json={"trace_id": first["trace_id"]})
-        done = next(e for e in _sse_events(reply.text) if e["type"] == "done")
+        done = next(e for e in sse_events(reply.text) if e["type"] == "done")
 
     clear_dependency_caches()
     assert generator.asked == ["Staff take annual leave of"]
@@ -447,16 +435,16 @@ def test_a_continue_that_failed_part_way_can_be_continued_without_the_added_mark
     generator = FailsOnce()
     app.dependency_overrides[get_generator] = lambda: generator
     with TestClient(app) as client:
-        upload_and_wait(client, "leave.txt", _DOC)
+        upload_and_wait(client, "leave.txt", LEAVE_DOC)
         first = client.post("/questions", json={"question": "How much annual leave?"}).json()
         assert first["citation_backfilled"]
-        failed = _sse_events(
+        failed = sse_events(
             client.post("/questions/continue", json={"trace_id": first["trace_id"]}).text
         )
         assert failed[-1]["type"] == "error"
         left = next(e["trace_id"] for e in failed if e["type"] == "sources")
         reply = client.post("/questions/continue", json={"trace_id": left})
-        done = next(e for e in _sse_events(reply.text) if e["type"] == "done")
+        done = next(e for e in sse_events(reply.text) if e["type"] == "done")
 
     clear_dependency_caches()
     assert generator.asked == ["Staff take annual leave of", f"Staff take annual leave of{came}"]
@@ -504,8 +492,8 @@ def test_the_self_check_holds_such_a_sentence_to_the_source_it_cites() -> None:
 @pytest.mark.parametrize("space", ["", " "])
 def test_a_citation_against_the_full_stop_backs_only_its_own_sentence(space: str) -> None:
     chunks = [
-        _chunk("Full-time employees receive 25 days of paid leave."),
-        _chunk("Office parking costs nothing for visitors."),
+        policy_passage("Full-time employees receive 25 days of paid leave."),
+        policy_passage("Office parking costs nothing for visitors."),
     ]
     answer = (
         f"Employees receive 25 days of paid leave.{space}[1] "

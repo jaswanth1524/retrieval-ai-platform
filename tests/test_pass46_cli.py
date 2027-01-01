@@ -7,7 +7,7 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -25,6 +25,7 @@ from cli.__main__ import COMMANDS, main
 from cli.client import DocragClient, DocragError, StreamResult
 from cli.document_commands import legacy_sync_tag, sync_tag
 from cli.mcp_server import UNTRUSTED_NOTE, build_server, format_answer
+from tests.helpers.cli import run_cli, scripted_client
 from tests.routes_http.support import hermetic_app, make_settings
 from tests.test_mcp_server import text_of
 
@@ -39,19 +40,6 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DocragCl
     with TestClient(app) as http:
         yield DocragClient("http://testserver", "full-key", http=http, sleep=lambda _: None)
     clear_dependency_caches()
-
-
-def run(client: DocragClient, *argv: str) -> tuple[int, str]:
-    out = io.StringIO()
-    return main(list(argv), client=client, out=out), out.getvalue()
-
-
-def scripted(handler: Callable[[httpx.Request], httpx.Response]) -> DocragClient:
-    """A client whose server is ``handler``; its waits take no time."""
-
-    return DocragClient(
-        "http://srv", None, transport=httpx.MockTransport(handler), sleep=lambda _: None
-    )
 
 
 # ---- names that aren't UTF-8 ---------------------------------------------------------------
@@ -76,7 +64,7 @@ def test_one_file_name_that_is_not_utf8_does_not_end_a_folder_upload(
         "cli.document_commands.ingestible",
         lambda paths, *_args, **_options: ([Misnamed(p) for p in sorted(paths[0].iterdir())], []),
     )
-    code, said = run(server, "ingest", str(tmp_path))
+    code, said = run_cli(server, "ingest", str(tmp_path))
 
     assert code == 1
     assert "not valid UTF-8" in said
@@ -87,7 +75,7 @@ def test_one_file_name_that_is_not_utf8_does_not_end_a_folder_upload(
 def test_a_stored_name_that_is_not_utf8_is_refused_in_words(tmp_path: Path, name: str) -> None:
     path = tmp_path / "q1.txt"
     path.write_text("Text.", encoding="utf-8")
-    client = scripted(lambda _: pytest.fail("nothing can be sent"))
+    client = scripted_client(lambda _: pytest.fail("nothing can be sent"))
     with pytest.raises(DocragError, match="not valid UTF-8"):
         client.upload(path, name=name)
 
@@ -111,13 +99,13 @@ def test_sync_delete_keeps_a_file_whose_name_holds_a_quote(
     folder.mkdir()
     name = 'Q3 "final".md'
     (folder / name).write_text("# Q3\n\nFinal figures.")
-    code, _ = run(server, "sync", str(folder), "--delete")
+    code, _ = run_cli(server, "sync", str(folder), "--delete")
     assert code == 0
     assert server.documents()["filenames"] == [name]
-    code, out = run(server, "sync", str(folder), "--delete")
+    code, out = run_cli(server, "sync", str(folder), "--delete")
     assert code == 0 and "sync: 0 sent, 1 unchanged, 0 deleted" in out
     assert server.documents()["filenames"] == [name]
-    code, out = run(server, "ingest", str(folder), "--skip-unchanged")
+    code, out = run_cli(server, "ingest", str(folder), "--skip-unchanged")
     assert code == 0 and "0 indexed, 0 failed, 1 skipped" in out
 
 
@@ -126,7 +114,7 @@ def test_a_zip_keeps_its_folders_with_keep_paths(server: DocragClient, tmp_path:
     with zipfile.ZipFile(archive, "w") as zipped:
         zipped.writestr("2023/plan.md", "# Plan\n\nThe plan for 2023.")
         zipped.writestr("2024/plan.md", "# Plan\n\nThe plan for 2024.")
-    code, out = run(server, "ingest", str(archive), "--keep-paths")
+    code, out = run_cli(server, "ingest", str(archive), "--keep-paths")
     assert code == 0, out
     assert sorted(server.documents()["filenames"]) == ["2023/plan.md", "2024/plan.md"]
 
@@ -137,7 +125,7 @@ def test_a_zip_without_keep_paths_still_uses_base_names(
     archive = tmp_path / "docs.zip"
     with zipfile.ZipFile(archive, "w") as zipped:
         zipped.writestr("2023/plan.md", "# Plan\n\nThe plan for 2023.")
-    assert run(server, "ingest", str(archive))[0] == 0
+    assert run_cli(server, "ingest", str(archive))[0] == 0
     assert server.documents()["filenames"] == ["plan.md"]
 
 
@@ -162,7 +150,7 @@ def test_add_url_refuses_options_it_would_ignore(
         sent.append(f"{request.method} {request.url.path}")
         return httpx.Response(200, json={"job_id": "j", "state": "done", "import_id": "i"})
 
-    code, _ = run(scripted(handler), "add-url", *argv, "--timeout", "1")
+    code, _ = run_cli(scripted_client(handler), "add-url", *argv, "--timeout", "1")
     assert code == 2 and sent == []
     assert "error: --" in capsys.readouterr().err
 
@@ -186,7 +174,7 @@ def test_a_sitemap_wait_succeeds_only_when_every_page_was_fetched(
         return httpx.Response(200, json={"queued": 1, "total": 50, **status})
 
     argv = ["add-url", "https://e.com/s.xml", "--sitemap", "--wait", "--timeout", "0.001"]
-    assert run(scripted(handler), *argv, *extra)[0] == code
+    assert run_cli(scripted_client(handler), *argv, *extra)[0] == code
 
 
 # ---- ask --questions ----------------------------------------------------------------------
@@ -215,7 +203,9 @@ def test_a_batch_turned_away_is_tried_again(tmp_path: Path) -> None:
         asked = json.loads(request.content)["questions"]
         return httpx.Response(200, json={"answers": [_answer(q) for q in asked]})
 
-    code, out = run(scripted(handler), "ask", "--questions", _questions(tmp_path, 25), "--json")
+    code, out = run_cli(
+        scripted_client(handler), "ask", "--questions", _questions(tmp_path, 25), "--json"
+    )
     assert code == 0 and posts == 3
     assert [item["question"] for item in json.loads(out)] == [f"q{n}?" for n in range(1, 26)]
 
@@ -233,7 +223,9 @@ def test_a_later_batch_that_fails_keeps_the_answers_so_far(
         asked = json.loads(request.content)["questions"]
         return httpx.Response(200, json={"answers": [_answer(q) for q in asked]})
 
-    code, out = run(scripted(handler), "ask", "--questions", _questions(tmp_path, 45), "--json")
+    code, out = run_cli(
+        scripted_client(handler), "ask", "--questions", _questions(tmp_path, 45), "--json"
+    )
     answers = json.loads(out)
     assert code == 1 and posts == 2  # the third part isn't sent after a failure
     assert len(answers) == 45 and all(item["answer"] for item in answers[:20])
@@ -244,8 +236,8 @@ def test_a_later_batch_that_fails_keeps_the_answers_so_far(
 def test_a_first_batch_that_fails_is_the_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    client = scripted(lambda _: httpx.Response(401, json={"detail": "wrong key"}))
-    code, out = run(client, "ask", "--questions", _questions(tmp_path, 25), "--json")
+    client = scripted_client(lambda _: httpx.Response(401, json={"detail": "wrong key"}))
+    code, out = run_cli(client, "ask", "--questions", _questions(tmp_path, 25), "--json")
     assert (code, out) == (1, "") and "error (401): wrong key" in capsys.readouterr().err
 
 
@@ -290,16 +282,16 @@ def no_poll_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("no_poll_wait")
 def test_a_background_batch_survives_a_dropped_poll(tmp_path: Path) -> None:
-    client = scripted(_BatchServer([1, 502, 502, 20]))
+    client = scripted_client(_BatchServer([1, 502, 502, 20]))
     argv = ["ask", "--questions", _questions(tmp_path, 3), "--background", "--json"]
-    code, out = run(client, *argv)
+    code, out = run_cli(client, *argv)
     assert code == 0 and len(json.loads(out)) == 3
 
 
 @pytest.mark.usefixtures("no_poll_wait")
 def test_reading_a_batch_again_survives_a_dropped_poll() -> None:
     # The read after the last poll was a second, unprotected one.
-    code, out = run(scripted(_BatchServer([20, 502])), "ask", "--batch", "b1", "--json")
+    code, out = run_cli(scripted_client(_BatchServer([20, 502])), "ask", "--batch", "b1", "--json")
     assert code == 0 and len(json.loads(out)) == 1
 
 
@@ -309,7 +301,7 @@ def test_a_batch_the_server_lost_part_way_keeps_what_was_read(
 ) -> None:
     batches = _BatchServer([1, 404])  # a restart: background batches aren't stored
     batches.batches.append(["q1?", "q2?"])
-    code, out = run(scripted(batches), "ask", "--batch", "b1", "--json")
+    code, out = run_cli(scripted_client(batches), "ask", "--batch", "b1", "--json")
     first, second = json.loads(out)
     assert code == 1 and first["answer"] and second["error"].startswith("not read (")
     # Reading it again would find nothing: not suggested.
@@ -323,7 +315,7 @@ def test_a_background_batch_that_cant_be_read_says_how_to_read_it(
 ) -> None:
     batches = _BatchServer([20, 2, 502, 502, 502])
     argv = ["ask", "--questions", _questions(tmp_path, 45), "--background", "--json", "--quiet"]
-    code, out = run(scripted(batches), *argv)
+    code, out = run_cli(scripted_client(batches), *argv)
     answers = json.loads(out)
     assert code == 1 and len(batches.batches) == 2
     assert all(item["answer"] for item in answers[:22])  # the 2 read before it dropped too
@@ -337,7 +329,7 @@ def test_a_background_batch_that_cant_be_read_says_how_to_read_it(
 def test_a_background_batch_refused_keeps_the_answers_so_far(tmp_path: Path) -> None:
     batches = _BatchServer([], starts=[202, 409])
     argv = ["ask", "--questions", _questions(tmp_path, 25), "--background", "--json"]
-    code, out = run(scripted(batches), *argv)
+    code, out = run_cli(scripted_client(batches), *argv)
     answers = json.loads(out)
     assert code == 1 and all(item["answer"] for item in answers[:20])
     assert [item["error"] for item in answers[20:]] == ["not asked (refused)"] * 5
@@ -354,18 +346,18 @@ def test_ctrl_c_ends_a_batch_with_130_though_its_cancel_fails(tmp_path: Path) ->
         raise KeyboardInterrupt
 
     argv = ["ask", "--questions", _questions(tmp_path, 1), "--background"]
-    assert run(scripted(handler), *argv)[0] == 130
+    assert run_cli(scripted_client(handler), *argv)[0] == 130
 
 
 def _answering(*answers: dict[str, Any]) -> DocragClient:
-    return scripted(lambda _: httpx.Response(200, json={"answers": list(answers)}))
+    return scripted_client(lambda _: httpx.Response(200, json={"answers": list(answers)}))
 
 
 def test_a_question_file_is_written_as_markdown(tmp_path: Path) -> None:
     failed = {"question": "q3?", "answer": None, "error": "the model failed"}
     client = _answering(_answer("q1?"), _answer("q2?", truncated=True), failed)
     argv = ["ask", "--questions", _questions(tmp_path, 3), "--format", "markdown"]
-    code, out = run(client, *argv)
+    code, out = run_cli(client, *argv)
     assert code == 1  # q3 failed
     lines = out.splitlines()
     assert "## 1. q1?" in lines and "## 2. q2?" in lines and "## 3. q3?" in lines
@@ -384,7 +376,7 @@ def test_a_question_file_says_how_each_answer_was_grounded(tmp_path: Path) -> No
         _answer("q3?", truncated=True),
         _answer("q4?"),
     )
-    code, out = run(client, "ask", "--questions", _questions(tmp_path, 4))
+    code, out = run_cli(client, "ask", "--questions", _questions(tmp_path, 4))
     assert code == 0
     first, second, third, fourth = out.strip().split("\n\n")
     assert "   (answered without citing its sources" in first
@@ -413,19 +405,19 @@ def test_a_restore_that_left_documents_out_fails_and_names_them() -> None:
         "missing_originals": ["old.pdf"],
         "rejected": [],
     }
-    client = scripted(lambda _: httpx.Response(200, json=report))
-    code, out = run(client, "backup", "restore", "b.zip")
+    client = scripted_client(lambda _: httpx.Response(200, json=report))
+    code, out = run_cli(client, "backup", "restore", "b.zip")
     assert code == 1
     assert "no original kept: old.pdf" in out and "deferred: b.md" in out
-    code, out = run(client, "backup", "restore", "b.zip", "--json")
+    code, out = run_cli(client, "backup", "restore", "b.zip", "--json")
     assert code == 1 and json.loads(out) == report
 
 
 def test_a_restore_that_only_lacks_an_original_is_no_failure() -> None:
     # As `docrag import` and the server's own background restore count it.
     report = {"jobs": [], "skipped": ["a.md"], "deferred": [], "missing_originals": ["old.pdf"]}
-    client = scripted(lambda _: httpx.Response(200, json=report))
-    assert run(client, "backup", "restore", "b.zip")[0] == 0
+    client = scripted_client(lambda _: httpx.Response(200, json=report))
+    assert run_cli(client, "backup", "restore", "b.zip")[0] == 0
 
 
 # ---- --json: one value on stdout, notes on stderr -----------------------------------------
@@ -433,8 +425,8 @@ def test_a_restore_that_only_lacks_an_original_is_no_failure() -> None:
 
 def test_extract_json_writes_json() -> None:
     job = {"extraction_id": "x", "state": "done", "fields": ["v"], "rows": []}
-    client = scripted(lambda _: httpx.Response(200, json=job))
-    code, out = run(client, "extract", "--field", "v", "--doc", "a.md", "--json")
+    client = scripted_client(lambda _: httpx.Response(200, json=job))
+    code, out = run_cli(client, "extract", "--field", "v", "--doc", "a.md", "--json")
     assert code == 0 and json.loads(out) == job
 
 
@@ -450,7 +442,7 @@ def test_check_repair_json_is_the_report_alone(capsys: pytest.CaptureFixture[str
             return httpx.Response(200, json=repaired)
         return httpx.Response(200, json={"documents": 1, "problems": 0})
 
-    code, out = run(scripted(handler), "check", "--repair", "originals", "--json")
+    code, out = run_cli(scripted_client(handler), "check", "--repair", "originals", "--json")
     assert code == 0 and json.loads(out) == {"documents": 1, "problems": 0}
     said = capsys.readouterr().err
     assert all(name in said for name in ("x.pdf", "y.pdf", "z.pdf", "w.pdf"))
@@ -464,10 +456,10 @@ def test_deleting_a_share_and_rating_write_json() -> None:
             return httpx.Response(201, json={"id": "f1"})
         return httpx.Response(200, json={"question": "q", "answer": "a"})
 
-    client = scripted(handler)
-    code, out = run(client, "shares", "delete", "s1", "--json")
+    client = scripted_client(handler)
+    code, out = run_cli(client, "shares", "delete", "s1", "--json")
     assert code == 0 and json.loads(out) == {"deleted": "s1"}
-    code, out = run(client, "feedback", "rate", "t1", "up", "--json")
+    code, out = run_cli(client, "feedback", "rate", "t1", "up", "--json")
     assert code == 0 and json.loads(out) == {"id": "f1"}
 
 
@@ -480,7 +472,7 @@ def test_sync_json_is_one_object(
     (folder / "b.txt").write_text("Intro\nbeta")
     (folder / "old" / "a.txt").write_text("Intro\nanother alpha")
 
-    code, out = run(server, "sync", str(folder), "--json")
+    code, out = run_cli(server, "sync", str(folder), "--json")
     first = json.loads(out)
     assert code == 0
     assert (first["sent"], first["unchanged"], first["deleted"], first["gone"]) == (2, 0, [], [])
@@ -492,11 +484,11 @@ def test_sync_json_is_one_object(
 
     (folder / "b.txt").unlink()
     (folder / "a.txt").write_text("Intro\nalpha changed")
-    code, out = run(server, "sync", str(folder), "--dry-run", "--delete", "--json")
+    code, out = run_cli(server, "sync", str(folder), "--dry-run", "--delete", "--json")
     planned = json.loads(out)
     assert code == 0 and planned["dry_run"] is True
     assert planned["to_send"] == [str(folder / "a.txt")] and planned["to_delete"] == ["b.txt"]
-    code, out = run(server, "sync", str(folder), "--delete", "--json")
+    code, out = run_cli(server, "sync", str(folder), "--delete", "--json")
     second = json.loads(out)
     assert code == 0 and (second["sent"], second["deleted"]) == (1, ["b.txt"])
     assert "deleted b.txt" in capsys.readouterr().err
@@ -504,7 +496,7 @@ def test_sync_json_is_one_object(
     # An empty folder looks like an unmounted share: the reason is in the object too.
     for path in (folder / "a.txt", folder / "old" / "a.txt"):
         path.unlink()
-    code, out = run(server, "sync", str(folder), "--delete", "--json")
+    code, out = run_cli(server, "sync", str(folder), "--delete", "--json")
     stood_down = json.loads(out)
     assert code == 1 and stood_down["deleted"] == [] and stood_down["gone"] == ["a.txt"]
     assert "nothing deleted" in stood_down["note"]
@@ -519,14 +511,14 @@ def test_sync_json_names_a_document_it_could_not_delete(
     folder.mkdir()
     for name in ("a.txt", "b.txt"):
         (folder / name).write_text(f"Intro\n{name}")
-    assert run(server, "sync", str(folder))[0] == 0
+    assert run_cli(server, "sync", str(folder))[0] == 0
     (folder / "b.txt").unlink()
 
     def refuse(name: str) -> None:
         raise DocragError("busy", 409)
 
     monkeypatch.setattr(server, "delete", refuse)
-    code, out = run(server, "sync", str(folder), "--delete", "--json")
+    code, out = run_cli(server, "sync", str(folder), "--delete", "--json")
     report = json.loads(out)
     assert code == 1 and report["deleted"] == []
     assert report["failed"] == [{"filename": "b.txt", "error": "delete: busy"}]
@@ -541,7 +533,7 @@ def test_a_file_that_isnt_utf8_is_named(
 ) -> None:
     path = tmp_path / "latin1.txt"
     path.write_bytes("Überstunden?\n".encode("latin-1"))
-    code, out = run(scripted(lambda _: httpx.Response(500)), *argv, str(path))
+    code, out = run_cli(scripted_client(lambda _: httpx.Response(500)), *argv, str(path))
     assert (code, out) == (1, "")
     said = capsys.readouterr().err
     assert str(path) in said and "UTF-8" in said
@@ -551,7 +543,7 @@ def test_text_from_stdin_that_isnt_utf8_is_an_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"\xdcber\n"), encoding="utf-8"))
-    code, _ = run(scripted(lambda _: httpx.Response(500)), "verify", "-")
+    code, _ = run_cli(scripted_client(lambda _: httpx.Response(500)), "verify", "-")
     assert code == 1 and "UTF-8" in capsys.readouterr().err
 
 
@@ -643,14 +635,14 @@ def test_reindex_stale_names_the_documents_it_has_no_original_of(
         "no_original": ["leave.md", "old.pdf"],
         "originals_outdated": ["rent.md"],
     }
-    client = scripted(lambda _: httpx.Response(202, json=report))
-    code, out = run(client, "reindex", "--stale")
+    client = scripted_client(lambda _: httpx.Response(202, json=report))
+    code, out = run_cli(client, "reindex", "--stale")
     assert code == 1
     assert "no original kept, upload again to re-index: leave.md, old.pdf" in out
     assert "older version, upload the current file again: rent.md" in out
 
     capsys.readouterr()
-    code, out = run(client, "--json", "reindex", "--stale")
+    code, out = run_cli(client, "--json", "reindex", "--stale")
     assert (code, json.loads(out)) == (1, [])
     notes = capsys.readouterr().err
     assert "leave.md, old.pdf" in notes and "1 deferred" in notes
@@ -665,7 +657,7 @@ def _since(
     saved = tmp_path / "last.json"
     saved.write_text(json.dumps(before), encoding="utf-8")
     argv = ["ask", "--questions", _questions(tmp_path, len(now)), "--since", str(saved), *flags]
-    return run(_answering(*now), *argv)
+    return run_cli(_answering(*now), *argv)
 
 
 def _cited(chunk_id: str) -> list[dict[str, Any]]:
@@ -729,8 +721,8 @@ def test_since_refuses_a_file_it_cannot_compare_before_asking(tmp_path: Path) ->
         saved = tmp_path / "bad.json"
         saved.write_text(text, encoding="utf-8")
         argv = ["ask", "--questions", questions, "--since", str(saved)]
-        assert run(scripted(never), *argv)[0] == 1
-    assert run(scripted(never), "ask", "one?", "--since", str(saved))[0] == 2
+        assert run_cli(scripted_client(never), *argv)[0] == 1
+    assert run_cli(scripted_client(never), "ask", "one?", "--since", str(saved))[0] == 2
 
 
 def _mcp(answers: dict[str, Any], sent: list[Any] | None = None, writes: bool = False) -> Any:

@@ -18,6 +18,7 @@ from api.sitemap import SitemapError, listed_urls, select_pages
 from api.startup import watchers
 from api.url_fetch import fetch_document
 from tests.factories import wait_until, with_quick_watching
+from tests.helpers.servers import SITEMAP
 from tests.routes_http.support import hermetic_app, make_settings
 from tests.test_url_fetch import resolver, transport
 
@@ -103,15 +104,6 @@ def test_a_member_that_expands_past_the_limit_is_skipped() -> None:
         assert [job["filename"] for job in body["jobs"]] == ["ok.txt"]
         assert body["skipped"][0]["name"] == "big.txt"
     clear_dependency_caches()
-
-
-SITEMAP = b"""<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://example.com/a.txt</loc></url>
-  <url><loc>https://example.com/b.txt</loc></url>
-  <url><loc>https://elsewhere.com/c.txt</loc></url>
-  <url><loc>https://example.com/a.txt</loc></url>
-</urlset>"""
 
 
 def test_feeds_and_sitemaps_list_their_pages() -> None:

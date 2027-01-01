@@ -7,6 +7,7 @@ import pytest
 
 from api.documents import parse_document_bytes
 from tests.factories import make_test_settings
+from tests.helpers.servers import sitemap_client
 from tests.samples import odf_bytes, ods_row, odt_bytes
 
 BLANK_RUN = '<table:table-cell table:number-columns-repeated="2"/>'
@@ -388,25 +389,6 @@ def test_a_code_cell_holding_a_fence_stays_code() -> None:
     assert "# not a heading" in sections[0].text
 
 
-def _sitemap_app(monkeypatch: pytest.MonkeyPatch, handler: object) -> object:
-    import functools
-
-    from fastapi.testclient import TestClient
-    from qdrant_client import QdrantClient
-
-    from api.dependencies import clear_dependency_caches
-    from api.url_fetch import fetch_document
-    from tests.routes_http.support import hermetic_app, make_settings
-    from tests.test_url_fetch import resolver, transport
-
-    fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
-    clear_dependency_caches()
-    return TestClient(
-        hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
-    )
-
-
 def test_a_second_import_skips_pages_that_did_not_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -446,7 +428,7 @@ def test_a_second_import_skips_pages_that_did_not_change(
 
     from fastapi.testclient import TestClient
 
-    client = _sitemap_app(monkeypatch, handler)
+    client = sitemap_client(monkeypatch, handler)
     assert isinstance(client, TestClient)
     with client:
         # The site's address: its robots.txt names a gzipped sitemap.
@@ -499,7 +481,7 @@ def test_an_import_is_cancelled_before_its_next_page(monkeypatch: pytest.MonkeyP
         release.wait(5)
         return httpx.Response(200, content=b"Intro\npage", headers={"content-type": "text/plain"})
 
-    client = _sitemap_app(monkeypatch, handler)
+    client = sitemap_client(monkeypatch, handler)
     assert isinstance(client, TestClient)
     with client:
         started = client.post(
@@ -536,7 +518,7 @@ def test_the_cli_waits_for_a_sitemap_import(monkeypatch: pytest.MonkeyPatch) -> 
             return httpx.Response(200, content=sitemap, headers={"content-type": "text/xml"})
         return httpx.Response(200, content=b"Intro\npage", headers={"content-type": "text/plain"})
 
-    client = _sitemap_app(monkeypatch, handler)
+    client = sitemap_client(monkeypatch, handler)
     assert isinstance(client, TestClient)
     with client:
         docrag = DocragClient("http://testserver", None, http=client, sleep=time.sleep)

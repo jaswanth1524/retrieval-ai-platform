@@ -7,7 +7,13 @@ from collections.abc import Sequence
 from api.generation import ChatMessage
 from api.settings import AppSettings
 from tests.factories import make_test_settings
-from tests.test_pass17_answers import _Counting, _done, _pipeline, _retrieved, _scored
+from tests.helpers.answers import (
+    CountingGenerator,
+    done_event,
+    one_document_pipeline,
+    retrieved_chunk,
+    scored_chunk,
+)
 from tests.test_pipeline import FakeGenerator
 
 
@@ -15,7 +21,7 @@ def test_a_bracketed_number_that_is_no_source_stays_in_the_answer_and_cites_noth
     from api.citations import cited_numbers, needs_citation_retry
 
     # One source: "[12]" is the document's own reference, quoted.
-    quoted = _pipeline(
+    quoted = one_document_pipeline(
         FakeGenerator("Alpha beta, as shown in [12] and matrix[7]."),
         followups_enabled=False,
         citation_retry_mode="off",
@@ -23,7 +29,7 @@ def test_a_bracketed_number_that_is_no_source_stays_in_the_answer_and_cites_noth
     answer = quoted.answer("alpha")
     assert answer.answer == "Alpha beta, as shown in [12] and matrix[7]."
     assert answer.answer_status == "uncited" and answer.sources == []
-    assert _done(quoted, "alpha beta")["answer"] == answer.answer
+    assert done_event(quoted, "alpha beta")["answer"] == answer.answer
 
     # Such an answer is still one to add citations to; "[0]" names no source either.
     assert needs_citation_retry("Thirty days [7].", 4)
@@ -35,7 +41,7 @@ def test_a_dead_marker_is_backfilled_and_a_zero_marker_supports_nothing() -> Non
     from api.citations import unsupported_claims
     from api.reranking import RerankedChunk
 
-    filled = _pipeline(
+    filled = one_document_pipeline(
         FakeGenerator("Alpha beta is the intro [9]."),
         followups_enabled=False,
         citation_retry_mode="backfill",
@@ -54,13 +60,13 @@ def test_a_dead_marker_is_backfilled_and_a_zero_marker_supports_nothing() -> Non
 def test_regenerate_replaces_the_reply_kept_for_its_prompt() -> None:
     from api.corpus import bump_corpus_generation
 
-    class _Changing(_Counting):
+    class _Changing(CountingGenerator):
         def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
             self.calls += 1
             return f"Alpha is documented, take {self.calls} [1]."
 
     generator = _Changing("")
-    pipeline = _pipeline(generator, followups_enabled=False, prompt_cache_size=8)
+    pipeline = one_document_pipeline(generator, followups_enabled=False, prompt_cache_size=8)
     first = pipeline.answer("alpha")
     regenerated = pipeline.answer("alpha", use_cache=False)
     assert regenerated.answer != first.answer and not regenerated.prompt_cached
@@ -78,8 +84,12 @@ def test_explain_judges_a_file_by_the_passage_that_got_furthest() -> None:
 
     settings = make_test_settings(rerank_min_score=0.3, rerank_top_k=2, rerank_candidates=3)
     # b.md's first fused passage scores under the bar; its second is returned.
-    fused = [_retrieved("b1", "b.md"), _retrieved("a1"), _retrieved("b2", "b.md")]
-    scored = [_scored("a1", 0.9), _scored("b2", 0.7, "b.md"), _scored("b1", 0.1, "b.md")]
+    fused = [retrieved_chunk("b1", "b.md"), retrieved_chunk("a1"), retrieved_chunk("b2", "b.md")]
+    scored = [
+        scored_chunk("a1", 0.9),
+        scored_chunk("b2", 0.7, "b.md"),
+        scored_chunk("b1", 0.1, "b.md"),
+    ]
     phase = RetrievalPhase(
         context_chunks=scored[:2],
         fused_candidates=fused,
@@ -189,7 +199,9 @@ def test_only_a_questions_answer_can_be_continued_and_a_continuation_is_not_logg
         def add(self, trace) -> None:  # type: ignore[no-untyped-def]
             self.traces.append(trace)
 
-    pipeline = _pipeline(_Truncating("Alpha is documented [1] and"), followups_enabled=False)
+    pipeline = one_document_pipeline(
+        _Truncating("Alpha is documented [1] and"), followups_enabled=False
+    )
     traces = _Traces()
     pipeline._trace_store = traces  # type: ignore[assignment]
     answer = pipeline.answer("alpha")

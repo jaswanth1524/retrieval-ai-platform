@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
 
 from qdrant_client import QdrantClient
 
 from api.answer_cache import AnswerCache
 from api.generation import ChatMessage
 from api.llm import GenerationError
-from api.pipeline import IngestService, RagPipeline
-from api.repository import VectorRepository
+from api.pipeline import IngestService
 from api.settings import AppSettings
 from tests.factories import make_test_settings
+from tests.helpers.answers import (
+    CountingGenerator,
+    done_event,
+    one_document_pipeline,
+    retrieved_chunk,
+    scored_chunk,
+    sse_events,
+)
 from tests.test_pipeline import (
     FakeGenerator,
-    FakeReranker,
     StaticEmbeddingProvider,
     make_embedding,
-    make_settings,
 )
 
 
@@ -32,33 +36,12 @@ class _FollowupsFail(FakeGenerator):
         return super().complete(messages, settings)
 
 
-def _pipeline(generator: FakeGenerator, **overrides: object) -> RagPipeline:
-    settings = make_settings(**{"followups_enabled": True, **overrides})
-    repository = VectorRepository(QdrantClient(":memory:"))
-    IngestService(repository, StaticEmbeddingProvider([make_embedding(1.0)]), settings).ingest(
-        "guide.txt", b"Intro\nalpha beta"
-    )
-    return RagPipeline(
-        repository=repository,
-        embedding_provider=StaticEmbeddingProvider([make_embedding(1.0)]),
-        reranker=FakeReranker(),
-        generator=generator,
-        settings=settings,
-        answer_cache=AnswerCache(max_entries=8, ttl_seconds=60),
-    )
-
-
-def _done(pipeline: RagPipeline, question: str) -> dict[str, object]:
-    events = list(pipeline.answer_stream(question))
-    return dict(next(event for event in events if event["type"] == "done"))
-
-
 def test_a_streamed_answer_whose_followups_failed_is_not_kept_like_the_sync_one() -> None:
-    streamed = _pipeline(_FollowupsFail("Alpha is documented [1]."))
-    assert not _done(streamed, "alpha").get("cached")
-    assert not _done(streamed, "alpha").get("cached")
+    streamed = one_document_pipeline(_FollowupsFail("Alpha is documented [1]."))
+    assert not done_event(streamed, "alpha").get("cached")
+    assert not done_event(streamed, "alpha").get("cached")
 
-    synced = _pipeline(_FollowupsFail("Alpha is documented [1]."))
+    synced = one_document_pipeline(_FollowupsFail("Alpha is documented [1]."))
     assert not synced.answer("alpha").cached
     assert not synced.answer("alpha").cached
 
@@ -88,7 +71,7 @@ def test_a_sync_answer_stops_before_generation_when_the_client_has_gone() -> Non
             calls.append("complete")
             return super().complete(messages, settings)
 
-    pipeline = _pipeline(_Counting("Alpha is documented [1]."))
+    pipeline = one_document_pipeline(_Counting("Alpha is documented [1]."))
     import pytest
 
     with pytest.raises(QuestionAbandoned):
@@ -179,7 +162,7 @@ class _CountsCondense(FakeGenerator):
 
 def test_a_follow_up_asked_again_reuses_its_rewrite_unless_regenerated() -> None:
     generator = _CountsCondense("Alpha is documented [1].")
-    pipeline = _pipeline(generator, followups_enabled=False)
+    pipeline = one_document_pipeline(generator, followups_enabled=False)
     history: list[ChatMessage] = [
         {"role": "user", "content": "Tell me about alpha beta"},
         {"role": "assistant", "content": "Alpha beta is described in the guide."},
@@ -196,36 +179,24 @@ def test_a_follow_up_asked_again_reuses_its_rewrite_unless_regenerated() -> None
 
 
 def test_citing_sentences_no_source_supports_are_counted_in_both_modes() -> None:
-    unsupported = _pipeline(
+    unsupported = one_document_pipeline(
         FakeGenerator("Gamma delta epsilon zeta apply here [1]."), followups_enabled=False
     )
     assert unsupported.answer("alpha").unsupported_claims == 1
-    assert _done(unsupported, "alpha beta")["unsupported_claims"] == 1
+    assert done_event(unsupported, "alpha beta")["unsupported_claims"] == 1
 
-    supported = _pipeline(FakeGenerator("Alpha beta is the intro [1]."), followups_enabled=False)
+    supported = one_document_pipeline(
+        FakeGenerator("Alpha beta is the intro [1]."), followups_enabled=False
+    )
     assert supported.answer("alpha").unsupported_claims == 0
-    assert _done(supported, "alpha beta").get("unsupported_claims", 0) == 0
-
-
-class _Counting(FakeGenerator):
-    def __init__(self, answer: str) -> None:
-        super().__init__(answer)
-        self.calls = 0
-
-    def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        self.calls += 1
-        return super().complete(messages, settings)
-
-    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings):  # type: ignore[no-untyped-def]
-        self.calls += 1
-        yield from super().stream(messages, settings)
+    assert done_event(supported, "alpha beta").get("unsupported_claims", 0) == 0
 
 
 def test_the_prompt_cache_saves_the_call_when_retrieval_finds_the_same_passages() -> None:
     from api.corpus import bump_corpus_generation
 
-    generator = _Counting("Alpha is documented [1].")
-    pipeline = _pipeline(generator, followups_enabled=False, prompt_cache_size=8)
+    generator = CountingGenerator("Alpha is documented [1].")
+    pipeline = one_document_pipeline(generator, followups_enabled=False, prompt_cache_size=8)
     first = pipeline.answer("alpha")
     assert generator.calls == 1 and not first.prompt_cached
 
@@ -261,14 +232,14 @@ def test_a_cut_off_reply_is_not_kept_by_the_prompt_cache() -> None:
     from api.corpus import bump_corpus_generation
     from api.llm import reset_finish_reason
 
-    class _Cut(_Counting):
+    class _Cut(CountingGenerator):
         def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
             answer = super().complete(messages, settings)
             reset_finish_reason("length")
             return answer
 
     generator = _Cut("Alpha is documented [1] and")
-    pipeline = _pipeline(generator, followups_enabled=False, prompt_cache_size=8)
+    pipeline = one_document_pipeline(generator, followups_enabled=False, prompt_cache_size=8)
     pipeline.answer("alpha")
     bump_corpus_generation()
     assert not pipeline.answer("alpha").prompt_cached
@@ -306,14 +277,6 @@ def test_a_prompt_the_provider_read_far_less_of_is_flagged_and_not_cached() -> N
     assert not was_prompt_cut()
 
 
-def _sse_events(text: str) -> list[dict[str, object]]:
-    import json
-
-    return [
-        json.loads(line[len("data: ") :]) for line in text.splitlines() if line.startswith("data: ")
-    ]
-
-
 def test_a_cut_off_answer_is_continued_with_citations_over_the_whole_text() -> None:
     from fastapi.testclient import TestClient
 
@@ -344,13 +307,13 @@ def test_a_cut_off_answer_is_continued_with_citations_over_the_whole_text() -> N
     app.dependency_overrides[get_generator] = lambda: generator
     with TestClient(app) as client:
         assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
-        first = _sse_events(client.post("/questions/stream", json={"question": "alpha?"}).text)
+        first = sse_events(client.post("/questions/stream", json={"question": "alpha?"}).text)
         done = next(e for e in first if e["type"] == "done")
         assert done["truncated"] is True
 
         refused = client.post("/questions/continue", json={"trace_id": "nope"})
         assert refused.status_code == 404
-        rest = _sse_events(
+        rest = sse_events(
             client.post("/questions/continue", json={"trace_id": done["trace_id"]}).text
         )
         finished = next(e for e in rest if e["type"] == "done")
@@ -405,25 +368,13 @@ def test_a_prefilled_continuation_is_joined_as_written() -> None:
     assert join_continuation("business class", "is allowed") == "business class is allowed"
 
 
-def _retrieved(chunk_id: str, filename: str = "a.md") -> Any:
-    from api.retrieval import RetrievedChunk
-
-    return RetrievedChunk(f"p-{chunk_id}", filename, 1, "S", chunk_id, chunk_id, 0.5)
-
-
-def _scored(chunk_id: str, score: float, filename: str = "a.md") -> Any:
-    from api.reranking import RerankedChunk
-
-    return RerankedChunk(f"p-{chunk_id}", filename, 1, "S", chunk_id, chunk_id, 0.5, score)
-
-
 def test_a_search_explains_where_an_expected_passage_was_lost() -> None:
     from api.explain import explain
     from api.pipeline import RetrievalPhase
 
     settings = make_test_settings(rerank_min_score=0.3, rerank_top_k=1, rerank_candidates=3)
-    fused = [_retrieved(c) for c in ("c1", "c2", "c3", "c4", "c5")]
-    scored = [_scored("c1", 0.9), _scored("c2", 0.6), _scored("c3", 0.1)]
+    fused = [retrieved_chunk(c) for c in ("c1", "c2", "c3", "c4", "c5")]
+    scored = [scored_chunk("c1", 0.9), scored_chunk("c2", 0.6), scored_chunk("c3", 0.1)]
     phase = RetrievalPhase(
         context_chunks=[scored[0]],
         fused_candidates=fused,

@@ -7,8 +7,11 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from api.scheduled_backup import ScheduledBackup
+from tests.helpers.backup_admin import (
+    Clock,  # noqa: F401 - the fixture
+    admin,  # noqa: F401 - the fixture
+)
 from tests.routes_http.support import upload_and_wait, wait_for_job
-from tests.test_pass15_admin import Clock, admin  # noqa: F401 - the fixture
 
 Admin = tuple[TestClient, ScheduledBackup, Clock, Path]
 

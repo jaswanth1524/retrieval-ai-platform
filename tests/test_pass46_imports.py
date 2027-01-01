@@ -21,8 +21,8 @@ from api.documents import parse_document_bytes
 from api.ingest_jobs import ingest_error_type, job_error_message
 from api.routes import documents_url
 from tests.factories import wait_until
+from tests.helpers.servers import sitemap_client
 from tests.routes_http.support import FakeInactiveRpcError, wait_for_job
-from tests.test_pass16_ingest import _sitemap_app
 from tests.test_url_fetch import fetch, ok
 
 Pages = dict[str, tuple[bytes, dict[str, str]]]
@@ -43,7 +43,7 @@ def _site(monkeypatch: pytest.MonkeyPatch, pages: Pages) -> TestClient:
         body, headers = pages[request.url.path]
         return httpx.Response(200, content=body, headers=headers)
 
-    client = _sitemap_app(monkeypatch, handler)
+    client = sitemap_client(monkeypatch, handler)
     assert isinstance(client, TestClient)
     # A failed job's retry fetches from its own module.
     monkeypatch.setattr("api.routes.documents_jobs.fetch_document", documents_url.fetch_document)
@@ -298,7 +298,7 @@ def test_a_sitemap_added_to_a_folder_again_leaves_its_unchanged_pages(
             return httpx.Response(304)
         return httpx.Response(200, content=b"Intro\nhours", headers={**TEXT, "etag": '"v1"'})
 
-    client = _sitemap_app(monkeypatch, handler)
+    client = sitemap_client(monkeypatch, handler)
     assert isinstance(client, TestClient)
     with client:
         assert _import(client, folder="site")["queued"] == 2

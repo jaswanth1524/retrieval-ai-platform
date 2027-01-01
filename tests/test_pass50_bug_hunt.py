@@ -46,19 +46,19 @@ from api.whole_text import loads_whole
 from cli.__main__ import cmd_glossary, main
 from cli.client import DocragClient
 from tests.factories import make_test_settings
-from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
-from tests.samples import odf_bytes
-from tests.test_pass42_s3 import Bucket, _source
-from tests.test_pass49_question_calculations import (
+from tests.helpers.calculations import (
     ANSWER,
     PLAN,
     QUESTION,
     SALES,
     PlanningGenerator,
-    _ask,
-    _asking,
-    _events,
+    ask_about_sales,
+    asking,
+    stream_events,
 )
+from tests.helpers.s3 import Bucket, bucket_source
+from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
+from tests.samples import odf_bytes
 
 HALF = "\ud83d"  # half an emoji: what a cut by length leaves
 
@@ -226,10 +226,10 @@ def test_half_an_emoji_written_as_an_escape_in_a_calculation(tmp_path: Path, fie
         plan["filters"][0].update({"test": "not_equals", field: "x\ud83d"})
     else:
         plan[field] = "x\ud83d"
-    with _asking(tmp_path, PlanningGenerator(plan), answer_cache_size=0) as client:
+    with asking(tmp_path, PlanningGenerator(plan), answer_cache_size=0) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
-        _ask(client)
-        assert [e["type"] for e in _events(client) if e["type"] != "stage"][-1] == "done"
+        ask_about_sales(client)
+        assert [e["type"] for e in stream_events(client) if e["type"] != "stage"][-1] == "done"
 
 
 def test_an_object_whose_listed_size_is_not_a_number_is_still_read() -> None:
@@ -242,7 +242,7 @@ def test_an_object_whose_listed_size_is_not_a_number_is_still_read() -> None:
         content = answered.content.replace(b"<Size>3<", b"<Size>unknown<")
         return httpx.Response(answered.status_code, content=content)
 
-    source = _source(odd)  # type: ignore[arg-type]
+    source = bucket_source(odd)  # type: ignore[arg-type]
     scan = source.scan(40, PathFilter((), ()), keep_paths=True)
     assert sorted(scan.files) == ["a.md", "b.md"] and not scan.incomplete
     assert source.read(scan.files["a.md"], 40) == b"# A"
@@ -287,12 +287,12 @@ async def test_an_agent_can_recheck_a_calculated_answer(tmp_path: Path, whole: b
     from cli.mcp_server import build_server
     from tests.test_mcp_server import text_of
 
-    with _asking(tmp_path, PlanningGenerator(), answer_cache_size=0) as client:
+    with asking(tmp_path, PlanningGenerator(), answer_cache_size=0) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
         server = build_server(lambda: DocragClient("http://testserver", http=client))
         shown = text_of(await server.call_tool("ask", {"question": QUESTION}))
         (line,) = [each for each in shown.splitlines() if "calculation: {" in each]
-        source = _ask(client)["sources"][0]
+        source = ask_about_sales(client)["sources"][0]
         query = source["calculation"] if whole else json.loads(line.split("calculation: ", 1)[1])
         cited = {key: source[key] for key in ("source_number", "filename", "chunk_id")}
         arguments = {"answer": ANSWER, "sources": [{**cited, "calculation": query}]}
@@ -312,9 +312,9 @@ async def test_an_answer_shared_over_mcp_keeps_its_calculation(
     from tests.test_mcp_server import text_of
 
     settings = {"answer_cache_size": 0, "shares_enabled": True}
-    with _asking(tmp_path, PlanningGenerator(), **settings) as client:
+    with asking(tmp_path, PlanningGenerator(), **settings) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
-        answered = _ask(client)
+        answered = ask_about_sales(client)
         server = build_server(
             lambda: DocragClient("http://testserver", http=client), allow_writes=True
         )
@@ -359,7 +359,7 @@ def test_a_calculated_answer_that_is_continued_keeps_its_calculation(tmp_path: P
         (done,) = [event for event in events if event["type"] == "done"]
         return dict(done)
 
-    with _asking(tmp_path, _CutOff(), answer_cache_size=0, auto_continue_max=0) as client:
+    with asking(tmp_path, _CutOff(), answer_cache_size=0, auto_continue_max=0) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
         first = done_of(client.post("/questions/stream", json={"question": QUESTION}).text)
         assert first["truncated"]
@@ -420,9 +420,9 @@ def test_a_claim_resting_on_the_calculation_is_supported(
     """The check read the passage's rows alone, so a right answer that said where its
     figure came from was marked as resting on nothing."""
 
-    with _asking(tmp_path, PlanningGenerator(answer=answer), citation_retry_enabled=False) as made:
+    with asking(tmp_path, PlanningGenerator(answer=answer), citation_retry_enabled=False) as made:
         assert upload_and_wait(made, "sales.csv", SALES)["state"] == "done"
-        assert _ask(made)["unsupported_claims"] == unsupported
+        assert ask_about_sales(made)["unsupported_claims"] == unsupported
 
 
 def test_a_new_key_is_printed_as_json_when_asked() -> None:

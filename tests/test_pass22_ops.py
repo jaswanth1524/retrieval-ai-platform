@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.test_pass15_admin import admin  # noqa: F401 - the fixture
+from tests.helpers.backup_admin import admin  # noqa: F401 - the fixture
 
 
 def test_an_export_that_cant_open_its_scratch_file_lets_go_of_the_lock(
@@ -16,12 +16,12 @@ def test_an_export_that_cant_open_its_scratch_file_lets_go_of_the_lock(
 ) -> None:
     import api.routes.backup as backup_routes
     import api.routes.migrate as migrate_routes
-    from tests.test_pass18_migrate import _server
+    from tests.helpers.servers import running_server
 
     def unwritable(directory: Path | None) -> Path:
         raise OSError(28, "No space left on device")
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
         monkeypatch.setattr(migrate_routes, "_scratch_file", unwritable)
         with pytest.raises(OSError):
             client.get("/admin/migrate/export")
@@ -290,10 +290,10 @@ def test_migrate_verify_reads_a_bundle_through_and_finds_damage(
     import json
 
     from cli.admin_commands import verify_bundle
+    from tests.helpers.servers import running_server
     from tests.routes_http.support import upload_and_wait
-    from tests.test_pass18_migrate import _server
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
         upload_and_wait(client, "a.txt", b"Intro\nalpha beta gamma")
         bundle = tmp_path / "server.zip"
         bundle.write_bytes(client.get("/admin/migrate/export").content)

@@ -6,10 +6,9 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
-from qdrant_client import QdrantClient, models
+from qdrant_client import QdrantClient
 
 from api.answer_cache import answer_cache_key
-from api.embeddings import EmbeddedText
 from api.ingest_service import IngestService
 from api.llm import ChatMessage, GenerationError
 from api.multi_hop import entity_bridge_query, model_bridge_query
@@ -19,6 +18,7 @@ from api.reranking import RerankedChunk
 from api.settings import AppSettings
 from eval.harness import settings_fingerprint
 from tests.factories import in_memory_qdrant, make_test_settings
+from tests.helpers.second_search import OneVectorEmbedder
 
 QUESTION = "Who leads the team that runs Project Kestrel?"
 PROJECT = (
@@ -120,16 +120,6 @@ def test_the_model_bridge_reads_one_query_or_none(
     assert model_bridge_query(QUESTION, [], generator, settings) is None
 
 
-class _Embedder:
-    def embed_texts(self, texts: Sequence[str]) -> list[EmbeddedText]:
-        return [
-            EmbeddedText(
-                dense=[1.0, 0.0, 0.0], sparse=models.SparseVector(indices=[1], values=[1.0])
-            )
-            for _ in texts
-        ]
-
-
 class _TeamReranker:
     """The team's passage scores only once the query names the team."""
 
@@ -147,7 +137,7 @@ def _pipeline(generator: _Generator, **settings: Any) -> RagPipeline:
         **settings,
     )
     repository = VectorRepository(QdrantClient(":memory:"))
-    ingest = IngestService(repository, _Embedder(), config)
+    ingest = IngestService(repository, OneVectorEmbedder(), config)
     ingest.ingest(
         "projects.md",
         b"# Projects\nProject Kestrel is the new data warehouse. It is run by the data "
@@ -159,7 +149,7 @@ def _pipeline(generator: _Generator, **settings: Any) -> RagPipeline:
     )
     return RagPipeline(
         repository=repository,
-        embedding_provider=_Embedder(),
+        embedding_provider=OneVectorEmbedder(),
         reranker=_TeamReranker(),
         generator=generator,
         settings=config,

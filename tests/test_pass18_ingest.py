@@ -17,32 +17,15 @@ from qdrant_client import QdrantClient
 from api.dependencies import clear_dependency_caches
 from api.url_fetch import fetch_document
 from tests.factories import make_test_settings
+from tests.helpers.files import backup_zip, zip_of
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
 from tests.test_url_fetch import resolver, transport
-
-
-def _zip(files: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
-
-
-def _backup(names: list[str]) -> bytes:
-    manifest = {
-        "manifest_version": 1,
-        "documents": [{"filename": n, "original": f"originals/{n}", "tags": []} for n in names],
-    }
-    files = {"manifest.json": json.dumps(manifest).encode()}
-    files.update({f"originals/{n}": f"Intro\ntext of {n}".encode() for n in names})
-    return _zip(files)
 
 
 def test_a_zips_directory_is_sized_before_it_is_read() -> None:
     from api.zip_safety import central_directory, too_many_entries
 
-    small = io.BytesIO(_zip({f"f{i}.txt": b"" for i in range(40)}))
+    small = io.BytesIO(zip_of({f"f{i}.txt": b"" for i in range(40)}))
     entries, size = central_directory(small) or (0, 0)
     assert entries == 40 and size > 40 * 46 and small.tell() == 0
     assert not too_many_entries(small, 40) and too_many_entries(small, 39)
@@ -60,7 +43,7 @@ def test_a_backup_this_server_wrote_restores_past_the_upload_entry_cap(
     import api.restore as restore
 
     monkeypatch.setattr(restore, "MAX_MEMBERS", 3)
-    backup = _backup([f"d{i}.txt" for i in range(6)])
+    backup = backup_zip([f"d{i}.txt" for i in range(6)])
 
     uploaded = restore.verify_backup(io.BytesIO(backup), 1 << 20)
     assert not uploaded.ok and "more than 3 entries" in uploaded.problems[0]
@@ -104,7 +87,7 @@ def test_a_cancelled_restore_queues_nothing_more_and_leaves_the_feedback() -> No
         return {"job_id": name}
 
     outcome = restore.restore_backup(
-        io.BytesIO(_backup(["a.txt", "b.txt", "c.txt"])),
+        io.BytesIO(backup_zip(["a.txt", "b.txt", "c.txt"])),
         existing_filenames=set(),
         max_original_bytes=1 << 20,
         has_room=lambda size: True,
@@ -119,13 +102,13 @@ def test_an_archive_listing_far_more_entries_than_documents_is_refused_unread() 
     clear_dependency_caches()
     app = hermetic_app(make_settings(max_archive_members=2), QdrantClient(":memory:"))
     with TestClient(app) as client:
-        huge = _zip({f"__MACOSX/f{i}": b"" for i in range(60)})
+        huge = zip_of({f"__MACOSX/f{i}": b"" for i in range(60)})
         refused = client.post(
             "/documents/archive", files={"file": ("huge.zip", huge, "application/zip")}
         )
         assert refused.status_code == 400 and "MAX_ARCHIVE_MEMBERS" in refused.json()["detail"]
         # A Finder zip (an entry of metadata per file) is still taken.
-        finder = _zip({"a.txt": b"Intro\nalpha", "__MACOSX/._a.txt": b"x", "docs/": b""})
+        finder = zip_of({"a.txt": b"Intro\nalpha", "__MACOSX/._a.txt": b"x", "docs/": b""})
         taken = client.post(
             "/documents/archive", files={"file": ("ok.zip", finder, "application/zip")}
         )
@@ -263,7 +246,7 @@ def test_a_background_restore_the_index_refuses_leaves_no_spooled_file(
         monkeypatch.setattr("api.repository.VectorRepository.ensure_writable", refuse)
         refused = client.post(
             "/import",
-            files={"file": ("backup.zip", _backup(["a.txt"]), "application/zip")},
+            files={"file": ("backup.zip", backup_zip(["a.txt"]), "application/zip")},
             data={"background": "true"},
         )
         assert refused.status_code == 409

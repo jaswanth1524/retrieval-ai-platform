@@ -21,6 +21,7 @@ from api.model_health import ModelHealth
 from api.startup.warmup import start_llm_preload
 from eval import bench
 from tests.factories import make_test_settings
+from tests.helpers.bench import stream_transport
 
 
 class LengthEmbedder:
@@ -350,19 +351,6 @@ def test_vectors_on_disk_is_applied_in_place_only_when_it_differs() -> None:
     ensure_vectors_on_disk(client, plain, info(True, plain))
     sent = client.update_collection.call_args.kwargs["vectors_config"]
     assert sent[plain.qdrant_dense_vector_name].on_disk is False
-
-
-def stream_transport(seen: list[dict[str, Any]]) -> httpx.MockTransport:
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append({"headers": dict(request.headers), "body": json.loads(request.content)})
-        frames = [
-            {"type": "delta", "text": "Hi"},
-            {"type": "done", "timings": {"rerank_ms": 100 + len(seen), "total_ms": 300}},
-        ]
-        body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
-        return httpx.Response(200, text=body)
-
-    return httpx.MockTransport(handler)
 
 
 def test_bench_main_reports_stages_and_memory(

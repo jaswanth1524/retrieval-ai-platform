@@ -111,10 +111,10 @@ def test_failed_follow_ups_keep_the_answer_out_of_the_cache() -> None:
     from api.llm import begin_usage, was_degraded
     from api.prompting import generate_followups
     from tests.factories import make_test_settings
-    from tests.test_pass15_answers import _Failing, _scored
+    from tests.helpers.answers import FailingGenerator, scored_file
 
     begin_usage()
     settings = make_test_settings(followups_enabled=True)
-    sources = [_scored("a.txt", 0.9)]
-    assert generate_followups("q", "An answer.", sources, _Failing(), settings) == []
+    sources = [scored_file("a.txt", 0.9)]
+    assert generate_followups("q", "An answer.", sources, FailingGenerator(), settings) == []
     assert was_degraded()

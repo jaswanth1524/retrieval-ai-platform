@@ -17,8 +17,8 @@ from api.generation import generate_followups
 from api.text_language import in_another_language
 from api.verify import MAX_VERIFY_SENTENCES, sentences_of
 from tests.factories import make_test_settings
-from tests.test_pass42_extraction import FIELDS, PASSAGES
-from tests.test_pass46_answers import _chunk
+from tests.helpers.answers import policy_passage
+from tests.helpers.extraction import FIELDS, PASSAGES
 
 # ---- D1: a numbered list ----------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ def test_a_fact_in_a_refusals_words_is_an_answer(answer: str) -> None:
 
 
 def test_added_citations_leave_tables_and_code_whole() -> None:
-    source = _chunk(
+    source = policy_passage(
         "Employees receive paid annual leave of 28 days. Run the docrag ingest command folder. "
         "Leave type and days allowed per calendar year."
     )
@@ -111,7 +111,7 @@ def test_a_padded_table_row_is_read_in_no_time() -> None:
     started = time.perf_counter()
     assert "[1]" in backfill_citations(
         f"a | b\n{row}\nEmployees receive paid annual leave.",
-        [_chunk("Employees receive paid annual leave of 28 days.")],
+        [policy_passage("Employees receive paid annual leave of 28 days.")],
     )
     assert time.perf_counter() - started < 2
 
@@ -150,7 +150,7 @@ def test_a_padded_table_row_is_read_in_no_time() -> None:
     ],
 )
 def test_dates_and_times_are_read_as_written(source: str, answer: str, wrong: int) -> None:
-    assert unsupported_numbers(answer, [_chunk(source)]) == wrong
+    assert unsupported_numbers(answer, [policy_passage(source)]) == wrong
 
 
 # ---- D6: "[2] states that …" --------------------------------------------------------------------
@@ -158,8 +158,8 @@ def test_dates_and_times_are_read_as_written(source: str, answer: str, wrong: in
 
 def test_a_sentence_about_its_source_is_held_to_that_source() -> None:
     chunks = [
-        _chunk("Full-time employees receive 25 days of paid leave."),
-        _chunk("Office parking costs visitors 10 euros a day."),
+        policy_passage("Full-time employees receive 25 days of paid leave."),
+        policy_passage("Office parking costs visitors 10 euros a day."),
     ]
     answer = "Employees receive 25 days of paid leave [1]. [2] states that parking costs 99 euros."
     assert unsupported_numbers(answer, chunks) == 1
@@ -195,7 +195,7 @@ def test_a_reply_padded_with_spaces_is_read_in_no_time() -> None:
 
 
 def test_a_retry_citing_only_sources_there_are_none_of_is_not_kept() -> None:
-    chunks = [_chunk("Office parking costs visitors ten euros.")]
+    chunks = [policy_passage("Office parking costs visitors ten euros.")]
     outcome = finalize_citations(
         [{"role": "user", "content": "q"}],
         "Purple elephants dance across violet meadows.",
@@ -211,7 +211,7 @@ def test_follow_up_questions_in_bold_are_kept() -> None:
     found = generate_followups(
         "How much leave?",
         "28 days [1].",
-        [_chunk("Leave is 28 days.")],
+        [policy_passage("Leave is 28 days.")],
         _Says(raw),  # type: ignore[arg-type]
         make_test_settings(followups_enabled=True),
     )
@@ -237,5 +237,5 @@ def test_a_sentence_in_bold_ends_where_it_ends() -> None:
 def test_polish_and_turkish_answers_are_not_checked_word_for_word(answer: str) -> None:
     source = "Staff get 28 days of leave and it is approved by the manager for all of the teams."
     assert in_another_language(answer, [source])
-    assert unsupported_claims(answer, [_chunk(source)]) == 0
+    assert unsupported_claims(answer, [policy_passage(source)]) == 0
     assert not in_another_language("Staff ask to leave in a week or so on the form.", [source])

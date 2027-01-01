@@ -2,40 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
-from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
-
-from api.dependencies import clear_dependency_caches, get_generator
-from api.settings import AppSettings
-from tests.routes_http.support import hermetic_app, upload_and_wait
-from tests.routes_http.support import make_settings as route_settings
-from tests.test_pass17_answers import _sse_events
-
-_DOC = b"Leave\nStaff take annual leave of 28 days after asking their manager in writing."
-
-
-class _Says:
-    def __init__(self, text: str) -> None:
-        self.text = text
-
-    def complete(self, messages: Sequence[Any], settings: AppSettings) -> str:
-        return self.text
-
-    def stream(self, messages: Sequence[Any], settings: AppSettings) -> Any:
-        yield self.text
-
-
-def _client(text: str, **overrides: Any) -> Any:
-    clear_dependency_caches()
-    app = hermetic_app(
-        route_settings(citation_retry_enabled=False, followups_enabled=False, **overrides),
-        QdrantClient(":memory:"),
-    )
-    app.dependency_overrides[get_generator] = lambda: _Says(text)
-    return TestClient(app)
+from api.dependencies import clear_dependency_caches
+from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
+from tests.routes_http.support import upload_and_wait
 
 
 def test_each_answer_sentence_is_checked_against_the_passages_it_cites() -> None:
@@ -44,14 +15,14 @@ def test_each_answer_sentence_is_checked_against_the_passages_it_cites() -> None
         "Staff take annual leave of 35 days after asking their manager [1]. "
         "The moon orbits the earth every month in silence [1]."
     )
-    with _client(answer) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(answer) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         sync = client.post("/questions", json={"question": "leave?"}).json()
         statuses = [check["status"] for check in sync["verification"]]
         assert statuses == ["supported", "numbers_differ", "unsupported"]
         assert sync["verification"][0]["source_number"] == 1
         assert sync["verification"][1]["missing_numbers"] == ["35"]
-        events = _sse_events(
+        events = sse_events(
             client.post("/questions/stream", json={"question": "leave?", "use_cache": False}).text
         )
         done = next(e for e in events if e["type"] == "done")
@@ -63,16 +34,16 @@ def test_each_answer_sentence_is_checked_against_the_passages_it_cites() -> None
 
 
 def test_the_self_check_can_be_turned_off() -> None:
-    with _client("Staff take annual leave [1].", answer_self_check=False) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client("Staff take annual leave [1].", answer_self_check=False) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         assert client.post("/questions", json={"question": "leave?"}).json()["verification"] is None
     clear_dependency_caches()
 
 
 def test_a_saved_answer_is_rechecked_against_the_documents_as_they_are_now() -> None:
     answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with _client(answer, chunk_size_tokens=200) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(answer, chunk_size_tokens=200) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         asked = client.post("/questions", json={"question": "leave?"}).json()
         sources = [
             {k: s[k] for k in ("source_number", "filename", "chunk_id")} for s in asked["sources"]
@@ -83,7 +54,7 @@ def test_a_saved_answer_is_rechecked_against_the_documents_as_they_are_now() -> 
         assert [s["state"] for s in same["sources"]] == ["unchanged"]
         assert same["still_holds"] is True and same["sentences"][0]["status"] == "supported"
 
-        changed_doc = _DOC.replace(b"28", b"35")
+        changed_doc = LEAVE_DOC.replace(b"28", b"35")
         assert upload_and_wait(client, "leave.txt", changed_doc)["state"] == "done"
         changed = client.post("/questions/recheck", json=body).json()
         assert [s["state"] for s in changed["sources"]] == ["changed"]
@@ -115,7 +86,7 @@ def test_calibrate_reports_and_applies_the_workspaces_suggested_bar(monkeypatch:
         )
 
     monkeypatch.setattr(trace_routes, "score_report", report)
-    with _client("unused") as client:
+    with answering_client("unused") as client:
         dry = client.post("/admin/calibrate", json={})
         assert dry.status_code == 200 and dry.json()["applied"] is False
         assert dry.json()["suggested_min_score"] == 0.35
@@ -148,7 +119,7 @@ def test_docrag_traces_report_apply_calibrates_the_workspace(monkeypatch: Any) -
         "score_report",
         lambda *a, **k: ScoreReport(0.2, [0.0, 1.0], [25], [25], 25, 25, 0.4, "ok", 3),
     )
-    with _client("unused") as client:
+    with answering_client("unused") as client:
         out = io.StringIO()
         code = main(
             ["traces", "report", "--apply"],
@@ -166,8 +137,10 @@ def test_a_file_of_questions_is_answered_in_one_batch(tmp_path: Any) -> None:
     from cli.__main__ import main
     from cli.client import DocragClient
 
-    with _client("Staff take annual leave of 28 days after asking their manager [1].") as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(
+        "Staff take annual leave of 28 days after asking their manager [1]."
+    ) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         answered = client.post(
             "/questions/batch",
             json={"questions": ["leave?", "manager?"], "filenames": ["leave.txt"]},
@@ -204,7 +177,7 @@ def test_a_sitemap_dry_run_lists_its_pages_and_fetches_none(monkeypatch: Any) ->
 
     from api.url_fetch import fetch_document
     from tests.factories import wait_until
-    from tests.test_pass15_sources import SITEMAP
+    from tests.helpers.servers import SITEMAP
     from tests.test_url_fetch import resolver, transport
 
     pages: list[str] = []
@@ -221,7 +194,7 @@ def test_a_sitemap_dry_run_lists_its_pages_and_fetches_none(monkeypatch: Any) ->
 
     fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
     monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
-    with _client("unused", url_ingest_enabled=True) as client:
+    with answering_client("unused", url_ingest_enabled=True) as client:
         body = {"url": "https://example.com/sitemap.xml", "dry_run": True}
         dry = client.post("/documents/from-sitemap", json=body).json()
         assert dry["import_id"] is None and pages == []
@@ -243,9 +216,9 @@ def test_docrag_dedupe_lists_and_deletes_copies() -> None:
     from cli.__main__ import main
     from cli.client import DocragClient
 
-    with _client("unused") as client:
+    with answering_client("unused") as client:
         for name in ("a.txt", "b.txt", "c.txt"):
-            assert upload_and_wait(client, name, _DOC)["state"] == "done"
+            assert upload_and_wait(client, name, LEAVE_DOC)["state"] == "done"
         cli = DocragClient("http://testserver", None, http=client)
         out = io.StringIO()
         assert main(["dedupe"], client=cli, out=out) == 1
@@ -258,9 +231,9 @@ def test_docrag_dedupe_lists_and_deletes_copies() -> None:
 
 
 def test_the_duplicate_report_lists_identical_documents() -> None:
-    with _client("unused") as client:
+    with answering_client("unused") as client:
         for name in ("a.txt", "b.txt"):
-            assert upload_and_wait(client, name, _DOC)["state"] == "done"
+            assert upload_and_wait(client, name, LEAVE_DOC)["state"] == "done"
         assert upload_and_wait(client, "c.txt", b"Other\nsomething else")["state"] == "done"
         report = client.get("/documents/duplicates").json()
         assert report["copies"] == 1

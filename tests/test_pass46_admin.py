@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -21,13 +20,14 @@ from api.routes import migrate as migrate_routes
 from api.scheduled_backup import ScheduledBackup, save_check
 from api.startup import recovery, targets
 from tests.factories import make_test_settings, wait_until
+from tests.helpers.files import backup_of
+from tests.helpers.servers import packed_server, running_server
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
     make_settings,
     upload_and_wait,
 )
-from tests.test_pass18_migrate import _packed, _server
 
 
 def _finished(client: Any, import_id: str) -> dict[str, Any]:
@@ -42,14 +42,16 @@ def _finished(client: Any, import_id: str) -> dict[str, Any]:
 def test_a_move_names_and_counts_the_documents_it_left_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "old")) as old:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "old")) as old:
         upload_and_wait(old, "small.txt", b"Intro\nalpha")
         upload_and_wait(old, "big.txt", b"Intro\n" + b"beta " * 400)
         upload_and_wait(old, "lost.txt", b"Intro\ngamma")
         (tmp_path / "old" / "lost.txt").unlink()
         bundle = old.get("/admin/migrate/export").content
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "new"), max_upload_bytes=1000) as new:
+    with running_server(
+        monkeypatch, raw_document_dir=str(tmp_path / "new"), max_upload_bytes=1000
+    ) as new:
         started = new.post("/admin/migrate/import", files={"file": ("bundle.zip", bundle)})
         status = _finished(new, started.json()["import_id"])
 
@@ -64,8 +66,8 @@ def test_a_move_names_and_counts_the_documents_it_left_out(
 def test_a_move_keeps_the_settings_a_workspace_already_has(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bundle = _packed(tmp_path, monkeypatch)
-    with _server(
+    bundle = packed_server(tmp_path, monkeypatch)
+    with running_server(
         monkeypatch, raw_document_dir=str(tmp_path / "new"), workspaces_enabled=True
     ) as new:
         assert new.post("/workspaces", json={"name": "legal"}).status_code in (200, 201)
@@ -95,7 +97,7 @@ def test_an_interrupted_import_is_kept_while_qdrant_is_down(
     monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
     monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
     monkeypatch.setattr("api.startup.recovery.QDRANT_WAIT_SECONDS", 0.0, raising=False)
-    spool = imports.spool_upload(io.BytesIO(_backup({"a.txt": b"x"})), "docrag-import-", tmp_path)
+    spool = imports.spool_upload(io.BytesIO(backup_of({"a.txt": b"x"})), "docrag-import-", tmp_path)
     record = imports.remember(tmp_path, {"kind": kind, "name": "corpus.zip"}, spool)
 
     assert recovery.resume_imports(settings) == []
@@ -107,20 +109,8 @@ def test_an_interrupted_import_is_kept_while_qdrant_is_down(
 # ---- C3: a drill of a damaged backup ------------------------------------------------------
 
 
-def _backup(files: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        documents = [{"filename": name, "original": f"originals/{name}"} for name in files]
-        archive.writestr(
-            "manifest.json", json.dumps({"manifest_version": 1, "documents": documents})
-        )
-        for name, content in files.items():
-            archive.writestr(f"originals/{name}", content)
-    return buffer.getvalue()
-
-
 def test_a_drill_reports_a_damaged_original_and_goes_on() -> None:
-    content = _backup({"a.txt": b"Intro\nalpha", "b.txt": b"Intro\nbravo"})
+    content = backup_of({"a.txt": b"Intro\nalpha", "b.txt": b"Intro\nbravo"})
     damaged = content.replace(b"Intro\nalpha", b"Intro\nalphX")
 
     report = drill_backup(

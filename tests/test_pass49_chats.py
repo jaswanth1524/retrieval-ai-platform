@@ -20,8 +20,8 @@ from api.doctor import diagnose
 from api.keys import key_table
 from api.request_guard import body_limit, is_guarded_path, is_rate_limited, needs_full_key
 from tests.factories import make_test_settings
+from tests.helpers.servers import running_server
 from tests.routes_http.support import hermetic_app, make_settings, wait_until
-from tests.test_pass18_migrate import _server
 
 ALICE, BOB = {"X-API-Key": "alice-key"}, {"X-API-Key": "bob-key"}
 CAROL = {"X-API-Key": "carol-key"}
@@ -214,7 +214,7 @@ def test_a_migration_bundle_carries_everyones_history(
 ) -> None:
     on = {"chat_history_enabled": True}
     old_path, new_path = str(tmp_path / "old.db"), str(tmp_path / "new.db")
-    with _server(
+    with running_server(
         monkeypatch, raw_document_dir=str(tmp_path / "o"), chat_history_path=old_path, **on
     ) as old:
         _put(old, _chat())
@@ -224,7 +224,7 @@ def test_a_migration_bundle_carries_everyones_history(
         assert "chats.jsonl" not in _members(old.get("/admin/migrate/export").content)
         bundle = old.get("/admin/migrate/export", params={"include_chats": True}).content
     assert "chats.jsonl" in _members(bundle)
-    with _server(
+    with running_server(
         monkeypatch, raw_document_dir=str(tmp_path / "n"), chat_history_path=new_path, **on
     ) as new:
         _put(new, _chat(title="Already here"))

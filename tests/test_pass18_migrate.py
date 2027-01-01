@@ -5,58 +5,20 @@ from __future__ import annotations
 import io
 import json
 import zipfile
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
-from api.dependencies import clear_dependency_caches
 from api.migrate import MIGRATE_VERSION, can_use_snapshot, embedding_setup
 from tests.factories import make_test_settings
-from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
-
-
-@contextmanager
-def _server(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> Iterator[TestClient]:
-    clear_dependency_caches()
-    settings = make_settings(**overrides)
-    monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
-    try:
-        with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
-            yield client
-    finally:
-        monkeypatch.undo()
-        clear_dependency_caches()
-
-
-def _packed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> bytes:
-    with _server(
-        monkeypatch,
-        raw_document_dir=str(tmp_path / "old-raw"),
-        workspaces_enabled=True,
-        feedback_enabled=True,
-        feedback_store_path=str(tmp_path / "old-feedback.db"),
-    ) as old:
-        upload_and_wait(old, "a.txt", b"Intro\nalpha in the default workspace")
-        assert old.patch("/documents/a.txt/tags", json={"tags": ["hr"]}).status_code == 200
-        assert old.post("/workspaces", json={"name": "legal"}).status_code in (200, 201)
-        legal = {"X-Workspace": "legal"}
-        upload_and_wait(old, "contract.txt", b"Intro\nthe contract", headers=legal)
-        put = old.put("/workspaces/legal/settings", json={"rerank_min_score": 0.3})
-        assert put.status_code == 200, put.text
-        packed = old.get("/admin/migrate/export")
-        assert packed.status_code == 200, packed.text
-        return packed.content
+from tests.helpers.servers import packed_server, running_server
+from tests.routes_http.support import wait_until
 
 
 def test_a_bundle_holds_every_workspace_and_unpacks_on_a_fresh_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bundle = _packed(tmp_path, monkeypatch)
+    bundle = packed_server(tmp_path, monkeypatch)
     with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["migrate_version"] == MIGRATE_VERSION
@@ -66,7 +28,7 @@ def test_a_bundle_holds_every_workspace_and_unpacks_on_a_fresh_server(
         assert manifest["workspaces"][1]["settings"] == {"rerank_min_score": 0.3}
         assert "workspaces/legal/backup.zip" in archive.namelist()
 
-    with _server(
+    with running_server(
         monkeypatch, raw_document_dir=str(tmp_path / "new-raw"), workspaces_enabled=True
     ) as new:
         started = new.post("/admin/migrate/import", files={"file": ("bundle.zip", bundle)})
@@ -95,8 +57,8 @@ def test_a_bundle_holds_every_workspace_and_unpacks_on_a_fresh_server(
 def test_a_workspace_is_left_out_where_workspaces_are_off_and_a_bad_file_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bundle = _packed(tmp_path, monkeypatch)
-    with _server(monkeypatch) as new:
+    bundle = packed_server(tmp_path, monkeypatch)
+    with running_server(monkeypatch) as new:
         started = new.post("/admin/migrate/import", files={"file": ("bundle.zip", bundle)})
         import_id = started.json()["import_id"]
         wait_until(lambda: new.get(f"/documents/imports/{import_id}").json()["finished_at"])

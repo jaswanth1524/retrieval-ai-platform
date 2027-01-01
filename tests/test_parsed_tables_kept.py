@@ -16,8 +16,8 @@ from api.documents import DocumentParseError
 from api.table_query import TableQueryError, calculate_over, describe_over
 from api.tables_kept import KeptTables, over_tables
 from tests.factories import make_test_settings
+from tests.helpers.calculations import SALES, PlanningGenerator, ask_about_sales, asking
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass49_question_calculations import SALES, PlanningGenerator, _ask, _asking
 
 SUM = partial(calculate_over, TableQuery("sum", "Q1"))
 
@@ -39,13 +39,16 @@ def parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def test_a_question_parses_its_sheet_once(tmp_path: Path, parses: list[str]) -> None:
-    with _asking(tmp_path, PlanningGenerator()) as client:
+    with asking(tmp_path, PlanningGenerator()) as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
         parses.clear()
-        assert _ask(client, use_cache=False)["sources"][0]["calculation"]["value"] == "1,300"
+        assert (
+            ask_about_sales(client, use_cache=False)["sources"][0]["calculation"]["value"]
+            == "1,300"
+        )
         assert len(parses) == 1
         # The same file asked again, and by hand.
-        _ask(client, use_cache=False)
+        ask_about_sales(client, use_cache=False)
         body = {"operation": "sum", "column": "Q1"}
         assert client.post("/documents/sales.csv/calculate", json=body).status_code == 200
         assert len(parses) == 1

@@ -11,7 +11,7 @@ import pytest
 from qdrant_client import QdrantClient
 
 from api.repository import VectorRepository
-from tests.test_pass18_ingest import _backup
+from tests.helpers.files import backup_zip
 from tests.test_pipeline import StaticEmbeddingProvider, make_embedding, make_settings
 
 
@@ -38,7 +38,7 @@ def test_a_restore_never_overwrites_a_document_indexed_while_it_waited() -> None
         )
 
     queue = SimpleNamespace(enqueue=enqueue, backlog=SimpleNamespace(has_room=lambda size: True))
-    _restore(io.BytesIO(_backup(["a.txt"])), repository, settings, queue, None, None)  # type: ignore[arg-type]
+    _restore(io.BytesIO(backup_zip(["a.txt"])), repository, settings, queue, None, None)  # type: ignore[arg-type]
     precondition = queued["a.txt"]["precondition"]
     precondition()  # still absent: the restore goes ahead
     IngestService(repository, _Each([]), settings).ingest("a.txt", b"Intro\nnewer upload")
@@ -132,9 +132,9 @@ def test_a_zip64_record_claiming_more_entries_than_the_end_record_is_caught() ->
     import zipfile
 
     from api.zip_safety import central_directory, too_many_entries
-    from tests.test_pass18_ingest import _zip
+    from tests.helpers.files import zip_of
 
-    plain = _zip({"a.txt": b"a", "b.txt": b"b"})
+    plain = zip_of({"a.txt": b"a", "b.txt": b"b"})
     at = plain.rfind(b"PK\x05\x06")
     directory_size, directory_offset = struct.unpack_from("<LL", plain, at + 12)
     claimed = 5_000_000
@@ -166,12 +166,12 @@ def test_a_migration_bundle_with_too_many_entries_is_refused_before_it_is_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import api.routes.migrate as migrate_routes
-    from tests.test_pass18_ingest import _zip
-    from tests.test_pass18_migrate import _server
+    from tests.helpers.files import zip_of
+    from tests.helpers.servers import running_server
 
-    with _server(monkeypatch) as client:
+    with running_server(monkeypatch) as client:
         monkeypatch.setattr(migrate_routes, "BUNDLE_MAX_MEMBERS", 10)
-        bundle = _zip({f"f{i}": b"" for i in range(20)})
+        bundle = zip_of({f"f{i}": b"" for i in range(20)})
         response = client.post(
             "/admin/migrate/import", files={"file": ("bundle.zip", bundle, "application/zip")}
         )
@@ -380,10 +380,10 @@ def test_a_migration_bundle_can_be_written_in_the_background_and_downloaded(
     import json
     import zipfile
 
+    from tests.helpers.servers import running_server
     from tests.routes_http.support import upload_and_wait, wait_until
-    from tests.test_pass18_migrate import _server
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
         started = client.post("/admin/migrate/export")
         assert started.status_code == 202, started.text
@@ -412,10 +412,10 @@ def test_docrag_migrate_pack_background_downloads_the_finished_bundle(
 
     from cli.__main__ import main
     from cli.client import DocragClient
+    from tests.helpers.servers import running_server
     from tests.routes_http.support import upload_and_wait
-    from tests.test_pass18_migrate import _server
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
         upload_and_wait(client, "a.txt", b"Intro\nalpha")
         target = tmp_path / "server.zip"
         out = io.StringIO()
@@ -432,11 +432,11 @@ def test_a_migration_bundle_is_not_copied_again_without_a_spool_directory(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import api.routes.migrate as migrate_routes
+    from tests.helpers.servers import packed_server, running_server
     from tests.routes_http.support import wait_until
-    from tests.test_pass18_migrate import _packed, _server
 
-    bundle = _packed(tmp_path, monkeypatch)
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "new")) as client:
+    bundle = packed_server(tmp_path, monkeypatch)
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "new")) as client:
 
         def no_copy(*args: Any, **kwargs: Any) -> Any:
             raise AssertionError("copied the upload a second time")
@@ -455,10 +455,10 @@ def test_a_backup_inside_a_migration_bundle_takes_the_bundles_own_entry_cap(
 ) -> None:
     import api.restore as restore
     from api.restore import BackupImportError, restore_backup
-    from tests.test_pass18_ingest import _backup
+    from tests.helpers.files import backup_zip
 
     monkeypatch.setattr(restore, "MAX_MEMBERS", 3)
-    backup = _backup([f"d{i}.txt" for i in range(5)])
+    backup = backup_zip([f"d{i}.txt" for i in range(5)])
     queued: list[str] = []
 
     def run(max_members: int | None) -> None:
@@ -483,8 +483,8 @@ def test_a_document_uploaded_while_a_background_restore_waits_is_kept(
 ) -> None:
     import threading
 
+    from tests.helpers.servers import running_server
     from tests.routes_http.support import upload_and_wait, wait_until
-    from tests.test_pass18_migrate import _server
 
     room = threading.Event()
     waiting = threading.Event()
@@ -493,12 +493,12 @@ def test_a_document_uploaded_while_a_background_restore_waits_is_kept(
         waiting.set()
         return room.wait(10)
 
-    with _server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
         monkeypatch.setattr("api.import_feed.wait_for_room", held_until_released)
         started = client.post(
             "/import",
             data={"background": "true"},
-            files={"file": ("b.zip", _backup(["a.txt"]))},
+            files={"file": ("b.zip", backup_zip(["a.txt"]))},
         )
         assert started.status_code in (200, 202), started.text
         assert waiting.wait(10)

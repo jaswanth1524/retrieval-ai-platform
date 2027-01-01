@@ -9,27 +9,7 @@ from typing import Any
 import pytest
 
 from tests.factories import make_test_settings
-
-
-def _trace(key_name: str) -> Any:
-    from api.tracing import QueryTrace
-
-    return QueryTrace(
-        trace_id="t1",
-        created_at=0.0,
-        question="q",
-        mode="stream",
-        status="ok",
-        config=None,
-        candidates=[],
-        prompt_messages=[{"role": "user", "content": "q"}],
-        answer="cut",
-        cited_source_numbers=[],
-        timings=None,
-        error=None,
-        truncated=True,
-        key_name=key_name,
-    )
+from tests.helpers.traces import cut_off_trace
 
 
 def test_another_keys_answer_cannot_be_continued() -> None:
@@ -39,7 +19,7 @@ def test_another_keys_answer_cannot_be_continued() -> None:
     holder = SimpleNamespace(_trace_store=object())
     settings = make_test_settings()
     with pytest.raises(ContinueRefused) as refused:
-        StreamingAnswers.continuable(holder, "t1", _trace("alice"), settings, "bob")  # type: ignore[arg-type]
+        StreamingAnswers.continuable(holder, "t1", cut_off_trace("alice"), settings, "bob")  # type: ignore[arg-type]
     assert refused.value.status_code == 404
 
 
@@ -133,8 +113,8 @@ def test_a_failing_answer_check_is_one_questions_error_in_a_sync_batch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from api.dependencies import clear_dependency_caches
+    from tests.helpers.answers import LEAVE_DOC, answering_client
     from tests.routes_http.support import upload_and_wait
-    from tests.test_pass21_features import _DOC, _client
 
     calls = {"n": 0}
     import api.routes.questions as questions
@@ -148,8 +128,8 @@ def test_a_failing_answer_check_is_one_questions_error_in_a_sync_batch(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(questions, "answered_response", flaky)
-    with _client("Staff take annual leave of 28 days [1].") as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client("Staff take annual leave of 28 days [1].") as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         response = client.post("/questions/batch", json={"questions": ["leave?", "again?"]})
         assert response.status_code == 200
         first, second = response.json()["answers"]
@@ -166,7 +146,7 @@ def test_a_background_batch_refused_for_its_rate_is_not_left_running(
     import api.routes.questions as questions
     from api.batch_jobs import BatchJobStore
     from api.dependencies import clear_dependency_caches
-    from tests.test_pass21_features import _client
+    from tests.helpers.answers import answering_client
 
     store = BatchJobStore()
     monkeypatch.setattr(questions, "batch_job_store", lambda: store)
@@ -175,7 +155,7 @@ def test_a_background_batch_refused_for_its_rate_is_not_left_running(
         raise HTTPException(status_code=429, detail="Too many requests")
 
     monkeypatch.setattr(questions, "charge_batch", refuse)
-    with _client("x") as client:
+    with answering_client("x") as client:
         response = client.post("/questions/batch/jobs", json={"questions": ["a?", "b?"]})
         assert response.status_code == 429
         assert not store._jobs
@@ -228,7 +208,7 @@ def test_what_if_rows_are_chosen_in_the_archive(tmp_path: Any) -> None:
     from api.trace_archive import TraceArchive
 
     archive = TraceArchive(str(tmp_path / "t.db"), 100)
-    base = replace(_trace(""), answer_status="answered", truncated=False)
+    base = replace(cut_off_trace(""), answer_status="answered", truncated=False)
     archive.add(replace(base, trace_id="ok", created_at=1.0))
     archive.add(replace(base, trace_id="summary", kind="summary", created_at=2.0))
     archive.add(replace(base, trace_id="spanned", spans=["a", "b"], created_at=3.0))

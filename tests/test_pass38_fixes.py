@@ -205,18 +205,18 @@ class _RacingQueue:
 def test_a_rebuild_that_loses_the_race_for_room_waits_and_queues() -> None:
     from api.imports import ENQUEUE_ATTEMPTS
     from api.rebuild import rebuild
-    from tests.test_pass31_rebuild import _Repository, _status, _Store
+    from tests.helpers.rebuild import IndexedNames, StoredOriginals, rebuild_status
 
-    store = _Store({"a.md": b"x"}, {"a.md": 1})
+    store = StoredOriginals({"a.md": b"x"}, {"a.md": 1})
     queue = _RacingQueue(refusals=2)
-    status = _status()
-    rebuild(["a.md"], _Repository(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
+    status = rebuild_status()
+    rebuild(["a.md"], IndexedNames(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
     assert queue.queued == ["a.md"]
     assert (status.queued, status.failed) == (1, 0)
     # A queue that never makes room: given up on, and noted.
     queue = _RacingQueue(refusals=ENQUEUE_ATTEMPTS)
-    status = _status()
-    rebuild(["a.md"], _Repository(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
+    status = rebuild_status()
+    rebuild(["a.md"], IndexedNames(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
     assert (status.queued, status.failed) == (0, 1)
 
 

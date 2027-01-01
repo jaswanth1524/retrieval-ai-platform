@@ -15,25 +15,12 @@ from api.answer_cache import answer_cache_key
 from api.passage_selection import looks_archived, recency_ordered, without_recency_for_the_past
 from api.pipeline import IngestService, RagPipeline
 from api.repository import VectorRepository
-from api.reranking import RerankedChunk, RerankOutcome, blended_when_unsure
+from api.reranking import RerankOutcome, blended_when_unsure
 from eval import distractors
 from eval.harness import build_parser
 from tests.factories import in_memory_qdrant, make_test_settings
+from tests.helpers.answers import ranked_chunk
 from tests.test_pipeline import FakeGenerator, StaticEmbeddingProvider, make_embedding
-
-
-def _chunk(point_id: str, score: float, filename: str = "a.md", **extra: Any) -> RerankedChunk:
-    return RerankedChunk(
-        point_id=point_id,
-        filename=filename,
-        page=1,
-        section="S",
-        chunk_id=point_id,
-        text=point_id,
-        retrieval_score=0.5,
-        rerank_score=score,
-        **extra,
-    )
 
 
 @pytest.mark.parametrize(
@@ -55,21 +42,21 @@ def test_a_name_says_its_document_was_replaced_only_as_a_word(name: str, archive
 
 
 def test_archived_passages_go_after_the_others_only_when_asked() -> None:
-    old = _chunk("old", 0.8, "fees_2019_archived.md")
-    new = _chunk("new", 0.7, "fees_2026.md")
+    old = ranked_chunk("old", 0.8, "fees_2019_archived.md")
+    new = ranked_chunk("new", 0.7, "fees_2026.md")
     assert recency_ordered([old, new], 0.0) == [old, new]
     assert recency_ordered([old, new], 0.0, 0.3) == [new, old]
     # Under the score gap, the order stays.
     assert recency_ordered([old, new], 0.0, 0.05) == [old, new]
     # Nothing archived: unchanged.
-    plain = _chunk("plain", 0.9)
+    plain = ranked_chunk("plain", 0.9)
     assert recency_ordered([plain, new], 0.0, 0.3) == [plain, new]
 
 
 def test_the_penalty_and_the_boost_add_up() -> None:
     year = 365 * 24 * 3600.0
-    old = _chunk("old", 0.8, "fees_archived.md", uploaded_at=10 * year)
-    older = _chunk("older", 0.75, "fees.md", uploaded_at=9 * year)
+    old = ranked_chunk("old", 0.8, "fees_archived.md", uploaded_at=10 * year)
+    older = ranked_chunk("older", 0.75, "fees.md", uploaded_at=9 * year)
     # The boost alone keeps the archived (newer) one first; the penalty moves it back.
     assert recency_ordered([old, older], 0.1) == [old, older]
     assert recency_ordered([old, older], 0.1, 0.3) == [older, old]
@@ -99,7 +86,7 @@ def test_new_settings_default_on_and_change_the_answer_key() -> None:
 
 
 def _outcome(*scores: float) -> RerankOutcome:
-    scored = [_chunk(f"p{index}", score) for index, score in enumerate(scores)]
+    scored = [ranked_chunk(f"p{index}", score) for index, score in enumerate(scores)]
     return RerankOutcome(scored=scored, kept=[c for c in scored if c.rerank_score >= 0.15][:8])
 
 
@@ -275,7 +262,7 @@ def test_the_bench_asks_several_questions_at_once(
     import httpx
 
     from eval import bench
-    from tests.test_pass29_perf import stream_transport
+    from tests.helpers.bench import stream_transport
 
     dataset = tmp_path / "set.jsonl"
     dataset.write_text("".join(f'{{"question": "q{n}"}}\n' for n in range(4)), encoding="utf-8")

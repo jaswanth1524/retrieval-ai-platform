@@ -6,14 +6,14 @@ import threading
 from typing import Any
 
 from api.dependencies import clear_dependency_caches
+from tests.helpers.answers import LEAVE_DOC, answering_client
 from tests.routes_http.support import upload_and_wait, wait_until
-from tests.test_pass21_features import _DOC, _client
 
 
 def test_a_batch_runs_in_the_background_and_its_answers_can_be_read_as_they_come() -> None:
     answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with _client(answer) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(answer) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         started = client.post("/questions/batch/jobs", json={"questions": ["leave?", "days?"]})
         assert started.status_code == 202, started.text
         batch_id = started.json()["batch_id"]
@@ -77,8 +77,10 @@ def test_the_cli_follows_a_background_batch(tmp_path: Any, monkeypatch: Any) -> 
     from cli.client import DocragClient
 
     monkeypatch.setattr(question_commands, "BATCH_POLL_SECONDS", 0.05)
-    with _client("Staff take annual leave of 28 days after asking their manager [1].") as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(
+        "Staff take annual leave of 28 days after asking their manager [1]."
+    ) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         questions = tmp_path / "q.txt"
         questions.write_text("leave?\nmanager?\n", encoding="utf-8")
         out = io.StringIO()
@@ -143,9 +145,9 @@ def test_a_batch_whose_thread_cant_start_doesnt_hold_a_running_place(monkeypatch
 
     from fastapi.testclient import TestClient
 
-    with _client("unused") as plain:
+    with answering_client("unused") as plain:
         client = TestClient(plain.app, raise_server_exceptions=False)
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         monkeypatch.setattr(question_routes, "_start_batch_thread", no_thread)
         for _ in range(MAX_RUNNING_BATCH_JOBS + 1):
             response = client.post("/questions/batch/jobs", json={"questions": ["q?"]})

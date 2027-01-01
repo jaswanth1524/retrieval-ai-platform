@@ -6,28 +6,13 @@ import threading
 from typing import Any
 
 from api.dependencies import clear_dependency_caches
-from api.reranking import RerankedChunk
 from api.verify import check_sentence, recheck, sentences_of
+from tests.helpers.answers import LEAVE_DOC, answering_client, bare_passage, sse_events
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _client
-
-
-def _chunk(text: str, chunk_id: str = "c1") -> RerankedChunk:
-    return RerankedChunk(
-        point_id=chunk_id,
-        filename="a.txt",
-        page=None,
-        section=None,
-        chunk_id=chunk_id,
-        text=text,
-        retrieval_score=0.0,
-        rerank_score=0.0,
-    )
 
 
 def _check(sentence: str, passage: str) -> str:
-    return check_sentence(sentence, lambda _: [_chunk(passage)]).status
+    return check_sentence(sentence, lambda _: [bare_passage(passage)]).status
 
 
 def test_cjk_numbers_are_read_the_same_on_both_sides() -> None:
@@ -65,7 +50,7 @@ def test_cjk_sentences_split_around_their_citations() -> None:
 
 def test_a_recheck_flags_a_citation_to_no_source_as_the_self_check_does() -> None:
     text = "Staff take annual leave of 28 days after asking their manager."
-    checks, _ = recheck(f"{text[:-1]} [9].", {1: [_chunk(text)]})
+    checks, _ = recheck(f"{text[:-1]} [9].", {1: [bare_passage(text)]})
     assert [check.status for check in checks] == ["unsupported"]
 
 
@@ -82,11 +67,13 @@ def test_a_recheck_of_five_documents_searches_only_the_one_that_changed(
         scopes.append(kwargs.get("filenames"))
         return original(self, question, *args, **kwargs)
 
-    with _client(answer, chunk_size_tokens=200) as client:
+    with answering_client(answer, chunk_size_tokens=200) as client:
         sources = []
         for number in range(1, 6):
             name = f"doc{number}.txt"
-            assert upload_and_wait(client, name, _DOC + b" " + name.encode())["state"] == "done"
+            assert (
+                upload_and_wait(client, name, LEAVE_DOC + b" " + name.encode())["state"] == "done"
+            )
             asked = client.post(
                 "/questions", json={"question": "leave?", "filenames": [name]}
             ).json()
@@ -97,7 +84,7 @@ def test_a_recheck_of_five_documents_searches_only_the_one_that_changed(
                     "chunk_id": asked["sources"][0]["chunk_id"],
                 }
             )
-        changed = _DOC.replace(b"28", b"35")
+        changed = LEAVE_DOC.replace(b"28", b"35")
         assert upload_and_wait(client, "doc1.txt", changed)["state"] == "done"
         monkeypatch.setattr(PipelineCore, "retrieve", watching)
         result = client.post(
@@ -126,14 +113,14 @@ def test_a_continue_that_brings_nothing_leaves_the_answer_cut_off() -> None:
             else:
                 reset_finish_reason("stop")
 
-    with _client("unused", llm_auto_continue=0) as client:
+    with answering_client("unused", llm_auto_continue=0) as client:
         client.app.dependency_overrides[get_generator] = lambda: _CutThenNothing()
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
-        first = _sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
+        first = sse_events(client.post("/questions/stream", json={"question": "leave?"}).text)
         done = next(e for e in first if e["type"] == "done")
         assert done["truncated"] is True
         for _ in range(2):  # still cut off, so it can be continued again
-            events = _sse_events(
+            events = sse_events(
                 client.post("/questions/continue", json={"trace_id": done["trace_id"]}).text
             )
             done = next(e for e in events if e["type"] == "done")

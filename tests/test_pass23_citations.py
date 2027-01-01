@@ -8,9 +8,8 @@ import pytest
 
 from api.citations import normalize_citation_markers
 from api.dependencies import clear_dependency_caches
+from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
 from tests.routes_http.support import upload_and_wait
-from tests.test_pass17_answers import _sse_events
-from tests.test_pass21_features import _DOC, _client
 
 
 @pytest.mark.parametrize(
@@ -39,10 +38,10 @@ _PLAIN = "Staff take annual leave of 28 days after asking their manager[1]."
 
 
 def test_an_answer_cited_with_full_width_brackets_has_its_sources_and_self_check() -> None:
-    with _client(_ANSWER) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+    with answering_client(_ANSWER) as client:
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         sync = client.post("/questions", json={"question": "leave?"}).json()
-        events = _sse_events(
+        events = sse_events(
             client.post("/questions/stream", json={"question": "leave?", "use_cache": False}).text
         )
         done: dict[str, Any] = next(e for e in events if e["type"] == "done")
@@ -121,10 +120,10 @@ def test_such_an_answer_is_cited_and_checked() -> None:
         chunk_id="c1",
         text="Full-time staff receive twenty-eight vacation days per year.",
     )
-    with _client(
+    with answering_client(
         "Full-time staff receive twenty-eight vacation days per year [1, section=Vacation]."
     ) as client:
-        assert upload_and_wait(client, "leave.txt", _DOC)["state"] == "done"
+        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
         found = client.post("/questions", json={"question": "leave?"}).json()
         assert found["answer"].endswith("per year [1].") and found["sources"], found["answer"]
     clear_dependency_caches()

@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 
 from api.dependencies import get_generator
 from api.keys import key_table
+from tests.helpers.answers import Says
 from tests.routes_http.support import keyed_client, upload_and_wait
-from tests.test_pass21_features import _Says
 
 FULL = {"X-API-Key": "shared"}
 ALL = {"X-API-Key": "all-key-1"}
@@ -32,7 +32,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     )
     with keyed_client(
         "shared",
-        {get_generator: lambda: _Says("Staff get twenty-eight days [1] and the same [2].")},
+        {get_generator: lambda: Says("Staff get twenty-eight days [1] and the same [2].")},
         api_keys_file=str(keys),
         workspaces_enabled=True,
         trace_enabled=True,
@@ -133,7 +133,7 @@ def test_an_answer_across_workspaces_leaves_no_trace_of_the_others_in_ratings_or
     monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
     monkeypatch.setattr("api.dependencies.get_app_settings", lambda: settings)
     app = hermetic_app(settings, QdrantClient(":memory:"))
-    app.dependency_overrides[get_generator] = lambda: _Says("Two years [1].")
+    app.dependency_overrides[get_generator] = lambda: Says("Two years [1].")
     with TestClient(app) as test_client:
         assert test_client.post("/workspaces", json={"name": "legal"}).status_code == 201
         upload_and_wait(
@@ -170,7 +170,7 @@ def test_a_trace_spanning_only_the_default_is_kept_from_a_key_without_it(tmp_pat
     legal_only = {"X-API-Key": "legal-key-2", "X-Workspace": "legal"}
     with keyed_client(
         "shared",
-        {get_generator: lambda: _Says("Twenty-eight days [1].")},
+        {get_generator: lambda: Says("Twenty-eight days [1].")},
         api_keys_file=str(keys),
         workspaces_enabled=True,
         trace_enabled=True,
