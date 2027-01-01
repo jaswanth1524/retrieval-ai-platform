@@ -1,4 +1,4 @@
-"""Pass 49: conversations kept on the server (CHAT_HISTORY_ENABLED)."""
+"""Conversations kept on the server (CHAT_HISTORY_ENABLED)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ from tests.helpers.servers import running_server
 from tests.routes_http.support import hermetic_app, make_settings, wait_until
 
 ALICE, BOB = {"X-API-Key": "alice-key"}, {"X-API-Key": "bob-key"}
+
+
 CAROL = {"X-API-Key": "carol-key"}
 
 

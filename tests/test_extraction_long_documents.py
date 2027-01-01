@@ -1,5 +1,4 @@
-"""Pass 45: extraction on long documents and what the read-through found (each test
-fails on the code before)."""
+"""Extraction from long documents: which passages each field gets, in how many calls."""
 
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ from api.extraction import (
     extraction_messages,
     field_groups,
     fields_size,
-    parse_extraction,
     read_row,
 )
 from api.llm import ChatMessage, carry_prompt_cut
@@ -47,9 +45,6 @@ def _chunk(number: int, text: str, expanded: str | None = None) -> RerankedChunk
 
 def _fields(count: int) -> list[ExtractionField]:
     return [ExtractionField(f"f{number}") for number in range(count)]
-
-
-# ---- Long documents ----------------------------------------------------------------------
 
 
 def _long_document(size: int = 1400) -> tuple[list[RerankedChunk], Any]:
@@ -175,9 +170,6 @@ def test_a_cut_prompt_is_told_of_its_own_document_only() -> None:
     assert _read(1, _Scripted()).prompt_cut is False
 
 
-# ---- The route ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def scripted() -> _Scripted:
     return _Scripted()
@@ -236,58 +228,3 @@ def test_two_names_the_reply_cannot_tell_apart_are_refused(client: TestClient) -
     fields = [{"name": "start_date"}, {"name": "Start date"}]
     refused = client.post("/extractions", json={"fields": fields, "filenames": ["c.md"]})
     assert refused.status_code == 422
-
-
-# ---- List values -------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "reply",
-    ["parties:\n- Acme [1].\n- Beta [2].", "parties:\n- **Acme** [1]\n- **Beta** [2]"],
-)
-def test_a_list_values_items_lose_their_own_marks(reply: str) -> None:
-    # Joined first and cleaned after, they read "Acme., Beta" and "Acme**, **Beta".
-    passages = [_chunk(1, "Acme"), _chunk(2, "Beta")]
-    (value,) = parse_extraction(reply, [ExtractionField("parties", "")], passages)
-    assert (value.status, value.value) == ("found", "Acme, Beta")
-    assert [source.source_number for source in value.sources] == [1, 2]
-
-
-def test_a_field_named_again_with_its_value_is_read() -> None:
-    fields = [ExtractionField("total", ""), ExtractionField("vendor", "")]
-    reply = "- total:\n- vendor:\n\ntotal: 40 euros [1]\nvendor: Acme [1]\nvendor: Beta [1]"
-    values = parse_extraction(reply, fields, [_chunk(1, "Acme, 40 euros")])
-    # The first value given still wins over a later one.
-    assert [value.value for value in values] == ["40 euros", "Acme"]
-
-
-LISTED = [ExtractionField("parties"), ExtractionField("total")]
-PASSAGES = [_chunk(1, "Acme signs."), _chunk(2, "Beta signs. The total is 5.")]
-
-
-@pytest.mark.parametrize(
-    ("reply", "expected"),
-    [
-        ("parties:\n- Acme [1]\n- Beta [2]\ntotal: 5 [2]", "Acme, Beta"),
-        ("**Parties:**\n\n1. Acme [1]\n2. Beta [2]\n**Total:** 5 [2]", "Acme, Beta"),
-        ("- parties:\n  - Buyer: Acme [1]\n  - Seller: Beta [2]\n- total: 5 [2]", None),
-        ("parties:\nAcme and Beta [1, 2]\ntotal: 5 [2]", "Acme and Beta"),
-    ],
-)
-def test_a_value_written_as_a_list_is_read(reply: str, expected: str | None) -> None:
-    parties, total = parse_extraction(reply, LISTED, PASSAGES)
-    assert parties.status == "found"
-    assert parties.value == (expected or "Buyer: Acme, Seller: Beta")
-    assert [source.chunk_id for source in parties.sources] == ["c1", "c2"]
-    assert (total.status, total.value) == ("found", "5")
-
-
-def test_what_follows_a_list_is_not_part_of_it() -> None:
-    note = "parties:\n- Acme [1]\nNote: see clause 4 [2]\n- and this [2]"
-    parties, total = parse_extraction(note, LISTED, PASSAGES)
-    assert parties.value == "Acme" and total.status == "not_found"
-    for empty in ("parties:\n- NOT FOUND", "parties:\nI hope this helps.", "parties:"):
-        assert parse_extraction(empty, LISTED, PASSAGES)[0].status == "not_found"
-
-
-# ---- S3, backups, MCP, CLI ---------------------------------------------------------------

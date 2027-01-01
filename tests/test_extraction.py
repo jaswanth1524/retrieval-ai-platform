@@ -1,4 +1,4 @@
-"""Pass 42: structured extraction (EXTRACTION_ENABLED, POST /extractions)."""
+"""Structured extraction (EXTRACTION_ENABLED, POST /extractions)."""
 
 from __future__ import annotations
 
@@ -252,3 +252,24 @@ def test_a_versions_text_counts_against_the_rate_limit() -> None:
     assert is_rate_limited("GET", "/documents/a.md/versions/123/text")
     assert is_rate_limited("GET", "/documents/a.md/versions/current/text")
     assert not is_rate_limited("GET", "/documents/a.md/versions")
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_extractions_stop_with_the_server_and_their_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.routes import workspaces
+    from api.routes.extraction import extraction_store
+
+    job = extraction_store().add("docrag_documents__legal", ["c.md"])
+    assert job is not None
+    try:
+        source = Path(workspaces.__file__).read_text()
+        assert "extraction_store().abort(" in source
+        assert "extraction_store().abort()" in (ROOT / "api/main.py").read_text()
+        extraction_store().abort("docrag_documents__legal")
+        assert job.abort.is_set() and job.cancel.is_set()
+    finally:
+        job.state = "cancelled"

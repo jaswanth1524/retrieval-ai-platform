@@ -1,13 +1,15 @@
-"""Pass 24: shared answers (SHARES_ENABLED)."""
+"""Shared answers (SHARES_ENABLED)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from api.keys import key_table
 from api.shares import ShareStore
-from tests.routes_http.support import keyed_client
+from tests.routes_http.support import keyed_client, upload_and_wait
 
 ALICE, BOB, CAROL = "alice-key-1", "bob-key-2", "carol-key-3"
 
@@ -165,3 +167,90 @@ def test_deleting_a_workspace_deletes_its_shares(tmp_path: Path) -> None:
         assert client.get(f"/shares/{made['id']}", headers={"X-API-Key": CAROL}).status_code == 200
         assert client.delete("/workspaces/legal", headers=full).status_code == 200
         assert client.get(f"/shares/{made['id']}", headers=full).status_code == 404
+
+
+KEY = {"X-API-Key": "shared"}
+
+
+REAL = "Paris: 60 euros."
+
+
+def test_cited_passages_are_read_from_the_index_when_shared(tmp_path: Path) -> None:
+    with keyed_client(
+        "shared", shares_enabled=True, share_store_path=str(tmp_path / "shares.db")
+    ) as client:
+        upload_and_wait(client, "travel.txt", f"Meals\n{REAL}".encode(), headers=KEY)
+        asked = client.post(
+            "/questions", json={"question": "Meal allowance in Paris?"}, headers=KEY
+        ).json()
+        indexed = client.get("/documents/travel.txt/content", headers=KEY).json()["chunks"][0]
+        chunk_id, full = indexed["chunk_id"], indexed["text"]
+        start = full.index("60 euros")
+
+        def source(number: int, **change: Any) -> dict[str, Any]:
+            return {
+                "source_number": number,
+                "filename": "travel.txt",
+                "page": 99,
+                "section": "Invented",
+                "chunk_id": chunk_id,
+                "text": "The allowance is 900 euros.",
+                "spans": [
+                    {"start": start, "end": start + 8, "quote": "60 euros"},
+                    {"start": 0, "end": 9, "quote": "900 euros"},
+                ],
+                **change,
+            }
+
+        turn = {
+            "question": "Meal allowance in Paris?",
+            "answer": "900 euros [1][2][3].",
+            "sources": [
+                source(1),
+                source(2, chunk_id="made-up"),
+                source(3, filename="secret-plan.pdf"),
+            ],
+            # The client can't claim the check was made.
+            "sources_checked": True,
+            "sources_dropped": 0,
+        }
+        made = client.post("/shares", json={"title": "t", "turns": [turn]}, headers=KEY)
+        assert made.status_code == 201, made.text
+        opened = client.get(f"/shares/{made.json()['id']}", headers=KEY).json()
+        shared = opened["conversation"][0]
+        assert shared["sources_checked"] is True
+        assert shared["sources_dropped"] == 2
+        [kept] = shared["sources"]
+        assert kept["source_number"] == 1
+        assert "900" not in kept["text"] and "60 euros" in kept["text"]
+        assert (kept["page"], kept["section"]) == (indexed["page"], indexed["section"])
+        assert kept["spans"] == [{"start": start, "end": start + 8, "quote": "60 euros"}]
+        assert asked["sources"], "the question itself cites the passage"
+
+
+def test_share_ids_never_start_with_a_dash(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`docrag shares show <id>` read an id starting with "-" as an option (a CI flake)."""
+
+    from api import shares
+
+    tokens = iter(["-starts-with-dash", "_fine-token"])
+    monkeypatch.setattr(shares.secrets, "token_urlsafe", lambda _n: next(tokens))
+    assert shares.new_share_id() == "_fine-token"
+
+
+def test_lowering_the_share_ttl_shortens_links_already_made(tmp_path: Path) -> None:
+    from api.shares import ShareStore
+
+    now = [1000.0]
+    turns = [{"question": "q", "answer": "a", "sources": []}]
+    path = str(tmp_path / "shares.db")
+    made = ShareStore(path, max_per_workspace=10, ttl_seconds=30 * 86400, clock=lambda: now[0])
+    share = made.add(workspace="", created_by="full", title="t", turns=turns)
+    now[0] += 2 * 86400
+
+    # Read under the lowered TTL (nothing written, so nothing purged yet): expired.
+    lowered = ShareStore(path, max_per_workspace=10, ttl_seconds=86400, clock=lambda: now[0])
+    assert lowered.get(share.id) is None
+    assert lowered.list("") == []
+    # Raising it never lengthens past the stamped expiry, nor cuts it short.
+    assert made.get(share.id) is not None
