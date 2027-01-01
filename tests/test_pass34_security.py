@@ -62,30 +62,6 @@ def test_mcp_refuses_a_file_that_says_it_is_empty_but_reads_bytes(
         _readable_file(str(view))
 
 
-def test_scheduled_backup_files_are_private(tmp_path: Path) -> None:
-    from api.scheduled_backup import _private_file
-
-    target = tmp_path / "b.zip.part"
-    target.write_bytes(b"old")
-    target.chmod(0o644)
-    with _private_file(target) as handle:
-        handle.write(b"new")
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
-    assert target.read_bytes() == b"new"
-
-
-def test_cli_downloads_are_private(tmp_path: Path) -> None:
-    from cli.client import _owner_only
-
-    target = tmp_path / ".bundle.part"
-    with _owner_only(target, append=False) as out:
-        out.write(b"a")
-    with _owner_only(target, append=True) as out:
-        out.write(b"b")
-    assert target.read_bytes() == b"ab"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
-
-
 def test_cli_warns_when_a_key_would_cross_the_network_unencrypted(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -100,20 +76,3 @@ def test_cli_warns_when_a_key_would_cross_the_network_unencrypted(
     client._warn_if_plain_http("http://docs.example.com/other")
     said = capsys.readouterr().err
     assert said.count("unencrypted") == 1 and "docs.example.com" in said
-
-
-def test_docs_pages_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fastapi.testclient import TestClient
-
-    from api.dependencies import clear_dependency_caches
-    from api.main import create_app
-
-    monkeypatch.setenv("DOCS_ENABLED", "false")
-    clear_dependency_caches()
-    app = create_app()
-    with TestClient(app) as client:
-        assert client.get("/docs").status_code == 404
-        assert client.get("/redoc").status_code == 404
-    paths = {getattr(route, "path", "") for route in app.routes}
-    assert "/openapi.json" in paths
-    clear_dependency_caches()

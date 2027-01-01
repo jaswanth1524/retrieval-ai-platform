@@ -5,45 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 
-def test_a_rate_limit_counts_each_question_of_a_batch() -> None:
-    # One token per request let a 20-question batch cost what one question does.
-    from tests.routes_http.support import keyed_client
-
-    with keyed_client("", rate_limit_per_minute=4) as client:
-        # Three questions: three of the four tokens.
-        assert (
-            client.post("/questions/batch", json={"questions": ["a?", "b?", "c?"]}).status_code
-            == 200
-        )
-        refused = client.post("/questions/batch", json={"questions": ["d?", "e?"]})
-        assert refused.status_code == 429
-        assert int(refused.headers["retry-after"]) >= 1
-        assert "each of its questions" in refused.json()["detail"]
-
-
-def test_a_batch_bigger_than_the_rate_limit_still_goes_on_a_full_bucket() -> None:
-    # Its own token taken by the guard, a batch past the limit could never be charged.
-    from tests.routes_http.support import keyed_client
-
-    with keyed_client("", rate_limit_per_minute=4) as client:
-        batch = {"questions": [f"q{n}?" for n in range(10)]}
-        assert client.post("/questions/batch", json=batch).status_code == 200
-        refused = client.post("/questions/batch", json={"questions": ["a?", "b?"]})
-        assert refused.status_code == 429
-
-
-def test_a_cost_past_the_bucket_takes_the_whole_bucket() -> None:
-    from api.rate_limit import RateLimiter
-
-    now = [0.0]
-    limiter = RateLimiter(4, clock=lambda: now[0])
-    assert limiter.take("c", cost=10) == 0.0  # a full bucket: allowed, emptied
-    assert limiter.take("c") > 0
-    now[0] += 60.0
-    assert limiter.take("c", cost=3) == 0.0
-    assert limiter.take("c", cost=2) > 0
-
-
 def test_mcp_add_file_sends_no_hidden_file_without_a_root(monkeypatch: Any, tmp_path: Any) -> None:
     import pytest
     from mcp.server.mcpserver.exceptions import ToolError

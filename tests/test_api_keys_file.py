@@ -1,18 +1,24 @@
-"""Pass 24: named API keys (API_KEYS_FILE) and the workspaces each may use."""
+"""Named API keys (API_KEYS_FILE): workspaces, expiry, rates and who did what."""
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import os
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
 from api.audit_log import AuditLog
 from api.dependencies import get_audit_log, key_grant
-from api.keys import KeyFileError, key_table, parse_key_file
+from api.doctor import diagnose
+from api.keys import KeyFileError, hash_key, key_table, parse_key_file
 from api.main import app as main_app
 from api.routes.deps import SettingsDep
-from tests.helpers.keys import ALICE, BOB, CAROL, keys_file
+from cli.__main__ import main
+from tests.helpers.keys import ALICE, BOB, CAROL, keys_file, keys_with_a_rate
 from tests.routes_http.support import keyed_client, make_settings
 
 
@@ -316,3 +322,85 @@ def test_an_older_feedback_or_query_log_file_opens_with_names_empty(tmp_path: Pa
         )
         conn.execute("INSERT INTO queries VALUES (1, '', 'Q', 'ok', 0.5, 'answer', NULL)")
     assert [row.key_name for row in QueryLogStore(str(queries), 10).recent("", limit=5)] == [""]
+
+
+def test_keys_expire_can_be_disabled_and_rotate_with_two_hashes(tmp_path: Path) -> None:
+    yesterday, tomorrow = date.today() - timedelta(days=1), date.today() + timedelta(days=2)
+    old, new = hash_key("old-secret"), hash_key("new-secret")
+    text = (
+        key_table("gone", "gone-key", "read", ["*"])
+        + f"expires = {yesterday.isoformat()}\n"
+        + key_table("soon", "soon-key", "read", ["*"])
+        + f"expires = {tomorrow.isoformat()}\n"
+        + key_table("off", "off-key", "read", ["*"])
+        + "disabled = true\n"
+        + f'[[key]]\nname = "rot"\nsha256 = ["{old}", "{new}"]\n'
+    )
+    ring = parse_key_file(text)
+    assert ring.match(b"gone-key") is None
+    assert ring.match(b"off-key") is None
+    assert ring.match(b"soon-key") is not None
+    for secret in (b"old-secret", b"new-secret"):
+        grant = ring.match(secret)
+        assert grant is not None and grant.name == "rot"
+    for bad, message in [
+        ('expires = "tomorrow"\n', "expires"),
+        ("disabled = 1\n", "disabled"),
+        ("rate_per_minute = 0\n", "rate_per_minute"),
+    ]:
+        with pytest.raises(KeyFileError, match=message):
+            parse_key_file(key_table("a", "k", "full", ["*"]) + bad)
+    with pytest.raises(KeyFileError, match="sha256"):
+        parse_key_file('[[key]]\nname = "x"\nsha256 = []\n')
+
+
+def test_the_doctor_reports_key_use_and_expiry(tmp_path: Path) -> None:
+    soon = date.today() + timedelta(days=3)
+    path = keys_with_a_rate(
+        tmp_path, key_table("old", "old-key", "read", ["*"]) + "expires = 2020-01-01\n"
+    )
+    Path(path).write_text(
+        Path(path).read_text()
+        + key_table("temp", "t", "read", ["*"])
+        + f"expires = {soon.isoformat()}\n"
+    )
+    Path(path).chmod(0o600)
+    with keyed_client("shared", api_keys_file=path) as client:
+        assert client.get("/documents", headers={"X-API-Key": "bob-key"}).status_code == 200
+    messages = " ".join(
+        f.message
+        for f in diagnose(make_settings(api_keys_file=path), environ={})
+        if f.subject == "API_KEYS_FILE"
+    )
+    assert "old" in messages and "expired" in messages
+    assert "temp" in messages and "expires" in messages
+    assert "bob" in messages and "last used" in messages
+
+
+def test_a_key_swapped_in_place_with_its_timestamp_kept_is_revoked(tmp_path: Path) -> None:
+    from api.keys import clear_key_file_cache, key_ring, key_table
+
+    path = tmp_path / "keys.toml"
+    path.write_text(key_table("alice", "key-one", "full", ["*"]))
+    stamp = path.stat().st_mtime_ns
+    clear_key_file_cache()
+    assert key_ring(str(path)).match(b"key-one") is not None
+
+    # `cp -p` / `rsync -a`: another sha256 (same size), the old modification time.
+    path.write_text(key_table("alice", "key-two", "full", ["*"]))
+    os.utime(path, ns=(stamp, stamp))
+    assert key_ring(str(path)).match(b"key-one") is None
+    assert key_ring(str(path)).match(b"key-two") is not None
+    clear_key_file_cache()
+
+
+def test_a_new_key_is_printed_as_json_when_asked() -> None:
+    out = io.StringIO()
+    assert main(["new-key", "dana", "--read", "--allow", "legal", "--json"], out=out) == 0
+    made = json.loads(out.getvalue())
+    assert made["entry"] == {
+        "name": "dana",
+        "sha256": hashlib.sha256(made["key"].encode()).hexdigest(),
+        "level": "read",
+        "workspaces": ["legal"],
+    }

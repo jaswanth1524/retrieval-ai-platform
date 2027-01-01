@@ -1,4 +1,4 @@
-"""Pass 42: sign-in through a reverse proxy (TRUSTED_HEADER_USER)."""
+"""Sign-in through a reverse proxy (TRUSTED_HEADER_USER)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from api.dependencies import clear_dependency_caches
 from tests.routes_http.support import hermetic_app, make_settings
 
 SECRET = "s" * 40
+
+
 SIGNED_IN = {"Remote-User": "alice", "X-DocRAG-Proxy-Secret": SECRET}
 
 

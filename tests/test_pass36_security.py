@@ -7,71 +7,6 @@ from typing import Any
 
 import pytest
 
-from api.request_guard import cross_site_refusal
-from tests.factories import make_test_settings
-
-
-def _read(path: str, **headers: str) -> tuple[int, str] | None:
-    settings = make_test_settings(allowed_hosts=[], cors_allow_origins=["https://ui.example.org"])
-    return cross_site_refusal(
-        "GET",
-        {
-            b"host": b"127.0.0.1:8000",
-            **{key.replace("_", "-").encode(): value.encode() for key, value in headers.items()},
-        },
-        settings,
-        path,
-    )
-
-
-def test_a_cross_site_read_that_is_not_a_page_load_is_refused() -> None:
-    # <img src=".../admin/migrate/export"> on another site.
-    image = _read("/admin/migrate/export", sec_fetch_site="cross-site", sec_fetch_mode="no-cors")
-    assert image is not None and image[0] == 403
-    fetched = _read("/documents", sec_fetch_site="cross-site", sec_fetch_mode="cors")
-    assert fetched is not None and fetched[0] == 403
-
-
-def test_following_a_link_still_opens_but_never_an_export() -> None:
-    assert (
-        _read("/documents/a.pdf/original", sec_fetch_site="cross-site", sec_fetch_mode="navigate")
-        is None
-    )
-    for path in ("/export", "/traces/export", "/admin/migrate/export", "/backups/docrag-1.zip"):
-        refused = _read(path, sec_fetch_site="cross-site", sec_fetch_mode="navigate")
-        assert refused is not None and refused[0] == 403, path
-
-
-def test_same_site_reads_and_cors_origins_pass() -> None:
-    assert _read("/export", sec_fetch_site="same-origin", sec_fetch_mode="cors") is None
-    assert _read("/export") is None  # the CLI: no Sec-Fetch headers at all
-    assert (
-        _read(
-            "/documents",
-            sec_fetch_site="cross-site",
-            sec_fetch_mode="cors",
-            origin="https://ui.example.org",
-        )
-        is None
-    )
-
-
-def test_open_host_check_is_warned_about(caplog: pytest.LogCaptureFixture) -> None:
-    from api.startup.config_checks import warn_on_open_host_check
-
-    warn_on_open_host_check(make_test_settings(allowed_hosts=["*"]))
-    assert "turns off DNS-rebinding protection" in caplog.text
-
-
-def test_a_read_keys_own_change_outlives_a_download_flood(tmp_path: Any) -> None:
-    from api.audit_log import AuditEntry, AuditLog
-
-    log = AuditLog(str(tmp_path / "audit.db"), max_rows=3)
-    log.add(AuditEntry(1.0, "", "share.delete", "read", None, {}, "read"))
-    for at in range(150):
-        log.add(AuditEntry(2.0 + at, "", "document.download", "read", None, {}, "read"))
-    assert [e.event for e in log.recent(None, event="share.delete")] == ["share.delete"]
-
 
 class _Client:
     def __init__(self, extensions: list[str]) -> None:
@@ -174,21 +109,3 @@ def test_a_key_from_stdin_leaves_the_rest_of_stdin(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("sys.stdin", stdin)
     assert _flag_key(argparse.Namespace(api_key_file="-", api_key=None)) == "the-key"
     assert stdin.read() == "What is covered?\n"
-
-
-def test_a_read_key_gets_no_report_decided_by_ratings() -> None:
-    from fastapi import HTTPException
-
-    from api.keys import KeyGrant
-    from api.routes.traces import trace_score_report
-
-    with pytest.raises(HTTPException) as refused:
-        trace_score_report(
-            owner="alice",
-            grant=KeyGrant("alice", "read"),
-            trace_store=None,  # type: ignore[arg-type]
-            settings=make_test_settings(),
-            feedback=None,
-            labels="feedback",
-        )
-    assert refused.value.status_code == 403

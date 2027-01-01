@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import time
@@ -221,18 +220,6 @@ async def test_a_key_that_is_not_ascii_over_mcp_is_not_called_half_a_character()
     with pytest.raises(Exception) as refused:  # noqa: PT011 - the text is what is checked
         await build_server(client).call_tool("search_passages", {"query": "soup"})
     assert "half a character" not in str(refused.value)
-
-
-def test_a_new_key_is_printed_as_json_when_asked() -> None:
-    out = io.StringIO()
-    assert main(["new-key", "dana", "--read", "--allow", "legal", "--json"], out=out) == 0
-    made = json.loads(out.getvalue())
-    assert made["entry"] == {
-        "name": "dana",
-        "sha256": hashlib.sha256(made["key"].encode()).hexdigest(),
-        "level": "read",
-        "workspaces": ["legal"],
-    }
 
 
 # --- A year as a column's name ----------------------------------------------------------
