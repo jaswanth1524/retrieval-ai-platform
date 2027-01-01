@@ -43,3 +43,11 @@ describe('formatRelativeTimeAgo', () => {
     expect(formatRelativeTimeAgo(NOW - 24 * 3_600_000, NOW)).toBe('yesterday');
   });
 });
+
+describe('dates', () => {
+  it('from another year say which', () => {
+    const now = new Date(2026, 0, 20).getTime();
+    expect(formatRelativeTime(new Date(2025, 2, 5).getTime(), now)).toContain('2025');
+    expect(formatRelativeTime(new Date(2026, 0, 5).getTime(), now)).not.toContain('2026');
+  });
+});

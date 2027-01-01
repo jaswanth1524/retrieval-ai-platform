@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiClientError } from '../../src/api/errors';
 import { describeKey, isReadOnlyRefusal } from '../../src/utils/keyAccess';
 
-describe('named keys (pass 24)', () => {
+describe('named keys', () => {
   it('names the key and the workspaces it may use', () => {
     expect(describeKey({ access: 'full', key_name: 'full', workspaces: null })).toBe(
       'This key works: full access.',

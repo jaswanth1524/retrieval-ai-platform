@@ -1,18 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../../src/api/client', async () => {
-  const actual = await vi.importActual<typeof import('../../src/api/client')>('../../src/api/client');
-  return {
-    ...actual,
-    api: { ...actual.api, askQuestionStream: vi.fn(), searchPassages: vi.fn() },
-  };
-});
+import { afterEach, describe, expect, it } from 'vitest';
 
 afterEach(() => {
   localStorage.clear();
 });
 
-describe('pass 10: asking about a selection', () => {
+describe('asking about a selection', () => {
   it('limits the scope to the documents a question can carry, each once', async () => {
     const { scopeForAskAbout } = await import('../../src/appHelpers');
     const many = Array.from({ length: 503 }, (_, n) => `doc-${n}.md`);
@@ -24,7 +16,7 @@ describe('pass 10: asking about a selection', () => {
   });
 });
 
-describe('pass 10: reading a conversation file', () => {
+describe('reading a conversation file', () => {
   it('tells an export of all conversations from one, and anything else', async () => {
     const { parseConversationFile } = await import('../../src/appHelpers');
     expect(parseConversationFile('not json')).toEqual({ kind: 'none' });

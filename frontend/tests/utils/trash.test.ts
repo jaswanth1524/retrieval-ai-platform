@@ -14,7 +14,7 @@ function conversation(id: string): Conversation {
 
 afterEach(() => localStorage.clear());
 
-describe('pass 21: removals made to import more never push out earlier deletes', () => {
+describe('removals made to import more never push out earlier deletes', () => {
   it('fills only the room left, in one write', () => {
     for (let i = 0; i < 15; i += 1) addToTrash(conversation(`mine-${i}`), Date.now() - 1000);
     expect(trashRoom()).toBe(TRASH_MAX_CONVERSATIONS - 15);

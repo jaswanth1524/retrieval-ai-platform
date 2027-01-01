@@ -7,7 +7,7 @@ import {
 
 afterEach(() => localStorage.clear());
 
-describe('pass 20: history backup reminder', () => {
+describe('history backup reminder', () => {
   it('reminds someone with history to lose, once a period, and not after an export', () => {
     const now = 1_000_000_000_000;
     expect(takeHistoryReminder(3, now)).toBe(false);

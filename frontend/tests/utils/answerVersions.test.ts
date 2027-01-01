@@ -1,7 +1,14 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
+import type { CitationResponse } from '../../src/api/types';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import { sanitizeTurn } from '../../src/hooks/chatPersistence';
-import { findAnswer, mergeRegenerated } from '../../src/utils/answerVersions';
+import {
+  findAnswer,
+  MAX_ANSWER_VERSIONS,
+  mergeRegenerated,
+  withVersionRestored,
+} from '../../src/utils/answerVersions';
 
 const turn = (id: string, role: ChatTurn['role'], content: string, extra: Partial<ChatTurn> = {}): ChatTurn => ({
   id,
@@ -14,7 +21,7 @@ const turn = (id: string, role: ChatTurn['role'], content: string, extra: Partia
   ...extra,
 });
 
-describe('pass 16: answer versions', () => {
+describe('answer versions', () => {
   it('a regenerated saved answer stays saved and remembers what it replaced', () => {
     const turns = [
       turn('q1', 'user', 'What?'),
@@ -57,23 +64,7 @@ describe('pass 16: answer versions', () => {
   });
 });
 
-describe('pass 16: ingest warnings', () => {
-  it('what indexing left out is said when the document is indexed', async () => {
-    const { ingestNote } = await import('../../src/utils/ingestNotes');
-    const base = {
-      filename: 'scan.pdf',
-      sections_parsed: 3,
-      chunks_ingested: 4,
-      collection_name: 'docs',
-    };
-    expect(ingestNote({ ...base, warnings: ['OCR failed on 2 scanned page(s): not read.'] })).toBe(
-      'OCR failed on 2 scanned page(s): not read.',
-    );
-    expect(ingestNote({ ...base, warnings: [] })).toBeNull();
-  });
-});
-
-describe('pass 16: versions compared and restored', () => {
+describe('versions compared and restored', () => {
   it('a word diff marks what was removed and added', async () => {
     const { wordDiff } = await import('../../src/utils/textDiff');
     expect(wordDiff('Leave is ten days.', 'Leave is twelve days.')).toEqual([
@@ -103,21 +94,76 @@ describe('pass 16: versions compared and restored', () => {
   });
 });
 
-describe('pass 16: passage links', () => {
-  it('round-trip, and refuse names and ids that could be anything', async () => {
-    const { parsePassageLink, passageLinkUrl } = await import('../../src/utils/deepLink');
-    const url = passageLinkUrl(
-      { filename: 'leave policy.pdf', chunkId: 'abc123', workspace: 'legal' },
-      { origin: 'https://docs.example', pathname: '/' },
-    );
-    expect(url).toBe('https://docs.example/#d=leave+policy.pdf&k=abc123&w=legal');
-    expect(parsePassageLink(new URL(url).hash)).toEqual({
-      filename: 'leave policy.pdf',
-      chunkId: 'abc123',
-      workspace: 'legal',
+describe('notes and checks on a version', () => {
+  function turn(id: string, role: ChatTurn['role'], content: string, extra: Partial<ChatTurn> = {}): ChatTurn {
+    return { id, role, content, sources: [], timestamp: 1, timings: null, traceId: null, ...extra };
+  }
+
+  it('a regenerated answer keeps the note the reader wrote on it', () => {
+    const turns = [
+      turn('q1', 'user', 'Why?'),
+      turn('a1', 'assistant', 'Because.', { saved: true, note: 'check with HR' }),
+      turn('q2', 'user', 'Why?'),
+      turn('a2', 'assistant', 'Because, again.'),
+    ];
+    const merged = mergeRegenerated(turns, 'a1', 'a2');
+    expect(merged[1]).toMatchObject({ id: 'a2', saved: true, note: 'check with HR' });
+  });
+
+  it("restoring an earlier version drops the replaced answer's checks and notes", () => {
+    const answer = turn('a', 'assistant', 'New text', {
+      unsupportedClaims: 2,
+      unsupportedNumbers: 1,
+      promptCut: true,
+      searchedAs: 'rewritten',
+      cannotContinue: true,
+      continueFailed: 'timed out',
+      versions: [{ content: 'Old text', sources: [], timestamp: 0 }],
     });
-    expect(parsePassageLink('#d=a.txt&k=<x>&w=Bad Name')).toEqual({ filename: 'a.txt' });
-    expect(parsePassageLink('#d=../etc/passwd')).toBeNull();
-    expect(parsePassageLink('#c=conv1')).toBeNull();
+    const restored = withVersionRestored(answer, 0);
+    expect(restored.content).toBe('Old text');
+    for (const field of [
+      'unsupportedClaims',
+      'unsupportedNumbers',
+      'promptCut',
+      'searchedAs',
+      'cannotContinue',
+      'continueFailed',
+    ] as const) {
+      expect(restored[field]).toBeUndefined();
+    }
+  });
+});
+
+const source = (n: number, filename = 'a.md'): CitationResponse => ({
+  source_number: n,
+  filename,
+  page: 1,
+  section: 'S',
+  chunk_id: `c${n}`,
+  text: 'the passage',
+});
+
+describe('an answer regenerated', () => {
+  it('a regenerated answer keeps the one it replaced as an earlier version', () => {
+    const turns = [
+      turn('q1', 'user', 'What?'),
+      turn('a1', 'assistant', 'First.', { sources: [source(1)], model: 'm1' }),
+      turn('q2', 'user', 'What?'),
+      turn('a2', 'assistant', 'Second.'),
+    ];
+
+    const merged = mergeRegenerated(turns, 'a1', 'a2');
+
+    expect(merged.map((t) => t.id)).toEqual(['q2', 'a2']);
+    expect(merged[1].versions).toEqual([
+      { content: 'First.', sources: [{ ...source(1), text: '' }], timestamp: turns[1].timestamp, model: 'm1' },
+    ]);
+    // Something in between, or another question: left as it is.
+    expect(mergeRegenerated([...turns.slice(0, 2), turn('x', 'user', 'Other?'), turns[3]], 'a1', 'a2')).toHaveLength(4);
+    const many = Array.from({ length: 8 }, (_, n) => ({ content: `v${n}`, sources: [], timestamp: n }));
+    const capped = mergeRegenerated([turns[0], { ...turns[1], versions: many }, turns[2], turns[3]], 'a1', 'a2');
+    expect(capped[1].versions).toHaveLength(MAX_ANSWER_VERSIONS);
+    expect(capped[1].versions?.at(-1)?.content).toBe('First.');
   });
 });

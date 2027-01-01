@@ -79,7 +79,7 @@ const OWN_WINDOW_TESTS = [
   'tests/api/client.test.ts',
   'tests/components/ChatMessage.test.tsx',
   'tests/components/RootErrorBoundary.test.tsx',
-  'tests/components/pass28Features.test.tsx',
+  'tests/utils/folderFiles.test.ts',
 ];
 // Playwright specs (npm run e2e) — a different runner.
 const NOT_UNIT_TESTS = [...configDefaults.exclude, 'e2e/**'];
