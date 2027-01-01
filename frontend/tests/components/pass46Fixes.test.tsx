@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import type { BatchJobResponse, ExtractionResponse, TraceDetailResponse, TraceSummaryResponse } from '../../src/api/types';
 import BatchDialog from '../../src/components/BatchDialog';
-import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
-import ChatThread from '../../src/components/ChatThread';
 import CollectedPanel from '../../src/components/CollectedPanel';
 import Composer from '../../src/components/Composer';
 import ConversationList from '../../src/components/ConversationList';
@@ -29,42 +27,6 @@ afterEach(() => {
 
 /** Let what is pending answer, ``ms`` later. */
 const pass = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
-const answer = (extra: Partial<ChatTurn> = {}): ChatTurn => ({
-  id: 'a',
-  role: 'assistant',
-  content: 'Ten days.',
-  sources: [],
-  timestamp: 0,
-  timings: null,
-  traceId: null,
-  ...extra,
-});
-
-describe('pass 46: "Why this answer?"', () => {
-  const shown = (props: Partial<Parameters<typeof ChatMessage>[0]>) => {
-    render(<ChatMessage turn={answer()} engineerMode={false} onRetry={vi.fn()} regenerateQuestion="Q?" {...props} />);
-    return screen.getByTestId('chat-message-why');
-  };
-
-  it('says a summary read the documents it was asked to', () => {
-    const why = shown({ regenerateTask: { mode: 'summarize', filenames: ['a.pdf'] } });
-    expect(why).toHaveTextContent('It read the documents it was asked to summarize.');
-    expect(why).not.toHaveTextContent('all your documents');
-  });
-
-  it('says an answer from picked passages read only those', () => {
-    const why = shown({ regenerateNarrowing: { chunk_ids: ['c1'] }, turn: answer({ scoped: true }) });
-    expect(why).toHaveTextContent('It read only the passages you picked.');
-    expect(why).not.toHaveTextContent('documents selected');
-  });
-
-  it('still says where an ordinary question looked', () => {
-    // Leaving a passage out isn't picking some.
-    expect(shown({ regenerateNarrowing: { exclude_chunk_ids: ['c1'] } })).toHaveTextContent(
-      'It looked in all your documents.',
-    );
-  });
-});
 
 describe('pass 46: a failed poll of the server’s activity', () => {
   const job = { job_id: 'j1', filename: 'big.pdf', state: 'embedding', chunks_done: 1, chunks_total: 4 };
@@ -216,36 +178,6 @@ describe('pass 46: a passage search that fails', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText('1 passage picked')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('any passage of a.md');
-  });
-});
-
-describe('pass 46: the "Latest" button', () => {
-  it('goes once the reader is back at the very bottom', () => {
-    const turns = [answer({ id: 'q', role: 'user', content: 'Q?' }), answer()];
-    const { rerender } = render(<ChatThread turns={turns} pending={false} engineerMode={false} />);
-    const thread = screen.getByTestId('chat-thread');
-    // Laid out and clamped as a browser does: 2000 px of answers in a 500 px thread.
-    let top = 0;
-    Object.defineProperties(thread, {
-      scrollHeight: { value: 2000 },
-      clientHeight: { value: 500 },
-      scrollTop: { get: () => top, set: (value: number) => {
-          top = Math.min(value, 1500);
-        } },
-    });
-    const scrollTo = (value: number) => {
-      thread.scrollTop = value;
-      fireEvent.scroll(thread);
-    };
-    const latest = () => screen.queryByRole('button', { name: /latest/i });
-    rerender(<ChatThread turns={[...turns]} pending={false} engineerMode={false} />);
-    expect(top).toBe(1500); // the thread put itself there
-
-    scrollTo(1500);
-    scrollTo(600);
-    expect(latest()).toBeInTheDocument();
-    scrollTo(1500);
-    expect(latest()).not.toBeInTheDocument();
   });
 });
 

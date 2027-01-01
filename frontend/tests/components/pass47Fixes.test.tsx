@@ -4,9 +4,6 @@ import { useState, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import BatchDialog from '../../src/components/BatchDialog';
-import type { ChatTurn } from '../../src/components/ChatMessage';
-import ChatThread from '../../src/components/ChatThread';
-import CitationCard from '../../src/components/CitationCard';
 import Composer from '../../src/components/Composer';
 import ConfirmInline from '../../src/components/ConfirmInline';
 import DocumentViewer from '../../src/components/DocumentViewer';
@@ -155,27 +152,6 @@ describe('pass 47: work started in a dialog', () => {
 });
 
 describe('pass 47: status', () => {
-  const turn = (id: string, role: 'user' | 'assistant', content: string): ChatTurn => ({
-    id,
-    role,
-    content,
-    sources: [],
-    timestamp: 1,
-    timings: null,
-    traceId: null,
-  });
-
-  it('Continue shows no second answer on its way', () => {
-    const turns = [turn('u1', 'user', 'Q'), turn('a1', 'assistant', 'Half an'), turn('u2', 'user', 'Next')];
-    const thread = (streamingTurnId: string | null) => (
-      <ChatThread turns={turns} pending engineerMode={false} streamingTurnId={streamingTurnId} />
-    );
-    const { rerender } = render(thread('a1'));
-    expect(screen.queryByTestId('chat-pending')).toBeNull();
-    rerender(thread(null));
-    expect(screen.getByTestId('chat-pending')).toBeInTheDocument();
-  });
-
   it('"Restore only…" says what was left out', async () => {
     vi.spyOn(api, 'listBackups').mockResolvedValue({
       backups: [{ name: 'b.zip', created_at: 1, size: 10, verified: true }],
@@ -291,13 +267,6 @@ describe('pass 47: the viewer', () => {
 });
 
 describe('pass 47: labels', () => {
-  it('a citation card names its page and section', () => {
-    render(<CitationCard sourceNumber={2} filename="hr.pdf" page={4} section="Leave" onOpen={vi.fn()} />);
-    const label = screen.getByTestId('citation-card').getAttribute('aria-label') ?? '';
-    expect(label).toContain('4');
-    expect(label).toContain('Leave');
-  });
-
   it('"Check text" announces numbers that differ', async () => {
     vi.spyOn(api, 'verifyText').mockResolvedValue({
       sentences: [

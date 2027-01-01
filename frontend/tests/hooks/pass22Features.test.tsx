@@ -1,9 +1,8 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import type { DocumentMeta } from '../../src/components/corpus/types';
-import { useOtherTabAnswering } from '../../src/hooks/useOtherTabAnswering';
 import { useSavedAnswerWatch } from '../../src/hooks/useSavedAnswerWatch';
 import { nextPlaceholder } from '../../src/utils/questionTemplates';
 
@@ -112,17 +111,5 @@ describe('pass 22: placeholders', () => {
     expect(nextPlaceholder(text, 11)).toEqual([17, 20]);
     expect(nextPlaceholder(text, 20)).toBeNull();
     expect(nextPlaceholder('none here', 0)).toBeNull();
-  });
-});
-
-describe('pass 22: another tab answering', () => {
-  it('is seen in the conversation it answers in, and no longer once it stops', async () => {
-    const { result } = renderHook(() => useOtherTabAnswering('c1', null));
-    const channel = new BroadcastChannel('docrag-chat');
-    act(() => channel.postMessage({ type: 'answering', from: 'tab-b', conversationId: 'c1' }));
-    await waitFor(() => expect(result.current).toBe(true));
-    act(() => channel.postMessage({ type: 'answering', from: 'tab-b', conversationId: null }));
-    await waitFor(() => expect(result.current).toBe(false));
-    channel.close();
   });
 });

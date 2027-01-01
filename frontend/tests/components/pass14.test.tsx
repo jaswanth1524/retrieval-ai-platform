@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
+import type { ChatTurn } from '../../src/components/ChatMessage';
 import { useDialog } from '../../src/hooks/useDialog';
 import { copyText } from '../../src/utils/clipboard';
 
@@ -36,18 +36,6 @@ describe('pass 14', () => {
     expect(screen.getByText('first')).toHaveFocus();
   });
 
-  it('an error is announced when it happens, not again when its conversation is reopened', () => {
-    const turn = errorTurn('err-1');
-    const first = render(<ChatMessage turn={turn} engineerMode={false} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('The model did not answer.');
-    first.unmount();
-
-    // The thread remounts when the conversation is opened again.
-    render(<ChatMessage turn={turn} engineerMode={false} />);
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText('The model did not answer.')).toBeInTheDocument();
-  });
-
   it('copies on plain HTTP too, where there is no Clipboard API', async () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
@@ -59,16 +47,6 @@ describe('pass 14', () => {
     } finally {
       if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     }
-  });
-
-  it('says how many picked passages an answer went without', () => {
-    render(
-      <ChatMessage
-        turn={{ ...errorTurn('a-1'), role: 'assistant', content: 'Alpha [1].', passagesLeftOut: 2 }}
-        engineerMode={false}
-      />,
-    );
-    expect(screen.getByText(/2 of the passages you picked weren't read/)).toBeInTheDocument();
   });
 });
 

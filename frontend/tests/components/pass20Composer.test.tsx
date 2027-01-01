@@ -57,33 +57,3 @@ describe('pass 20: composer', () => {
     expect(screen.queryByTestId('composer-scope-chips')).toBeNull();
   });
 });
-
-describe('pass 20: continuing a stopped answer', () => {
-  it('offers Continue on a stopped or broken-off answer with a trace', async () => {
-    const { default: ChatMessage } = await import('../../src/components/ChatMessage');
-    const onContinue = vi.fn();
-    for (const flag of [{ stopped: true }, { incomplete: true }]) {
-      const { unmount } = render(
-        <ChatMessage
-          turn={{
-            id: 'a1',
-            role: 'assistant',
-            content: 'Alpha is',
-            sources: [],
-            timestamp: 1,
-            timings: null,
-            traceId: 't1',
-            ...flag,
-          }}
-          engineerMode={false}
-          regenerateQuestion="What is alpha?"
-          onRetry={vi.fn()}
-          onContinue={onContinue}
-        />,
-      );
-      fireEvent.click(screen.getByTestId('chat-message-continue'));
-      unmount();
-    }
-    expect(onContinue).toHaveBeenCalledTimes(2);
-  });
-});

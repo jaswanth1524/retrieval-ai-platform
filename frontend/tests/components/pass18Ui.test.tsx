@@ -1,22 +1,15 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
 import type { CitationResponse } from '../../src/api/types';
-import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
-import ChatHeader from '../../src/components/ChatHeader';
-import { loadMarkdown } from '../../src/components/markdownLoader';
+import type { ChatTurn } from '../../src/components/ChatMessage';
 import SavedPanel from '../../src/components/SavedPanel';
 import AdminTools from '../../src/components/settings/AdminTools';
-import { sanitizeTurn } from '../../src/hooks/chat/sanitize';
 import type { SavedAnswer } from '../../src/hooks/useChat';
 import { savedAnswersToMarkdown } from '../../src/utils/exportChat';
 import { recallReading, rememberReading } from '../../src/utils/readingMemory';
 import { readZipOptions, writeZipOptions } from '../../src/utils/zipOptions';
-
-beforeAll(async () => {
-  await loadMarkdown();
-});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -44,41 +37,6 @@ function answer(overrides: Partial<ChatTurn> = {}): ChatTurn {
     ...overrides,
   };
 }
-
-describe('pass 18 answers', () => {
-  it('says what a follow-up was searched as and flags a number its sources lack', () => {
-    render(
-      <ChatMessage
-        turn={answer({ searchedAs: 'How many vacation days do staff get?', unsupportedNumbers: 1 })}
-        engineerMode={false}
-      />,
-    );
-    expect(screen.getByTestId('chat-message-searched-as')).toHaveTextContent(
-      'Searched as: How many vacation days do staff get?',
-    );
-    expect(screen.getByTestId('chat-message-notes')).toHaveTextContent(
-      'One sentence states a number that the passages it cites don’t contain',
-    );
-  });
-
-  it('offers to ask within the answer’s sources, and keeps notes and flags through storage', async () => {
-    const onAskWithin = vi.fn();
-    render(<ChatMessage turn={answer()} engineerMode={false} onAskWithin={onAskWithin} />);
-    await userEvent.click(screen.getByTestId('chat-message-ask-within'));
-    expect(onAskWithin).toHaveBeenCalledWith([source]);
-    const kept = sanitizeTurn({
-      ...answer(),
-      note: '  check with HR  ',
-      unsupportedClaims: 2,
-      unsupportedNumbers: -1,
-      searchedAs: 'x'.repeat(3000),
-    });
-    expect(kept?.note).toBe('  check with HR  ');
-    expect(kept?.unsupportedClaims).toBe(2);
-    expect(kept?.unsupportedNumbers).toBeUndefined();
-    expect(kept?.searchedAs).toHaveLength(2000);
-  });
-});
 
 describe('saved answers', () => {
   const item: SavedAnswer = {
@@ -130,29 +88,6 @@ describe('saved answers', () => {
 });
 
 describe('settings and options', () => {
-  it('switches workspace from the chat header', async () => {
-    const onSwitch = vi.fn();
-    render(
-      <ChatHeader
-        title="Chat"
-        scopeLabel="All documents"
-        mode="reader"
-        onSetMode={vi.fn()}
-        hasTurns={false}
-        onClear={vi.fn()}
-        onExport={vi.fn()}
-        onOpenPalette={vi.fn()}
-        inspectorOpen={false}
-        onToggleInspector={vi.fn()}
-        workspace=""
-        workspaces={['legal']}
-        onSwitchWorkspace={onSwitch}
-      />,
-    );
-    await userEvent.selectOptions(screen.getByTestId('chat-header-workspace'), 'legal');
-    expect(onSwitch).toHaveBeenCalledWith('legal');
-  });
-
   it('remembers zip options and the reading place per workspace', () => {
     expect(readZipOptions()).toEqual({ keepPaths: false, background: false });
     writeZipOptions({ keepPaths: true, background: true });

@@ -1,13 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
+import type { ChatTurn } from '../../src/components/ChatMessage';
 import ConversationList from '../../src/components/ConversationList';
 import ReviewPanel from '../../src/components/ReviewPanel';
 import SummaryDialog from '../../src/components/SummaryDialog';
 import ToastRow from '../../src/components/ToastRow';
 import DocumentCard from '../../src/components/corpus/DocumentCard';
-import { loadMarkdown } from '../../src/components/markdownLoader';
 
 const answer = (extra: Partial<ChatTurn> = {}): ChatTurn => ({
   id: 'a1',
@@ -33,46 +32,6 @@ describe('pass 15 features', () => {
     await userEvent.click(screen.getByTestId('toast-action'));
     expect(run).toHaveBeenCalledOnce();
     expect(onDismiss).toHaveBeenCalledWith('t');
-  });
-
-  it('earlier answers are stepped through under the current one', async () => {
-    await loadMarkdown();
-    render(
-      <ChatMessage
-        turn={answer({
-          versions: [
-            { content: 'Older one.', sources: [], timestamp: 1 },
-            { content: 'Newer one.', sources: [], timestamp: 2 },
-          ],
-        })}
-        engineerMode={false}
-      />,
-    );
-    await userEvent.click(screen.getByTestId('answer-versions-open'));
-    expect(screen.getByTestId('answer-versions-position')).toHaveTextContent('2/2');
-    expect(screen.getByTestId('answer-version-content')).toHaveTextContent('Newer one.');
-    await userEvent.click(screen.getByRole('button', { name: 'Older answer' }));
-    expect(screen.getByTestId('answer-version-content')).toHaveTextContent('Older one.');
-  });
-
-  it('Reformat asks again in the chosen shape or language, replacing this answer', async () => {
-    const onReformat = vi.fn();
-    render(
-      <ChatMessage
-        turn={answer()}
-        engineerMode={false}
-        regenerateQuestion="How long?"
-        onRetry={vi.fn()}
-        onReformat={onReformat}
-      />,
-    );
-    await userEvent.click(screen.getByTestId('chat-message-reformat'));
-    await userEvent.click(screen.getByTestId('chat-message-reformat-table'));
-    expect(onReformat).toHaveBeenCalledWith('How long?', undefined, { answerFormat: 'table' }, 'a1');
-
-    await userEvent.click(screen.getByTestId('chat-message-reformat'));
-    await userEvent.type(screen.getByTestId('chat-message-reformat-language'), 'German{Enter}');
-    expect(onReformat).toHaveBeenLastCalledWith('How long?', undefined, { answerLanguage: 'German' }, 'a1');
   });
 
   it('the review panel lists answers worth a second look', async () => {

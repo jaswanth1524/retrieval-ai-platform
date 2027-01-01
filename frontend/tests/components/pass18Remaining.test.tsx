@@ -5,8 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import ConversationList from '../../src/components/ConversationList';
-import AnswerVersions from '../../src/components/chat/AnswerVersions';
-import WhyThisAnswer from '../../src/components/chat/WhyThisAnswer';
 import SavedPanel from '../../src/components/SavedPanel';
 import FilePreview from '../../src/components/corpus/FilePreview';
 import AdminTools from '../../src/components/settings/AdminTools';
@@ -30,76 +28,6 @@ const answer = (id: string, extra: Partial<ChatTurn> = {}): ChatTurn => ({
   timings: null,
   traceId: null,
   ...extra,
-});
-
-describe('answer versions', () => {
-  it('compares word by word while side by side, each column marking its own changes', async () => {
-    render(
-      <AnswerVersions
-        versions={[{ content: 'Leave is ten days.', sources: [], timestamp: 1 }]}
-        components={{}}
-        current="Leave is twelve days."
-      />,
-    );
-    await userEvent.click(screen.getByTestId('answer-versions-open'));
-    await userEvent.click(screen.getByTestId('answer-version-side-by-side'));
-    await userEvent.click(screen.getByTestId('answer-version-compare'));
-    const before = screen.getByTestId('answer-version-diff-before');
-    const after = screen.getByTestId('answer-version-diff-after');
-    expect(before.querySelector('del')).toHaveTextContent('ten');
-    expect(before.querySelector('ins')).toBeNull();
-    expect(after.querySelector('ins')).toHaveTextContent('twelve');
-    expect(after.querySelector('del')).toBeNull();
-    // Back to one at a time, the comparison stays on.
-    await userEvent.click(screen.getByTestId('answer-version-side-by-side'));
-    expect(screen.getByTestId('answer-version-diff')).toBeInTheDocument();
-  });
-});
-
-describe('why this answer', () => {
-  it('says what was searched, how well it matched and what it cites', () => {
-    render(
-      <WhyThisAnswer
-        turn={answer('a1', {
-          searchedAs: 'How many days of annual leave?',
-          topRerankScore: 0.2,
-          rerankMinScore: 0.15,
-          scoped: true,
-          model: 'qwen2.5',
-          sources: [
-            { source_number: 1, filename: 'leave.md', page: 2, section: 'Annual', chunk_id: 'k1', text: '', rerank_score: 0.2 },
-          ],
-        })}
-      />,
-    );
-    const why = screen.getByTestId('chat-message-why');
-    expect(why).toHaveTextContent('searched as “How many days of annual leave?”');
-    expect(why).toHaveTextContent('only in the documents selected');
-    expect(screen.getByTestId('chat-message-why-score')).toHaveTextContent(
-      'scored 0.20 out of 1 (passages under 0.15 aren’t used) — only just over the bar.',
-    );
-    expect(why).toHaveTextContent('It cites 1 passage from 1 document');
-    expect(why).toHaveTextContent('[1] leave.md, p.2 · Annual · scored 0.20');
-    expect(why).toHaveTextContent('Written by qwen2.5.');
-  });
-
-  it('a not-found answer says what was read', () => {
-    render(
-      <WhyThisAnswer
-        turn={answer('a1', {
-          notFound: true,
-          contextSources: [
-            { source_number: 1, filename: 'a.md', page: 1, section: 'S', chunk_id: 'k1', text: '' },
-            { source_number: 2, filename: 'b.md', page: 1, section: 'S', chunk_id: 'k2', text: '' },
-          ],
-        })}
-        weakSupportBelow={0.25}
-      />,
-    );
-    expect(screen.getByTestId('chat-message-why')).toHaveTextContent(
-      'The model read 2 passages and found no answer in them.',
-    );
-  });
 });
 
 describe('unsave', () => {

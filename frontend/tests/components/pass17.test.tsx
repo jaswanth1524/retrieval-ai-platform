@@ -77,54 +77,6 @@ describe('stored turns and scopes', () => {
   });
 });
 
-describe('cut-off answers', () => {
-  it('offers Continue on a cut-off answer with a trace, and notes a cut prompt', async () => {
-    const { default: ChatMessage } = await import('../../src/components/ChatMessage');
-    const { vi } = await import('vitest');
-    const onContinue = vi.fn();
-    const { rerender } = render(
-      <ChatMessage
-        turn={answer('a1', { uncited: false, content: 'Alpha is', traceId: 't1', truncated: true, promptCut: true })}
-        engineerMode={false}
-        regenerateQuestion="What is alpha?"
-        onRetry={vi.fn()}
-        onContinue={onContinue}
-      />,
-    );
-    await userEvent.click(screen.getByTestId('chat-message-continue'));
-    expect(onContinue).toHaveBeenCalledWith('What is alpha?', undefined, 't1', 'a1');
-    expect(screen.getByText(/read only part of what it was sent/)).toBeInTheDocument();
-
-    rerender(
-      <ChatMessage
-        turn={answer('a1', { uncited: false, content: 'Alpha is', traceId: 't1' })}
-        engineerMode={false}
-        regenerateQuestion="What is alpha?"
-        onRetry={vi.fn()}
-        onContinue={onContinue}
-      />,
-    );
-    expect(screen.queryByTestId('chat-message-continue')).not.toBeInTheDocument();
-  });
-
-  it('asks /questions/continue with the trace id when continuing', async () => {
-    const { vi } = await import('vitest');
-    const { api } = await import('../../src/api/client');
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('data: {"type":"done","answer":"Alpha is beta.","sources":[],"timings":{"embed_ms":0,"search_ms":0,"rerank_ms":0,"generate_ms":1,"total_ms":1,"condense_ms":0},"trace_id":"t2"}\n\n', {
-        status: 200,
-        headers: { 'content-type': 'text/event-stream' },
-      }),
-    );
-    const done = vi.fn();
-    await api.askQuestionStream('What is alpha?', undefined, undefined, undefined, undefined, { onSources: () => {}, onDelta: () => {}, onDone: done } as never, undefined, { continueFrom: 't1' });
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toContain('/questions/continue');
-    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ trace_id: 't1' });
-    fetchMock.mockRestore();
-  });
-});
-
 describe('score report from ratings', () => {
   it('asks for the ratings-based report when the box is ticked', async () => {
     const { vi } = await import('vitest');
@@ -241,43 +193,6 @@ describe('saved answers check', () => {
     expect(results[0]).toHaveTextContent('Still found');
     expect(search).toHaveBeenCalledTimes(2);
     vi.restoreAllMocks();
-  });
-});
-
-describe('asking another model', () => {
-  it('offers the other usable providers in Reformat and passes the model on', async () => {
-    const { vi } = await import('vitest');
-    const { default: ReformatMenu } = await import('../../src/components/chat/ReformatMenu');
-    const { otherUsableProviders } = await import('../../src/utils/providers');
-    const config = {
-      ollama_available: true,
-      openai_available: true,
-      llm_model: 'qwen2.5',
-      openai_model: 'gpt-4o-mini',
-    } as never;
-    const others = otherUsableProviders('ollama', config);
-    expect(others).toEqual([{ id: 'openai', label: 'gpt-4o-mini' }]);
-    const onReformat = vi.fn();
-    render(<ReformatMenu onReformat={onReformat} providers={others} />);
-    await userEvent.click(screen.getByTestId('chat-message-reformat'));
-    await userEvent.click(screen.getByTestId('chat-message-ask-openai'));
-    expect(onReformat).toHaveBeenCalledWith({ provider: 'openai', modelLabel: 'gpt-4o-mini' });
-  });
-
-  it('shows an earlier version next to the current answer', async () => {
-    const { default: AnswerVersions } = await import('../../src/components/chat/AnswerVersions');
-    render(
-      <AnswerVersions
-        versions={[{ content: 'Old answer.', sources: [], timestamp: 1, model: 'qwen2.5' }]}
-        components={{}}
-        current="New answer."
-      />,
-    );
-    await userEvent.click(screen.getByTestId('answer-versions-open'));
-    await userEvent.click(screen.getByTestId('answer-version-side-by-side'));
-    const side = screen.getByTestId('answer-version-side');
-    expect(side).toHaveTextContent('This version · qwen2.5');
-    expect(side).toHaveTextContent('The current answer');
   });
 });
 

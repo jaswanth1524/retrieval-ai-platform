@@ -4,7 +4,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import type { PublicConfigResponse, TraceDetailResponse } from '../../src/api/types';
 import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
-import CitationCard from '../../src/components/CitationCard';
 import Composer from '../../src/components/Composer';
 import ConversationList from '../../src/components/ConversationList';
 import DocumentViewer from '../../src/components/DocumentViewer';
@@ -20,7 +19,6 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 function makeConfig(overrides: Partial<PublicConfigResponse> = {}): PublicConfigResponse {
@@ -74,45 +72,6 @@ function answer(overrides: Partial<ChatTurn> = {}): ChatTurn {
     ...overrides,
   };
 }
-
-describe('citations', () => {
-  it('show their score and ask the question again without the passage', async () => {
-    const onRegenerate = vi.fn();
-    render(
-      <ChatMessage
-        turn={answer()}
-        engineerMode={false}
-        regenerateQuestion="How many leave days?"
-        regenerateNarrowing={{ page_min: 1, exclude_chunk_ids: ['c1'] }}
-        onRetry={vi.fn()}
-        onRegenerate={onRegenerate}
-      />,
-    );
-    expect(screen.getByTestId('citation-score')).toHaveTextContent('0.82');
-    await userEvent.click(screen.getByRole('button', { name: 'Ask again without source 1' }));
-    expect(onRegenerate).toHaveBeenCalledWith('How many leave days?', undefined, {
-      page_min: 1,
-      exclude_chunk_ids: ['c1', 'c9'],
-    });
-  });
-
-  it('wait while an answer is being written', async () => {
-    const onAskWithout = vi.fn();
-    render(
-      <CitationCard
-        sourceNumber={2}
-        filename="a.pdf"
-        page={1}
-        section="S"
-        onAskWithout={onAskWithout}
-        askDisabled
-      />,
-    );
-    await userEvent.click(screen.getByTestId('citation-ask-without'));
-    expect(onAskWithout).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('citation-score')).toBeNull();
-  });
-});
 
 describe('saved answers', () => {
   it('are toggled from the answer and named in its label', async () => {

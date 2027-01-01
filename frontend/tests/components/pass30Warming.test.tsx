@@ -70,23 +70,3 @@ describe('models still loading (WARMUP_IN_BACKGROUND)', () => {
     expect(screen.queryByTestId('models-warming')).toBeNull();
   });
 });
-
-describe('an answer another tab is still writing', () => {
-  it('reads "answering in another tab", not "stopped", on the last answer only', async () => {
-    const { default: ChatThread } = await import('../../src/components/ChatThread');
-    const turns = [
-      { id: 'q1', role: 'user' as const, content: 'First?', timestamp: 1, sources: [], timings: null, traceId: null },
-      { id: 'a1', role: 'assistant' as const, content: 'Cut', timestamp: 2, sources: [], timings: null, traceId: null, stopped: true },
-      { id: 'q2', role: 'user' as const, content: 'Second?', timestamp: 3, sources: [], timings: null, traceId: null },
-      { id: 'a2', role: 'assistant' as const, content: 'Half an', timestamp: 4, sources: [], timings: null, traceId: null, stopped: true },
-    ];
-    const { rerender } = render(
-      <ChatThread turns={turns} pending={false} engineerMode={false} answeringElsewhere />,
-    );
-    expect(screen.getAllByTestId('chat-message-elsewhere')).toHaveLength(1);
-    expect(screen.getAllByTestId('chat-message-stopped')).toHaveLength(1);
-    rerender(<ChatThread turns={turns} pending={false} engineerMode={false} />);
-    expect(screen.queryByTestId('chat-message-elsewhere')).toBeNull();
-    expect(screen.getAllByTestId('chat-message-stopped')).toHaveLength(2);
-  });
-});

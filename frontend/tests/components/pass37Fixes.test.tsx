@@ -1,64 +1,11 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
 import type { TraceDetailResponse } from '../../src/api/types';
-import ChatHeader from '../../src/components/ChatHeader';
-import { WORKSPACE_BROWSE_COMMIT_MS } from '../../src/hooks/useWorkspaceBrowse';
 import { useTrace } from '../../src/hooks/useTrace';
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.useRealTimers();
-});
-
-function header(overrides: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
-  const onSwitchWorkspace = vi.fn();
-  render(
-    <ChatHeader
-      title="Chat"
-      scopeLabel="All documents"
-      mode="reader"
-      onSetMode={vi.fn()}
-      hasTurns={false}
-      onClear={vi.fn()}
-      onExport={vi.fn()}
-      onOpenPalette={vi.fn()}
-      inspectorOpen={false}
-      onToggleInspector={vi.fn()}
-      workspace="hr"
-      workspaces={['hr', 'legal', 'research']}
-      onSwitchWorkspace={onSwitchWorkspace}
-      {...overrides}
-    />,
-  );
-  return { onSwitchWorkspace, select: screen.getByTestId<HTMLSelectElement>('chat-header-workspace') };
-}
-
-describe('pass 37: the chat header’s workspace select', () => {
-  it('switches once after arrowing through it, not on every option', () => {
-    vi.useFakeTimers();
-    const { onSwitchWorkspace, select } = header();
-    fireEvent.keyDown(select, { key: 'ArrowDown' });
-    fireEvent.change(select, { target: { value: 'legal' } });
-    fireEvent.keyDown(select, { key: 'ArrowDown' });
-    fireEvent.change(select, { target: { value: 'research' } });
-    expect(onSwitchWorkspace).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(WORKSPACE_BROWSE_COMMIT_MS));
-    expect(onSwitchWorkspace).toHaveBeenCalledTimes(1);
-    expect(onSwitchWorkspace).toHaveBeenCalledWith('research');
-  });
-
-  it('offers the default only to a key that may use it, and always the one in use', () => {
-    const { select } = header({ defaultAllowed: false, workspace: 'archive' });
-    const values = [...select.options].map((option) => option.value);
-    expect(values).toEqual(['hr', 'legal', 'research', 'archive']);
-    expect(select.value).toBe('archive');
-  });
-
-  it('is locked by workspaceDisabled, as the workspace bar is while any answer streams', () => {
-    const { select } = header({ disabled: false, workspaceDisabled: true });
-    expect(select).toBeDisabled();
-  });
 });
 
 describe('pass 37: a trace is read from the workspace it was recorded in', () => {

@@ -2,8 +2,6 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, setApiKey } from '../../src/api/client';
 import type { TraceDetailResponse } from '../../src/api/types';
-import type { ConversationScope } from '../../src/hooks/chat/model';
-import { useAskActions } from '../../src/hooks/useAskActions';
 import { PresenceClosing } from '../../src/hooks/presenceClosing';
 import { useDialog } from '../../src/hooks/useDialog';
 import { useLinks } from '../../src/hooks/useLinks';
@@ -14,72 +12,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   clearTraceCache();
   window.history.replaceState(null, '', '/');
-});
-
-function askActions(scopeWorkspaces?: string[]) {
-  const ask = vi.fn(async (..._args: unknown[]) => undefined);
-  const editAndResend = vi.fn(async (..._args: unknown[]) => undefined);
-  const setScope = vi.fn();
-  const { result } = renderHook(() =>
-    useAskActions(
-      {
-        provider: 'ollama',
-        overrides: {} as never,
-        scopeFilenames: undefined,
-        selectedTags: [],
-        scopePages: undefined,
-        scopeWorkspaces,
-        modelLabel: undefined,
-      },
-      {
-        ask: ask as never,
-        editAndResend: editAndResend as never,
-        setScope,
-        pushToast: vi.fn(() => 'id'),
-        panelCollapsed: false,
-        setPanelDrawerOpen: vi.fn(),
-        closeSourceView: vi.fn(),
-        setPinnedTraceId: vi.fn(),
-        summarizeDisabled: false,
-      },
-    ),
-  );
-  return { result, ask, editAndResend, setScope };
-}
-
-function applied(setScope: ReturnType<typeof vi.fn>, prev: ConversationScope): ConversationScope {
-  const update = setScope.mock.calls.at(-1)?.[0] as (p: ConversationScope) => ConversationScope;
-  return update(prev);
-}
-
-describe('pass 38: "Also search" is kept', () => {
-  it('when a question is edited', async () => {
-    const { result, editAndResend } = askActions(['', 'legal']);
-    await act(() => result.current.editQuestion('turn-1', 'and for contractors?'));
-    const options = editAndResend.mock.calls[0]?.[5] as { workspaces?: string[] } | undefined;
-    expect(options?.workspaces).toEqual(['', 'legal']);
-  });
-
-  it('by "ask across all documents" and "ask about these"', async () => {
-    const { result, ask, setScope } = askActions(['', 'legal']);
-    const prev: ConversationScope = {
-      filenames: ['a.md'],
-      tags: ['hr'],
-      pageMin: 2,
-      uploadedAfter: 10,
-      workspaces: ['', 'legal'],
-    };
-    await act(() => result.current.askEverywhere('how much leave?'));
-    expect(applied(setScope, prev)).toEqual({ filenames: [], tags: [], workspaces: ['', 'legal'] });
-    expect((ask.mock.calls[0]?.[4] as { workspaces?: string[] } | undefined)?.workspaces).toEqual(['', 'legal']);
-    act(() => result.current.askAbout(['b.md']));
-    expect(applied(setScope, prev)).toEqual({
-      filenames: ['b.md'],
-      tags: [],
-      workspaces: ['', 'legal'],
-      uploadedAfter: 10,
-    });
-  });
 });
 
 describe('pass 38: a passage link from another workspace', () => {

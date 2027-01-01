@@ -28,7 +28,7 @@ const source: CitationResponse = {
 };
 const turn = { id: 'a', role: 'assistant', content: '1,300 [1].', sources: [source], timestamp: 1 };
 
-describe('pass 49: a figure worked out over a whole sheet', () => {
+describe('a figure worked out over a whole sheet', () => {
   it('says how many rows it came from', () => {
     expect(calculationNote(calculation)).toBe('Calculated from 1,412 rows; 3 skipped');
     expect(calculationNote({ ...calculation, rows_used: 1, rows_skipped: 0 })).toBe('Calculated from 1 row');

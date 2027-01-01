@@ -43,3 +43,16 @@ describe('IconRail', () => {
     expect(screen.getByLabelText('Switch to light theme')).toBeInTheDocument();
   });
 });
+
+describe('the rail’s icons', () => {
+  it('draws each entry with an icon of its own, named for screen readers by its label', () => {
+    render(
+      <IconRail active="chat" onSelect={() => {}} theme="dark" onToggleTheme={() => {}} onOpenSettings={() => {}} />,
+    );
+    const saved = screen.getByTestId('rail-saved');
+    const feedback = screen.getByTestId('rail-feedback');
+    expect(saved).toHaveAccessibleName('Saved answers');
+    expect(saved.querySelector('svg')?.dataset.icon).toBe('saved');
+    expect(feedback.querySelector('svg')?.dataset.icon).toBe('feedback');
+  });
+});

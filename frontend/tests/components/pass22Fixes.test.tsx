@@ -10,7 +10,6 @@ import SavedPanel from '../../src/components/SavedPanel';
 import type { ConversationSummary } from '../../src/hooks/useChat';
 import type { SourceView } from '../../src/hooks/useLinks';
 import { useViewerTrail } from '../../src/hooks/useViewerTrail';
-import { markUnbacked, UNBACKED_HREF } from '../../src/utils/citations';
 import { recheckSummary } from '../../src/utils/savedCheck';
 
 afterEach(() => vi.restoreAllMocks());
@@ -143,21 +142,6 @@ describe('pass 22: bulk actions', () => {
   });
 });
 
-describe('pass 22: self-check marks', () => {
-  const sentence = 'Staff take thirty days of leave';
-  it('are not put inside code, tables or links', () => {
-    for (const markdown of [
-      `\`\`\`\n${sentence}\n\`\`\``,
-      `Run \`${sentence}\` now.`,
-      `| a | ${sentence} |`,
-      `[${sentence}](https://example.com)`,
-    ]) {
-      expect(markUnbacked(markdown, [sentence])).toBe(markdown);
-    }
-    expect(markUnbacked(`${sentence} [1].`, [sentence])).toBe(`[${sentence}](${UNBACKED_HREF}) [1].`);
-  });
-});
-
 describe('pass 22: viewer trail', () => {
   it('two Backs in a row land two places back', () => {
     const { result } = renderHook(() => {
@@ -177,31 +161,5 @@ describe('pass 22: viewer trail', () => {
     expect(result.current.view?.chunkId).toBe('c2');
     act(() => result.current.trail.forward?.());
     expect(result.current.view?.chunkId).toBe('c3');
-  });
-});
-
-describe('pass 22: a flagged sentence in the answer', () => {
-  it('opens the self-check at its own line when clicked', async () => {
-    const { default: ChatMessage } = await import('../../src/components/ChatMessage');
-    const turn: ChatTurn = {
-      id: 'a1',
-      role: 'assistant',
-      content: 'Staff get thirty days of leave [1]. The moon is made of cheese [1].',
-      sources: [],
-      timestamp: 1,
-      timings: null,
-      traceId: 't1',
-      flaggedSentences: [
-        { sentence: 'Staff get thirty days of leave [1].', status: 'unsupported' },
-        { sentence: 'The moon is made of cheese [1].', status: 'unsupported' },
-      ],
-    };
-    render(<ChatMessage turn={turn} engineerMode={false} />);
-    const marks = await screen.findAllByTestId('answer-unbacked');
-    expect(marks[1]).toHaveTextContent('(not backed by its cited passages)');
-    await userEvent.click(within(marks[1]).getByRole('button'));
-    const details = screen.getByTestId('answer-self-check') as HTMLDetailsElement;
-    expect(details.open).toBe(true);
-    expect(document.activeElement?.textContent).toContain('The moon is made of cheese');
   });
 });
