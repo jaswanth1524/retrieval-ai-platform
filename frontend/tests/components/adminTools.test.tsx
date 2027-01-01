@@ -116,7 +116,7 @@ describe('keyboard focus in the answer’s menus', () => {
   });
 });
 
-describe('the answer cache, backup checks and duplicates', () => {
+describe('the answer cache, backup checks and repairs', () => {
   it('lists cached questions, and a checked upload says what a restore would do', async () => {
     serve();
     vi.spyOn(api, 'answerCache').mockResolvedValue({

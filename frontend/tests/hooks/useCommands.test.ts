@@ -168,7 +168,7 @@ describe('isShortcutModifier', () => {
   });
 });
 
-describe('commands for panels and answers', () => {
+describe('commands for documents, and keys outside text fields', () => {
   it('lists documents to read or summarize, up to a cap', () => {
     const run = { ...actions(), readDocument: vi.fn(), summarize: vi.fn() };
     const palette = { otherDialogOpen: false, togglePalette: vi.fn(), closePalette: vi.fn() };
