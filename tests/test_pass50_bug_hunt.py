@@ -16,11 +16,10 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches, get_generator
-from api.llm import LiteLLMGenerator, redact_url
+from api.llm import LiteLLMGenerator
 from api.migrate import extra_lines, read_manifest
 from api.restore import restore_backup
 from api.schemas import DocumentJobAcceptedResponse
-from api.watch import PathFilter
 from api.whole_text import loads_whole
 from cli.__main__ import main
 from cli.client import DocragClient
@@ -33,7 +32,6 @@ from tests.helpers.calculations import (
     asking,
     stream_events,
 )
-from tests.helpers.s3 import Bucket, bucket_source
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
 
 HALF = "\ud83d"  # half an emoji: what a cut by length leaves
@@ -121,26 +119,6 @@ def test_half_an_emoji_in_a_models_reply(sent: list[str], read: str) -> None:
     assert generator.complete(messages, settings) == read  # type: ignore[arg-type]
 
 
-def test_one_unusable_name_does_not_stop_the_other_deletes(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    asked: list[str] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.path)
-        return httpx.Response(200, json={})
-
-    client = DocragClient("http://test", transport=httpx.MockTransport(answer))
-    assert main(["delete", "bad\udcff.md", "good.md"], client=client) == 1
-    assert asked == ["/documents/good.md"]
-    assert "not valid UTF-8" in capsys.readouterr().err
-
-
-def test_an_ipv6_address_keeps_its_brackets_without_the_password() -> None:
-    assert redact_url("http://me:secret@[::1]:11434/v1") == "http://[::1]:11434/v1"
-    assert redact_url("http://me:secret@host:1/x") == "http://host:1/x"
-
-
 class _Says:
     """A model that always says ``reply``."""
 
@@ -189,24 +167,6 @@ def test_half_an_emoji_written_as_an_escape_in_a_calculation(tmp_path: Path, fie
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
         ask_about_sales(client)
         assert [e["type"] for e in stream_events(client) if e["type"] != "stage"][-1] == "done"
-
-
-def test_an_object_whose_listed_size_is_not_a_number_is_still_read() -> None:
-    """It ended the whole pass, for every object. The limit still holds while reading."""
-
-    bucket = Bucket({"team/a.md": b"# A", "team/b.md": b"# B"})
-
-    def odd(request: httpx.Request) -> httpx.Response:
-        answered = bucket(request)
-        content = answered.content.replace(b"<Size>3<", b"<Size>unknown<")
-        return httpx.Response(answered.status_code, content=content)
-
-    source = bucket_source(odd)  # type: ignore[arg-type]
-    scan = source.scan(40, PathFilter((), ()), keep_paths=True)
-    assert sorted(scan.files) == ["a.md", "b.md"] and not scan.incomplete
-    assert source.read(scan.files["a.md"], 40) == b"# A"
-    with pytest.raises(OSError, match="MAX_UPLOAD_BYTES"):
-        source.read(scan.files["a.md"], 2)
 
 
 @pytest.mark.asyncio

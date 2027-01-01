@@ -12,59 +12,9 @@ from unittest.mock import patch
 
 import pytest
 
-from api.document_ops import held_by_another_source
 from api.extraction import ExtractionField, parse_extraction
-from api.sitemap import SitemapPages, read_sitemap
-from api.url_fetch import FetchedDocument
 from cli.document_commands import cmd_extract
-from tests.factories import make_test_settings
 from tests.helpers.answers import passage_of
-
-
-def _feed(items: str) -> bytes:
-    return f'<rss version="2.0"><channel>{items}</channel></rss>'.encode()
-
-
-def _read_feed(content: bytes) -> SitemapPages:
-    url = "https://example.com/feed.xml"
-    page = FetchedDocument("feed.xml", content, url)
-    return read_sitemap(url, lambda _: page, same_host=True, limit=10)
-
-
-def test_a_page_listed_once_for_each_of_its_parts_is_fetched_once() -> None:
-    """A changelog's feed links each release to "/changelog#v2": the same page, which was
-    fetched and stored for every one of them."""
-
-    found = _read_feed(
-        _feed(
-            "<item><link>/changelog#v2</link><pubDate>07 Dec 2026 10:00:00 GMT</pubDate></item>"
-            "<item><link>/changelog#v1</link><pubDate>07 Nov 2026 10:00:00 GMT</pubDate></item>"
-            "<item><link>/about</link></item>"
-        )
-    )
-    assert found.urls == ["https://example.com/changelog", "https://example.com/about"]
-    assert found.left_out == 1
-    # The latest change counts, not the last one listed.
-    assert found.lastmods == {"https://example.com/changelog": 1796637600.0}
-
-
-def test_a_page_stored_under_a_link_to_its_part_is_still_its_own() -> None:
-    identity = SimpleNamespace(content_identity=lambda *_: ("hash", "https://example.com/a#v1"))
-    settings = make_test_settings()
-    for url, another in (("https://example.com/a", False), ("https://example.com/b", True)):
-        assert held_by_another_source(identity, settings, "a.html", url) is another  # type: ignore[arg-type]
-
-
-def test_a_feed_item_with_only_a_permalink_is_listed() -> None:
-    found = _read_feed(
-        _feed(
-            "<item><guid>https://example.com/a</guid></item>"
-            '<item><guid isPermaLink="false">https://example.com/no</guid></item>'
-            "<item><link>/b</link><guid>https://example.com/b?id=1</guid></item>"
-            "<item><guid>tag-7</guid></item>"
-        )
-    )
-    assert found.urls == ["https://example.com/a", "https://example.com/b"]
 
 
 def test_a_spreadsheet_never_runs_what_a_document_said() -> None:

@@ -222,21 +222,3 @@ def test_a_read_key_gets_no_report_decided_by_ratings() -> None:
             labels="feedback",
         )
     assert refused.value.status_code == 403
-
-
-def test_watch_status_shows_only_the_keys_workspaces() -> None:
-    from types import SimpleNamespace
-
-    from fastapi import HTTPException
-
-    from api.keys import KeyGrant
-    from api.routes.watch import _watchers
-
-    hr = SimpleNamespace(workspace="hr")
-    finance = SimpleNamespace(workspace="finance")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(watchers=[hr, finance])))
-    assert _watchers(request, KeyGrant("h", "read", frozenset({"hr"}))) == [hr]  # type: ignore[arg-type]
-    assert _watchers(request, KeyGrant("all", "full")) == [hr, finance]  # type: ignore[arg-type]
-    with pytest.raises(HTTPException) as none:
-        _watchers(request, KeyGrant("x", "read", frozenset({"legal"})))  # type: ignore[arg-type]
-    assert none.value.status_code == 404

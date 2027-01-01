@@ -89,13 +89,6 @@ def test_downloads_are_trimmed_from_the_audit_log_before_a_delete(tmp_path: Any)
     assert [e.event for e in log.recent(None, event="workspace.delete")] == ["workspace.delete"]
 
 
-@pytest.mark.parametrize("address", ["::7f00:1", "::a9fe:a9fe", "::a00:1"])
-def test_ipv4_compatible_addresses_are_judged_by_their_ipv4_host(address: str) -> None:
-    from api.url_fetch import is_public_address
-
-    assert not is_public_address(address)
-
-
 def test_sqlite_stores_are_created_owner_only(tmp_path: Any) -> None:
     import stat
 

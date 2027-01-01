@@ -2,74 +2,13 @@
 
 from __future__ import annotations
 
-import functools
-
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
-from api.url_fetch import fetch_document
-from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
-from tests.test_url_fetch import resolver, transport
-
-
-def test_a_url_named_like_an_uploaded_document_is_refused_unless_replacing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dependency_caches()
-    app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200, content=b"Intro\nFrom the web.", headers={"content-type": "text/plain"}
-        )
-
-    monkeypatch.setattr(
-        "api.routes.documents_url.fetch_document",
-        functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
-    )
-    with TestClient(app) as client:
-        upload_and_wait(client, "handbook.txt", b"Intro\nUploaded by hand.")
-        refused = client.post(
-            "/documents/from-url", json={"url": "https://other.example/handbook.txt"}
-        )
-        assert refused.status_code == 409
-        assert "another source" in refused.json()["detail"]
-
-        accepted = client.post(
-            "/documents/from-url",
-            json={"url": "https://other.example/handbook.txt", "replace": True},
-        )
-        assert accepted.status_code == 202
-        job_id = accepted.json()["job_id"]
-        wait_until(lambda: client.get(f"/documents/jobs/{job_id}").json()["state"] == "done")
-        # Now it comes from that URL: adding it again updates it in place.
-        again = client.post(
-            "/documents/from-url", json={"url": "https://other.example/handbook.txt"}
-        )
-        assert again.status_code == 202
-    clear_dependency_caches()
-
-
-def test_a_sitemap_page_does_not_replace_a_document_uploaded_after_the_import_began() -> None:
-    from api.document_ops import free_or_from
-    from api.ingestion import IngestionError
-    from api.pipeline import IngestService
-    from api.repository import VectorRepository
-    from tests.test_pipeline import StaticEmbeddingProvider, make_embedding
-    from tests.test_pipeline import make_settings as pipeline_settings
-
-    settings = pipeline_settings()
-    repository = VectorRepository(QdrantClient(":memory:"))
-    check = free_or_from(repository, settings, "intro.html", "https://site.example/intro")
-    check()  # free: fine
-    IngestService(repository, StaticEmbeddingProvider([make_embedding(1.0)]), settings).ingest(
-        "intro.html", b"<p>Uploaded by hand.</p>"
-    )
-    with pytest.raises(IngestionError, match="from elsewhere"):
-        check()
+from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
 
 
 def test_verify_does_not_decompress_a_member_bigger_than_restore_reads(
@@ -219,7 +158,6 @@ def test_doctor_finds_risky_settings(tmp_path: object) -> None:
 
 
 def test_the_doctor_route_needs_the_full_key() -> None:
-    from fastapi.testclient import TestClient
 
     clear_dependency_caches()
     app = hermetic_app(make_settings(api_key="full", api_read_key="read"), QdrantClient(":memory:"))
@@ -232,8 +170,6 @@ def test_the_doctor_route_needs_the_full_key() -> None:
 
 def test_audit_events_are_kept_and_listed_when_audit_log_path_is_set(tmp_path: object) -> None:
     from pathlib import Path
-
-    from fastapi.testclient import TestClient
 
     from api.audit_log import AuditLog
     from api.dependencies import get_audit_log

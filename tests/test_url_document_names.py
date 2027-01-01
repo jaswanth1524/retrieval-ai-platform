@@ -1,33 +1,168 @@
-"""Pass 46: pages, zips and sitemaps stored under the wrong name or type, or garbled
-(plan part F)."""
+"""What a fetched page is named, typed and decoded as, and whose document it may replace."""
 
 from __future__ import annotations
 
+import functools
 import io
 import zipfile
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
 from api.documents import parse_document_bytes
 from api.routes import documents_url
-from tests.factories import wait_until
+from api.url_fetch import fetch_document
 from tests.helpers.servers import sitemap_client
-from tests.routes_http.support import wait_for_job
-from tests.test_url_fetch import fetch, ok
+from tests.routes_http.support import (
+    hermetic_app,
+    make_settings,
+    upload_and_wait,
+    wait_for_job,
+    wait_until,
+)
+from tests.test_url_fetch import fetch, ok, resolver, transport
+
+
+def test_a_url_named_like_an_uploaded_document_is_refused_unless_replacing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_dependency_caches()
+    app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=b"Intro\nFrom the web.", headers={"content-type": "text/plain"}
+        )
+
+    monkeypatch.setattr(
+        "api.routes.documents_url.fetch_document",
+        functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
+    )
+    with TestClient(app) as client:
+        upload_and_wait(client, "handbook.txt", b"Intro\nUploaded by hand.")
+        refused = client.post(
+            "/documents/from-url", json={"url": "https://other.example/handbook.txt"}
+        )
+        assert refused.status_code == 409
+        assert "another source" in refused.json()["detail"]
+
+        accepted = client.post(
+            "/documents/from-url",
+            json={"url": "https://other.example/handbook.txt", "replace": True},
+        )
+        assert accepted.status_code == 202
+        job_id = accepted.json()["job_id"]
+        wait_until(lambda: client.get(f"/documents/jobs/{job_id}").json()["state"] == "done")
+        # Now it comes from that URL: adding it again updates it in place.
+        again = client.post(
+            "/documents/from-url", json={"url": "https://other.example/handbook.txt"}
+        )
+        assert again.status_code == 202
+    clear_dependency_caches()
+
+
+def test_a_sitemap_page_does_not_replace_a_document_uploaded_after_the_import_began() -> None:
+    from api.document_ops import free_or_from
+    from api.ingestion import IngestionError
+    from api.pipeline import IngestService
+    from api.repository import VectorRepository
+    from tests.test_pipeline import StaticEmbeddingProvider, make_embedding
+    from tests.test_pipeline import make_settings as pipeline_settings
+
+    settings = pipeline_settings()
+    repository = VectorRepository(QdrantClient(":memory:"))
+    check = free_or_from(repository, settings, "intro.html", "https://site.example/intro")
+    check()  # free: fine
+    IngestService(repository, StaticEmbeddingProvider([make_embedding(1.0)]), settings).ingest(
+        "intro.html", b"<p>Uploaded by hand.</p>"
+    )
+    with pytest.raises(IngestionError, match="from elsewhere"):
+        check()
+
+
+def test_replace_overrides_a_name_the_remote_server_chose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_dependency_caches()
+    app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"Intro\nFrom the web.",
+            headers={
+                "content-type": "text/plain",
+                "content-disposition": 'attachment; filename="handbook.txt"',
+            },
+        )
+
+    monkeypatch.setattr(
+        "api.routes.documents_url.fetch_document",
+        functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
+    )
+    with TestClient(app) as client:
+        upload_and_wait(client, "handbook.txt", b"Intro\nUploaded by hand.")
+        url = {"url": "https://other.example/download?id=7"}
+        assert client.post("/documents/from-url", json=url).status_code == 409
+        replaced = client.post("/documents/from-url", json={**url, "replace": True})
+        assert replaced.status_code == 202
+        job = replaced.json()["job_id"]
+        wait_until(lambda: client.get(f"/documents/jobs/{job}").json()["state"] == "done")
+        # The same URL again: its own document, updated in place.
+        assert client.post("/documents/from-url", json=url).status_code == 202
+    clear_dependency_caches()
+
+
+def test_a_page_added_from_a_url_can_be_kept_under_a_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    import api.routes.documents_url as documents_write
+    from api.dependencies import clear_dependency_caches
+    from api.url_fetch import FetchedDocument
+    from tests.routes_http.support import hermetic_app, wait_until
+    from tests.routes_http.support import make_settings as route_settings
+
+    def fetched(url: str, settings: Any, **kwargs: Any) -> FetchedDocument:
+        return FetchedDocument("policy.txt", b"Intro\nalpha", url)
+
+    monkeypatch.setattr(documents_write, "fetch_document", fetched)
+    clear_dependency_caches()
+    app = hermetic_app(route_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/documents/from-url",
+            json={"url": "https://example.com/policy", "folder": "/handbook/2024/"},
+        )
+        assert accepted.status_code == 202, accepted.text
+        assert accepted.json()["filename"] == "handbook/2024/policy.txt"
+        wait_until(
+            lambda: "handbook/2024/policy.txt" in client.get("/documents").json()["filenames"]
+        )
+        bad = client.post(
+            "/documents/from-url", json={"url": "https://example.com/p", "folder": "../up"}
+        )
+        assert bad.status_code == 400
+    clear_dependency_caches()
+
+
+def test_a_url_with_a_control_character_is_refused_not_a_server_error() -> None:
+    # urlsplit keeps it; httpx refused it with InvalidURL, which isn't an HTTPError, so
+    # it escaped every handler as a 500.
+    from api.url_fetch import UrlFetchError
+
+    for url in ("http://example.com/a\x01b", "https://example.com/x\x7f.xml"):
+        with pytest.raises(UrlFetchError, match="control characters"):
+            fetch(url, ok())
+
 
 Pages = dict[str, tuple[bytes, dict[str, str]]]
-
-
-@pytest.fixture(autouse=True)
-def _clean_caches() -> Iterator[None]:
-    yield
-    clear_dependency_caches()
 
 
 def _site(monkeypatch: pytest.MonkeyPatch, pages: Pages) -> TestClient:
@@ -82,10 +217,9 @@ def _sitemap(*paths: str) -> tuple[bytes, dict[str, str]]:
 
 
 TEXT = {"content-type": "text/plain"}
+
+
 HTML = {"content-type": "text/html; charset=utf-8"}
-
-
-# ---- F1: a page is HTML whatever its address ends in --------------------------------
 
 
 @pytest.mark.parametrize(
@@ -117,6 +251,7 @@ def test_a_source_file_and_a_given_name_keep_their_type() -> None:
     assert fetch(url, ok(b"<p>x</p>", "text/html"), filename="raw.php").filename == "raw.php"
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_a_php_page_is_indexed_without_its_markup(monkeypatch: pytest.MonkeyPatch) -> None:
     page = (
         b"<!DOCTYPE html><html><head><script>track()</script></head><body>"
@@ -126,9 +261,6 @@ def test_a_php_page_is_indexed_without_its_markup(monkeypatch: pytest.MonkeyPatc
         name = _add(client, "https://example.com/index.php")
         assert name == "index.php.html"
         assert _text(client, name) == "Leave is 28 days."
-
-
-# ---- F2: names in a zip made on a Mac -----------------------------------------------
 
 
 def _unflagged_zip(names: list[bytes]) -> bytes:
@@ -146,6 +278,7 @@ def _unflagged_zip(names: list[bytes]) -> bytes:
     return content
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_zip_names_in_unflagged_utf8_are_read_as_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
     content = _unflagged_zip(
         [
@@ -170,9 +303,6 @@ def test_zip_names_in_unflagged_utf8_are_read_as_utf8(monkeypatch: pytest.Monkey
         "Größe.txt",
     ]
     assert [skip["name"] for skip in accepted["skipped"]] == ["Straße.xyz"]
-
-
-# ---- F3, F4: charset labels ---------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -212,6 +342,7 @@ def test_a_charset_that_decodes_nothing_leaves_the_page_as_sent(label: str, body
     assert doc.content == body
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_one_undefined_charset_fails_neither_a_url_nor_a_sitemap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -234,9 +365,7 @@ def test_one_undefined_charset_fails_neither_a_url_nor_a_sitemap(
         wait_until(lambda: _names(client) == ["a.txt", "b.txt"])
 
 
-# ---- F5, F6: what a sitemap page is stored under ------------------------------------
-
-
+@pytest.mark.usefixtures("fresh_caches")
 def test_a_page_imported_again_updates_its_own_document(monkeypatch: pytest.MonkeyPatch) -> None:
     pages: Pages = {
         "/sitemap.xml": _sitemap("/docs/notes.txt", "/blog/notes.txt"),
@@ -267,6 +396,7 @@ def test_a_page_already_stored_under_two_names_updates_the_one_it_would_get() ->
     )
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_a_sitemaps_folder_is_kept_when_two_pages_share_a_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -281,6 +411,7 @@ def test_a_sitemaps_folder_is_kept_when_two_pages_share_a_name(
         assert _names(client) == ["site/example.com_blog_notes.txt", "site/notes.txt"]
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_a_sitemap_added_to_a_folder_again_leaves_its_unchanged_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -311,9 +442,7 @@ def test_a_taken_long_name_keeps_its_folder_too() -> None:
     assert renamed.startswith("a/b/e.com_x_notes_") and renamed.endswith(".txt")
 
 
-# ---- F7: the name a server gives ----------------------------------------------------
-
-
+@pytest.mark.usefixtures("fresh_caches")
 @pytest.mark.parametrize(
     ("disposition", "stored"),
     [
@@ -339,11 +468,10 @@ def test_a_servers_encoded_file_name_outranks_its_ascii_fallback(
     assert fetch("https://example.com/d1", handler).filename == stored
 
 
-# ---- F10: refreshing a document in folders ------------------------------------------
-
 LONG = "/".join(["folder-" + "x" * 60] * 4) + "/notes.txt"
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_a_long_name_in_folders_is_refreshed(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(LONG) > 255
     url = "https://example.com/notes.txt"
@@ -358,6 +486,7 @@ def test_a_long_name_in_folders_is_refreshed(monkeypatch: pytest.MonkeyPatch) ->
         assert "second" in _text(client, LONG) and _names(client) == [LONG]
 
 
+@pytest.mark.usefixtures("fresh_caches")
 def test_a_failed_url_job_for_a_long_name_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     pages: Pages = {"/data.json": (b"{not json", {"content-type": "application/json"})}
     name = LONG.replace("notes.txt", "data.json")
@@ -402,6 +531,3 @@ def test_the_scheduled_refresh_reads_a_long_name_in_folders() -> None:
         clock.now = 1000.0 + 61 * 60
         assert refresher.run_once()["failed"] == 0
         wait_until(lambda: "second" in stored_text(repository, settings, LONG))
-
-
-# ---- F11: a zip whose import can't be recorded leaves nothing behind ----------------

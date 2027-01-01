@@ -3,17 +3,24 @@ the background, conditionally, a few per pass."""
 
 from __future__ import annotations
 
+import dataclasses
+import functools
+import hashlib
 import logging
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 
+import httpx
 import pytest
+from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 from qdrant_client import QdrantClient
 
 from api.chunking import HeuristicTokenCounter
-from api.corpus import bump_corpus_generation
+from api.corpus import bump_corpus_generation, corpus_generation
+from api.dependencies import clear_dependency_caches
 from api.documents import DocumentSource
 from api.ingest_jobs import IngestQueue
 from api.ingest_service import IngestService
@@ -21,11 +28,20 @@ from api.jobs import IngestBacklog, IngestJobStore
 from api.repository import VectorRepository
 from api.settings import AppSettings
 from api.startup import loops, targets
-from api.url_fetch import FetchedDocument, UrlFetchError, fetch_slots
+from api.url_fetch import FetchedDocument, UrlFetchError, fetch_document, fetch_slots
 from api.url_refresh import UrlRefresher
 from api.workspace_target import WorkspaceTarget
-from tests.factories import nothing_indexing, wait_until
-from tests.routes_http.support import FakeEmbeddingProvider, make_settings
+from tests.factories import make_test_settings, nothing_indexing, wait_until
+from tests.routes_http.support import (
+    FakeEmbeddingProvider,
+    hermetic_app,
+    make_settings,
+    wait_for_job,
+)
+from tests.test_ingestion import FakeEmbeddingProvider as IngestionEmbeddings
+from tests.test_ingestion import make_chunk, make_embedding
+from tests.test_ingestion import make_settings as ingestion_settings
+from tests.test_url_fetch import resolver, transport
 
 
 class Remote:
@@ -476,3 +492,213 @@ def test_a_page_that_never_indexes_is_asked_for_less_and_less_and_told_about_onc
 
     assert len([asked for asked, _ in remote.asked if asked == url]) == 4  # hours 1, 3, 7, 15
     assert len(told) == 1 and "3 times in a row" in told[0]
+
+
+def _job_finished(client: TestClient, job_id: str) -> dict[str, Any]:
+    return wait_for_job(client, job_id)
+
+
+def test_the_same_bytes_under_a_new_etag_keep_the_answer_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_dependency_caches()
+    settings = make_settings(url_ingest_enabled=True)
+    app = hermetic_app(settings, QdrantClient(":memory:"))
+    etag = {"value": '"v1"'}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"Intro\nthe same page",
+            headers={"content-type": "text/plain", "etag": etag["value"]},
+        )
+
+    fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
+    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
+    with TestClient(app) as client:
+        url = {"url": "https://example.com/page.txt"}
+        first = client.post("/documents/from-url", json=url).json()
+        assert _job_finished(client, first["job_id"])["state"] == "done"
+        client.get("/documents")  # the listing is cached now
+        before = corpus_generation(settings.qdrant_collection)
+
+        etag["value"] = '"v2"'
+        refreshed = client.post("/documents/page.txt/refresh")
+        assert refreshed.status_code == 202, refreshed.text
+        assert _job_finished(client, refreshed.json()["job_id"])["unchanged"] is True
+        assert corpus_generation(settings.qdrant_collection) == before
+        settings_change = client.patch(
+            "/documents/page.txt/refresh-settings", json={"refresh_minutes": 90}
+        )
+        assert settings_change.status_code == 200
+        assert corpus_generation(settings.qdrant_collection) == before
+        # The listing shows the change all the same.
+        assert client.get("/documents").json()["url_refresh"]["page.txt"]["refresh_minutes"] == 90
+    clear_dependency_caches()
+
+
+@pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
+def test_a_failed_url_jobs_retry_keeps_its_refresh_interval(
+    store_kind: str, tmp_path: object
+) -> None:
+    from pathlib import Path
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from api.document_ops import enqueue_refetched
+    from api.jobs import IngestJobStore, SqliteIngestJobStore
+    from api.url_fetch import FetchedDocument
+
+    store = (
+        IngestJobStore(10)
+        if store_kind == "memory"
+        else SqliteIngestJobStore(str(Path(str(tmp_path)) / "jobs.db"), 10)
+    )
+    created = store.create(
+        "page.html", kind="url", source_url="https://example.com/page", refresh_minutes=90
+    )
+    job = store.get(created.id)
+    assert job is not None and job.refresh_minutes == 90
+
+    sent: dict[str, Any] = {}
+
+    def enqueue(**fields: Any) -> object:
+        sent.update(fields)
+        return object()
+
+    queue = SimpleNamespace(
+        enqueue=enqueue, ingest_service=SimpleNamespace(settings=make_test_settings())
+    )
+    fetched = FetchedDocument("page.html", b"<p>page</p>", "https://example.com/page")
+    enqueue_refetched(
+        job, cast(Any, None), make_test_settings(), cast(Any, queue), None, fetched, None
+    )
+    assert sent["source"].refresh_minutes == 90
+
+
+def _stored_refresh_minutes(client: QdrantClient, collection: str) -> set[object]:
+    records, _ = client.scroll(collection_name=collection, with_payload=True, limit=100)
+    return {(record.payload or {}).get("source_refresh_minutes") for record in records}
+
+
+def _ingest(repository, settings, refresh: int | None, carry: bool, text: str) -> None:  # type: ignore[no-untyped-def]
+    from api.ingestion import ingest_chunks
+
+    chunk = replace(
+        make_chunk(text=text),
+        source_url="https://example.com/a",
+        source_refresh_minutes=refresh,
+    )
+    ingest_chunks(
+        repository,
+        settings,
+        [chunk],
+        IngestionEmbeddings([make_embedding()]),
+        carry_tags=True,
+        carry_refresh=carry,
+    )
+
+
+def test_a_refresh_in_flight_keeps_the_interval_stored_now() -> None:
+    settings = ingestion_settings()
+    client = QdrantClient(":memory:")
+    repository = VectorRepository(client)
+    _ingest(repository, settings, 60, False, "first")
+    # PATCH .../refresh-settings while a refresh that read 60 was fetching.
+    repository.set_source_details(settings, "guide.md", None, None, 1440)
+
+    _ingest(repository, settings, 60, True, "second")
+    assert _stored_refresh_minutes(client, settings.qdrant_collection) == {1440}
+
+    # A caller that sets the interval itself still sets it.
+    _ingest(repository, settings, 30, False, "third")
+    assert _stored_refresh_minutes(client, settings.qdrant_collection) == {30}
+
+
+def test_a_carried_interval_from_another_url_is_not_taken() -> None:
+    settings = ingestion_settings()
+    client = QdrantClient(":memory:")
+    repository = VectorRepository(client)
+    chunk = replace(make_chunk(), source_url="https://example.com/old", source_refresh_minutes=5)
+    from api.ingestion import ingest_chunks
+
+    ingest_chunks(repository, settings, [chunk], IngestionEmbeddings([make_embedding()]))
+
+    _ingest(repository, settings, 60, True, "moved")
+    assert _stored_refresh_minutes(client, settings.qdrant_collection) == {60}
+
+
+def test_a_refresh_that_downloads_the_bytes_indexed_queues_nothing() -> None:
+    from api.repository import DocumentMetadata
+    from api.url_fetch import FetchedDocument
+    from api.url_refresh import _same_as_indexed
+
+    content = b"same page"
+    from api.documents import CHUNKER_VERSION
+
+    meta = DocumentMetadata(
+        1,
+        1,
+        len(content),
+        None,
+        chunker_version=CHUNKER_VERSION,
+        content_sha256=hashlib.sha256(content).hexdigest(),
+    )
+    fetched = FetchedDocument("a.html", content, "https://example.com/a")
+    assert _same_as_indexed(fetched, meta, "fp")
+    assert not _same_as_indexed(
+        FetchedDocument("a.html", b"new", "https://example.com/a"), meta, "fp"
+    )
+    # New validators still go through a job, which stores them.
+    with_etag = FetchedDocument("a.html", content, "https://example.com/a", etag='"v2"')
+    assert not _same_as_indexed(with_etag, meta, "fp")
+    # Under an older chunker the job re-indexes it.
+    assert not _same_as_indexed(fetched, dataclasses.replace(meta, chunker_version=1), "fp")
+
+
+def test_a_url_refresh_still_re_indexes_a_page_chunked_under_other_settings() -> None:
+    from api.documents import CHUNKER_VERSION
+    from api.repository import DocumentMetadata
+    from api.url_fetch import FetchedDocument
+    from api.url_refresh import _same_as_indexed
+
+    content = b"same page"
+    meta = DocumentMetadata(
+        1,
+        1,
+        len(content),
+        None,
+        chunker_version=CHUNKER_VERSION,
+        content_sha256=hashlib.sha256(content).hexdigest(),
+        chunking_fingerprints=frozenset({"size-448"}),
+    )
+    fetched = FetchedDocument("a.html", content, "https://example.com/a")
+    assert _same_as_indexed(fetched, meta, "size-448")
+    # CHUNK_SIZE_TOKENS changed since: the same bytes still go through the job.
+    assert not _same_as_indexed(fetched, meta, "size-256")
+
+
+def test_a_url_refresh_re_indexes_a_page_the_word_heuristic_sized() -> None:
+    # The listing calls such a page stale once the tokenizer works (is_stale), but the
+    # refresh compared only the chunker version and fingerprints, called it unchanged,
+    # and it was never re-indexed.
+    from api.documents import CHUNKER_VERSION
+    from api.repository import DocumentMetadata
+    from api.url_fetch import FetchedDocument
+    from api.url_refresh import _same_as_indexed
+
+    content = b"same page"
+    meta = DocumentMetadata(
+        1,
+        1,
+        len(content),
+        None,
+        chunker_version=CHUNKER_VERSION,
+        content_sha256=hashlib.sha256(content).hexdigest(),
+        chunking_fingerprints=frozenset({"fp"}),
+        heuristic_chunked=True,
+    )
+    fetched = FetchedDocument("a.html", content, "https://example.com/a")
+    assert not _same_as_indexed(fetched, meta, "fp")
+    # Still the heuristic now (no tokenizer): re-indexing would change nothing.
+    assert _same_as_indexed(fetched, meta, "fp", "heuristic")

@@ -2,104 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from tests.factories import make_test_settings
-
-
-def test_a_url_refresh_re_indexes_a_page_the_word_heuristic_sized() -> None:
-    # The listing calls such a page stale once the tokenizer works (is_stale), but the
-    # refresh compared only the chunker version and fingerprints, called it unchanged,
-    # and it was never re-indexed.
-    from api.documents import CHUNKER_VERSION
-    from api.repository import DocumentMetadata
-    from api.url_fetch import FetchedDocument
-    from api.url_refresh import _same_as_indexed
-
-    content = b"same page"
-    meta = DocumentMetadata(
-        1,
-        1,
-        len(content),
-        None,
-        chunker_version=CHUNKER_VERSION,
-        content_sha256=hashlib.sha256(content).hexdigest(),
-        chunking_fingerprints=frozenset({"fp"}),
-        heuristic_chunked=True,
-    )
-    fetched = FetchedDocument("a.html", content, "https://example.com/a")
-    assert not _same_as_indexed(fetched, meta, "fp")
-    # Still the heuristic now (no tokenizer): re-indexing would change nothing.
-    assert _same_as_indexed(fetched, meta, "fp", "heuristic")
-
-
-def _index(count: int) -> bytes:
-    return (
-        b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        + b"".join(
-            f"<sitemap><loc>https://site.example/p{i}.xml</loc></sitemap>".encode()
-            for i in range(count)
-        )
-        + b"</sitemapindex>"
-    )
-
-
-def test_child_sitemaps_not_read_are_reported_not_only_logged() -> None:
-    from api.sitemap import read_sitemap
-    from api.url_fetch import FetchedDocument, UrlFetchError
-
-    def fetch(url: str) -> FetchedDocument:
-        if url.endswith("sitemap.xml"):
-            return FetchedDocument("s.xml", _index(5), url)
-        if url.endswith("p1.xml"):
-            raise UrlFetchError("The site answered 500.")
-        time.sleep(0.05)
-        page = f"<url><loc>{url[:-4]}.html</loc></url>".encode()
-        return FetchedDocument(
-            "s.xml",
-            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + page + b"</urlset>",
-            url,
-        )
-
-    found = read_sitemap(
-        "https://site.example/sitemap.xml", fetch, same_host=True, limit=100, budget_seconds=0.12
-    )
-    whys = dict(found.problems)
-    assert whys["https://site.example/p1.xml"] == "this sitemap could not be read"
-    assert "not read: out of time" in whys["https://site.example/sitemap.xml"]
-
-
-def test_a_sitemap_import_status_lists_what_reading_the_listing_left_out() -> None:
-    from api import sitemap
-
-    job = SimpleNamespace(
-        queue=SimpleNamespace(ingest_service=SimpleNamespace(settings=make_test_settings()))
-    )
-    original = sitemap._executor
-
-    class Refusing:
-        def submit(self, *_: object) -> None:
-            raise RuntimeError("shutting down")
-
-    sitemap._executor = lambda: Refusing()  # type: ignore[assignment,return-value]
-    try:
-        status = sitemap.start_page_import(
-            [],
-            job,  # type: ignore[arg-type]
-            "https://site.example/sitemap.xml",
-            problems=[
-                ("https://site.example/p1.xml?token=secret", "this sitemap could not be read")
-            ],
-        )
-    finally:
-        sitemap._executor = original
-    assert status.problems == ["https://site.example/p1.xml: this sitemap could not be read"]
 
 
 def test_ragas_metrics_that_need_a_reference_are_left_out_without_one() -> None:

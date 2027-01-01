@@ -5,9 +5,6 @@ arms, the robots fallback and the stream error's status."""
 
 from __future__ import annotations
 
-import dataclasses
-import gzip
-import hashlib
 import io
 import os
 import zipfile
@@ -133,34 +130,6 @@ def test_readiness_is_answered_from_a_moment_ago(monkeypatch: pytest.MonkeyPatch
     assert len(calls) == 1
 
 
-def test_a_refresh_that_downloads_the_bytes_indexed_queues_nothing() -> None:
-    from api.repository import DocumentMetadata
-    from api.url_fetch import FetchedDocument
-    from api.url_refresh import _same_as_indexed
-
-    content = b"same page"
-    from api.documents import CHUNKER_VERSION
-
-    meta = DocumentMetadata(
-        1,
-        1,
-        len(content),
-        None,
-        chunker_version=CHUNKER_VERSION,
-        content_sha256=hashlib.sha256(content).hexdigest(),
-    )
-    fetched = FetchedDocument("a.html", content, "https://example.com/a")
-    assert _same_as_indexed(fetched, meta, "fp")
-    assert not _same_as_indexed(
-        FetchedDocument("a.html", b"new", "https://example.com/a"), meta, "fp"
-    )
-    # New validators still go through a job, which stores them.
-    with_etag = FetchedDocument("a.html", content, "https://example.com/a", etag='"v2"')
-    assert not _same_as_indexed(with_etag, meta, "fp")
-    # Under an older chunker the job re-indexes it.
-    assert not _same_as_indexed(fetched, dataclasses.replace(meta, chunker_version=1), "fp")
-
-
 def test_x_workspace_default_is_the_default_workspace() -> None:
     settings = route_settings(workspaces_enabled=True)
     with TestClient(hermetic_app(settings, QdrantClient(":memory:"))) as client:
@@ -212,29 +181,6 @@ def test_without_an_llm_the_harness_fails_as_a_provider_does() -> None:
 
     with pytest.raises(GenerationError):
         _NoGenerator().complete([], route_settings())
-
-
-def test_the_robots_fallback_reads_a_gzipped_robots_txt() -> None:
-    from api.sitemap import read_sitemap
-    from api.url_fetch import FetchedDocument
-
-    robots = gzip.compress(b"Sitemap: https://example.com/s.xml\n")
-    sitemap = (
-        b'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        b"<url><loc>https://example.com/p</loc></url></urlset>"
-    )
-    pages = {
-        "https://example.com/": b"<html>not a sitemap</html>",
-        "https://example.com/robots.txt": robots,
-        "https://example.com/s.xml": sitemap,
-    }
-    found = read_sitemap(
-        "https://example.com/",
-        lambda url: FetchedDocument("x", pages[url], url),
-        same_host=True,
-        limit=10,
-    )
-    assert "https://example.com/p" in str(found)
 
 
 def test_a_store_built_while_its_database_is_busy_still_opens(

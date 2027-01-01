@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import functools
 import io
 import os
 import zipfile
 from pathlib import Path
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
-from api.url_fetch import fetch_document
 from tests.factories import make_test_settings
 from tests.helpers.files import backup_zip
-from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait, wait_until
-from tests.test_url_fetch import resolver, transport
+from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
 
 
 def test_a_backup_this_server_wrote_restores_past_the_upload_entry_cap(
@@ -94,39 +90,6 @@ def test_an_original_dated_before_1980_is_exported(tmp_path: Path) -> None:
     with zipfile.ZipFile(io.BytesIO(target.getvalue())) as archive:
         assert archive.read("originals/old.txt") == b"from 1970"
         assert archive.getinfo("originals/old.txt").date_time[0] == 1980
-
-
-def test_replace_overrides_a_name_the_remote_server_chose(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dependency_caches()
-    app = hermetic_app(make_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            content=b"Intro\nFrom the web.",
-            headers={
-                "content-type": "text/plain",
-                "content-disposition": 'attachment; filename="handbook.txt"',
-            },
-        )
-
-    monkeypatch.setattr(
-        "api.routes.documents_url.fetch_document",
-        functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler)),
-    )
-    with TestClient(app) as client:
-        upload_and_wait(client, "handbook.txt", b"Intro\nUploaded by hand.")
-        url = {"url": "https://other.example/download?id=7"}
-        assert client.post("/documents/from-url", json=url).status_code == 409
-        replaced = client.post("/documents/from-url", json={**url, "replace": True})
-        assert replaced.status_code == 202
-        job = replaced.json()["job_id"]
-        wait_until(lambda: client.get(f"/documents/jobs/{job}").json()["state"] == "done")
-        # The same URL again: its own document, updated in place.
-        assert client.post("/documents/from-url", json=url).status_code == 202
-    clear_dependency_caches()
 
 
 def test_a_background_restore_the_index_refuses_leaves_no_spooled_file(
@@ -235,32 +198,6 @@ def test_the_settings_check_does_not_warn_on_the_stock_container() -> None:
     assert ("warning", "INGEST_MAX_PENDING_BYTES") in {(f.level, f.subject) for f in tight}
 
 
-def test_a_sitemap_index_cannot_send_the_server_to_other_hosts() -> None:
-    from api.sitemap import read_sitemap
-    from api.url_fetch import FetchedDocument
-
-    index = (
-        b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        b"<sitemap><loc>https://site.example/pages.xml</loc></sitemap>"
-        b"<sitemap><loc>https://internal.example/secret.xml</loc></sitemap>"
-        b"</sitemapindex>"
-    )
-    pages = (
-        b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        b"<url><loc>https://site.example/a.html</loc></url></urlset>"
-    )
-    fetched: list[str] = []
-
-    def fetch(url: str) -> FetchedDocument:
-        fetched.append(url)
-        content = index if url.endswith("sitemap.xml") else pages
-        return FetchedDocument("s.xml", content, url)
-
-    found = read_sitemap("https://site.example/sitemap.xml", fetch, same_host=True, limit=10)
-    assert found.urls == ["https://site.example/a.html"]
-    assert "https://internal.example/secret.xml" not in fetched
-
-
 def test_the_settings_check_says_when_ollama_lacks_the_model() -> None:
     from api.doctor import diagnose
 
@@ -296,18 +233,3 @@ def test_a_backup_pass_that_cannot_list_workspaces_is_recorded_as_failed(tmp_pat
     )
     assert backup.run_once() == []
     assert backup.last is not None and not backup.last.ok and backup.failing() == ["default"]
-
-
-def test_a_listing_past_the_protocol_limit_is_read_as_a_stream_and_capped(monkeypatch):
-    from api import sitemap
-
-    monkeypatch.setattr(sitemap, "MAX_LISTED_ENTRIES", 3)
-    xml = (
-        b"<urlset>" + b"".join(b"<url><loc>/p%d</loc></url>" % n for n in range(10)) + b"</urlset>"
-    )
-    pages, children = sitemap.listed_urls(xml, "https://example.com/")
-    assert pages == ["https://example.com/p0", "https://example.com/p1", "https://example.com/p2"]
-    assert children == []
-    # A <url> nested inside another element isn't a top-level entry.
-    nested = b"<urlset><x><url><loc>/deep</loc></url></x><url><loc>/top</loc></url></urlset>"
-    assert sitemap.listed_urls(nested, "https://example.com/")[0] == ["https://example.com/top"]

@@ -125,40 +125,6 @@ def test_wrong_keys_are_limited_even_with_the_rate_limit_off() -> None:
     clear_dependency_caches()
 
 
-def test_a_page_added_from_a_url_can_be_kept_under_a_folder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from fastapi.testclient import TestClient
-
-    import api.routes.documents_url as documents_write
-    from api.dependencies import clear_dependency_caches
-    from api.url_fetch import FetchedDocument
-    from tests.routes_http.support import hermetic_app, wait_until
-    from tests.routes_http.support import make_settings as route_settings
-
-    def fetched(url: str, settings: Any, **kwargs: Any) -> FetchedDocument:
-        return FetchedDocument("policy.txt", b"Intro\nalpha", url)
-
-    monkeypatch.setattr(documents_write, "fetch_document", fetched)
-    clear_dependency_caches()
-    app = hermetic_app(route_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
-    with TestClient(app) as client:
-        accepted = client.post(
-            "/documents/from-url",
-            json={"url": "https://example.com/policy", "folder": "/handbook/2024/"},
-        )
-        assert accepted.status_code == 202, accepted.text
-        assert accepted.json()["filename"] == "handbook/2024/policy.txt"
-        wait_until(
-            lambda: "handbook/2024/policy.txt" in client.get("/documents").json()["filenames"]
-        )
-        bad = client.post(
-            "/documents/from-url", json={"url": "https://example.com/p", "folder": "../up"}
-        )
-        assert bad.status_code == 400
-    clear_dependency_caches()
-
-
 def test_a_failed_copy_fails_the_backup_after_the_export_lock_is_released(
     tmp_path: Any,
 ) -> None:

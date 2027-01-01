@@ -112,33 +112,6 @@ def test_old_logged_questions_and_ratings_go_after_their_retention_days(tmp_path
         assert [r[0] for r in conn.execute("SELECT question FROM feedback")] == ["new"]
 
 
-def test_the_cli_lists_and_cancels_sitemap_imports() -> None:
-    import argparse
-    import io
-
-    from cli.admin_commands import cmd_imports
-
-    calls: list[tuple[str, str]] = []
-
-    class _Client:
-        def sitemap_imports(self) -> list[dict[str, Any]]:
-            calls.append(("list", ""))
-            item = {"id": "s1", "state": "running", "done": 3, "total": 9, "queued": 2}
-            return [{**item, "unchanged": 1, "failed": 0, "url": "https://x/sitemap.xml"}]
-
-        def cancel_sitemap_import(self, import_id: str) -> dict[str, Any]:
-            calls.append(("cancel", import_id))
-            return {"id": import_id, "state": "cancelling"}
-
-    out = io.StringIO()
-    listed = argparse.Namespace(sitemaps=True, cancel=None, json=False)
-    assert cmd_imports(_Client(), listed, out) == 0  # type: ignore[arg-type]
-    assert "s1  running    3/9 pages: queued 2" in out.getvalue()
-    stop = argparse.Namespace(sitemaps=True, cancel="s1", json=False)
-    assert cmd_imports(_Client(), stop, io.StringIO()) == 0  # type: ignore[arg-type]
-    assert calls == [("list", ""), ("cancel", "s1")]
-
-
 def test_a_webhook_goes_to_the_address_checked_not_a_second_lookup() -> None:
     import http.server
     import threading

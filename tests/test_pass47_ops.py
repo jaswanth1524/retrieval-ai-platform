@@ -16,7 +16,6 @@ import pytest
 
 from api.rebuild import _tags
 from api.workspace_settings import WorkspaceSettingsStore
-from api.workspaces import WorkspaceClosingError
 from cli.__main__ import main as cli_main
 from cli.client import DocragError
 from eval.harness import RetrievalExample, partial_path, run_answer_eval
@@ -24,7 +23,6 @@ from eval.harness import main as harness_main
 from tests.factories import make_test_settings
 from tests.helpers.notifications import Webhook, notifier_for
 from tests.test_cli import mock_client, run
-from tests.test_watch import Clock, JobRecorder, retrying_watcher, write
 
 # ---- E2-E6: what the server says and keeps -------------------------------------------------
 
@@ -65,18 +63,6 @@ def test_a_rebuild_leaves_tags_open_when_none_were_recorded() -> None:
     assert _tags({"uploaded_at": 5.0}) is None  # the front matter's then apply
     assert _tags({"tags": []}) == ()
     assert _tags({"tags": ["hr"]}) == ("hr",)
-
-
-def test_the_watcher_waits_out_a_workspace_that_is_closed_for_a_moment(tmp_path: Path) -> None:
-    write(tmp_path / "a.txt", "A")
-    recorder = JobRecorder()
-    folder = retrying_watcher(tmp_path, recorder, Clock())
-    recorder.refuse = WorkspaceClosingError("legal")
-    folder.scan_once()
-
-    assert folder.scan_once()["deferred"] == ["a.txt"]
-    recorder.refuse = None
-    assert folder.scan_once()["indexed"] == ["a.txt"]
 
 
 # ---- E7-E9: the command line ---------------------------------------------------------------

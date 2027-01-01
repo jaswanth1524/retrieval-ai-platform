@@ -4,38 +4,26 @@ status, gzip completeness, evicted jobs, re-import, stale documents without orig
 
 from __future__ import annotations
 
-import functools
 import os
 import threading
 import time
 from pathlib import Path
-from typing import Any
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from api.corpus import corpus_generation
 from api.dependencies import clear_dependency_caches
 from api.ingest_service import IngestService
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.scheduled_backup import BackupStatus, ScheduledBackup
-from api.url_fetch import UrlFetchError, fetch_document
 from api.workspace_target import WorkspaceTarget
 from tests.routes_http.support import (
     FakeEmbeddingProvider,
     hermetic_app,
     make_settings,
-    wait_for_job,
 )
-from tests.test_url_fetch import _coded, _gzipped, fetch, resolver, transport
-
-
-def _finished(client: TestClient, job_id: str) -> dict[str, Any]:
-    return wait_for_job(client, job_id)
-
 
 # --- URL retry ---------------------------------------------------------------------
 
@@ -47,45 +35,6 @@ def _finished(client: TestClient, job_id: str) -> dict[str, Any]:
 
 
 # --- validator-only refresh ---------------------------------------------------------
-
-
-def test_the_same_bytes_under_a_new_etag_keep_the_answer_cache(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_dependency_caches()
-    settings = make_settings(url_ingest_enabled=True)
-    app = hermetic_app(settings, QdrantClient(":memory:"))
-    etag = {"value": '"v1"'}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            content=b"Intro\nthe same page",
-            headers={"content-type": "text/plain", "etag": etag["value"]},
-        )
-
-    fake = functools.partial(fetch_document, resolve=resolver({}), transport=transport(handler))
-    monkeypatch.setattr("api.routes.documents_url.fetch_document", fake)
-    with TestClient(app) as client:
-        url = {"url": "https://example.com/page.txt"}
-        first = client.post("/documents/from-url", json=url).json()
-        assert _finished(client, first["job_id"])["state"] == "done"
-        client.get("/documents")  # the listing is cached now
-        before = corpus_generation(settings.qdrant_collection)
-
-        etag["value"] = '"v2"'
-        refreshed = client.post("/documents/page.txt/refresh")
-        assert refreshed.status_code == 202, refreshed.text
-        assert _finished(client, refreshed.json()["job_id"])["unchanged"] is True
-        assert corpus_generation(settings.qdrant_collection) == before
-        settings_change = client.patch(
-            "/documents/page.txt/refresh-settings", json={"refresh_minutes": 90}
-        )
-        assert settings_change.status_code == 200
-        assert corpus_generation(settings.qdrant_collection) == before
-        # The listing shows the change all the same.
-        assert client.get("/documents").json()["url_refresh"]["page.txt"]["refresh_minutes"] == 90
-    clear_dependency_caches()
 
 
 # --- scheduled backups --------------------------------------------------------------
@@ -163,26 +112,6 @@ def test_readiness_hides_backup_details_when_a_key_is_set() -> None:
 
 
 # --- gzip completeness --------------------------------------------------------------
-
-
-def test_a_gzip_body_cut_off_is_refused() -> None:
-    whole = _gzipped(b"Intro\n" + b"word " * 5000)
-    with pytest.raises(UrlFetchError, match="cut off"):
-        fetch("https://example.com/a.txt", _coded(whole[: len(whole) // 2], "gzip"))
-
-
-def test_every_member_of_a_multi_member_gzip_body_is_read() -> None:
-    body = _gzipped(b"Intro\nfirst ") + _gzipped(b"second") + b"\0\0\0"
-    assert fetch("https://example.com/a.txt", _coded(body, "gzip")).content == (
-        b"Intro\nfirst second"
-    )
-
-
-def test_the_limit_holds_across_members() -> None:
-    settings = make_settings(url_ingest_enabled=True, max_upload_bytes=1000)
-    body = _gzipped(b"a" * 600) + _gzipped(b"b" * 600)
-    with pytest.raises(UrlFetchError, match="larger than 1000"):
-        fetch("https://example.com/a.txt", _coded(body, "gzip"), settings=settings)
 
 
 # --- evicted jobs -------------------------------------------------------------------

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,23 +18,6 @@ def test_workspace_settings_update_merges_in_one_step() -> None:
     merged = {"answer_language": "fr", "rerank_min_score": 0.3}
     assert store.update("w", rerank_min_score=0.3) == merged
     assert store.get("w") == merged
-
-
-def test_shutdown_finishes_imports_still_queued(monkeypatch: pytest.MonkeyPatch) -> None:
-    from api import sitemap
-
-    monkeypatch.setattr(sitemap, "_pending", {"c": 2})
-    queued = sitemap.ImportStatus("q", "u", "", 3, time.time(), collection="c")
-    running = sitemap.ImportStatus("r", "u", "", 3, time.time(), begun=True, collection="c")
-    monkeypatch.setattr(sitemap, "_imports", {"q": queued, "r": running})
-    monkeypatch.setattr(sitemap, "_pool", None)
-    try:
-        sitemap.shutdown_imports()
-        assert queued.finished_at is not None and queued.cancelled_pages == 3
-        assert running.finished_at is None and running.cancel.is_set()
-        assert sitemap._pending == {"c": 1}
-    finally:
-        sitemap.reopen_imports()
 
 
 def test_two_backups_in_one_second_both_survive(
@@ -72,14 +54,6 @@ def test_two_backups_in_one_second_both_survive(
     names = sorted(path.name for path in tmp_path.glob("docrag-*.zip"))
     assert len(set(names)) == 2 and all((tmp_path / name).exists() for name in names)
     assert all(module.BACKUP_NAME_RE.fullmatch(name) for name in names)
-
-
-def test_a_watched_file_deleted_while_waiting_for_its_retry_is_forgotten() -> None:
-    from api.watch import FolderWatcher
-
-    holder = SimpleNamespace(_sent={}, _gave_up={}, _retry={"gone.txt": object()}, _seen=set())
-    FolderWatcher._forget_gone(holder, [])  # type: ignore[arg-type]
-    assert holder._retry == {}
 
 
 def test_a_cancelled_pack_stops_before_writing_a_workspace(tmp_path: Any) -> None:
