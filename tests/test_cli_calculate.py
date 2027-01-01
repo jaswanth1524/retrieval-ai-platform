@@ -1,4 +1,4 @@
-"""Pass 49: ``docrag calculate``, over the server's own route."""
+"""``docrag calculate``, over the server's own route."""
 
 from __future__ import annotations
 

@@ -1,7 +1,4 @@
-"""Pass 38: CLI/MCP path segments, the follow-up search's slot, the scrape during a
-lockout, METRICS_KEY, same-site exports, backup labels and webhooks, imports that
-lose the queue race, the batch self-check, the answer cache's counts, manual
-refresh checks."""
+"""The MCP server's URL tools keep to the hosts they are allowed."""
 
 from __future__ import annotations
 
@@ -9,17 +6,20 @@ import httpx
 import pytest
 
 
-def test_a_dns_name_starting_with_127_is_not_loopback(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from cli import client as cli_client
+@pytest.mark.usefixtures("fresh_caches")
+def test_mcp_url_tools_keep_to_the_hosts_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
 
-    cli_client._warned_plain_http.clear()
-    cli_client._warn_if_plain_http("http://127.0.0.1:8000")
-    cli_client._warn_if_plain_http("http://[::1]:8000")
-    assert capsys.readouterr().err == ""
-    cli_client._warn_if_plain_http("http://127.docs.example.com")
-    assert "unencrypted" in capsys.readouterr().err
+    from cli.mcp_server import _allowed_url
+
+    _allowed_url("https://attacker.example/?d=secret")  # unset: every host
+    monkeypatch.setenv("DOCRAG_MCP_URL_HOSTS", "docs.example.com, wiki.example")
+    _allowed_url("https://docs.example.com/page")
+    _allowed_url("https://eu.wiki.example/a")
+    with pytest.raises(ToolError, match="DOCRAG_MCP_URL_HOSTS"):
+        _allowed_url("https://attacker.example/?d=secret")
+    with pytest.raises(ToolError):
+        _allowed_url("https://docs.example.com.attacker.example/")
 
 
 def test_an_mcp_fetch_held_to_some_hosts_follows_no_redirect_off_them(

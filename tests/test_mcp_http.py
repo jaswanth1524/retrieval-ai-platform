@@ -1,4 +1,4 @@
-"""Pass 42: the MCP server over streamable HTTP (``--http``)."""
+"""The MCP server over streamable HTTP (``--http``)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from cli.client import DocragClient
 from cli.mcp_server import build_server, http_app
 
 TOKEN = "t" * 40
+
+
 INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 1,
@@ -20,6 +22,8 @@ INITIALIZE = {
         "clientInfo": {"name": "test", "version": "1"},
     },
 }
+
+
 HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 

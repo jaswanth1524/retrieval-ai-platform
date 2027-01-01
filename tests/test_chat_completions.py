@@ -1,5 +1,5 @@
-"""Pass 46: DocRAG as an OpenAI-compatible server (CHAT_COMPLETIONS_ENABLED, /v1),
-asked with the real ``openai`` client."""
+"""DocRAG as an OpenAI-compatible server (CHAT_COMPLETIONS_ENABLED, /v1), asked with the real
+``openai`` client."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ from api.settings import AppSettings
 from tests.routes_http.support import FakeGenerator, hermetic_app, make_settings, upload_and_wait
 
 KEY = "a-long-enough-test-key"
+
+
 QUESTION: list[Any] = [{"role": "user", "content": "What is alpha?"}]
 
 

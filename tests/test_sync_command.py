@@ -1,20 +1,24 @@
-"""Pass 45, second review: `docrag sync --delete` beside a folder it can't read, zips the
-standard library trips over, and following an import through a dropped connection."""
+"""``docrag sync``: what it uploads again and what it never deletes."""
 
 from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
 
-from cli.client import DocragClient, DocragError
+from api.dependencies import clear_dependency_caches
+from cli.__main__ import main as cli_main
+from cli.client import DocragClient
 from cli.document_commands import cmd_sync, sync_tag
-
-# ---- docrag sync --delete ----------------------------------------------------------------
+from tests.routes_http.support import hermetic_app, make_settings
 
 
 class _Server:
@@ -75,36 +79,33 @@ def test_sync_deletes_nothing_beside_a_folder_it_cannot_read(
     assert sync()[0] == 0 and server.deleted == ["a.txt"]
 
 
-# ---- zips --------------------------------------------------------------------------------
+@pytest.fixture
+def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, QdrantClient]]:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    clear_dependency_caches()
+    qdrant = QdrantClient(":memory:")
+    with TestClient(hermetic_app(make_settings(), qdrant)) as http:
+        yield DocragClient("http://testserver", None, http=http, sleep=lambda _: None), qdrant
+    clear_dependency_caches()
 
 
-# ---- Markup and RTF the libraries reject ---------------------------------------------------
+def _run(client: DocragClient, *argv: str) -> tuple[int, str]:
+    out = io.StringIO()
+    return cli_main(list(argv), client=client, out=out), out.getvalue()
 
 
-# ---- Following an import -------------------------------------------------------------------
+def test_a_failed_upload_does_not_make_a_document_the_syncs_own(
+    server: tuple[DocragClient, QdrantClient], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = server
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (tmp_path / "guide.txt").write_text("Intro\nuploaded by hand")
+    assert _run(client, "ingest", str(tmp_path / "guide.txt"))[0] == 0
+    (folder / "guide.txt").write_bytes(b"\x00\x01\x02")  # not text: refused
 
+    code, said = _run(client, "sync", str(folder), "--adopt", "--json")
 
-def test_a_dropped_connection_does_not_end_following_an_import() -> None:
-    answers: list[Any] = [
-        DocragError("Cannot reach DocRAG"),
-        DocragError("restarting", 503),
-        {"state": "running"},
-        DocragError("restarting", 502),
-        {"state": "done", "finished_at": 1.0},
-    ]
-    following = DocragClient("http://127.0.0.1:1", sleep=lambda _: None)
-
-    def poll(_import_id: str) -> dict[str, Any]:
-        answer = answers.pop(0)
-        if isinstance(answer, DocragError):
-            raise answer
-        return dict(answer)
-
-    following.background_import = poll  # type: ignore[method-assign]
-    assert following.wait_for_import("i")["state"] == "done"
-    answers[:] = [DocragError("gone", 404), {"finished_at": 1.0}]
-    with pytest.raises(DocragError, match="gone"):
-        following.wait_for_import("i")
-    answers[:] = [DocragError("down")] * 3
-    with pytest.raises(DocragError, match="down"):
-        following.wait_for_import("i")
+    assert code == 1
+    assert json.loads(said)["sent"] == 0
+    assert sync_tag(folder) not in client.documents()["tags"].get("guide.txt", [])

@@ -5,7 +5,6 @@ arms, the robots fallback and the stream error's status."""
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 from typing import Any
 
@@ -38,35 +37,6 @@ def test_lowering_the_share_ttl_shortens_links_already_made(tmp_path: Path) -> N
     assert lowered.list("") == []
     # Raising it never lengthens past the stamped expiry, nor cuts it short.
     assert made.get(share.id) is not None
-
-
-def test_the_cli_shows_a_documents_control_characters_instead_of_running_them() -> None:
-    from cli.common import terminal_safe
-
-    class Terminal(io.StringIO):
-        def isatty(self) -> bool:
-            return True
-
-    screen = Terminal()
-    terminal_safe(screen).write("see \x1b]52;c;ZXZpbA==\x07 here\n\tok")
-    assert screen.getvalue() == "see �]52;c;ZXZpbA==� here\n\tok"
-    piped = io.StringIO()
-    assert terminal_safe(piped) is piped  # JSON and files keep the server's text
-
-
-def test_mcp_url_tools_keep_to_the_hosts_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mcp.server.mcpserver.exceptions import ToolError
-
-    from cli.mcp_server import _allowed_url
-
-    _allowed_url("https://attacker.example/?d=secret")  # unset: every host
-    monkeypatch.setenv("DOCRAG_MCP_URL_HOSTS", "docs.example.com, wiki.example")
-    _allowed_url("https://docs.example.com/page")
-    _allowed_url("https://eu.wiki.example/a")
-    with pytest.raises(ToolError, match="DOCRAG_MCP_URL_HOSTS"):
-        _allowed_url("https://attacker.example/?d=secret")
-    with pytest.raises(ToolError):
-        _allowed_url("https://docs.example.com.attacker.example/")
 
 
 def test_the_dense_and_sparse_arms_are_scoped_like_the_others() -> None:

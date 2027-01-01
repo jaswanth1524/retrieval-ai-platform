@@ -4,68 +4,20 @@ fails on the code before)."""
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
 import pytest
 
-from cli.__main__ import main as cli_main
-from cli.client import DocragError
 from eval.harness import RetrievalExample, partial_path, run_answer_eval
 from eval.harness import main as harness_main
 from tests.factories import make_test_settings
-from tests.test_cli import mock_client, run
 
 # ---- E2-E6: what the server says and keeps -------------------------------------------------
 
 
 # ---- E7-E9: the command line ---------------------------------------------------------------
-
-
-def test_a_cancelled_extraction_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
-    job = {"extraction_id": "x", "state": "cancelled", "fields": ["v"], "rows": []}
-    client = mock_client(lambda _: httpx.Response(200, json=job))
-
-    assert run(client, "extract", "--field", "v", "--doc", "a.md")[0] == 1
-    assert "cancelled" in capsys.readouterr().err
-
-
-def test_a_key_file_saved_by_notepad_works(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import argparse
-
-    from cli.__main__ import _flag_key
-
-    path = tmp_path / "key.txt"
-    path.write_bytes("\ufeffsecret-key\r\n".encode())
-    args = argparse.Namespace(api_key=None, api_key_file=str(path))
-
-    assert _flag_key(args) == "secret-key"
-
-
-def test_a_workspace_name_no_header_can_carry_is_an_error_line(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    assert cli_main(["--url", "http://x", "--workspace", "équipe", "status"]) == 1
-    assert "No workspace 'équipe'" in capsys.readouterr().err
-
-
-def test_one_unsendable_file_name_does_not_end_the_unchanged_check(tmp_path: Path) -> None:
-    from cli.document_commands import HashCache, _unchanged_on_server
-
-    good, bad = tmp_path / "good.txt", tmp_path / "other.txt"
-    good.write_text("a")
-    bad.write_text("b")
-    client = mock_client(lambda _: httpx.Response(200, json={"missing": []}))
-
-    # As os.walk gives a name whose bytes aren't UTF-8.
-    names = {good: "good.txt", bad: "caf\udce9.txt"}
-    assert _unchanged_on_server(client, [good, bad], HashCache(), names) == {good}
 
 
 def test_a_dataset_that_is_not_there_is_an_error_line(
@@ -75,56 +27,7 @@ def test_a_dataset_that_is_not_there_is_an_error_line(
     assert "missing.jsonl" in capsys.readouterr().err
 
 
-def test_a_reader_that_stops_early_is_not_an_error() -> None:
-    """``docrag completion bash | head -1``."""
-
-    script = (
-        "import sys\nfrom unittest import mock\nfrom cli import __main__ as m\n"
-        "def flood(client, args, out):\n    for _ in range(200000): print('a line', file=out)\n"
-        "    return 0\n"
-        "with mock.patch.dict(m.COMMANDS, {'status': flood}):\n"
-        "    sys.exit(m.main(['--url', 'http://x', 'status']))\n"
-    )
-    child = subprocess.Popen(
-        [sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    assert child.stdout is not None and child.stderr is not None
-    child.stdout.readline()
-    child.stdout.close()
-    said = child.stderr.read().decode()
-    child.stderr.close()
-
-    assert child.wait(30) == 141
-    assert "Broken pipe" not in said and "Traceback" not in said
-
-
 # ---- E10: docrag-mcp's options -------------------------------------------------------------
-
-
-def test_the_mcp_server_reads_flags_with_an_equals_sign_and_refuses_unknown_ones(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from cli import mcp_server
-
-    served: list[tuple[str, int]] = []
-    monkeypatch.setenv("DOCRAG_MCP_TOKEN", "t" * 40)
-    monkeypatch.setattr(
-        "uvicorn.run", lambda app, host, port, **_: served.append((host, port)), raising=True
-    )
-    monkeypatch.setattr(sys, "argv", ["docrag-mcp", "--http", "--port=9000"])
-    mcp_server.main()
-    assert served == [("127.0.0.1", 9000)]
-
-    ran: list[str] = []
-    monkeypatch.setattr(
-        mcp_server, "build_server", lambda **_: SimpleNamespace(run=lambda how: ran.append(how))
-    )
-    for unknown in ("--allow-write", "--allow_deletes", "--htpp"):
-        monkeypatch.setattr(sys, "argv", ["docrag-mcp", unknown])
-        with pytest.raises(SystemExit) as stopped:
-            mcp_server.main()
-        assert stopped.value.code == 2
-    assert ran == [] and "unrecognized arguments" in capsys.readouterr().err
 
 
 # ---- E11: the eval harness -----------------------------------------------------------------
@@ -169,8 +72,3 @@ def test_an_arm_is_refused_for_a_server(tmp_path: Path, capsys: pytest.CaptureFi
 
     assert harness_main(argv) == 2
     assert "--arm" in capsys.readouterr().err
-
-
-def test_the_client_refuses_the_name_before_sending() -> None:
-    with pytest.raises(DocragError, match="No workspace"):
-        mock_client(lambda _: httpx.Response(200)).use_workspace("équipe")

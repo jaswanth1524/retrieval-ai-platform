@@ -1,4 +1,4 @@
-"""Pass 21: MCP index_status, tag_document and delete_document."""
+"""MCP index_status, tag_document and delete_document."""
 
 from __future__ import annotations
 
@@ -56,3 +56,36 @@ async def test_index_status_and_the_tag_and_delete_tools() -> None:
         assert deleted == "Deleted a.txt."
         assert test_client.get("/documents", headers=headers).json()["filenames"] == ["b.txt"]
     clear_dependency_caches()
+
+
+@pytest.mark.asyncio
+async def test_index_status_counts_every_stale_document(monkeypatch: Any) -> None:
+    import api.routes.documents_read as documents_read
+
+    clear_dependency_caches()
+    app = hermetic_app(make_settings(), QdrantClient(":memory:"))
+    with TestClient(app) as test_client:
+        for name in ("a.txt", "b.txt", "c.txt"):
+            body = f"Intro\\n{name} text".encode()
+            assert upload_and_wait(test_client, name, body)["state"] == "done"
+        monkeypatch.setattr(documents_read, "staleness", lambda *a: lambda name, meta: True)
+        page = test_client.get("/documents", params={"limit": 1}).json()
+        assert len(page["stale_filenames"]) == 1 and page["stale_total"] == 3
+        assert test_client.get("/documents").json()["stale_total"] is None
+        server = build_server(lambda: DocragClient("http://testserver", None, http=test_client))
+        status = text_of(await server.call_tool("index_status", {}))
+        assert "Documents: 3 (3 need re-indexing)" in status
+    clear_dependency_caches()
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_server_deletes_only_with_allow_deletes() -> None:
+    from cli.mcp_server import build_server
+
+    async def names(**flags: bool) -> set[str]:
+        return {tool.name for tool in await build_server(**flags).list_tools()}
+
+    assert "delete_document" not in await names(allow_writes=True)
+    assert "tag_document" in await names(allow_writes=True)
+    only_delete = await names(allow_deletes=True)
+    assert "delete_document" in only_delete and "add_url" not in only_delete

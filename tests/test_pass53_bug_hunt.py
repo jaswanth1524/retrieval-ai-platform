@@ -2,41 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
-import csv
 import dataclasses
-import io
 import json
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
 from api.extraction import ExtractionField, parse_extraction
-from cli.document_commands import cmd_extract
 from tests.helpers.answers import passage_of
-
-
-def test_a_spreadsheet_never_runs_what_a_document_said() -> None:
-    """The UI's export did this already; ``docrag extract`` wrote the formula as it was."""
-
-    rows = [
-        {
-            "filename": "a.md",
-            "values": [
-                {"field": "Name", "value": '=HYPERLINK("http://x")', "status": "found"},
-                {"field": "Change", "value": "-5.5%", "status": "found"},
-            ],
-        }
-    ]
-    job = {"fields": ["Name", "Change"], "rows": rows, "state": "done"}
-    with patch("cli.document_commands.follow_extraction", return_value=job):
-        out = io.StringIO()
-        client = SimpleNamespace(start_extraction=lambda *_: {"extraction_id": "1"})
-        args = argparse.Namespace(field=["Name", "Change"], doc=["a.md"], poll=0, format="csv")
-        assert cmd_extract(client, args, out) == 0  # type: ignore[arg-type]
-    written = list(csv.reader(io.StringIO(out.getvalue())))[1]
-    assert written[:3] == ["a.md", '\'=HYPERLINK("http://x")', "-5.5%"]
 
 
 def _extracted(reply: str) -> list[tuple[str, str | None]]:

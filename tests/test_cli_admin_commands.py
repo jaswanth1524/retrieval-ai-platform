@@ -1,5 +1,5 @@
-"""Pass 31: the CLI's backup, migrate, notify, rebuild and cache commands against a
-stand-in client (cli/admin_commands.py)."""
+"""The CLI's backup, migrate, notify, rebuild and cache commands against a stand-in client
+(cli/admin_commands.py)."""
 
 from __future__ import annotations
 

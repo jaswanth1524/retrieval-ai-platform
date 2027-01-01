@@ -1,4 +1,4 @@
-"""A bug hunt over the whole codebase after pass 49."""
+"""Half an emoji (a lone surrogate) in a name, a reply, a backup or an argument fails nothing."""
 
 from __future__ import annotations
 
@@ -220,12 +220,3 @@ async def test_a_key_that_is_not_ascii_over_mcp_is_not_called_half_a_character()
     with pytest.raises(Exception) as refused:  # noqa: PT011 - the text is what is checked
         await build_server(client).call_tool("search_passages", {"query": "soup"})
     assert "half a character" not in str(refused.value)
-
-
-# --- A year as a column's name ----------------------------------------------------------
-
-
-# --- A PDF table's title and two-row header, one line per row (PDF_TABLE_ROWS) ----------
-
-
-# --- "65,829" in a file separated by semicolons -----------------------------------------
