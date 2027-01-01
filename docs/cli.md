@@ -51,6 +51,8 @@ docrag glossary set "PTO=annual leave" ["WFH=working from home" ...]
 docrag glossary import words.csv [--replace] [--name WORKSPACE]
 docrag calculate sales.xlsx sum Q1 --where "Region=North" [--by Region] [--sheet 2026]  # over every row
 docrag calculate orders.csv sum Amount --by "Order date" --per month  # or quarter, year
+docrag calculate orders.csv count_distinct Customer   # how many different ones
+docrag rebuild [WORKSPACE]               # index the stored originals again after losing the index
 docrag schedules [list | show ID]        # questions asked again on their own (SCHEDULED_QUESTIONS_ENABLED)
 docrag schedules add "What is the notice period?" --every 24 [--file contract.pdf] [--tag legal]
 docrag schedules run ID | delete ID      # ask it now (full key)
@@ -113,10 +115,10 @@ Also worth knowing in a script:
 - `backup restore` exits 1 when documents were left out because the indexing queue was
   full; the same command run again queues them. `add-url --sitemap --wait` exits 1 when
   the time ran out or the import was cancelled.
-- `add-url --dry-run` works with `--sitemap` only, and `--archive` takes no `--folder` or
-  `--name`: both exit 2 and send nothing.
-- `ask --questions` prints the answers it has when a later request fails, marks the rest
-  as not asked and exits 1.
+- A flag that would do nothing in that combination is refused with exit code 2, and nothing is
+  sent: `add-url --dry-run` without `--sitemap`, say, or `--archive` with `--folder`.
+- `ask --questions` prints the answers it has when a later request fails, or after Ctrl-C, and
+  marks the rest as not asked. `extract` keeps the rows already read the same way.
 - `ask --questions q.txt --since last.json` prints only the answers that changed since that
   file (an earlier run's `--json` output), as they were and as they are, and exits 4 when
   one did. An answer the model merely words differently, with the same figures and from the
@@ -141,7 +143,7 @@ The MCP server offers `list_documents`, `search_passages`, `ask`, `summarize`,
 limit), `explain_answer` (how an answer was found; both take the trace id `ask`
 prints), `access` (what the key unlocks: whether write tools would work), `list_shares`
 and `read_share` (shared answers), `list_traces` (recent questions and their trace ids)
-`recheck_answer` (whether an earlier answer still holds; pass the `calculation` `ask`
+`calculate` (a figure over every row of a spreadsheet), `recheck_answer` (whether an earlier answer still holds; pass the `calculation` `ask`
 printed under a source, and the figure is worked out again) and `find_duplicates`
 (documents holding identical bytes) to an
 MCP client, all read-only (the read-only key is
