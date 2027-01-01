@@ -1,53 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import type { ChatTurn } from '../../src/components/ChatMessage';
-import ReviewPanel from '../../src/components/ReviewPanel';
-
-const answer = (id: string, extra: Partial<ChatTurn> = {}): ChatTurn => ({
-  id,
-  role: 'assistant',
-  content: 'Ten days.',
-  sources: [],
-  timestamp: Date.now(),
-  timings: null,
-  traceId: null,
-  uncited: true,
-  ...extra,
-});
-
-function Harness() {
-  const [turns, setTurns] = useState([answer('a1'), answer('a2')]);
-  return (
-    <ReviewPanel
-      answers={turns.map((turn) => ({
-        conversationId: 'c1',
-        conversationTitle: 'Leave',
-        workspace: '',
-        question: `Question ${turn.id}`,
-        turn,
-      }))}
-      onOpen={() => {}}
-      onMarkReviewed={(_c, turnId, reviewed) =>
-        setTurns((prev) =>
-          prev.map((t) => (t.id === turnId ? { ...t, reviewedAt: reviewed ? 1 : undefined } : t)),
-        )
-      }
-    />
-  );
-}
-
-describe('pass 17 fixes', () => {
-  it('moves focus to the next row when "Mark reviewed" removes one, then to the message', async () => {
-    render(<Harness />);
-    await userEvent.click(screen.getAllByTestId('review-mark')[0]);
-    expect(screen.getAllByTestId('review-row')).toHaveLength(1);
-    expect(document.activeElement).toBe(screen.getByTestId('review-open'));
-    await userEvent.click(screen.getByTestId('review-mark'));
-    expect(document.activeElement).toBe(screen.getByTestId('review-empty'));
-  });
-});
 
 describe('stored turns and scopes', () => {
   it('fills a missing timing stage with 0 and bounds what a turn holds', async () => {
@@ -103,33 +56,6 @@ describe('score report from ratings', () => {
   });
 });
 
-describe('recently deleted', () => {
-  it('keeps a deleted conversation for a while and gives it back', async () => {
-    const { addToTrash, readTrash } = await import('../../src/utils/trash');
-    const { default: RecentlyDeleted } = await import('../../src/components/RecentlyDeleted');
-    const { vi } = await import('vitest');
-    localStorage.clear();
-    const conversation = {
-      id: 'c1',
-      title: 'Leave questions',
-      turns: [answer('t1', { uncited: false })],
-      createdAt: 1,
-      updatedAt: 2,
-    };
-    addToTrash(conversation as never, Date.now());
-    // Older than the tombstone window: gone.
-    addToTrash({ ...conversation, id: 'old', title: 'Old' } as never, Date.now() - 40 * 86_400_000);
-    expect(readTrash().map((entry) => entry.conversation.id)).toEqual(['c1']);
-
-    const onRestore = vi.fn();
-    render(<RecentlyDeleted version={0} liveIds={new Set()} onRestore={onRestore} />);
-    await userEvent.click(screen.getByText(/Recently deleted \(1\)/));
-    await userEvent.click(screen.getByTestId('recently-deleted-restore'));
-    expect(onRestore).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
-    expect(readTrash()).toEqual([]);
-  });
-});
-
 describe('viewer contents', () => {
   it('lists sections and goes to the page asked for', async () => {
     const { vi } = await import('vitest');
@@ -156,42 +82,6 @@ describe('viewer contents', () => {
     await userEvent.type(screen.getByTestId('viewer-goto-page'), '3');
     await userEvent.click(screen.getByTestId('viewer-goto-submit'));
     expect(onGoTo).toHaveBeenLastCalledWith('c3');
-    vi.restoreAllMocks();
-  });
-});
-
-describe('saved answers check', () => {
-  it('flags a saved answer whose passages no longer rank', async () => {
-    const { vi } = await import('vitest');
-    const { api } = await import('../../src/api/client');
-    const { default: SavedPanel } = await import('../../src/components/SavedPanel');
-    const source = (chunk_id: string) => ({
-      source_number: 1,
-      filename: 'a.md',
-      page: 1,
-      section: 'S',
-      chunk_id,
-      text: '',
-    });
-    const saved = (id: string, chunk: string) => ({
-      conversationId: 'c',
-      conversationTitle: 'Leave',
-      workspace: '',
-      question: `Question ${id}`,
-      turn: answer(id, { uncited: false, saved: true, sources: [source(chunk)] }),
-    });
-    const search = vi
-      .spyOn(api, 'searchPassages')
-      .mockResolvedValueOnce({ results: [{ ...source('k1'), rank: 1 }], timings: {} } as never)
-      .mockResolvedValueOnce({ results: [{ ...source('other'), rank: 1 }], timings: {} } as never);
-    render(
-      <SavedPanel answers={[saved('a1', 'k1'), saved('a2', 'k2')]} onOpen={() => {}} onUnsave={() => {}} />,
-    );
-    await userEvent.click(screen.getByTestId('saved-check'));
-    const results = await screen.findAllByTestId('saved-check-result');
-    await screen.findByText(/no longer rank/);
-    expect(results[0]).toHaveTextContent('Still found');
-    expect(search).toHaveBeenCalledTimes(2);
     vi.restoreAllMocks();
   });
 });

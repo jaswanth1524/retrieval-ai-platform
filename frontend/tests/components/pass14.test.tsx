@@ -1,6 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatTurn } from '../../src/components/ChatMessage';
 import { useDialog } from '../../src/hooks/useDialog';
 import { copyText } from '../../src/utils/clipboard';
 
@@ -14,16 +13,6 @@ function Dialog({ open }: { open: boolean }) {
     </div>
   );
 }
-
-const errorTurn = (id: string): ChatTurn => ({
-  id,
-  role: 'error',
-  content: 'The model did not answer.',
-  sources: [],
-  timestamp: Date.now(),
-  timings: null,
-  traceId: null,
-});
 
 describe('pass 14', () => {
   it('Tab from outside an open dialog goes back into it, not past it', () => {
@@ -47,40 +36,5 @@ describe('pass 14', () => {
     } finally {
       if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     }
-  });
-});
-
-describe('pass 14 saved answers across workspaces', () => {
-  it("never flags another workspace's sources as deleted", async () => {
-    const { default: SavedPanel } = await import('../../src/components/SavedPanel');
-    const source = {
-      source_number: 1,
-      filename: 'policy.md',
-      page: 1,
-      section: 'Intro',
-      chunk_id: 'c1',
-      text: 'Alpha.',
-    };
-    const turn = (id: string): ChatTurn => ({
-      ...errorTurn(id),
-      role: 'assistant',
-      content: 'Alpha [1].',
-      sources: [source as ChatTurn['sources'][number]],
-      saved: true,
-    });
-    render(
-      <SavedPanel
-        answers={[
-          { conversationId: 'a', conversationTitle: 'Here', workspace: '', turn: turn('t1'), question: 'Q?' },
-          { conversationId: 'b', conversationTitle: 'Legal', workspace: 'legal', turn: turn('t2'), question: 'Q?' },
-        ]}
-        onOpen={() => {}}
-        onUnsave={() => {}}
-        sourceChangeOf={() => 'deleted'}
-        workspace=""
-      />,
-    );
-    // Checked only for the answer from the listed workspace.
-    expect(screen.getAllByText(/deleted: policy.md/)).toHaveLength(1);
   });
 });

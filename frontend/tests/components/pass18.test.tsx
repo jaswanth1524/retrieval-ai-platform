@@ -3,16 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Composer from '../../src/components/Composer';
 import type { PublicConfigResponse } from '../../src/api/types';
-import RecentlyDeleted from '../../src/components/RecentlyDeleted';
 import type { ChatTurn } from '../../src/components/ChatMessage';
-import type { SavedAnswer } from '../../src/hooks/useChat';
-import { withConversationRestored } from '../../src/hooks/chatPersistence';
 import { asVersion } from '../../src/utils/answerVersions';
 import { usageTotal } from '../../src/utils/deepLink';
-import { checkable, savedCheckRequest } from '../../src/utils/savedCheck';
 import { setWorkspace } from '../../src/api/client';
 import { clearRecentSearches, readRecentSearches, rememberSearch } from '../../src/utils/searchHistory';
-import { addToTrash, readTrash } from '../../src/utils/trash';
 
 afterEach(() => localStorage.clear());
 
@@ -94,70 +89,6 @@ describe('usage totals', () => {
     });
     expect(asVersion(old).usage).toEqual(old.usage);
     expect(usageTotal([current])).toEqual({ tokens: 180, costUsd: 0.015 });
-  });
-});
-
-describe('recently deleted', () => {
-  const conversation = { id: 'c1', title: 'Leave questions', turns: [answer('t1')], createdAt: 1, updatedAt: 2 };
-
-  it('does not offer a conversation that is in the history again', () => {
-    addToTrash(conversation as never, Date.now());
-    const { rerender } = render(
-      <RecentlyDeleted version={0} liveIds={new Set(['c1'])} onRestore={vi.fn()} />,
-    );
-    expect(screen.queryByTestId('recently-deleted')).toBeNull();
-    rerender(<RecentlyDeleted version={0} liveIds={new Set()} onRestore={vi.fn()} />);
-    expect(screen.getByText(/Recently deleted \(1\)/)).toBeTruthy();
-  });
-
-  it('asks before deleting for good', async () => {
-    addToTrash(conversation as never, Date.now());
-    render(<RecentlyDeleted version={0} liveIds={new Set()} onRestore={vi.fn()} />);
-    await userEvent.click(screen.getByText(/Recently deleted \(1\)/));
-    await userEvent.click(screen.getByTestId('recently-deleted-purge'));
-    expect(readTrash()).toHaveLength(1);
-    await userEvent.click(screen.getByTestId('recently-deleted-purge-confirm'));
-    expect(readTrash()).toEqual([]);
-  });
-
-  it('a restored conversation counts as used now, so a full history keeps it', () => {
-    const storage = { version: 2 as const, conversations: [], activeConversationId: null, deleted: [] };
-    const undo = withConversationRestored(storage as never, conversation as never);
-    expect(undo.conversations[0].updatedAt).toBe(2);
-    const restored = withConversationRestored(storage as never, conversation as never, true);
-    expect(restored.conversations[0].updatedAt).toBeGreaterThan(2);
-  });
-});
-
-describe('saved answer check', () => {
-  const cited = { source_number: 1, filename: 'guide.md', page: 1, section: 'S', chunk_id: 'c1', text: '' };
-  const saved = (extra: Partial<SavedAnswer> = {}, turn: Partial<ChatTurn> = {}): SavedAnswer => ({
-    conversationId: 'c',
-    conversationTitle: 'T',
-    workspace: '',
-    question: 'How long is leave?',
-    turn: answer('a', { sources: [cited as never], ...turn }),
-    ...extra,
-  });
-
-  it('skips summaries and follow-ups, whose question is not what was searched', () => {
-    expect(checkable(saved(), '')).toBe(true);
-    expect(checkable(saved({ task: true }), '')).toBe(false);
-    expect(checkable(saved({}, { followUp: true }), '')).toBe(false);
-    expect(checkable(saved(), 'other')).toBe(false);
-  });
-
-  it('searches where the question looked', () => {
-    expect(savedCheckRequest(saved())).toEqual({ query: 'How long is leave?', rerank_top_k: 8 });
-    const narrowed = savedCheckRequest(
-      saved({ narrowing: { page_min: 3, chunk_ids: ['x'] } }, { scoped: true }),
-    );
-    expect(narrowed).toEqual({
-      query: 'How long is leave?',
-      rerank_top_k: 8,
-      page_min: 3,
-      filenames: ['guide.md'],
-    });
   });
 });
 

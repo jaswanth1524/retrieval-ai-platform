@@ -1,50 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import CollectedPanel from '../../src/components/CollectedPanel';
+import { describe, expect, it } from 'vitest';
 import OriginalPane from '../../src/components/viewer/OriginalPane';
-import type { BasketPassage } from '../../src/utils/collected';
-
-const passage: BasketPassage = {
-  chunkId: 'a',
-  filename: 'guide.pdf',
-  page: 3,
-  section: 'Setup',
-  snippet: 'text of a',
-  workspace: '',
-  addedAt: 1,
-};
-
-function panel(askDisabled: boolean, onAskAbout = vi.fn()) {
-  return (
-    <CollectedPanel
-      quotes={[]}
-      basket={[passage]}
-      workspace=""
-      onOpenPassage={vi.fn()}
-      onRemoveQuote={vi.fn()}
-      onRemovePassages={vi.fn()}
-      onClearBasket={vi.fn()}
-      onAskAbout={onAskAbout}
-      onScopeTo={vi.fn()}
-      askDisabled={askDisabled}
-    />
-  );
-}
 
 describe('pass 33 frontend fixes', () => {
-  it('keeps a basket question while an answer is on its way, and sends it after', async () => {
-    const onAskAbout = vi.fn();
-    const { rerender } = render(panel(true, onAskAbout));
-    await userEvent.type(screen.getByTestId('basket-question'), 'What changed?{Enter}');
-    expect(onAskAbout).not.toHaveBeenCalled();
-    expect(screen.getByTestId('basket-ask')).toBeDisabled();
-    expect(screen.getByTestId('basket-question')).toHaveValue('What changed?');
-    rerender(panel(false, onAskAbout));
-    await userEvent.click(screen.getByTestId('basket-ask'));
-    expect(onAskAbout).toHaveBeenCalledWith('What changed?', ['a']);
-  });
-
   it('keeps the PDF preview out of the Tab order', () => {
     render(<OriginalPane filename="guide.pdf" page={2} original={{ url: 'blob:x', error: null }} />);
     expect(screen.getByTestId('viewer-original-frame')).toHaveAttribute('tabindex', '-1');

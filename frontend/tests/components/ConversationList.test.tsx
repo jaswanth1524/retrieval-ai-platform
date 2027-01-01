@@ -1,8 +1,14 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ConversationList from '../../src/components/ConversationList';
 import type { ConversationSummary } from '../../src/hooks/useChat';
+import { COMPACT_ACTIONS_QUERY } from '../../src/hooks/useCompactActions';
+
+afterEach(() => {
+  window.matchMedia = originalMatchMedia;
+  localStorage.clear();
+});
 
 const CONVERSATIONS: ConversationSummary[] = [
   { id: 'c1', title: 'First chat', updatedAt: 2, turnCount: 4 },
@@ -257,5 +263,108 @@ describe('ConversationList', () => {
     expect(screen.getByTestId('conversation-snippet')).toHaveTextContent('…allows economy fares…');
     await userEvent.click(screen.getAllByTestId('conversation-select')[1]);
     expect(onSwitch).toHaveBeenCalledWith('c4', 't9');
+  });
+});
+
+const conversations = (count: number): ConversationSummary[] =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `c${index}`,
+    title: `Chat ${index}`,
+    updatedAt: count - index,
+    turnCount: 2,
+  }));
+
+describe('its search box', () => {
+  it('the conversation search stays while a search is typed, even below the threshold', async () => {
+    const props = {
+      activeId: 'c0',
+      onSwitch: vi.fn(),
+      onRename: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const { rerender } = render(<ConversationList {...props} conversations={conversations(6)} />);
+    await userEvent.type(screen.getByTestId('conversation-search'), 'Chat 1');
+
+    rerender(<ConversationList {...props} conversations={conversations(5)} />);
+
+    expect(screen.getByTestId('conversation-search')).toHaveValue('Chat 1');
+    await userEvent.clear(screen.getByTestId('conversation-search'));
+    expect(screen.queryByTestId('conversation-search')).toBeNull();
+  });
+});
+
+describe('its labels', () => {
+  it('conversations are labelled and the list filtered by a label', async () => {
+    const onSetLabels = vi.fn();
+    render(
+      <ConversationList
+        conversations={[
+          { id: 'c1', title: 'Leave', updatedAt: 2, turnCount: 2, labels: ['hr'] },
+          { id: 'c2', title: 'Servers', updatedAt: 1, turnCount: 2 },
+        ]}
+        activeId={null}
+        onSwitch={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        onSetLabels={onSetLabels}
+      />,
+    );
+    await userEvent.click(screen.getByTestId('conversation-label-filter'));
+    expect(screen.getAllByTestId('conversation-select')).toHaveLength(1);
+    await userEvent.click(screen.getByTestId('conversation-label-filter'));
+    expect(screen.getAllByTestId('conversation-select')).toHaveLength(2);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Label Servers' }));
+    await userEvent.type(screen.getByTestId('conversation-labels-input'), 'ops, infra{Enter}');
+    expect(onSetLabels).toHaveBeenCalledWith('c2', ['ops', ' infra']);
+  });
+});
+
+const originalMatchMedia = window.matchMedia;
+
+describe('phone actions menu', () => {
+  it('puts a conversation’s actions in one ⋯ menu on touch screens', async () => {
+    window.matchMedia = ((query: string) => ({
+      ...originalMatchMedia(query),
+      matches: query === COMPACT_ACTIONS_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as typeof window.matchMedia;
+    const onDelete = vi.fn();
+    const onPin = vi.fn();
+    render(
+      <ConversationList
+        conversations={[{ id: 'c1', title: 'Leave', updatedAt: 1, turnCount: 2 }]}
+        activeId="c1"
+        onSwitch={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={onDelete}
+        onPin={onPin}
+      />,
+    );
+    expect(screen.queryByTestId('conversation-pin')).toBeNull();
+    const toggle = screen.getByTestId('conversation-menu');
+    await userEvent.click(toggle);
+    const menu = screen.getByRole('menu', { name: 'Actions for Leave' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Pin',
+      'Rename',
+      'Delete',
+    ]);
+    // Focus is in the menu; the arrows move through it and Escape goes back.
+    expect(document.activeElement).toHaveTextContent('Pin');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(document.activeElement).toHaveTextContent('Rename');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByTestId('conversation-menu-pin'));
+    expect(onPin).toHaveBeenCalledWith('c1', true);
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByTestId('conversation-menu-delete'));
+    // The usual confirm follows.
+    expect(screen.getByTestId('conversation-delete-confirm')).toBeInTheDocument();
   });
 });

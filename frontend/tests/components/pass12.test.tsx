@@ -1,21 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import type { PublicConfigResponse, TraceDetailResponse } from '../../src/api/types';
-import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
 import Composer from '../../src/components/Composer';
-import ConversationList from '../../src/components/ConversationList';
 import DocumentViewer from '../../src/components/DocumentViewer';
 import SearchPanel from '../../src/components/SearchPanel';
 import ServerNotices from '../../src/components/ServerNotices';
 import ServerActivity from '../../src/components/corpus/ServerActivity';
 import TraceTab from '../../src/components/inspector/TraceTab';
-import { loadMarkdown } from '../../src/components/markdownLoader';
-
-beforeAll(async () => {
-  await loadMarkdown();
-});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,83 +42,6 @@ function makeConfig(overrides: Partial<PublicConfigResponse> = {}): PublicConfig
     ...overrides,
   };
 }
-
-function answer(overrides: Partial<ChatTurn> = {}): ChatTurn {
-  return {
-    id: 'a1',
-    role: 'assistant',
-    content: 'Twenty days [1].',
-    sources: [
-      {
-        source_number: 1,
-        filename: 'leave.pdf',
-        page: 2,
-        section: 'Leave',
-        chunk_id: 'c9',
-        text: 'Twenty days',
-        rerank_score: 0.82,
-      },
-    ],
-    timestamp: Date.now(),
-    timings: null,
-    traceId: null,
-    ...overrides,
-  };
-}
-
-describe('saved answers', () => {
-  it('are toggled from the answer and named in its label', async () => {
-    const onToggleSaved = vi.fn();
-    const { rerender } = render(
-      <ChatMessage turn={answer()} engineerMode={false} onToggleSaved={onToggleSaved} answerNumber={3} />,
-    );
-    expect(screen.getByRole('article', { name: 'Answer 3' })).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId('chat-message-save'));
-    expect(onToggleSaved).toHaveBeenCalledWith('a1', true);
-
-    rerender(
-      <ChatMessage
-        turn={answer({ saved: true })}
-        engineerMode={false}
-        onToggleSaved={onToggleSaved}
-        answerNumber={3}
-      />,
-    );
-    expect(screen.getByRole('article', { name: 'Answer 3, saved' })).toBeInTheDocument();
-    expect(screen.getByTestId('chat-message-save')).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('are a filter of the conversation list, which reports its order', async () => {
-    const onSwitch = vi.fn();
-    const onVisibleOrder = vi.fn();
-    render(
-      <ConversationList
-        conversations={[
-          { id: 'a', title: 'Plain', updatedAt: Date.now(), turnCount: 1 },
-          {
-            id: 'b',
-            title: 'With a saved answer',
-            updatedAt: Date.now() - 1000,
-            turnCount: 2,
-            savedCount: 1,
-            firstSavedTurnId: 't7',
-          },
-        ]}
-        activeId="a"
-        onSwitch={onSwitch}
-        onRename={vi.fn()}
-        onDelete={vi.fn()}
-        onVisibleOrder={onVisibleOrder}
-      />,
-    );
-    expect(onVisibleOrder).toHaveBeenLastCalledWith(['a', 'b']);
-    expect(screen.getAllByTestId('conversation-group')[0]).toHaveTextContent('Today');
-    await userEvent.click(screen.getByTestId('conversation-filter-saved'));
-    expect(onVisibleOrder).toHaveBeenLastCalledWith(['b']);
-    await userEvent.click(screen.getByText('With a saved answer'));
-    expect(onSwitch).toHaveBeenCalledWith('b', 't7');
-  });
-});
 
 describe('server notices', () => {
   it('say which service the server can no longer reach', () => {

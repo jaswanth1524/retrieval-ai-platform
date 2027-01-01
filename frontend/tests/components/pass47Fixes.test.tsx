@@ -10,7 +10,6 @@ import DocumentViewer from '../../src/components/DocumentViewer';
 import VerifyDialog from '../../src/components/VerifyDialog';
 import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
 import ServerActivity from '../../src/components/corpus/ServerActivity';
-import SharedLinks from '../../src/components/settings/SharedLinks';
 import Backups from '../../src/components/settings/admin/Backups';
 import { MoveServer } from '../../src/components/settings/admin/Maintenance';
 import * as exportChat from '../../src/utils/exportChat';
@@ -279,17 +278,5 @@ describe('pass 47: labels', () => {
     expect(
       await screen.findByText('2 sentences checked, 1 not found, 1 with numbers that differ.'),
     ).toBeInTheDocument();
-  });
-
-  it('a shared link is deleted only once confirmed', async () => {
-    vi.spyOn(api, 'listShares').mockResolvedValue({
-      shares: [{ id: 's1', title: 'Leave', turns: 1, created_at: 1 }],
-    } as never);
-    const remove = vi.spyOn(api, 'deleteShare').mockResolvedValue(undefined as never);
-    render(<SharedLinks />);
-    await userEvent.click(await screen.findByTestId('shared-link-delete'));
-    expect(remove).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByTestId('shared-link-delete-confirm'));
-    expect(remove).toHaveBeenCalledWith('s1');
   });
 });

@@ -1,23 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatTurn } from '../../src/components/ChatMessage';
-import ConversationList from '../../src/components/ConversationList';
-import ReviewPanel from '../../src/components/ReviewPanel';
 import SummaryDialog from '../../src/components/SummaryDialog';
 import ToastRow from '../../src/components/ToastRow';
 import DocumentCard from '../../src/components/corpus/DocumentCard';
-
-const answer = (extra: Partial<ChatTurn> = {}): ChatTurn => ({
-  id: 'a1',
-  role: 'assistant',
-  content: 'Ten days [1].',
-  sources: [{ source_number: 1, filename: 'a.md', page: 1, section: 'S', chunk_id: 'c1', text: '' }],
-  timestamp: Date.now(),
-  timings: null,
-  traceId: null,
-  ...extra,
-});
 
 describe('pass 15 features', () => {
   it('a toast offers its action and goes once it is used', async () => {
@@ -32,54 +18,6 @@ describe('pass 15 features', () => {
     await userEvent.click(screen.getByTestId('toast-action'));
     expect(run).toHaveBeenCalledOnce();
     expect(onDismiss).toHaveBeenCalledWith('t');
-  });
-
-  it('the review panel lists answers worth a second look', async () => {
-    const onOpen = vi.fn();
-    render(
-      <ReviewPanel
-        answers={[
-          {
-            conversationId: 'c1',
-            conversationTitle: 'Leave',
-            workspace: '',
-            question: 'How long?',
-            turn: answer({ uncited: true }),
-          },
-          { conversationId: 'c1', conversationTitle: 'Leave', workspace: '', question: 'Fine?', turn: answer({ id: 'a2' }) },
-        ]}
-        onOpen={onOpen}
-      />,
-    );
-    expect(screen.getAllByTestId('review-row')).toHaveLength(1);
-    expect(screen.getByTestId('review-reasons')).toHaveTextContent('no sources cited');
-    await userEvent.click(screen.getByTestId('review-open'));
-    expect(onOpen).toHaveBeenCalledWith('c1', 'a1');
-  });
-
-  it('conversations are labelled and the list filtered by a label', async () => {
-    const onSetLabels = vi.fn();
-    render(
-      <ConversationList
-        conversations={[
-          { id: 'c1', title: 'Leave', updatedAt: 2, turnCount: 2, labels: ['hr'] },
-          { id: 'c2', title: 'Servers', updatedAt: 1, turnCount: 2 },
-        ]}
-        activeId={null}
-        onSwitch={vi.fn()}
-        onRename={vi.fn()}
-        onDelete={vi.fn()}
-        onSetLabels={onSetLabels}
-      />,
-    );
-    await userEvent.click(screen.getByTestId('conversation-label-filter'));
-    expect(screen.getAllByTestId('conversation-select')).toHaveLength(1);
-    await userEvent.click(screen.getByTestId('conversation-label-filter'));
-    expect(screen.getAllByTestId('conversation-select')).toHaveLength(2);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Label Servers' }));
-    await userEvent.type(screen.getByTestId('conversation-labels-input'), 'ops, infra{Enter}');
-    expect(onSetLabels).toHaveBeenCalledWith('c2', ['ops', ' infra']);
   });
 
   it('a summary of one document can be limited to a page range', async () => {

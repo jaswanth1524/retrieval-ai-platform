@@ -1,109 +1,14 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
-import type { ChatTurn } from '../../src/components/ChatMessage';
-import ConversationList from '../../src/components/ConversationList';
-import SavedPanel from '../../src/components/SavedPanel';
 import FilePreview from '../../src/components/corpus/FilePreview';
 import AdminTools from '../../src/components/settings/AdminTools';
-import type { SavedAnswer } from '../../src/hooks/useChat';
-import { COMPACT_ACTIONS_QUERY } from '../../src/hooks/useCompactActions';
 import { BACKGROUND_IMPORT_STARTED_EVENT } from '../../src/utils/zipOptions';
 
-const originalMatchMedia = window.matchMedia;
 afterEach(() => {
   vi.restoreAllMocks();
-  window.matchMedia = originalMatchMedia;
   localStorage.clear();
-});
-
-const answer = (id: string, extra: Partial<ChatTurn> = {}): ChatTurn => ({
-  id,
-  role: 'assistant',
-  content: 'Ten days.',
-  sources: [],
-  timestamp: Date.now(),
-  timings: null,
-  traceId: null,
-  ...extra,
-});
-
-describe('unsave', () => {
-  it('moves focus to the next saved answer, then to the panel once none is left', async () => {
-    const item = (id: string): SavedAnswer =>
-      ({
-        conversationId: 'c',
-        conversationTitle: 'Leave',
-        workspace: '',
-        question: `Question ${id}`,
-        turn: answer(id, { saved: true }),
-      }) as SavedAnswer;
-    function Harness() {
-      const [items, setItems] = useState([item('a1'), item('a2')]);
-      return (
-        <SavedPanel
-          answers={items}
-          onOpen={() => {}}
-          onUnsave={(_, turnId) => setItems((prev) => prev.filter((entry) => entry.turn.id !== turnId))}
-        />
-      );
-    }
-    render(<Harness />);
-    await userEvent.click(screen.getAllByTestId('saved-unsave')[0]);
-    expect(document.activeElement).toBe(screen.getByTestId('saved-open'));
-    expect(document.activeElement).toHaveAccessibleName('Open the saved answer to “Question a2”');
-    await userEvent.click(screen.getByTestId('saved-unsave'));
-    expect(document.activeElement).toBe(screen.getByTestId('saved-empty'));
-  });
-});
-
-describe('phone actions menu', () => {
-  it('puts a conversation’s actions in one ⋯ menu on touch screens', async () => {
-    window.matchMedia = ((query: string) => ({
-      ...originalMatchMedia(query),
-      matches: query === COMPACT_ACTIONS_QUERY,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    })) as typeof window.matchMedia;
-    const onDelete = vi.fn();
-    const onPin = vi.fn();
-    render(
-      <ConversationList
-        conversations={[{ id: 'c1', title: 'Leave', updatedAt: 1, turnCount: 2 }]}
-        activeId="c1"
-        onSwitch={vi.fn()}
-        onRename={vi.fn()}
-        onDelete={onDelete}
-        onPin={onPin}
-      />,
-    );
-    expect(screen.queryByTestId('conversation-pin')).toBeNull();
-    const toggle = screen.getByTestId('conversation-menu');
-    await userEvent.click(toggle);
-    const menu = screen.getByRole('menu', { name: 'Actions for Leave' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Pin',
-      'Rename',
-      'Delete',
-    ]);
-    // Focus is in the menu; the arrows move through it and Escape goes back.
-    expect(document.activeElement).toHaveTextContent('Pin');
-    await userEvent.keyboard('{ArrowDown}');
-    expect(document.activeElement).toHaveTextContent('Rename');
-    await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(toggle);
-
-    await userEvent.click(toggle);
-    await userEvent.click(screen.getByTestId('conversation-menu-pin'));
-    expect(onPin).toHaveBeenCalledWith('c1', true);
-    await userEvent.click(toggle);
-    await userEvent.click(screen.getByTestId('conversation-menu-delete'));
-    // The usual confirm follows.
-    expect(screen.getByTestId('conversation-delete-confirm')).toBeInTheDocument();
-  });
 });
 
 describe('cancelling long admin requests', () => {

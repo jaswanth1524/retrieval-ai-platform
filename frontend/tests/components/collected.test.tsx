@@ -95,3 +95,62 @@ describe('quotes and the passage basket', () => {
     expect(screen.getAllByTestId('quote-row')).toHaveLength(1);
   });
 });
+
+describe('a question about the basket', () => {
+  const passage: BasketPassage = {
+    chunkId: 'a',
+    filename: 'guide.pdf',
+    page: 3,
+    section: 'Setup',
+    snippet: 'text of a',
+    workspace: '',
+    addedAt: 1,
+  };
+
+  function panel(askDisabled: boolean, onAskAbout = vi.fn()) {
+    return (
+      <CollectedPanel
+        quotes={[]}
+        basket={[passage]}
+        workspace=""
+        onOpenPassage={vi.fn()}
+        onRemoveQuote={vi.fn()}
+        onRemovePassages={vi.fn()}
+        onClearBasket={vi.fn()}
+        onAskAbout={onAskAbout}
+        onScopeTo={vi.fn()}
+        askDisabled={askDisabled}
+      />
+    );
+  }
+
+  it('keeps a basket question while an answer is on its way, and sends it after', async () => {
+    const onAskAbout = vi.fn();
+    const { rerender } = render(panel(true, onAskAbout));
+    await userEvent.type(screen.getByTestId('basket-question'), 'What changed?{Enter}');
+    expect(onAskAbout).not.toHaveBeenCalled();
+    expect(screen.getByTestId('basket-ask')).toBeDisabled();
+    expect(screen.getByTestId('basket-question')).toHaveValue('What changed?');
+    rerender(panel(false, onAskAbout));
+    await userEvent.click(screen.getByTestId('basket-ask'));
+    expect(onAskAbout).toHaveBeenCalledWith('What changed?', ['a']);
+  });
+});
+
+it('pass 46: emptying the basket is asked in the panel’s own colours', async () => {
+  render(
+    <CollectedPanel
+      quotes={[]}
+      basket={[{ chunkId: 'c', filename: 'a.md', page: 1, section: 'S', snippet: 'T', workspace: '', addedAt: 1 }]}
+      workspace=""
+      onOpenPassage={vi.fn()}
+      onRemoveQuote={vi.fn()}
+      onRemovePassages={vi.fn()}
+      onClearBasket={vi.fn()}
+      onAskAbout={vi.fn()}
+      onScopeTo={vi.fn()}
+    />,
+  );
+  await userEvent.click(screen.getByTestId('basket-clear'));
+  expect(screen.getByText('Empty the basket?').parentElement).toHaveClass('confirm-inline--rail');
+});

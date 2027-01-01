@@ -1,4 +1,4 @@
-import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
@@ -56,7 +56,7 @@ const TURNS: ChatTurn[] = [
   turn({ id: 'a3', content: 'It is', stopped: true }),
 ];
 
-describe('pass 24: shared answers', () => {
+describe('shared answers', () => {
   it('shares each answer with its question and sources, nothing private', () => {
     const shared = sharedTurns(TURNS);
     expect(shared).toEqual([
@@ -198,5 +198,60 @@ describe('pass 24: shared answers', () => {
     await userEvent.click(await screen.findByTestId('shared-view-import'));
     expect(onImport).toHaveBeenCalledWith(share);
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe('a shared conversation is filed where it was shared from', () => {
+  it('keeps the share’s workspace, not the one in use', async () => {
+    const { useRef, useState } = await import('react');
+    const { useConversationActions } = await import('../../src/hooks/useConversationActions');
+    const { emptyStorage } = await import('../../src/hooks/chat/persist');
+    const { setWorkspace } = await import('../../src/api/client');
+    setWorkspace('hr');
+    try {
+      const { result } = renderHook(() => {
+        const [storage, setStorage] = useState(emptyStorage);
+        const ref = useRef(storage);
+        ref.current = storage;
+        const streaming = useRef<string | null>(null);
+        return { storage, actions: useConversationActions(setStorage, ref, streaming) };
+      });
+      const { turnsFromShare } = await import('../../src/utils/shares');
+      const turns = turnsFromShare({
+        id: 's1',
+        title: 'Shared',
+        workspace: 'legal',
+        created_at: 0,
+        created_by: 'full',
+        turns: 1,
+        conversation: [{ question: 'Leave?', answer: 'Twenty days.', sources: [] }],
+      });
+      act(() => {
+        result.current.actions.importConversations([
+          { raw: { turns }, title: 'Shared', workspace: 'legal' },
+          { raw: { turns }, title: 'From a file' },
+        ]);
+      });
+      const filed = Object.fromEntries(
+        result.current.storage.conversations.map((c) => [c.title, c.workspace]),
+      );
+      expect(filed).toEqual({ Shared: 'legal', 'From a file': 'hr' });
+    } finally {
+      setWorkspace('');
+    }
+  });
+});
+
+describe('deleting a shared link', () => {
+  it('a shared link is deleted only once confirmed', async () => {
+    vi.spyOn(api, 'listShares').mockResolvedValue({
+      shares: [{ id: 's1', title: 'Leave', turns: 1, created_at: 1 }],
+    } as never);
+    const remove = vi.spyOn(api, 'deleteShare').mockResolvedValue(undefined as never);
+    render(<SharedLinks />);
+    await userEvent.click(await screen.findByTestId('shared-link-delete'));
+    expect(remove).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId('shared-link-delete-confirm'));
+    expect(remove).toHaveBeenCalledWith('s1');
   });
 });

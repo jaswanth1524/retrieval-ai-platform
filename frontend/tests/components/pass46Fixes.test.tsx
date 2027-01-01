@@ -4,9 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import type { BatchJobResponse, ExtractionResponse, TraceDetailResponse, TraceSummaryResponse } from '../../src/api/types';
 import BatchDialog from '../../src/components/BatchDialog';
-import CollectedPanel from '../../src/components/CollectedPanel';
 import Composer from '../../src/components/Composer';
-import ConversationList from '../../src/components/ConversationList';
 import SearchPanel from '../../src/components/SearchPanel';
 import TracesPanel from '../../src/components/TracesPanel';
 import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
@@ -16,7 +14,6 @@ import Backups from '../../src/components/settings/admin/Backups';
 import { BACKGROUND_IMPORT_STARTED_EVENT } from '../../src/utils/zipOptions';
 import { IMPORT_RUNNING_POLL_MS } from '../../src/components/corpus/useImportPolling';
 import { writeDraft } from '../../src/utils/drafts';
-import { noLongerHolds, recheckSummary } from '../../src/utils/savedCheck';
 import { MAX_QUESTION_CHARS } from '../../src/utils/limits';
 
 afterEach(() => {
@@ -112,36 +109,6 @@ describe('pass 46: a failed poll of the server’s activity', () => {
     for (const id of ['active-jobs', 'sitemap-imports', 'background-imports']) {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
-  });
-});
-
-describe('pass 46: selecting conversations found by a search', () => {
-  it('"All" leaves out the open one, listed though it doesn’t match', async () => {
-    const onDeleteMany = vi.fn();
-    render(
-      <ConversationList
-        conversations={[
-          { id: 'c1', title: 'Budget', updatedAt: 3, turnCount: 2 },
-          { id: 'c2', title: 'Leave rules', updatedAt: 2, turnCount: 2 },
-          { id: 'c3', title: 'Leave dates', updatedAt: 1, turnCount: 2 },
-          // Enough of them for the search box to be offered.
-          ...Array.from({ length: 8 }, (_, i) => ({ id: `d${i}`, title: `Notes ${i}`, updatedAt: 0, turnCount: 2 })),
-        ]}
-        activeId="c1"
-        onSwitch={vi.fn()}
-        onRename={vi.fn()}
-        onDelete={vi.fn()}
-        onDeleteMany={onDeleteMany}
-      />,
-    );
-    await userEvent.type(screen.getByTestId('conversation-search'), 'leave');
-    await waitFor(() => expect(screen.getAllByTestId('conversation-item')).toHaveLength(3));
-    await userEvent.click(screen.getByTestId('conversation-select-mode'));
-    await userEvent.click(screen.getByTestId('conversation-select-all'));
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId('conversation-bulk-delete'));
-    await userEvent.click(screen.getByTestId('conversation-bulk-delete-confirm'));
-    expect(onDeleteMany).toHaveBeenCalledWith(['c2', 'c3']);
   });
 });
 
@@ -445,37 +412,4 @@ describe('pass 46: traces', () => {
       document.execCommand = execCommand;
     }
   });
-});
-
-it('pass 46: emptying the basket is asked in the panel’s own colours', async () => {
-  render(
-    <CollectedPanel
-      quotes={[]}
-      basket={[{ chunkId: 'c', filename: 'a.md', page: 1, section: 'S', snippet: 'T', workspace: '', addedAt: 1 }]}
-      workspace=""
-      onOpenPassage={vi.fn()}
-      onRemoveQuote={vi.fn()}
-      onRemovePassages={vi.fn()}
-      onClearBasket={vi.fn()}
-      onAskAbout={vi.fn()}
-      onScopeTo={vi.fn()}
-    />,
-  );
-  await userEvent.click(screen.getByTestId('basket-clear'));
-  expect(screen.getByText('Empty the basket?').parentElement).toHaveClass('confirm-inline--rail');
-});
-
-it('pass 46: an answer in another language than its passages is said to be uncompared', () => {
-  const recheck = (state: string, still_holds: boolean) => ({
-    sources: [{ source_number: 1, filename: 'a.md', chunk_id: 'c', state }],
-    sentences: [{ sentence: 'Zwei Wochen.', status: 'other_language' }],
-    still_holds,
-  });
-  expect(noLongerHolds(recheck('unchanged', true))).toBe(false);
-  expect(recheckSummary(recheck('unchanged', true))).toMatch(/^Its passages haven’t changed\. It is in another/);
-  // Its passage changed, and whether the answer still says it can't be told.
-  expect(noLongerHolds(recheck('changed', false))).toBe(true);
-  expect(recheckSummary(recheck('changed', false))).toBe(
-    'Check it: 1 cited passage changed, it is in another language than its passages, so only its figures were compared.',
-  );
 });

@@ -2,89 +2,13 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
-import type { CitationResponse } from '../../src/api/types';
-import type { ChatTurn } from '../../src/components/ChatMessage';
-import SavedPanel from '../../src/components/SavedPanel';
 import AdminTools from '../../src/components/settings/AdminTools';
-import type { SavedAnswer } from '../../src/hooks/useChat';
-import { savedAnswersToMarkdown } from '../../src/utils/exportChat';
 import { recallReading, rememberReading } from '../../src/utils/readingMemory';
 import { readZipOptions, writeZipOptions } from '../../src/utils/zipOptions';
 
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
-});
-
-const source: CitationResponse = {
-  source_number: 1,
-  filename: 'leave.pdf',
-  page: 2,
-  section: 'Vacation',
-  chunk_id: 'c1',
-  text: 'Staff receive twenty-eight vacation days.',
-} as CitationResponse;
-
-function answer(overrides: Partial<ChatTurn> = {}): ChatTurn {
-  return {
-    id: 'a1',
-    role: 'assistant',
-    content: 'Staff get 30 days [1].',
-    sources: [source],
-    timestamp: 1_700_000_000_000,
-    timings: null,
-    traceId: 't1',
-    ...overrides,
-  };
-}
-
-describe('saved answers', () => {
-  const item: SavedAnswer = {
-    conversationId: 'conv',
-    conversationTitle: 'Leave',
-    workspace: 'hr',
-    turn: answer({ note: 'Double-check' }),
-    question: 'How many vacation days?',
-  };
-
-  it('takes a note and asks again', async () => {
-    const onSetNote = vi.fn();
-    const onAskAgain = vi.fn();
-    const { rerender } = render(
-      <SavedPanel
-        answers={[{ ...item, turn: answer() }]}
-        onOpen={vi.fn()}
-        onUnsave={vi.fn()}
-        onSetNote={onSetNote}
-        onAskAgain={onAskAgain}
-      />,
-    );
-    // Another workspace's answer can't be asked again from here (it would search these
-    // documents).
-    expect(screen.queryByTestId('saved-ask-again')).toBeNull();
-    rerender(
-      <SavedPanel
-        answers={[{ ...item, turn: answer() }]}
-        onOpen={vi.fn()}
-        onUnsave={vi.fn()}
-        onSetNote={onSetNote}
-        onAskAgain={onAskAgain}
-        workspace="hr"
-      />,
-    );
-    await userEvent.click(screen.getByTestId('saved-note-edit'));
-    await userEvent.type(screen.getByTestId('saved-note-input'), 'Ask HR');
-    await userEvent.click(screen.getByTestId('saved-note-save'));
-    expect(onSetNote).toHaveBeenCalledWith('conv', 'a1', 'Ask HR');
-    await userEvent.click(screen.getByTestId('saved-ask-again'));
-    expect(onAskAgain).toHaveBeenCalled();
-  });
-
-  it('exports notes and links back to each cited passage', () => {
-    const markdown = savedAnswersToMarkdown([item], true);
-    expect(markdown).toContain('**Note:** Double-check');
-    expect(markdown).toMatch(/\[1\] \[leave\.pdf · p\.2 · Vacation\]\(http[^)]*#d=leave\.pdf&k=c1&w=hr\)/);
-  });
 });
 
 describe('settings and options', () => {

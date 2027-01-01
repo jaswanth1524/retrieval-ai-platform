@@ -3,8 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
 import type { PublicConfigResponse, TraceSummaryResponse } from '../../src/api/types';
-import type { ChatTurn } from '../../src/components/ChatMessage';
-import SavedPanel from '../../src/components/SavedPanel';
 import SearchPanel from '../../src/components/SearchPanel';
 import SettingsModal from '../../src/components/SettingsModal';
 import TracesPanel from '../../src/components/TracesPanel';
@@ -120,46 +118,6 @@ describe('trace list', () => {
     expect(screen.getAllByText('0.42')).toHaveLength(2);
     await userEvent.selectOptions(screen.getByTestId('traces-answer-filter'), 'unanswered');
     expect(onAnswerFilter).toHaveBeenCalledWith('unanswered');
-  });
-});
-
-describe('saved answers panel', () => {
-  const answer = (id: string, content: string, timestamp: number): ChatTurn => ({
-    id,
-    role: 'assistant',
-    content,
-    sources: [],
-    timestamp,
-    timings: null,
-    traceId: null,
-    saved: true,
-  });
-
-  it('lists, filters, opens and unsaves saved answers', async () => {
-    const onOpen = vi.fn();
-    const onUnsave = vi.fn();
-    render(
-      <SavedPanel
-        answers={[
-          { conversationId: 'c1', conversationTitle: 'Leave', workspace: '', turn: answer('t1', 'Twenty days.', 2), question: 'How long?' },
-          { conversationId: 'c2', conversationTitle: 'Travel', workspace: '', turn: answer('t2', 'Economy.', 1), question: 'Which class?' },
-        ]}
-        onOpen={onOpen}
-        onUnsave={onUnsave}
-      />,
-    );
-    expect(screen.getAllByTestId('saved-row')).toHaveLength(2);
-    await userEvent.type(screen.getByTestId('saved-filter'), 'economy');
-    expect(screen.getAllByTestId('saved-row')).toHaveLength(1);
-    await userEvent.click(screen.getByTestId('saved-open'));
-    expect(onOpen).toHaveBeenCalledWith('c2', 't2');
-    await userEvent.click(screen.getByTestId('saved-unsave'));
-    expect(onUnsave).toHaveBeenCalledWith('c2', 't2');
-  });
-
-  it('says how to save one when there are none', () => {
-    render(<SavedPanel answers={[]} onOpen={vi.fn()} onUnsave={vi.fn()} />);
-    expect(screen.getByText(/Nothing saved yet/)).toBeInTheDocument();
   });
 });
 
