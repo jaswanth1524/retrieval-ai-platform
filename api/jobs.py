@@ -42,6 +42,11 @@ TERMINAL_STATES: frozenset[JobState] = frozenset({"done", "failed"})
 INTERRUPTED_JOB_ERROR = (
     "The server restarted before this document finished indexing. Upload it again."
 )
+# A rename deletes the old name last, so a cut-off one leaves one of the two or both.
+INTERRUPTED_RENAME_ERROR = (
+    "The server restarted before the rename finished. Rename it again; if the document is "
+    "there under both names, delete the one you don't want."
+)
 
 
 @dataclass
@@ -449,8 +454,10 @@ class SqliteIngestJobStore:
                 )
             )
             conn.execute(
-                f"UPDATE jobs SET state = 'failed', error = ? WHERE state NOT IN ({terminal})",
-                (INTERRUPTED_JOB_ERROR, *TERMINAL_STATES),
+                "UPDATE jobs SET state = 'failed', "
+                "error = CASE kind WHEN 'rename' THEN ? ELSE ? END "
+                f"WHERE state NOT IN ({terminal})",
+                (INTERRUPTED_RENAME_ERROR, INTERRUPTED_JOB_ERROR, *TERMINAL_STATES),
             )
 
     def _connect(self) -> AbstractContextManager[sqlite3.Connection]:

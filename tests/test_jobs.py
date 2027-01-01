@@ -271,6 +271,19 @@ def test_sqlite_job_store_eviction_increments_the_metric(tmp_path: Path) -> None
     assert after - before == 3
 
 
+def test_a_rename_a_restart_interrupted_says_to_rename_again(tmp_path: Path) -> None:
+    """It said to upload the document again, which is there under one name or both."""
+
+    path = tmp_path / "jobs.db"
+    job = SqliteIngestJobStore(path, max_retained=10).create("old.md", kind="rename")
+
+    interrupted = SqliteIngestJobStore(path, max_retained=10).get(job.id)
+
+    assert interrupted is not None and interrupted.state == "failed"
+    assert interrupted.error is not None
+    assert "Rename it again" in interrupted.error and "Upload" not in interrupted.error
+
+
 def test_sqlite_job_store_fails_jobs_a_restart_interrupted(tmp_path: Path) -> None:
     path = str(tmp_path / "jobs.db")
     store = SqliteIngestJobStore(path, max_retained=10)
