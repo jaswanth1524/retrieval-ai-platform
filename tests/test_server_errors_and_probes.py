@@ -78,7 +78,7 @@ def test_the_webhooks_address_stays_out_of_traces(monkeypatch: pytest.MonkeyPatc
         return httpx.Response(200)
 
     settings = make_test_settings(
-        notify_url="https://hooks.example/services/SECRET", notify_allow_private=True
+        notify_url="https://hooks.example/channel", notify_allow_private=True
     )
     notifier = Notifier(settings, post=post)
     try:

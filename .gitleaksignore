@@ -5,3 +5,5 @@ b1af5788fa3fbc3c9fe68e0bbf53407a678e56f2:tests/test_pass38_fixes.py:generic-api-
 b1af5788fa3fbc3c9fe68e0bbf53407a678e56f2:tests/test_pass38_fixes.py:generic-api-key:96
 # A recorded reply's cache key (a hash of the question), not a secret.
 eval/baselines/replies/summary.jsonl:generic-api-key:3
+# The made-up webhook address of a pass 54 test ("https://hooks.example/services/..."), since reworded.
+7d85532d81e1201b0c7a40540689e12e15991df5:tests/test_server_errors_and_probes.py:generic-api-key:80
