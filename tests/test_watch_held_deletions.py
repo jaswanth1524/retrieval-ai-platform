@@ -246,13 +246,16 @@ def test_random_deletions_match_what_an_unguarded_watcher_would_do(tmp_path: Pat
     folder = _settled(tmp_path, recorder, watch_keep_paths=True)
     write(tmp_path / "keep.txt", "k")
     for _ in range(150):
-        files = [p for p in tmp_path.rglob("*.txt") if p.name != "keep.txt"]
-        for path in rng.sample(files, min(len(files), rng.randrange(6))):
+        # Sorted: a listing's order is the disk's own, and made every machine's run another.
+        files = sorted(p for p in tmp_path.rglob("*.txt") if p.name != "keep.txt")
+        removed = rng.sample(files, min(len(files), rng.randrange(6)))
+        for path in removed:
             path.unlink()
-        folders = [p for p in tmp_path.rglob("*") if p.is_dir()]
+        folders = sorted(p for p in tmp_path.rglob("*") if p.is_dir())
         if folders and rng.random() < 0.2:
             victim = rng.choice(folders)
-            if sum(1 for _ in victim.rglob("*.txt")) < 10:
+            # Ten gone at once are held, and rightly.
+            if len(removed) + sum(1 for _ in victim.rglob("*.txt")) < 10:
                 shutil.rmtree(victim)
         for _ in range(rng.randrange(5)):
             where = "/".join(rng.choices("abc", k=rng.randrange(3)))
