@@ -1,5 +1,4 @@
-"""Pass 47: checks of a finished answer. Correct answers that were flagged, refusals and
-facts taken for each other, and markers put where they broke the Markdown."""
+"""How a finished answer's checks read it: list numbers, refusals, dates, tables, code and bold."""
 
 from __future__ import annotations
 
@@ -55,6 +54,8 @@ REFUSALS = [
     "The provided documents do not include a rate [1].",
     "The policy states that there is no information about dogs [1].",
 ]
+
+
 ANSWERS = [
     "The policy states that the allowance does not include alcohol [1].",
     "The handbook says that none of the contractors are eligible for a bonus [1].",

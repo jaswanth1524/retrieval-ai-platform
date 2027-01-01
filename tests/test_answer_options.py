@@ -1,4 +1,4 @@
-"""Pass 26: answer-changing options, each off by default (and, off, changing nothing)."""
+"""Options that change an answer, each off by default and, off, changing nothing."""
 
 from __future__ import annotations
 

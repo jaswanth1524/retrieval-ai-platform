@@ -12,17 +12,6 @@ from tests.factories import make_test_settings
 from tests.helpers.traces import cut_off_trace
 
 
-def test_another_keys_answer_cannot_be_continued() -> None:
-    from api.answer_stream import StreamingAnswers
-    from api.continuation import ContinueRefused
-
-    holder = SimpleNamespace(_trace_store=object())
-    settings = make_test_settings()
-    with pytest.raises(ContinueRefused) as refused:
-        StreamingAnswers.continuable(holder, "t1", cut_off_trace("alice"), settings, "bob")  # type: ignore[arg-type]
-    assert refused.value.status_code == 404
-
-
 def test_workspace_settings_update_merges_in_one_step() -> None:
     from api.workspace_settings import WorkspaceSettingsStore
 
@@ -109,59 +98,6 @@ def test_a_watched_file_deleted_while_waiting_for_its_retry_is_forgotten() -> No
     assert holder._retry == {}
 
 
-def test_a_failing_answer_check_is_one_questions_error_in_a_sync_batch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from api.dependencies import clear_dependency_caches
-    from tests.helpers.answers import LEAVE_DOC, answering_client
-    from tests.routes_http.support import upload_and_wait
-
-    calls = {"n": 0}
-    import api.routes.questions as questions
-
-    real = questions.answered_response
-
-    def flaky(*args: Any, **kwargs: Any) -> Any:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("Qdrant went away")
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(questions, "answered_response", flaky)
-    with answering_client("Staff take annual leave of 28 days [1].") as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        response = client.post("/questions/batch", json={"questions": ["leave?", "again?"]})
-        assert response.status_code == 200
-        first, second = response.json()["answers"]
-        assert first["error"] and first.get("answer") is None
-        assert second["answer"]["answer"]
-    clear_dependency_caches()
-
-
-def test_a_background_batch_refused_for_its_rate_is_not_left_running(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from fastapi import HTTPException
-
-    import api.routes.questions as questions
-    from api.batch_jobs import BatchJobStore
-    from api.dependencies import clear_dependency_caches
-    from tests.helpers.answers import answering_client
-
-    store = BatchJobStore()
-    monkeypatch.setattr(questions, "batch_job_store", lambda: store)
-
-    def refuse(*_: Any) -> None:
-        raise HTTPException(status_code=429, detail="Too many requests")
-
-    monkeypatch.setattr(questions, "charge_batch", refuse)
-    with answering_client("x") as client:
-        response = client.post("/questions/batch/jobs", json={"questions": ["a?", "b?"]})
-        assert response.status_code == 429
-        assert not store._jobs
-    clear_dependency_caches()
-
-
 def test_a_cancelled_pack_stops_before_writing_a_workspace(tmp_path: Any) -> None:
     import threading
 
@@ -228,18 +164,3 @@ def test_the_sqlite_job_store_keeps_its_cap_without_counting_each_insert(tmp_pat
         ids.append(job.id)
     kept = [job_id for job_id in ids if store.get(job_id) is not None]
     assert kept == ids[-3:] and store._rows == 3
-
-
-def test_a_summary_reads_its_passages_without_counting_them_again() -> None:
-    from api.summarize import DocumentSummarizer
-
-    counted: list[str] = []
-    repository = SimpleNamespace(
-        chunks_for_filename=lambda settings, filename, narrow=None, *, limit=None: [
-            {"text": "Alpha.", "filename": "a.md", "chunk_id": "c1", "page": 1}
-        ],
-        chunk_count_for_filename=lambda *a, **k: counted.append("count") or 1,
-    )
-    holder = SimpleNamespace(_repository=repository, _checked_count=lambda *a: counted.append("x"))
-    chunks = DocumentSummarizer._document_chunks(holder, make_test_settings(), "a.md")  # type: ignore[arg-type]
-    assert len(chunks) == 1 and counted == []

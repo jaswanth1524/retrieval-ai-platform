@@ -22,8 +22,10 @@ from api.llm import (
     usage_totals,
 )
 from api.prompting import estimate_prompt_tokens
+from api.provider_health import check_ollama_reachable
 from api.settings import AppSettings
 from tests.factories import make_test_settings
+from tests.test_pipeline import make_settings
 
 LONG: list[ChatMessage] = [{"role": "user", "content": "word " * 3000}]
 
@@ -271,3 +273,8 @@ def test_one_cold_load_does_not_drag_the_measured_rate_but_two_slow_reads_do() -
     llm._record_prefill(settings, 7000, 1000.0)
     llm._record_prefill(settings, 7000, 1000.0)
     assert measured_prefill_rate(settings) == pytest.approx(7)
+
+
+def test_a_malformed_ollama_address_is_not_an_error() -> None:
+    settings = make_settings(ollama_base_url="http://localhost:port")
+    assert check_ollama_reachable(settings) is False

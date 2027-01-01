@@ -1,5 +1,5 @@
-"""Answers in another language than their documents: words can't be compared, so nothing
-is said to be unbacked; figures still are, however each language writes them."""
+"""Answers in another language than their documents: words can't be compared, so nothing is
+said to be unbacked; figures still are, however each language writes them."""
 
 from __future__ import annotations
 
@@ -22,10 +22,14 @@ ENGLISH = (
     "## Notice period\nThe notice period is three months to the end of a quarter. During "
     "probation it is two weeks for both sides. Staff get 25 days of paid leave a year."
 )
+
+
 GERMAN = (
     "Die Kündigungsfrist beträgt drei Monate zum Ende des Quartals. Während der Probezeit "
     "sind es zwei Wochen. Die Mitarbeiter erhalten fünf Tage Sonderurlaub und 25 Tage Urlaub."
 )
+
+
 CHINESE = "员工每年有28天年假。未使用的年假可以在主管批准后结转到下一年。"
 
 

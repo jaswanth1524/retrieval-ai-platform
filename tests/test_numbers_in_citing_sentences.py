@@ -1,11 +1,32 @@
-"""Pass 18: citing sentences whose numbers no cited passage states."""
+"""Citing sentences whose numbers no cited passage states."""
 
 from __future__ import annotations
 
+import pytest
+
 from api.citations import unsupported_numbers
+from tests.helpers.answers import done_event, one_document_pipeline, policy_passage
 from tests.test_generation import make_chunk
+from tests.test_pipeline import FakeGenerator
+
+
+def test_citing_sentences_no_source_supports_are_counted_in_both_modes() -> None:
+    unsupported = one_document_pipeline(
+        FakeGenerator("Gamma delta epsilon zeta apply here [1]."), followups_enabled=False
+    )
+    assert unsupported.answer("alpha").unsupported_claims == 1
+    assert done_event(unsupported, "alpha beta")["unsupported_claims"] == 1
+
+    supported = one_document_pipeline(
+        FakeGenerator("Alpha beta is the intro [1]."), followups_enabled=False
+    )
+    assert supported.answer("alpha").unsupported_claims == 0
+    assert done_event(supported, "alpha beta").get("unsupported_claims", 0) == 0
+
 
 TRAVEL = make_chunk("c1", "Employees may claim up to 1,000 euros for travel each quarter.")
+
+
 LEAVE = make_chunk("c2", "Annual leave is twenty-five days, plus five days of sick leave.")
 
 
@@ -122,3 +143,33 @@ def test_a_number_spelled_with_a_typographic_hyphen_is_read_whole() -> None:
 
     assert _numbers("forty‑five euros") == {"45"}
     assert _numbers("forty‐five euros") == {"45"}
+
+
+@pytest.mark.parametrize(
+    ("source", "answer", "wrong"),
+    [
+        ("Between twenty and thirty days are given.", "Between 20 and 30 days are given [1].", 0),
+        ("From fifty and one hundred euros.", "From 50 and 100 euros [1].", 0),
+        ("One hundred and two hundred euros are paid.", "100 and 200 euros are paid [1].", 0),
+        ("One thousand and two thousand are paid.", "1,000 and 2,000 are paid [1].", 0),
+        ("One hundred and five days are given.", "105 days are given [1].", 0),
+        ("One hundred and fifty thousand euros are paid.", "150,000 euros are paid [1].", 0),
+        ("Two thousand twenty-one people work here.", "2021 people work here [1].", 0),
+        ("Twenty five hundred people work here.", "2500 people work here [1].", 0),
+        ("The office opens at 9am every day.", "The office opens at 9 am every day [1].", 0),
+        ("Each account has 10GB of storage.", "Each account has 10 GB of storage [1].", 0),
+        ("Each account has 1,000GB of storage.", "Each account has 1,000 GB of storage [1].", 0),
+        ("Each account has 10GB of storage.", "Each account has 20 GB of storage [1].", 1),
+        ("The 2nd floor has storage rooms.", "The floor has 2 storage rooms [1].", 1),
+        ("Between twenty and thirty days are given.", "Between 50 days are given [1].", 1),
+    ],
+)
+def test_numbers_are_read_as_written(source: str, answer: str, wrong: int) -> None:
+    assert unsupported_numbers(answer, [policy_passage(source)]) == wrong
+
+
+def test_a_year_named_in_a_japanese_question_is_known() -> None:
+    source = policy_passage("リモートワーク規程では週に2日まで在宅勤務ができます。")
+    answer = "2021 年のリモートワーク規程では週に2日まで在宅勤務ができます[1]。"
+    assert unsupported_numbers(answer, [source], "2021年のリモートワーク規程は？") == 0
+    assert unsupported_numbers(answer, [source], "リモートワーク規程は？") == 1

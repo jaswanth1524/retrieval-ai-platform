@@ -151,3 +151,21 @@ def test_cache_entries_are_listed_and_dropped_by_their_own_collection() -> None:
     assert [label for label, _ in cache.entries_for("docs")] == ["compare: a.pdf, b.pdf — costs"]
     assert cache.drop_collection("docs") == 1
     assert [label for label, _ in cache.entries_for("legal")] == ["docs"]
+
+
+def test_answer_paraphrases_adds_one_instruction_and_is_in_the_cache_key() -> None:
+    from api.answer_cache import answer_cache_key
+    from api.generation import answer_messages
+    from api.prompting import PARAPHRASE_INSTRUCTION
+    from tests.factories import make_test_settings
+
+    off = make_test_settings()
+    on = make_test_settings(answer_paraphrases=True)
+    assert off.answer_paraphrases is False
+    plain = answer_messages("Where's the band-aid box?", [], None, off)
+    asked = answer_messages("Where's the band-aid box?", [], None, on)
+    assert PARAPHRASE_INSTRUCTION not in plain[-1]["content"]
+    assert asked[-1]["content"] == plain[-1]["content"].replace(
+        "say so directly.", f"say so directly.\n{PARAPHRASE_INSTRUCTION}"
+    )
+    assert answer_cache_key("q", on, None) != answer_cache_key("q", off, None)

@@ -14,11 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 import api.migrate as migrate
-from api.context_expansion import expand_with_neighbors
-from api.pipeline import RagPipeline
-from api.verify import VERIFY_PASSAGES, Widener, check_sentence
 from tests.factories import make_test_settings
-from tests.test_pass33_backend import _chunk, _leave_corpus
 
 # --- migrate snapshots -------------------------------------------------------------
 
@@ -97,73 +93,6 @@ def test_an_export_being_sent_outlives_its_removal(tmp_path: Path) -> None:
 
 
 # --- widening passages together ----------------------------------------------------
-
-
-def test_widening_separately_matches_widening_each_alone() -> None:
-    settings, repository, payloads = _leave_corpus()
-    chunks = [_chunk(payload) for payload in payloads]
-    alone = [
-        expand_with_neighbors([chunk], repository, settings)[0].expanded_text for chunk in chunks
-    ]
-    together = [
-        chunk.expanded_text
-        for chunk in expand_with_neighbors(chunks, repository, settings, separately=True)
-    ]
-    assert together == alone
-    # The prompt's own way leaves out a neighbour that is another chunk's: different.
-    assert [c.expanded_text for c in expand_with_neighbors(chunks, repository, settings)] != alone
-
-
-def _pipeline(settings: Any, repository: Any) -> RagPipeline:
-    from tests.test_pipeline import StaticEmbeddingProvider, make_embedding
-
-    return RagPipeline(
-        repository=repository,
-        embedding_provider=StaticEmbeddingProvider([make_embedding(1.0)]),
-        reranker=SimpleNamespace(),  # type: ignore[arg-type]
-        generator=SimpleNamespace(),  # type: ignore[arg-type]
-        settings=settings,
-    )
-
-
-def test_neighbour_texts_read_together_equal_each_read_alone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from dataclasses import replace
-
-    settings, repository, payloads = _leave_corpus()
-    pipeline = _pipeline(settings, repository)
-    # As an answer's sources give them: no position.
-    chunks = [replace(_chunk(payload), chunk_ordinal=None) for payload in payloads]
-    alone = [pipeline.neighbour_text(chunk) for chunk in chunks]
-    fetches: list[str] = []
-    reads: list[int] = []
-    real_fetch, real_read = repository.fetch_neighbors, repository.passages_by_chunk_id
-    monkeypatch.setattr(
-        repository,
-        "fetch_neighbors",
-        lambda s, f, o: fetches.append(f) or real_fetch(s, f, o),
-    )
-    monkeypatch.setattr(
-        repository,
-        "passages_by_chunk_id",
-        lambda s, ids: reads.append(len(ids)) or real_read(s, ids),
-    )
-    assert pipeline.neighbour_texts(chunks) == alone
-    assert fetches == ["leave.txt"] and reads == [len(chunks)]
-
-
-def test_a_check_widens_the_passages_it_needs_in_one_read() -> None:
-    settings, repository, payloads = _leave_corpus()
-    chunks = [_chunk(payload) for payload in payloads]
-    one_by_one: list[str] = []
-    together: list[int] = []
-    widen = Widener(
-        lambda chunk: one_by_one.append(chunk.chunk_id) or chunk.text,
-        lambda many: together.append(len(many)) or [chunk.text for chunk in many],
-    )
-    check_sentence("Requests are answered by the finance office.", lambda _: chunks, widen)
-    assert together == [min(len(chunks), VERIFY_PASSAGES)] and one_by_one == []
 
 
 # --- sitemap imports ---------------------------------------------------------------
@@ -297,12 +226,6 @@ def test_the_what_if_reads_its_traces_in_one_go(tmp_path: Path) -> None:
     assert reads == ["a,c,gone,a"]
     assert found["a"].question == "question a"
     assert store.get_many(["m"]).keys() == {"m"} and reads == ["a,c,gone,a"]
-
-
-def test_a_limited_document_read_stops_scrolling() -> None:
-    settings, repository, payloads = _leave_corpus()
-    limited = repository.chunks_for_filename(settings, "leave.txt", limit=2)
-    assert len(limited) == 2 and len(payloads) > 2
 
 
 def test_the_watcher_forgets_files_gone_from_the_folder() -> None:

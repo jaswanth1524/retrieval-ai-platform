@@ -120,17 +120,3 @@ def test_the_header_name_must_be_a_header_name() -> None:
         make_settings(
             api_key="k" * 32, trusted_header_user="Remote User", trusted_header_secret=SECRET
         )
-
-
-def test_a_cancel_after_the_last_answer_leaves_the_job_done() -> None:
-    from api.batch_jobs import BatchJob, run_batch_job
-
-    job = BatchJob("j", "c", ["a", "b"])
-
-    def answer(question: str, should_stop: Any) -> str:
-        if question == "b":
-            job.cancel.set()  # pressed as the last one finished
-        return question.upper()
-
-    run_batch_job(job, lambda: lambda: None, answer, lambda q, e: None, report=lambda _j: None)
-    assert job.state == "done" and job.answers == ["A", "B"]

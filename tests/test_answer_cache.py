@@ -112,3 +112,18 @@ def test_cache_key_tags_ignore_letter_case() -> None:
     assert answer_cache_key("q", settings, None, ["Finance"]) == answer_cache_key(
         "q", settings, None, ["finance"]
     )
+
+
+def test_discard_leaves_a_newer_answer_stored_under_the_same_key() -> None:
+    from api.answer_cache import CachedAnswer
+
+    cache = AnswerCache(max_entries=4, ttl_seconds=60)
+    first = CachedAnswer.__new__(CachedAnswer)
+    newer = CachedAnswer.__new__(CachedAnswer)
+    key = ("k",)
+    cache.put(key, first)
+    cache.put(key, newer)
+    assert cache.discard(key, first) is False
+    assert cache.get(key) is newer
+    assert cache.discard(key, newer) is True
+    assert cache.get(key) is None

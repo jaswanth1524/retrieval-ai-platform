@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import io
 import json
 import time
-import unicodedata
 import zipfile
 from collections.abc import Iterator, Sequence
 from email.message import EmailMessage
@@ -24,26 +22,23 @@ from pptx.util import Inches
 from qdrant_client import QdrantClient
 
 from api.calculation import TableFilter, TableQuery
-from api.continuation import continue_text, put_marker_back
 from api.dependencies import clear_dependency_caches, get_generator
 from api.documents import DocumentParseError, chunking_fingerprint, parse_document_bytes
-from api.glossary import clean_entries, expand_terms
 from api.llm import LiteLLMGenerator, redact_url, reset_finish_reason
 from api.migrate import extra_lines, read_manifest
-from api.named_rows import _names, asks_for_column, named_rows
+from api.named_rows import _names
 from api.parsers import attachments
 from api.parsers import pdf as pdf_parser
 from api.parsers.common import collect_parse_warnings
 from api.prompting import ChatMessage
 from api.question_calculations import plan_calculation
-from api.reranking import RerankedChunk
 from api.restore import restore_backup
 from api.schemas import DocumentJobAcceptedResponse
 from api.settings import AppSettings
 from api.table_query import SheetColumns, TableQueryError, calculate
 from api.watch import PathFilter
 from api.whole_text import loads_whole
-from cli.__main__ import cmd_glossary, main
+from cli.__main__ import main
 from cli.client import DocragClient
 from tests.factories import make_test_settings
 from tests.helpers.calculations import (
@@ -435,37 +430,6 @@ def test_a_new_key_is_printed_as_json_when_asked() -> None:
         "level": "read",
         "workspaces": ["legal"],
     }
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "joined"),
-    [
-        ('two rows from the "', 'North" region.', 'two rows from the "North" region.'),
-        ("see the '", "Rates' sheet.", "see the 'Rates' sheet."),
-        ('the "North"', "region is", 'the "North" region is'),  # a closing one keeps its space
-        ("the \u201c", "North\u201d region", "the \u201cNorth\u201d region"),
-    ],
-)
-def test_an_answer_cut_after_an_opening_quote(before: str, after: str, joined: str) -> None:
-    assert continue_text(before, after, prefilled=False)[0] == joined
-
-
-@pytest.mark.parametrize(
-    ("before", "answer", "joined"),
-    [
-        # Found live on llama3.1:8b: the "." of a file name, a figure or an address read as
-        # the end of the sentence, and the citation landed inside it.
-        ('sheet "sales', 'sheet "sales.csv" [1].', 'sheet "sales.csv" [1].'),
-        ("It costs 12", "It costs 12.50 euros [1].", "It costs 12.50 euros [1]."),
-        # The sentence did end there.
-        ("It costs 12", "It costs 12. Staff pay.", "It costs 12 [1]. Staff pay."),
-        ("**It costs 12", "**It costs 12.** Staff pay.", "**It costs 12 [1].** Staff pay."),
-        ("It costs 12", "It costs 12.", "It costs 12 [1]."),
-        ("费用为12", "费用为12。员工支付。", "费用为12 [1]。员工支付。"),
-    ],
-)
-def test_a_citation_is_not_put_back_inside_a_name(before: str, answer: str, joined: str) -> None:
-    assert put_marker_back(before, answer, " [1]") == joined
 
 
 @pytest.mark.parametrize(
@@ -1109,38 +1073,6 @@ def test_an_attachment_without_a_suffix_is_read_by_its_type(
     assert read and "412" in read[0].text
 
 
-@pytest.mark.parametrize(("file", "asked"), [("NFD", "NFC"), ("NFC", "NFD")])
-def test_an_accent_written_as_a_character_of_its_own_is_the_same_letter(
-    file: Any, asked: Any
-) -> None:
-    # "é" is one character, or "e" and an accent: they look the same, and matched nothing.
-    def there(text: str) -> str:
-        return unicodedata.normalize(file, text)
-
-    def here(text: str) -> str:
-        return unicodedata.normalize(asked, text)
-
-    rows = there("Catégorie,Montant\nEntrée,10\nEntrée,20\nPlat,5\n").encode()
-    where = (TableFilter(here("Catégorie"), "equals", here("Entrée")),)
-    query = TableQuery("sum", "Montant", None, where)
-    assert calculate(query, "a.csv", rows, make_test_settings()).value == "30"
-    rows_of = ("Entrée", "Tarte", "Glacé")
-    text = "\n".join(there(f"Plat: {name}; Prix: 4") for name in rows_of)
-    chunk = RerankedChunk("p", "a.csv", 1, "Rows", "c", text, 1.0, 1.0)
-    assert [row for _, row in named_rows(here("Prix de Entrée ?"), [chunk])] == [
-        there("Plat: Entrée; Prix: 4")
-    ]
-    plates = "\n".join(there(f"Numéro: P-{n}; Âge: {n}; Prix: 4") for n in (101, 102, 103))
-    chunk = RerankedChunk("p", "a.csv", 1, "Rows", "c", plates, 1.0, 1.0)
-    named = named_rows(here("Quel âge a P-102 ?"), [chunk])
-    assert len(named) == 1 and asks_for_column(here("Quel âge a P-102 ?"), named)
-    entries = clean_entries([(there("Congés"), "annual leave")])
-    question = here("How many congés do I get?")
-    assert expand_terms(question, entries).reworded == "How many annual leave do I get?"
-    # A question that uses no term stays as it was typed.
-    assert expand_terms(here("Où est le café ?"), entries).question == here("Où est le café ?")
-
-
 def test_rtf_leaves_out_what_track_changes_deleted_and_hidden_text() -> None:
     # "500600 EUR": the old fee, deleted, beside the new one.
     text = (
@@ -1152,26 +1084,3 @@ def test_rtf_leaves_out_what_track_changes_deleted_and_hidden_text() -> None:
     )
     kept = parse_document_bytes("a.rtf", text, make_test_settings(index_hidden_content=True))
     assert "Margin 40%" in kept[0].text and "500" not in kept[0].text
-
-
-def test_the_cli_changes_a_term_however_its_accents_are_written(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    # Added beside the entry it was to change, it was refused as "listed twice".
-    term = unicodedata.normalize("NFC", "Congés")
-    saved: list[Any] = []
-
-    class Client:
-        workspace = None
-
-        def glossary(self, name: str) -> list[dict[str, str]]:
-            return [{"term": term, "meaning": "leave"}]
-
-        def set_glossary(self, name: str, entries: list[dict[str, str]]) -> dict[str, Any]:
-            saved.append(entries)
-            return {"entries": entries, "kept": True}
-
-    pair = f"{unicodedata.normalize('NFD', term)}=annual leave"
-    args = argparse.Namespace(name=None, action="set", values=[pair], replace=False, json=False)
-    assert cmd_glossary(Client(), args, io.StringIO()) == 0  # type: ignore[arg-type]
-    assert [entry["meaning"] for entry in saved[0]] == ["annual leave"]

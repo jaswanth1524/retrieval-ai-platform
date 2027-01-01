@@ -1,6 +1,6 @@
-"""What small local models got wrong while the text was in front of them: one row among
-many, a count of rows, a long document's list and a comparison (measured on llama3.1:8b
-and qwen2.5; the figures are in docs/history/PASSES.md)."""
+"""What small local models got wrong while the text was in front of them: one row among many, a
+count of rows, a long document's list and a comparison (measured on llama3.1:8b and qwen2.5;
+the figures are in docs/history/PASSES.md)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,8 @@ MACHINES = "\n".join(
         [("Lathe", "Porto"), ("Band saw", "Leeds"), ("Lathe", "Ghent")] * 4
     )
 )
+
+
 SERVICE = "\n".join(
     f"Asset: M-{100 + i}; Technician: {name}; Hours: {i + 1}"
     for i, name in enumerate(["Ada Brandt", "Jon Mbeki", "Sofia Lind", "Ada Brandt"])

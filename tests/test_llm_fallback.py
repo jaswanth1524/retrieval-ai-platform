@@ -1,7 +1,8 @@
-"""Pass 25: LLM_FALLBACK_PROVIDER answers when the provider returns a 429 or a 5xx."""
+"""LLM_FALLBACK_PROVIDER answers when the provider returns a 429 or a 5xx."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from typing import Any
 
@@ -147,3 +148,32 @@ def test_an_answer_the_fallback_wrote_has_no_cost_estimate() -> None:
     assert cost is not None and cost > 0
     note_fallback("ollama_chat/spare")
     assert answer_cost_usd(priced, (1000, 1000)) is None
+
+
+def test_a_provider_status_error_is_logged_on_one_line(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import litellm
+
+    from api.llm import _provider_failure
+
+    busy = litellm.exceptions.ServiceUnavailableError(
+        message="overloaded", llm_provider="openai", model="gpt-5-mini"
+    )
+    with caplog.at_level(logging.WARNING, logger="api.llm"):
+        _provider_failure(busy)
+        _provider_failure(RuntimeError("something unexpected"))
+        # A connection failure carries a 500 too, but the provider never answered.
+        _provider_failure(
+            litellm.exceptions.APIConnectionError(
+                message="unresolvable", llm_provider="openai", model="gpt-5-mini"
+            )
+        )
+    status_record, other_record, connection_record = caplog.records
+    # The fallback's everyday 429s and 5xx: what and which status, no traceback.
+    assert status_record.exc_info is None
+    assert "503" in status_record.getMessage()
+    assert "ServiceUnavailableError" in status_record.getMessage()
+    # Anything else keeps its traceback: it is a bug to look into.
+    assert other_record.exc_info is not None
+    assert connection_record.exc_info is not None

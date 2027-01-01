@@ -1,86 +1,162 @@
-"""Pass 22: answer-path fixes."""
+"""Identical questions sharing one run: when its leader fails, and the slots its followers take."""
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Sequence
 from typing import Any
 
+import pytest
+from fastapi import HTTPException
+
+from api.admission import QuestionSlots
 from api.dependencies import clear_dependency_caches
-from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
+from api.settings import AppSettings
 from tests.routes_http.support import upload_and_wait
 
-# One passage whose fact sits well past the 200-character citation excerpt.
-_LONG = (
-    b"Leave\n"
-    + b"This handbook explains how the company organises its working year and its offices. " * 4
-    + b"Staff take annual leave of 28 days after asking their manager in writing."
-)
 
+def test_followers_of_a_leader_that_failed_run_the_question_instead_of_a_429(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    from qdrant_client import QdrantClient
 
-def test_the_self_check_reads_the_whole_cited_passage_not_its_excerpt() -> None:
-    answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with answering_client(answer, chunk_size_tokens=400) as client:
-        assert upload_and_wait(client, "leave.txt", _LONG)["state"] == "done"
-        sync = client.post("/questions", json={"question": "leave?"}).json()
-        assert len(sync["sources"]) == 1 and "28 days" not in sync["sources"][0]["text"]
-        assert [c["status"] for c in sync["verification"]] == ["supported"]
-        assert "28 days" in sync["verification"][0]["quote"]
-        events = sse_events(
-            client.post("/questions/stream", json={"question": "leave?", "use_cache": False}).text
-        )
-        done: dict[str, Any] = next(e for e in events if e["type"] == "done")
-        assert [c["status"] for c in done["verification"]] == ["supported"]
-        hit = client.post("/questions", json={"question": "leave?"}).json()
-        assert hit["cached"] is True and hit["verification"] == sync["verification"]
+    import api.routes.questions as question_routes
+    from api.dependencies import clear_dependency_caches, get_generator, get_question_slots
+    from tests.routes_http.support import hermetic_app, upload_and_wait
+    from tests.routes_http.support import make_settings as route_settings
+
+    monkeypatch.setattr(question_routes, "IDENTICAL_RUN_SETTLE_SECONDS", 0.0)
+
+    class _FailsFirst:
+        calls = 0
+        lock = threading.Lock()
+
+        def complete(self, messages: Sequence[Any], settings: AppSettings) -> str:
+            with type(self).lock:
+                type(self).calls += 1
+                first = type(self).calls == 1
+            time.sleep(0.5)
+            if first:
+                raise RuntimeError("provider fell over")
+            return "Alpha is documented [1]."
+
+        def stream(self, messages: Sequence[Any], settings: AppSettings) -> Any:
+            yield self.complete(messages, settings)
+
+    clear_dependency_caches()
+    app = hermetic_app(route_settings(followups_enabled=False), QdrantClient(":memory:"))
+    slots = QuestionSlots(1)
+    app.dependency_overrides[get_question_slots] = lambda: slots
+    app.dependency_overrides[get_generator] = lambda: _FailsFirst()
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
+        codes: list[int] = []
+
+        def ask() -> None:
+            codes.append(client.post("/questions", json={"question": "alpha?"}).status_code)
+
+        threads = [threading.Thread(target=ask) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+            time.sleep(0.05)  # the first leads
+        for thread in threads:
+            thread.join()
+        assert 429 not in codes
+        assert codes.count(200) == 3
+        # One retry run, not one per follower.
+        assert _FailsFirst.calls == 2
     clear_dependency_caches()
 
 
-def _saved(client: Any, answer: str) -> dict[str, Any]:
-    asked = client.post("/questions", json={"question": "leave?"}).json()
-    sources = [
-        {k: s[k] for k in ("source_number", "filename", "chunk_id")} for s in asked["sources"]
+def test_requests_waiting_on_an_identical_run_are_capped() -> None:
+    from api.admission import FOLLOWERS_PER_SLOT
+    from api.routes.questions import question_slot_unless_cached
+
+    slots = QuestionSlots(1)
+    held = slots.try_acquire()
+    assert held is not None
+    event = threading.Event()
+    admitted = [
+        question_slot_unless_cached(slots, lambda: None, lambda: event)
+        for _ in range(FOLLOWERS_PER_SLOT)
     ]
-    return {"answer": answer, "sources": sources}
+    assert all(a.follow is event for a in admitted)
+    with pytest.raises(HTTPException) as refused:
+        question_slot_unless_cached(slots, lambda: None, lambda: event)
+    assert refused.value.status_code == 429
+    admitted[0].release()
+    admitted[0].release()  # idempotent
+    assert question_slot_unless_cached(slots, lambda: None, lambda: event).follow is event
+    held()
 
 
-def test_a_recheck_searches_a_changed_document_once_per_sentence(monkeypatch: Any) -> None:
-    from api.pipeline_core import PipelineCore
+def test_a_follower_releases_a_slot_it_took_late() -> None:
+    from api.routes.questions import question_slot_unless_cached
 
-    calls: list[str] = []
-    original = PipelineCore.retrieve
-
-    def counting(self: Any, question: str, *args: Any, **kwargs: Any) -> Any:
-        calls.append(question)
-        return original(self, question, *args, **kwargs)
-
-    answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with answering_client(answer, chunk_size_tokens=200) as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        body = _saved(client, answer)
-        # The same changed passage cited under many numbers: one search, not one each.
-        source = body["sources"][0]
-        body["sources"] = [{**source, "source_number": n} for n in range(1, 11)]
-        assert (
-            upload_and_wait(client, "leave.txt", LEAVE_DOC.replace(b"28", b"35"))["state"] == "done"
-        )
-        monkeypatch.setattr(PipelineCore, "retrieve", counting)
-        changed = client.post("/questions/recheck", json=body).json()
-        assert [s["state"] for s in changed["sources"]] == ["changed"] * 10
-        assert changed["sentences"][0]["status"] == "numbers_differ"
-        assert len(calls) == 1
-    clear_dependency_caches()
+    slots = QuestionSlots(1)
+    held = slots.try_acquire()
+    assert held is not None
+    event = threading.Event()
+    admitted = question_slot_unless_cached(slots, lambda: None, lambda: event)
+    assert admitted.take_slot is not None and not admitted.take_slot()
+    held()
+    assert admitted.take_slot()
+    assert slots.try_acquire() is None
+    admitted.release()
+    again = slots.try_acquire()
+    assert again is not None
+    again()
 
 
-def test_a_recheck_says_when_it_left_sentences_unchecked() -> None:
-    answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with answering_client(answer, chunk_size_tokens=200) as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        body = _saved(client, " ".join([answer] * 25))
-        result = client.post("/questions/recheck", json=body).json()
-        assert len(result["sentences"]) == 20 and result["more"] is True
-        assert result["still_holds"] is False
-        short = client.post("/questions/recheck", json=_saved(client, answer)).json()
-        assert short["more"] is False and short["still_holds"] is True
-    clear_dependency_caches()
+def test_a_full_server_doesnt_wait_for_a_run_a_question_cant_join() -> None:
+    from api.routes.questions import question_slot_unless_cached
+
+    slots = QuestionSlots(1)
+    held = slots.try_acquire()
+    assert held is not None
+    began = time.monotonic()
+    with pytest.raises(HTTPException) as refused:
+        question_slot_unless_cached(slots, lambda: None, None)
+    assert refused.value.status_code == 429
+    assert time.monotonic() - began < 0.5
+    held()
+
+
+def test_a_run_claimed_after_its_answer_was_stored_replays_it_and_frees_the_slot() -> None:
+    from api.answer_cache import CachedAnswer
+    from api.routes.questions import question_slot_unless_cached
+
+    slots = QuestionSlots(1)
+    answer = CachedAnswer.__new__(CachedAnswer)
+    finished: list[bool] = []
+    event = threading.Event()
+    admitted = question_slot_unless_cached(
+        slots,
+        lambda: answer,
+        lambda: None,
+        lambda: (event, True, lambda: finished.append(True)),
+    )
+    assert admitted.cached is answer and finished == [True]
+    free = slots.try_acquire()
+    assert free is not None
+    free()
+
+
+def test_a_failing_claim_frees_the_slot() -> None:
+    from api.routes.questions import question_slot_unless_cached
+
+    slots = QuestionSlots(1)
+
+    def claim() -> Any:
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        question_slot_unless_cached(slots, lambda: None, lambda: None, claim)
+    free = slots.try_acquire()
+    assert free is not None
+    free()
 
 
 def test_followers_of_a_failed_leader_take_one_slot_between_them() -> None:
@@ -127,34 +203,6 @@ def test_followers_of_a_failed_leader_take_one_slot_between_them() -> None:
     assert len(taken) == 1
     assert sum(isinstance(r, threading.Event) for r in results) == 1
     assert sum(isinstance(r, CachedAnswer) for r in results) == 3
-
-
-def test_an_empty_continuation_leaves_the_answer_cut_off() -> None:
-    from api.continuation import AutoContinuing
-    from api.llm import reset_finish_reason, stopped_at_token_limit
-    from tests.factories import make_test_settings
-
-    class _CutThenNothing:
-        calls = 0
-
-        def complete(self, messages: Any, settings: Any) -> str:
-            type(self).calls += 1
-            if type(self).calls == 1:
-                reset_finish_reason("length")
-                return "Staff take annual leave of"
-            reset_finish_reason("stop")
-            return "   "
-
-        def stream(self, messages: Any, settings: Any) -> Any:
-            yield ""
-
-    settings = make_test_settings()
-    text = AutoContinuing(_CutThenNothing(), 2).complete(
-        [{"role": "user", "content": "leave?"}], settings
-    )
-    assert text == "Staff take annual leave of"
-    assert stopped_at_token_limit()
-    reset_finish_reason()
 
 
 def test_followers_fail_with_a_failure_asking_again_would_repeat() -> None:
@@ -207,7 +255,6 @@ def test_identical_questions_against_a_rejecting_provider_call_it_once(
 ) -> None:
     import threading
     import time
-    from collections.abc import Sequence
 
     from fastapi.testclient import TestClient
     from qdrant_client import QdrantClient

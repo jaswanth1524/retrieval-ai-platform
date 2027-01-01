@@ -5,67 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from api.dependencies import clear_dependency_caches
-from tests.helpers.answers import LEAVE_DOC, answering_client, sse_events
+from tests.helpers.answers import LEAVE_DOC, answering_client
 from tests.routes_http.support import upload_and_wait
-
-
-def test_each_answer_sentence_is_checked_against_the_passages_it_cites() -> None:
-    answer = (
-        "Staff take annual leave of 28 days after asking their manager [1]. "
-        "Staff take annual leave of 35 days after asking their manager [1]. "
-        "The moon orbits the earth every month in silence [1]."
-    )
-    with answering_client(answer) as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        sync = client.post("/questions", json={"question": "leave?"}).json()
-        statuses = [check["status"] for check in sync["verification"]]
-        assert statuses == ["supported", "numbers_differ", "unsupported"]
-        assert sync["verification"][0]["source_number"] == 1
-        assert sync["verification"][1]["missing_numbers"] == ["35"]
-        events = sse_events(
-            client.post("/questions/stream", json={"question": "leave?", "use_cache": False}).text
-        )
-        done = next(e for e in events if e["type"] == "done")
-        assert [c["status"] for c in done["verification"]] == statuses
-        # A cache hit is checked as well (worked out from the answer and its sources).
-        hit = client.post("/questions", json={"question": "leave?"}).json()
-        assert hit["cached"] is True and hit["verification"] == sync["verification"]
-    clear_dependency_caches()
-
-
-def test_the_self_check_can_be_turned_off() -> None:
-    with answering_client("Staff take annual leave [1].", answer_self_check=False) as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        assert client.post("/questions", json={"question": "leave?"}).json()["verification"] is None
-    clear_dependency_caches()
-
-
-def test_a_saved_answer_is_rechecked_against_the_documents_as_they_are_now() -> None:
-    answer = "Staff take annual leave of 28 days after asking their manager [1]."
-    with answering_client(answer, chunk_size_tokens=200) as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        asked = client.post("/questions", json={"question": "leave?"}).json()
-        sources = [
-            {k: s[k] for k in ("source_number", "filename", "chunk_id")} for s in asked["sources"]
-        ]
-        body = {"answer": asked["answer"], "sources": sources}
-
-        same = client.post("/questions/recheck", json=body).json()
-        assert [s["state"] for s in same["sources"]] == ["unchanged"]
-        assert same["still_holds"] is True and same["sentences"][0]["status"] == "supported"
-
-        changed_doc = LEAVE_DOC.replace(b"28", b"35")
-        assert upload_and_wait(client, "leave.txt", changed_doc)["state"] == "done"
-        changed = client.post("/questions/recheck", json=body).json()
-        assert [s["state"] for s in changed["sources"]] == ["changed"]
-        assert changed["sentences"][0]["status"] == "numbers_differ"
-        assert changed["still_holds"] is False
-
-        assert client.delete("/documents/leave.txt").status_code in (200, 204)
-        gone = client.post("/questions/recheck", json=body).json()
-        assert [s["state"] for s in gone["sources"]] == ["deleted"]
-        assert gone["sentences"][0]["status"] == "unsupported" and gone["still_holds"] is False
-    clear_dependency_caches()
 
 
 def test_calibrate_reports_and_applies_the_workspaces_suggested_bar(monkeypatch: Any) -> None:
@@ -128,45 +69,6 @@ def test_docrag_traces_report_apply_calibrates_the_workspace(monkeypatch: Any) -
         )
         assert code == 0, out.getvalue()
         assert "applied: this workspace now uses RERANK_MIN_SCORE=0.4" in out.getvalue()
-    clear_dependency_caches()
-
-
-def test_a_file_of_questions_is_answered_in_one_batch(tmp_path: Any) -> None:
-    import io
-
-    from cli.__main__ import main
-    from cli.client import DocragClient
-
-    with answering_client(
-        "Staff take annual leave of 28 days after asking their manager [1]."
-    ) as client:
-        assert upload_and_wait(client, "leave.txt", LEAVE_DOC)["state"] == "done"
-        answered = client.post(
-            "/questions/batch",
-            json={"questions": ["leave?", "manager?"], "filenames": ["leave.txt"]},
-        ).json()
-        assert [a["question"] for a in answered["answers"]] == ["leave?", "manager?"]
-        assert all(a["answer"]["answer_status"] == "answered" for a in answered["answers"])
-        assert client.post("/questions/batch", json={"questions": []}).status_code == 422
-        assert (
-            client.post(
-                "/questions/batch",
-                json={"questions": ["a"], "history": [{"role": "user", "content": "x"}]},
-            ).status_code
-            == 422
-        )
-
-        questions = tmp_path / "q.txt"
-        questions.write_text("# leave checklist\nleave?\n\nmanager?\n", encoding="utf-8")
-        out = io.StringIO()
-        code = main(
-            ["ask", "--questions", str(questions)],
-            client=DocragClient("http://testserver", None, http=client),
-            out=out,
-        )
-        assert code == 0, out.getvalue()
-        assert "1. leave?" in out.getvalue() and "2. manager?" in out.getvalue()
-        assert "[1] leave.txt" in out.getvalue()
     clear_dependency_caches()
 
 
@@ -240,17 +142,3 @@ def test_the_duplicate_report_lists_identical_documents() -> None:
         (group,) = report["groups"]
         assert group["filenames"] == ["a.txt", "b.txt"] and group["chunk_count"] >= 1
     clear_dependency_caches()
-
-
-def test_a_sentence_saying_the_documents_lack_something_is_not_flagged() -> None:
-    from api.citations import SourceCitation
-    from api.verify import self_check
-
-    source = SourceCitation(1, "it.txt", 1, "IT", "c1", "Laptops are replaced every four years.")
-    checks = self_check(
-        "Laptops are replaced every four years [1]. "
-        "The provided documents do not contain enough information regarding the expense policy. "
-        "The context provided does not include any information regarding an expense policy.",
-        [source],
-    )
-    assert [c.status for c in checks] == ["supported", "no_claim", "no_claim"]

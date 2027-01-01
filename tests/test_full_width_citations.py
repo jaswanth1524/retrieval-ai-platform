@@ -1,4 +1,4 @@
-"""Pass 23: full-width citation markers (a model answering in Chinese or Japanese)."""
+"""Full-width citation markers, as a model answering in Chinese or Japanese writes them."""
 
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ def test_full_width_markers_are_read_as_citations(written: str, read: str) -> No
 
 
 _ANSWER = "Staff take annual leave of 28 days after asking their manager【1】."
+
+
 _PLAIN = "Staff take annual leave of 28 days after asking their manager[1]."
 
 

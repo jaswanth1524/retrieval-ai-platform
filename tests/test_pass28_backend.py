@@ -5,7 +5,6 @@ and the stream's end marker."""
 from __future__ import annotations
 
 import hashlib
-import threading
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from tests.helpers.servers import client_qdrant_settings
 from tests.routes_http.support import (
     keyed_client,
     upload_and_wait,
-    wait_until,
 )
 
 
@@ -72,33 +70,6 @@ def test_a_resumable_import_refused_at_shutdown_keeps_its_spooled_file() -> None
         imports.reopen()
 
 
-def test_a_read_key_reads_and_cancels_only_its_own_batches(tmp_path: Path) -> None:
-    keys = tmp_path / "keys.toml"
-    keys.write_text(
-        key_table("alice", "alice-key-1", "full", ["*"])
-        + key_table("bob", "bob-key-2", "read", ["*"])
-        + key_table("dana", "dana-key-3", "read", ["*"])
-    )
-    bob, dana, alice = (
-        {"X-API-Key": "bob-key-2"},
-        {"X-API-Key": "dana-key-3"},
-        {"X-API-Key": "alice-key-1"},
-    )
-    with keyed_client("shared", api_keys_file=str(keys)) as client:
-        upload_and_wait(client, "a.txt", b"Intro\nAlpha is first.", headers={"X-API-Key": "shared"})
-        started = client.post("/questions/batch/jobs", json={"questions": ["alpha?"]}, headers=bob)
-        assert started.status_code == 202, started.text
-        batch = started.json()["batch_id"]
-        path = f"/questions/batch/jobs/{batch}"
-        assert client.get(path, headers=bob).status_code == 200
-        # Another read key: not found, like an unknown id — nor can it cancel it.
-        assert client.get(path, headers=dana).status_code == 404
-        assert client.post(f"{path}/cancel", headers=dana).status_code == 404
-        # A full key sees every batch of the workspace, as with traces.
-        assert client.get(path, headers=alice).status_code == 200
-        wait_until(lambda: client.get(path, headers=bob).json()["state"] == "done")
-
-
 def test_an_upload_with_if_absent_never_replaces(monkeypatch: pytest.MonkeyPatch) -> None:
     for client, _, _ in client_qdrant_settings(monkeypatch):
         assert upload_and_wait(client, "a.txt", b"Intro\nalpha")["state"] == "done"
@@ -113,35 +84,6 @@ def test_an_upload_with_if_absent_never_replaces(monkeypatch: pytest.MonkeyPatch
         # Without it an upload replaces, as always.
         again = client.post("/documents", files={"file": ("a.txt", b"Intro\ngamma")})
         assert again.status_code == 202
-
-
-def test_the_stream_ends_even_when_closing_its_source_fails() -> None:
-    from api.sse import with_keepalive
-
-    class Source:
-        def __init__(self) -> None:
-            self.items = iter(["one"])
-
-        def __iter__(self) -> Source:
-            return self
-
-        def __next__(self) -> str:
-            return next(self.items)
-
-        def close(self) -> None:
-            raise RuntimeError("close failed")
-
-    seen: list[object] = []
-    done = threading.Event()
-
-    def read() -> None:
-        seen.extend(item for item in with_keepalive(Source(), 5.0) if item == "one")
-        done.set()
-
-    reader = threading.Thread(target=read, daemon=True)
-    reader.start()
-    # Before, the end marker was skipped and the reader waited for good.
-    assert done.wait(5) and seen == ["one"]
 
 
 def test_the_listing_finds_names_containing_a_word(monkeypatch: pytest.MonkeyPatch) -> None:

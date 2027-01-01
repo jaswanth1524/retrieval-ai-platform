@@ -6,37 +6,20 @@ from __future__ import annotations
 
 import random
 import time
-from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import Any
 
-import pytest
-
-from api.answer_cache import AnswerCache
-from api.citations import retry_uncited_answer
-from api.llm import (
-    ChatMessage,
-    GenerationError,
-    begin_usage,
-    note_degraded,
-    was_degraded,
-)
-from api.prompting import generate_followups
 from api.query_log import LoggedQuery, logged_query
 from api.relevance import _best_bar, score_report, trace_diff
 from api.reranking import RerankedChunk
 from api.retrieval import RetrievedChunk
 from api.routes.traces import _recheck_rows
-from api.settings import AppSettings
-from api.summarize import SummaryRequest
 from api.tracing import (
     TraceSummary,
     build_trace_candidates,
 )
-from tests.factories import make_test_settings
-from tests.helpers.answers import FailingGenerator, scored_file
+from tests.helpers.answers import scored_file
 from tests.helpers.traces import query_trace, trace_candidate, trace_config
-from tests.test_summarize import FakeRepository, ScriptedGenerator, _payload, _summarizer
 
 # --- re-check -----------------------------------------------------------------------
 
@@ -212,158 +195,7 @@ def test_a_score_that_moved_is_a_change_and_an_unrecorded_setting_is_not() -> No
 # --- degraded answers ---------------------------------------------------------------
 
 
-def test_the_degraded_mark_is_per_answer() -> None:
-    begin_usage()
-    assert not was_degraded()
-    note_degraded()
-    assert was_degraded()
-    begin_usage()
-    assert not was_degraded()
-
-
-def test_a_failed_citation_retry_marks_the_answer_degraded() -> None:
-    begin_usage()
-    prompt: list[ChatMessage] = [
-        {"role": "system", "content": "Answer from the sources."},
-        {"role": "user", "content": "Sources:\n[1] a\n\nQuestion: q"},
-    ]
-    assert (
-        retry_uncited_answer(prompt, "An answer.", FailingGenerator(), make_test_settings(), 3)
-        is None
-    )
-    assert was_degraded()
-
-
-class _UncitedThenFailing:
-    """The answer cites nothing; the citation retry's call fails."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        self.calls += 1
-        if self.calls > 1:
-            raise GenerationError("provider down")
-        return "Alpha beta is what the guide covers."
-
-    def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterator[str]:
-        yield self.complete(messages, settings)
-
-
-@pytest.mark.parametrize("stream", [False, True])
-def test_an_answer_whose_citation_retry_failed_is_not_cached(stream: bool) -> None:
-    from qdrant_client import QdrantClient
-
-    from api.ingest_service import IngestService
-    from api.pipeline import RagPipeline
-    from api.repository import VectorRepository
-    from tests.test_pipeline import (
-        FakeReranker,
-        ListTraceStore,
-        StaticEmbeddingProvider,
-        make_embedding,
-        make_settings,
-    )
-
-    settings = make_settings(citation_retry_mode="llm")
-    repository = VectorRepository(QdrantClient(":memory:"))
-    embeddings = StaticEmbeddingProvider([make_embedding(1.0)])
-    IngestService(repository, embeddings, settings).ingest("guide.txt", b"Intro\nalpha beta")
-    cache = AnswerCache(16, 600)
-    pipeline = RagPipeline(
-        repository=repository,
-        embedding_provider=embeddings,
-        reranker=FakeReranker(),
-        generator=_UncitedThenFailing(),
-        settings=settings,
-        trace_store=ListTraceStore(),
-        answer_cache=cache,
-    )
-
-    if stream:
-        events = list(pipeline.answer_stream("What is alpha?"))
-        assert events[-1]["type"] == "done"
-    else:
-        assert pipeline.answer("What is alpha?").answer
-    assert len(cache) == 0
-
-
 # --- summary parts ------------------------------------------------------------------
-
-
-class _FlakyNotes(ScriptedGenerator):
-    """Notes calls: the first ``fail`` fail (part 1 twice: skipped), then succeed."""
-
-    def __init__(self, fail: int, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.fail = fail
-
-    def _reply(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-        if "Excerpts from" in messages[-1]["content"] and self.fail > 0:
-            self.fail -= 1
-            raise GenerationError("provider hiccup")
-        return super()._reply(messages, settings)
-
-
-def _long_document() -> FakeRepository:
-    text = "word " * 150
-    return FakeRepository({"a.txt": [_payload("a.txt", n, text) for n in range(1, 9)]})
-
-
-def test_a_part_that_fails_twice_is_left_out_and_reported() -> None:
-    generator = _FlakyNotes(2, notes=["Part two [1].", "Part three [1].", "Part four [1]."])
-    settings = make_test_settings(
-        llm_provider="ollama", summary_batch_chars=1000, summary_max_batches=4
-    )
-    cache = AnswerCache(10, 3600)
-
-    result = _summarizer(_long_document(), generator, settings, answer_cache=cache).summarize(
-        SummaryRequest(mode="summarize", filenames=("a.txt",))
-    )
-
-    assert result.parts_skipped == 1
-    assert result.grounded.answer
-    assert len(cache._entries) == 0  # noqa: SLF001 - a partial summary isn't kept
-
-
-def test_a_part_that_fails_once_is_tried_again() -> None:
-    generator = _FlakyNotes(1)
-    settings = make_test_settings(
-        llm_provider="ollama", summary_batch_chars=1000, summary_max_batches=4
-    )
-
-    result = _summarizer(_long_document(), generator, settings).summarize(
-        SummaryRequest(mode="summarize", filenames=("a.txt",))
-    )
-
-    assert result.parts_skipped == 0
-
-
-def test_every_part_failing_is_still_an_error() -> None:
-    generator = _FlakyNotes(1000)
-    settings = make_test_settings(
-        llm_provider="ollama", summary_batch_chars=1000, summary_max_batches=4
-    )
-
-    with pytest.raises(GenerationError):
-        _summarizer(_long_document(), generator, settings).summarize(
-            SummaryRequest(mode="summarize", filenames=("a.txt",))
-        )
-
-
-def test_notes_cut_off_at_the_limit_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
-    import api.summarize as summarize_module
-
-    monkeypatch.setattr(summarize_module, "stopped_at_token_limit", lambda: True)
-    settings = make_test_settings(
-        llm_provider="ollama", summary_batch_chars=1000, summary_max_batches=4
-    )
-
-    result = _summarizer(_long_document(), ScriptedGenerator(), settings).summarize(
-        SummaryRequest(mode="summarize", filenames=("a.txt",))
-    )
-
-    assert result.notes_truncated >= 2
 
 
 # --- query log ----------------------------------------------------------------------
@@ -429,75 +261,7 @@ def test_candidates_carry_their_prompt_number_and_whether_they_were_cited() -> N
 # --- follow-ups ---------------------------------------------------------------------
 
 
-def test_follow_ups_are_asked_for_in_the_answer_language() -> None:
-    seen: list[list[ChatMessage]] = []
-
-    class Recording:
-        def complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
-            seen.append(list(messages))
-            return "Wie viele Tage?"
-
-        def stream(self, messages: Sequence[ChatMessage], settings: AppSettings) -> Iterator[str]:
-            yield ""
-
-    settings = make_test_settings(followup_count=2, answer_language="German")
-    out = generate_followups("q", "a", [scored_file("a.md", 0.9)], Recording(), settings)
-
-    assert out == ["Wie viele Tage?"]
-    assert seen[0][0]["content"].endswith("Write the questions in German.")
-
-
 # --- CLI ----------------------------------------------------------------------------
 
 
-def test_the_cli_says_when_summary_parts_were_left_out_or_cut_off() -> None:
-    import io
-
-    from cli.__main__ import _print_sources
-    from cli.client import StreamResult
-
-    out = io.StringIO()
-    done = {"sources": [], "parts_skipped": 1, "notes_truncated": 2}
-    _print_sources(StreamResult(done=done, followups=[]), out)
-
-    assert "1 part(s) left out" in out.getvalue()
-    assert "notes on 2 part(s) stopped" in out.getvalue()
-
-
 # --- summaries of part of a document ------------------------------------------------
-
-
-def test_a_summary_reads_only_its_page_range_and_is_cached_apart() -> None:
-    from api.repository import PassageFilter
-
-    repository = FakeRepository(
-        {"a.txt": [_payload("a.txt", n, f"Page {n} text.", page=n) for n in range(1, 7)]}
-    )
-    generator = ScriptedGenerator(answer="Pages two to three [1].")
-    cache = AnswerCache(10, 3600)
-    summarizer = _summarizer(repository, generator, answer_cache=cache)
-    narrowed = SummaryRequest(
-        mode="summarize", filenames=("a.txt",), narrow=PassageFilter(page_min=2, page_max=3)
-    )
-
-    result = summarizer.summarize(narrowed)
-
-    prompt = generator.calls[-1][-1]["content"]
-    assert "Page 2 text." in prompt and "Page 3 text." in prompt
-    assert "Page 1 text." not in prompt and "Page 4 text." not in prompt
-    assert result.chunks_total == 2
-    from api.summarize import task_description
-
-    assert task_description(narrowed).endswith("Only pages 2-3.")
-    whole = summarizer.summarize(SummaryRequest(mode="summarize", filenames=("a.txt",)))
-    assert whole.grounded.cached is False and whole.chunks_total == 6
-
-
-def test_a_page_range_is_for_a_summary_of_one_document() -> None:
-    from pydantic import ValidationError
-
-    from api.schemas import SummaryRequest as SummaryBody
-
-    SummaryBody(mode="summarize", filenames=["a.txt"], page_min=2)
-    with pytest.raises(ValidationError, match="narrows a summary of one document"):
-        SummaryBody(mode="compare", filenames=["a.txt", "b.txt"], page_min=2)

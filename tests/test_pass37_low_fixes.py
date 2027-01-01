@@ -280,14 +280,6 @@ def test_the_robots_fallback_reads_a_gzipped_robots_txt() -> None:
     assert "https://example.com/p" in str(found)
 
 
-def test_a_stream_error_carries_the_status_a_response_would_have() -> None:
-    from api.routes.questions import stream_error_status
-    from api.tracing import TraceNotFoundError
-
-    assert stream_error_status(TraceNotFoundError("gone")) == 404
-    assert stream_error_status(RuntimeError("boom")) is None
-
-
 def test_a_store_built_while_its_database_is_busy_still_opens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

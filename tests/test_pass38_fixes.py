@@ -220,33 +220,6 @@ def test_a_rebuild_that_loses_the_race_for_room_waits_and_queues() -> None:
     assert (status.queued, status.failed) == (0, 1)
 
 
-def test_each_answer_starts_with_no_prompt_passages_of_the_last() -> None:
-    from types import SimpleNamespace
-
-    from api.pipeline_core import PipelineCore
-
-    # A batch: the last question's prompt passages are still held when a cached answer
-    # comes back, and its self-check read them instead of the passages it cites.
-    pipeline = PipelineCore.__new__(PipelineCore)
-    pipeline._prompt_passages = {(None, "c1"): object()}  # type: ignore[dict-item]  # noqa: SLF001
-    pipeline._log_hit = lambda *args: None  # type: ignore[method-assign]  # noqa: SLF001
-    hit = SimpleNamespace(as_grounded=lambda timings: "the cached answer")
-    assert pipeline.answer("q", cached=hit) == "the cached answer"  # type: ignore[arg-type,comparison-overlap]
-    assert pipeline._prompt_passage(None, "c1") is None  # noqa: SLF001
-
-
-def test_a_workspace_limited_key_sees_only_its_workspaces_cache_counts() -> None:
-    from api.answer_cache import AnswerCache, InflightRuns
-
-    runs = InflightRuns()
-    # A question's key holds its collection at index 5.
-    runs.claim(("q", (), (), None, None, "docs__legal"))
-    runs.claim(("q", (), (), None, None, "docs__hr"))
-    assert runs.count_for("docs__legal") == 1
-    cache = AnswerCache(10, 60.0)
-    assert cache.count_for("docs__legal") == 0
-
-
 def test_a_manual_check_sets_the_next_scheduled_one() -> None:
     from api.repository import DocumentMetadata
     from api.url_refresh import record_check

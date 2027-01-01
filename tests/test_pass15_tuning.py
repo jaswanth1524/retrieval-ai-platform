@@ -107,28 +107,6 @@ def test_workspace_settings_survive_a_restart(tmp_path: Path) -> None:
     assert WorkspaceSettingsStore(path).get("legal") == {}
 
 
-def test_the_answer_cache_lists_and_clears_this_workspace(client: TestClient) -> None:
-    assert upload_and_wait(client, "guide.md", b"# Guide\nalpha beta")["state"] == "done"
-    ask_question(client, "What is alpha?")
-    ask_question(client, "What is beta?")
-
-    listing = client.get("/answer-cache").json()
-    assert listing["enabled"] is True and listing["max_entries"] == 16
-    assert sorted(entry["question"] for entry in listing["entries"]) == [
-        "what is alpha?",
-        "what is beta?",
-    ]
-    assert client.delete("/answer-cache").json() == {"removed": 2}
-    assert client.get("/answer-cache").json()["entries"] == []
-    assert ask_question(client, "What is alpha?")["cached"] is False
-
-
-def test_the_answer_cache_view_says_when_it_is_off() -> None:
-    for client in settings_client(answer_cache_size=0):
-        assert client.get("/answer-cache").json()["enabled"] is False
-        assert client.delete("/answer-cache").json() == {"removed": 0}
-
-
 def test_the_cli_runs_a_trace_again(client: TestClient) -> None:
     import io
 

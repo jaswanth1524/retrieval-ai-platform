@@ -1,9 +1,11 @@
-"""Pass 49: a word list per workspace ("PTO" means "annual leave")."""
+"""A word list per workspace ("PTO" means "annual leave")."""
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
+import unicodedata
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.answer_cache import answer_cache_key
+from api.calculation import TableFilter, TableQuery
 from api.dependencies import clear_dependency_caches
 from api.glossary import (
     MAX_ENTRIES,
@@ -23,7 +26,10 @@ from api.glossary import (
     expanded,
     glossary_store,
 )
-from cli.__main__ import main
+from api.named_rows import asks_for_column, named_rows
+from api.reranking import RerankedChunk
+from api.table_query import calculate
+from cli.__main__ import cmd_glossary, main
 from cli.client import DocragClient
 from tests.factories import make_test_settings
 from tests.helpers.servers import running_server, settings_client
@@ -280,3 +286,58 @@ def test_a_cached_answer_depends_on_a_longer_term_that_is_spelled_out() -> None:
         glossary_store(settings).put("", clean_entries(entries))
         keys.append(answer_cache_key(question, settings, None, None))
     assert keys[0] != keys[1]
+
+
+@pytest.mark.parametrize(("file", "asked"), [("NFD", "NFC"), ("NFC", "NFD")])
+def test_an_accent_written_as_a_character_of_its_own_is_the_same_letter(
+    file: Any, asked: Any
+) -> None:
+    # "é" is one character, or "e" and an accent: they look the same, and matched nothing.
+    def there(text: str) -> str:
+        return unicodedata.normalize(file, text)
+
+    def here(text: str) -> str:
+        return unicodedata.normalize(asked, text)
+
+    rows = there("Catégorie,Montant\nEntrée,10\nEntrée,20\nPlat,5\n").encode()
+    where = (TableFilter(here("Catégorie"), "equals", here("Entrée")),)
+    query = TableQuery("sum", "Montant", None, where)
+    assert calculate(query, "a.csv", rows, make_test_settings()).value == "30"
+    rows_of = ("Entrée", "Tarte", "Glacé")
+    text = "\n".join(there(f"Plat: {name}; Prix: 4") for name in rows_of)
+    chunk = RerankedChunk("p", "a.csv", 1, "Rows", "c", text, 1.0, 1.0)
+    assert [row for _, row in named_rows(here("Prix de Entrée ?"), [chunk])] == [
+        there("Plat: Entrée; Prix: 4")
+    ]
+    plates = "\n".join(there(f"Numéro: P-{n}; Âge: {n}; Prix: 4") for n in (101, 102, 103))
+    chunk = RerankedChunk("p", "a.csv", 1, "Rows", "c", plates, 1.0, 1.0)
+    named = named_rows(here("Quel âge a P-102 ?"), [chunk])
+    assert len(named) == 1 and asks_for_column(here("Quel âge a P-102 ?"), named)
+    entries = clean_entries([(there("Congés"), "annual leave")])
+    question = here("How many congés do I get?")
+    assert expand_terms(question, entries).reworded == "How many annual leave do I get?"
+    # A question that uses no term stays as it was typed.
+    assert expand_terms(here("Où est le café ?"), entries).question == here("Où est le café ?")
+
+
+def test_the_cli_changes_a_term_however_its_accents_are_written(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Added beside the entry it was to change, it was refused as "listed twice".
+    term = unicodedata.normalize("NFC", "Congés")
+    saved: list[Any] = []
+
+    class Client:
+        workspace = None
+
+        def glossary(self, name: str) -> list[dict[str, str]]:
+            return [{"term": term, "meaning": "leave"}]
+
+        def set_glossary(self, name: str, entries: list[dict[str, str]]) -> dict[str, Any]:
+            saved.append(entries)
+            return {"entries": entries, "kept": True}
+
+    pair = f"{unicodedata.normalize('NFD', term)}=annual leave"
+    args = argparse.Namespace(name=None, action="set", values=[pair], replace=False, json=False)
+    assert cmd_glossary(Client(), args, io.StringIO()) == 0  # type: ignore[arg-type]
+    assert [entry["meaning"] for entry in saved[0]] == ["annual leave"]
