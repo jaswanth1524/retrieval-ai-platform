@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Composer from '../../src/components/Composer';
 import type { PublicConfigResponse } from '../../src/api/types';
-import { firstPlaceholder, readTemplates, saveTemplate } from '../../src/utils/questionTemplates';
+import { firstPlaceholder, nextPlaceholder, readTemplates, saveTemplate } from '../../src/utils/questionTemplates';
 
 function props() {
   return {
@@ -24,7 +24,7 @@ function props() {
 
 afterEach(() => localStorage.clear());
 
-describe('pass 21: question templates', () => {
+describe('question templates', () => {
   it('are kept in this browser, newest first, one per name', () => {
     saveTemplate('Topic', 'What does {document} say about {topic}?');
     saveTemplate('Dates', 'When does {thing} start?');
@@ -49,5 +49,15 @@ describe('pass 21: question templates', () => {
     expect(box.value).toBe('When does {thing} start?');
     expect(document.activeElement).toBe(box);
     expect([box.selectionStart, box.selectionEnd]).toEqual([10, 17]);
+  });
+});
+
+describe('placeholders', () => {
+  it('Tab goes to the next one, and past the last leaves the box', () => {
+    const text = 'Compare {a} with {b}.';
+    expect(nextPlaceholder(text, 0)).toEqual([8, 11]);
+    expect(nextPlaceholder(text, 11)).toEqual([17, 20]);
+    expect(nextPlaceholder(text, 20)).toBeNull();
+    expect(nextPlaceholder('none here', 0)).toBeNull();
   });
 });

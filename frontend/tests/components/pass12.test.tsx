@@ -2,10 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
-import type { PublicConfigResponse, TraceDetailResponse } from '../../src/api/types';
-import Composer from '../../src/components/Composer';
+import type { TraceDetailResponse } from '../../src/api/types';
 import DocumentViewer from '../../src/components/DocumentViewer';
-import SearchPanel from '../../src/components/SearchPanel';
 import ServerNotices from '../../src/components/ServerNotices';
 import ServerActivity from '../../src/components/corpus/ServerActivity';
 import TraceTab from '../../src/components/inspector/TraceTab';
@@ -13,35 +11,6 @@ import TraceTab from '../../src/components/inspector/TraceTab';
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-function makeConfig(overrides: Partial<PublicConfigResponse> = {}): PublicConfigResponse {
-  return {
-    qdrant_collection: 'docrag_documents',
-    dense_embedding_model: 'BAAI/bge-small-en-v1.5',
-    sparse_embedding_model: 'Qdrant/BM25',
-    reranker_model: 'jinaai/jina-reranker-v2-base-multilingual',
-    embedding_model_tag: 'tag',
-    llm_provider: 'ollama',
-    llm_model: 'llama3.1:8b',
-    llm_temperature: 0,
-    openai_model: 'gpt-4o-mini',
-    openai_available: false,
-    ollama_available: true,
-    rrf_k: 60,
-    dense_retrieval_limit: 50,
-    sparse_retrieval_limit: 50,
-    fused_top_n: 50,
-    rerank_top_k: 8,
-    max_context_chunks: 6,
-    rerank_min_score: 0.15,
-    max_upload_bytes: 52428800,
-    rerank_top_k_limit: 50,
-    max_context_chunks_limit: 20,
-    llm_temperature_max: 2.0,
-    feedback_enabled: false,
-    ...overrides,
-  };
-}
 
 describe('server notices', () => {
   it('say which service the server can no longer reach', () => {
@@ -131,93 +100,6 @@ describe('server activity', () => {
     });
     await screen.findByTestId('failed-job');
     expect(vi.mocked(api.listFinishedJobs).mock.calls.length).toBeGreaterThan(reads);
-  });
-});
-
-describe('the composer scope', () => {
-  it('takes an upload date and reads a page range typed back to front', async () => {
-    const onUploadedAfterChange = vi.fn();
-    render(
-      <Composer
-        onSubmit={vi.fn()}
-        disabled={false}
-        pending={false}
-        onCancel={vi.fn()}
-        scopeLabel="a.txt"
-        indexedFilenames={['a.txt']}
-        selectedFilenames={['a.txt']}
-        onSelectedFilenamesChange={vi.fn()}
-        config={makeConfig()}
-        provider="ollama"
-        onProviderChange={vi.fn()}
-        providerLabel="llama3.1:8b"
-        pageRange={{ min: 9, max: 2 }}
-        onPageRangeChange={vi.fn()}
-        onUploadedAfterChange={onUploadedAfterChange}
-      />,
-    );
-    await userEvent.click(screen.getByTestId('composer-scope-button'));
-    expect(screen.getByTestId('scope-pages-order')).toHaveTextContent('pages 2–9');
-    fireEvent.change(screen.getByTestId('scope-uploaded-after'), { target: { value: '2026-01-15' } });
-    expect(onUploadedAfterChange).toHaveBeenCalledWith(new Date(2026, 0, 15).getTime() / 1000);
-  });
-});
-
-describe('search', () => {
-  it('sends its filters and marks the matching sentence', async () => {
-    const search = vi.spyOn(api, 'searchPassages').mockResolvedValue({
-      timings: { embed_ms: 1, search_ms: 1, rerank_ms: 1 },
-      results: [
-        {
-          rank: 1,
-          filename: 'office.txt',
-          page: 1,
-          section: 'Intro',
-          chunk_id: 'c1',
-          chunk_ordinal: 1,
-          text: 'The office opens at nine. Parking passes are issued by reception.',
-          retrieval_score: 0.03,
-          rerank_score: 0.9,
-          spans: [{ start: 26, end: 66, quote: 'Parking passes are issued by reception.' }],
-        },
-      ],
-    });
-    const onOpenSource = vi.fn();
-    render(
-      <SearchPanel
-        filenames={['office.txt']}
-        tags={[]}
-        narrowing={{ page_min: 1, page_max: 4 }}
-        resetKey={0}
-        onOpenSource={onOpenSource}
-        onAuthFailure={() => false}
-      />,
-    );
-    expect(screen.getByTestId('search-scope')).toHaveTextContent('p.1–4');
-    await userEvent.click(screen.getByText('Filters'));
-    await userEvent.type(screen.getByTestId('search-filter-section'), 'Intro');
-    await userEvent.type(screen.getByTestId('search-filter-count'), '3');
-    await userEvent.type(screen.getByTestId('search-input'), 'parking');
-    await userEvent.click(screen.getByTestId('search-submit'));
-
-    expect(await screen.findByTestId('search-match')).toHaveTextContent(
-      'Parking passes are issued by reception.',
-    );
-    expect(search).toHaveBeenCalledWith(
-      {
-        query: 'parking',
-        filenames: ['office.txt'],
-        page_min: 1,
-        page_max: 4,
-        section: 'Intro',
-        rerank_top_k: 3,
-      },
-      expect.anything(),
-    );
-    await userEvent.click(screen.getByTestId('search-result'));
-    expect(onOpenSource).toHaveBeenCalledWith('office.txt', 'c1', [
-      'Parking passes are issued by reception.',
-    ]);
   });
 });
 

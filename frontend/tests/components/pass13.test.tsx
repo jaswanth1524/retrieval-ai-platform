@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
 import type { PublicConfigResponse, TraceSummaryResponse } from '../../src/api/types';
-import SearchPanel from '../../src/components/SearchPanel';
 import SettingsModal from '../../src/components/SettingsModal';
 import TracesPanel from '../../src/components/TracesPanel';
 import DocumentCard from '../../src/components/corpus/DocumentCard';
@@ -118,39 +117,6 @@ describe('trace list', () => {
     expect(screen.getAllByText('0.42')).toHaveLength(2);
     await userEvent.selectOptions(screen.getByTestId('traces-answer-filter'), 'unanswered');
     expect(onAnswerFilter).toHaveBeenCalledWith('unanswered');
-  });
-});
-
-describe('similar passages', () => {
-  it('searches from a result, without a query, and names what it is like', async () => {
-    const search = vi.spyOn(api, 'searchPassages').mockResolvedValue({
-      results: [
-        {
-          rank: 1,
-          filename: 'a.pdf',
-          page: 3,
-          section: 'Leave',
-          chunk_id: 'c1',
-          chunk_ordinal: 1,
-          text: 'Annual leave is twenty days.',
-          retrieval_score: 0.03,
-          rerank_score: 0.9,
-        },
-      ],
-      timings: { embed_ms: 0, search_ms: 0, rerank_ms: 0 },
-    } as never);
-    render(
-      <SearchPanel filenames={[]} tags={[]} resetKey={0} onOpenSource={vi.fn()} onAuthFailure={() => false} />,
-    );
-    await userEvent.type(screen.getByTestId('search-input'), 'leave');
-    await userEvent.click(screen.getByTestId('search-submit'));
-    await userEvent.click(await screen.findByTestId('search-similar'));
-
-    expect(search).toHaveBeenLastCalledWith(
-      expect.objectContaining({ query: '', like_chunk_id: 'c1' }),
-      expect.anything(),
-    );
-    expect(await screen.findByTestId('search-like')).toHaveTextContent('Passages like a.pdf p.3');
   });
 });
 

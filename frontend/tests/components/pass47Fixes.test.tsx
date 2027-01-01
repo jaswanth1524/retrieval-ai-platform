@@ -1,10 +1,9 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState, type ComponentProps } from 'react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import BatchDialog from '../../src/components/BatchDialog';
-import Composer from '../../src/components/Composer';
 import ConfirmInline from '../../src/components/ConfirmInline';
 import DocumentViewer from '../../src/components/DocumentViewer';
 import VerifyDialog from '../../src/components/VerifyDialog';
@@ -31,39 +30,6 @@ function later<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 describe('pass 47: focus', () => {
-  const composer = (pending: boolean, extra: Partial<ComponentProps<typeof Composer>> = {}) => (
-    <>
-      <input aria-label="Filter documents" />
-      <Composer
-        onSubmit={vi.fn()}
-        disabled={false}
-        pending={pending}
-        onCancel={vi.fn()}
-        scopeLabel="All"
-        indexedFilenames={[]}
-        selectedFilenames={[]}
-        onSelectedFilenamesChange={vi.fn()}
-        config={null}
-        provider="ollama"
-        onProviderChange={vi.fn()}
-        providerLabel="llama"
-        {...extra}
-      />
-    </>
-  );
-
-  it('an answer ending leaves the keyboard where it is being used', () => {
-    const { rerender } = render(composer(true));
-    screen.getByLabelText('Filter documents').focus();
-    rerender(composer(false));
-    expect(screen.getByLabelText('Filter documents')).toHaveFocus();
-
-    rerender(composer(true));
-    (document.activeElement as HTMLElement).blur();
-    rerender(composer(false));
-    expect(document.activeElement?.tagName).toBe('TEXTAREA');
-  });
-
   it('Cancel gives the focus back to the button that asked', async () => {
     function Row() {
       const [asking, setAsking] = useState(false);

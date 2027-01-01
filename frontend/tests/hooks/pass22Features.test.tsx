@@ -4,7 +4,6 @@ import { api } from '../../src/api/client';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import type { DocumentMeta } from '../../src/components/corpus/types';
 import { useSavedAnswerWatch } from '../../src/hooks/useSavedAnswerWatch';
-import { nextPlaceholder } from '../../src/utils/questionTemplates';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -101,15 +100,5 @@ describe('pass 22: saved answers watched, after the review', () => {
     expect(recheck).not.toHaveBeenCalled();
     rerender({ documents: { 'leave.txt': meta(2) } });
     await waitFor(() => expect(told).toHaveBeenCalledWith(1, ['leave.txt'], 0));
-  });
-});
-
-describe('pass 22: placeholders', () => {
-  it('Tab goes to the next one, and past the last leaves the box', () => {
-    const text = 'Compare {a} with {b}.';
-    expect(nextPlaceholder(text, 0)).toEqual([8, 11]);
-    expect(nextPlaceholder(text, 11)).toEqual([17, 20]);
-    expect(nextPlaceholder(text, 20)).toBeNull();
-    expect(nextPlaceholder('none here', 0)).toBeNull();
   });
 });

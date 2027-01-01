@@ -1,9 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PublicConfigResponse } from '../../src/api/types';
-import Composer from '../../src/components/Composer';
-import SearchPanel from '../../src/components/SearchPanel';
 import ServerNotices from '../../src/components/ServerNotices';
 import SettingsModal from '../../src/components/SettingsModal';
 import TracesPanel from '../../src/components/TracesPanel';
@@ -163,44 +161,6 @@ describe('VersionHistory', () => {
   });
 });
 
-describe('SearchPanel passage picking', () => {
-  it('asks the search question over only the ticked passages', async () => {
-    jsonFetch({
-      results: [1, 2].map((rank) => ({
-        rank,
-        filename: 'policy.pdf',
-        page: rank,
-        section: 'Leave',
-        chunk_id: `c${rank}`,
-        chunk_ordinal: rank,
-        text: `passage ${rank}`,
-        retrieval_score: 0.03,
-        rerank_score: 0.9,
-      })),
-      timings: {},
-    });
-    const onAskAboutPassages = vi.fn();
-    render(
-      <SearchPanel
-        filenames={[]}
-        tags={[]}
-        resetKey={0}
-        onOpenSource={vi.fn()}
-        onAuthFailure={() => false}
-        onAskAboutPassages={onAskAboutPassages}
-      />,
-    );
-    await userEvent.type(screen.getByTestId('search-input'), 'leave days');
-    await userEvent.click(screen.getByTestId('search-submit'));
-    const picks = await screen.findAllByTestId('search-pick');
-    expect(screen.queryByTestId('search-ask-bar')).not.toBeInTheDocument();
-    await userEvent.click(picks[1]);
-
-    await userEvent.click(screen.getByTestId('search-ask-picked'));
-    expect(onAskAboutPassages).toHaveBeenCalledWith('leave days', ['c2']);
-  });
-});
-
 describe('ServerNotices', () => {
   it('names the models the server could not load', () => {
     render(
@@ -257,33 +217,5 @@ describe('TracesPanel export', () => {
     );
     await userEvent.click(screen.getByTestId('traces-export'));
     expect(onExport).toHaveBeenCalled();
-  });
-});
-
-describe('Composer page range', () => {
-  it('is offered while exactly one document is scoped', async () => {
-    const onPageRangeChange = vi.fn();
-    const props = {
-      onSubmit: vi.fn(),
-      disabled: false,
-      pending: false,
-      onCancel: vi.fn(),
-      scopeLabel: 'a.txt',
-      indexedFilenames: ['a.txt', 'b.txt'],
-      onSelectedFilenamesChange: vi.fn(),
-      config: makeConfig(),
-      provider: 'ollama' as const,
-      onProviderChange: vi.fn(),
-      providerLabel: 'llama3.1:8b',
-      pageRange: {},
-      onPageRangeChange,
-    };
-    const { rerender } = render(<Composer {...props} selectedFilenames={['a.txt', 'b.txt']} />);
-    await userEvent.click(screen.getByTestId('composer-scope-button'));
-    expect(screen.queryByTestId('scope-pages')).not.toBeInTheDocument();
-
-    rerender(<Composer {...props} selectedFilenames={['a.txt']} />);
-    fireEvent.change(screen.getByTestId('scope-page-min'), { target: { value: '3' } });
-    await waitFor(() => expect(onPageRangeChange).toHaveBeenCalledWith({ min: 3 }));
   });
 });

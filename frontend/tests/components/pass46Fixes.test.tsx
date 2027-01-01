@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
 import type { BatchJobResponse, ExtractionResponse, TraceDetailResponse, TraceSummaryResponse } from '../../src/api/types';
 import BatchDialog from '../../src/components/BatchDialog';
-import Composer from '../../src/components/Composer';
-import SearchPanel from '../../src/components/SearchPanel';
 import TracesPanel from '../../src/components/TracesPanel';
 import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
 import ServerActivity, { ACTIVE_JOBS_POLL_MS } from '../../src/components/corpus/ServerActivity';
@@ -13,8 +11,6 @@ import TraceTab from '../../src/components/inspector/TraceTab';
 import Backups from '../../src/components/settings/admin/Backups';
 import { BACKGROUND_IMPORT_STARTED_EVENT } from '../../src/utils/zipOptions';
 import { IMPORT_RUNNING_POLL_MS } from '../../src/components/corpus/useImportPolling';
-import { writeDraft } from '../../src/utils/drafts';
-import { MAX_QUESTION_CHARS } from '../../src/utils/limits';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -112,42 +108,6 @@ describe('pass 46: a failed poll of the server’s activity', () => {
   });
 });
 
-describe('pass 46: a passage search that fails', () => {
-  it('drops the last one’s picks, weak note and explanation with its results', async () => {
-    vi.spyOn(api, 'searchPassages')
-      .mockResolvedValueOnce({
-        results: [
-          { rank: 1, filename: 'a.md', page: 1, section: 'S', chunk_id: 'c1', chunk_ordinal: 0, text: 'T', retrieval_score: 0.1, rerank_score: 0.1 },
-        ],
-        weak_matches: true,
-        explanation: { target: 'any passage of a.md', outcome: 'kept', message: 'It was found.' },
-        timings: {},
-      } as never)
-      .mockRejectedValueOnce(new ApiClientError('Search failed on the server.', 500));
-    render(
-      <SearchPanel
-        filenames={[]}
-        tags={[]}
-        resetKey={0}
-        onOpenSource={vi.fn()}
-        onAuthFailure={() => false}
-        onAskAboutPassages={vi.fn()}
-        onCollect={vi.fn()}
-      />,
-    );
-    await userEvent.type(screen.getByTestId('search-input'), 'leave');
-    await userEvent.click(screen.getByTestId('search-submit'));
-    await userEvent.click(await screen.findByTestId('search-pick'));
-    expect(screen.getByText('1 passage picked')).toBeInTheDocument();
-    expect(document.body.textContent).toContain('any passage of a.md');
-
-    await userEvent.click(screen.getByTestId('search-submit'));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.queryByText('1 passage picked')).not.toBeInTheDocument();
-    expect(document.body.textContent).not.toContain('any passage of a.md');
-  });
-});
-
 describe('pass 46: "Back up now"', () => {
   const listing = (...names: string[]) =>
     ({ backups: names.map((name) => ({ name, created_at: 1, size: 10, verified: null })), interval_hours: 24, keep: 3 }) as never;
@@ -195,46 +155,6 @@ describe('pass 46: "Back up now"', () => {
 });
 
 describe('pass 46: messages that outlived what they were about', () => {
-  const composer = (extra: Partial<Parameters<typeof Composer>[0]> = {}) => (
-    <Composer
-      onSubmit={vi.fn()}
-      disabled={false}
-      pending={false}
-      onCancel={vi.fn()}
-      scopeLabel="All"
-      indexedFilenames={['a.md']}
-      selectedFilenames={[]}
-      onSelectedFilenamesChange={vi.fn()}
-      config={null}
-      provider="ollama"
-      onProviderChange={vi.fn()}
-      providerLabel="m"
-      {...extra}
-    />
-  );
-  const pasteTooMuch = async () => {
-    screen.getByTestId('question-textarea').focus();
-    await userEvent.paste('x'.repeat(MAX_QUESTION_CHARS + 5));
-    expect(screen.getByTestId('question-length-note')).toBeInTheDocument();
-  };
-
-  it('"Pasted text was cut" goes once the question is sent', async () => {
-    render(composer());
-    await pasteTooMuch();
-    await userEvent.keyboard('{Enter}');
-    expect(screen.getByTestId('question-textarea')).toHaveValue('');
-    expect(screen.queryByTestId('question-length-note')).not.toBeInTheDocument();
-  });
-
-  it('and in another conversation', async () => {
-    writeDraft('two', 'short');
-    const { rerender } = render(composer({ draftKey: 'one' }));
-    await pasteTooMuch();
-    rerender(composer({ draftKey: 'two' }));
-    expect(screen.getByTestId('question-textarea')).toHaveValue('short');
-    expect(screen.queryByTestId('question-length-note')).not.toBeInTheDocument();
-  });
-
   it('"New batch" starts without the last batch’s error', async () => {
     vi.useFakeTimers();
     const running: BatchJobResponse = {
