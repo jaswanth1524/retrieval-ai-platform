@@ -4,15 +4,7 @@ import { searchNarrowing } from '../../src/utils/searchFilters';
 import { snippetAround } from '../../src/utils/snippet';
 import { dateGroup, listedConversations } from '../../src/utils/conversationList';
 import { parseUploadTags } from '../../src/utils/tags';
-import {
-  MAX_CONVERSATIONS,
-  capConversations,
-  sanitizeNarrowing,
-  sanitizeScope,
-  sanitizeTurn,
-  scopeNarrowing,
-  type Conversation,
-} from '../../src/hooks/chatPersistence';
+import { sanitizeNarrowing, sanitizeScope, scopeNarrowing } from '../../src/hooks/chatPersistence';
 import type { ConversationSummary } from '../../src/hooks/useChat';
 import { fromDateInput, toDateInput } from '../../src/utils/dates';
 import { extensionsLabel } from '../../src/utils/uploadValidation';
@@ -43,42 +35,6 @@ describe('scope narrowing', () => {
       exclude_chunk_ids: ['c1'],
       uploaded_after: 5,
     });
-  });
-});
-
-describe('saved answers', () => {
-  const turn = (id: string, saved?: boolean) => ({
-    id,
-    role: 'assistant' as const,
-    content: 'A',
-    sources: [],
-    timestamp: 1,
-    timings: null,
-    traceId: null,
-    ...(saved ? { saved } : {}),
-  });
-
-  it('keep the flag on an answer only', () => {
-    expect(sanitizeTurn(turn('a', true))?.saved).toBe(true);
-    expect(sanitizeTurn({ ...turn('b', true), role: 'user' })?.saved).toBeUndefined();
-  });
-
-  it('keep their conversation when the history is full', () => {
-    const conversation = (index: number, saved = false): Conversation => ({
-      id: `c${index}`,
-      title: `c${index}`,
-      createdAt: index,
-      updatedAt: index,
-      turns: [turn(`t${index}`, saved)],
-    });
-    const oldestSaved = conversation(0, true);
-    const all = [
-      oldestSaved,
-      ...Array.from({ length: MAX_CONVERSATIONS + 5 }, (_, i) => conversation(i + 1)),
-    ];
-    const kept = capConversations(all);
-    expect(kept).toHaveLength(MAX_CONVERSATIONS);
-    expect(kept.some((c) => c.id === 'c0')).toBe(true);
   });
 });
 

@@ -13,7 +13,7 @@ const turn = (content: string): ChatTurn => ({
   traceId: null,
 });
 
-describe('pass 25: sharing while an answer streams', () => {
+describe('sharing while an answer streams', () => {
   it('keeps the share handlers the same, so messages are not re-rendered', () => {
     const pushToast = vi.fn();
     const { result, rerender } = renderHook(

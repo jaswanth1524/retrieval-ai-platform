@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CitationResponse } from '../../src/api/types';
 import type { ChatTurn } from '../../src/components/ChatMessage';
-import { cleanLabels, emptyStorage, withConversationRestored, withoutConversation } from '../../src/hooks/chatPersistence';
-import { sanitizeConversation, sanitizeTask, sanitizeTurn } from '../../src/hooks/chatPersistence';
+import { cleanLabels } from '../../src/hooks/chatPersistence';
 import { MAX_ANSWER_VERSIONS, mergeRegenerated } from '../../src/utils/answerVersions';
 import { listedConversations } from '../../src/utils/conversationList';
 import { deepLinkHash, deepLinkUrl, parseDeepLink, usageTotal } from '../../src/utils/deepLink';
@@ -109,50 +108,6 @@ describe('pass 15 utils', () => {
     ];
     expect(listedConversations(list, 'all', '*', 'hr').map((c) => c.id)).toEqual(['1']);
     expect(listedConversations(list, 'all', '*').map((c) => c.id)).toEqual(['1', '2']);
-  });
-
-  it('stored conversations keep their labels, versions and a summary page range', () => {
-    const raw = {
-      id: 'c1',
-      title: 'T',
-      createdAt: 1,
-      updatedAt: 2,
-      labels: ['hr', 'HR', 3],
-      turns: [
-        turn('a', 'assistant', 'Now.', {
-          versions: [{ content: 'Before.', sources: [source(1)], timestamp: 5 }, { bogus: true }] as never,
-        }),
-      ],
-    };
-    const conversation = sanitizeConversation(raw);
-    expect(conversation?.labels).toEqual(['hr']);
-    expect(conversation?.turns[0].versions).toHaveLength(1);
-    expect(sanitizeTurn(turn('q', 'user', 'x', { versions: [] }))?.versions).toBeUndefined();
-    expect(sanitizeTask({ mode: 'summarize', filenames: ['a.pdf'], pageMin: 2, pageMax: 0 })).toEqual({
-      mode: 'summarize',
-      filenames: ['a.pdf'],
-      pageMin: 2,
-    });
-    expect(sanitizeTask({ mode: 'compare', filenames: ['a', 'b'], pageMin: 2 })).toEqual({
-      mode: 'compare',
-      filenames: ['a', 'b'],
-    });
-  });
-
-  it('a deleted conversation comes back with its tombstone gone', () => {
-    const conversation = {
-      id: 'c1',
-      title: 'T',
-      createdAt: 1,
-      updatedAt: 2,
-      turns: [turn('q', 'user', 'x')],
-    };
-    const deleted = withoutConversation({ ...emptyStorage(), conversations: [conversation] }, 'c1', 10);
-    expect(deleted.deleted?.map((entry) => entry.id)).toEqual(['c1']);
-    const back = withConversationRestored(deleted, conversation);
-    expect(back.deleted).toEqual([]);
-    expect(back.conversations.map((c) => c.id)).toContain('c1');
-    expect(back.activeConversationId).toBe('c1');
   });
 
   it('uploads take a zip of documents', () => {

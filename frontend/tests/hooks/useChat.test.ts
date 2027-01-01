@@ -1946,7 +1946,7 @@ describe('useChat follow-up flag (feedback kind)', () => {
   });
 });
 
-describe('pass 7', () => {
+describe('useChat with a busy server and with marked sources', () => {
   it('waits out a busy server and asks again on its own', async () => {
     vi.useFakeTimers();
     try {

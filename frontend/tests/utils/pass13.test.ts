@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueryLogEntryResponse, CitationResponse } from '../../src/api/types';
 import type { ChatTurn } from '../../src/components/ChatMessage';
-import {
-  LOCAL_STORAGE_MAX_CONVERSATIONS,
-  compactForStorage,
-  conversationsForLocalStorage,
-  forChatStore,
-  type Conversation,
-} from '../../src/hooks/chatPersistence';
 import { UNCOVERED, groupQuestions, mergeQueryLogs, stillUnanswered } from '../../src/utils/questions';
 import { NO_FILTERS, searchNarrowing } from '../../src/utils/searchFilters';
 
@@ -36,46 +29,6 @@ function turn(id: string, role: ChatTurn['role'], extra: Partial<ChatTurn> = {})
     ...extra,
   };
 }
-
-function conversation(id: string, updatedAt: number, turns: ChatTurn[]): Conversation {
-  return { id, title: id, createdAt: updatedAt, updatedAt, turns };
-}
-
-describe('saved answers in the stored copies', () => {
-  it('keeps a saved answer’s passages however old it is', () => {
-    const turns = [
-      turn('q1', 'user'),
-      turn('a1', 'assistant', { saved: true }),
-      turn('q2', 'user'),
-      turn('a2', 'assistant'),
-    ];
-    const compact = compactForStorage(conversation('c', 1, turns), 100, 0);
-    expect(compact.turns[1].sources[0].text).toBe('passage of a1');
-    expect(compact.turns[3].sources[0].text).toBe('');
-    const stored = forChatStore({
-      version: 2,
-      activeConversationId: null,
-      conversations: Array.from({ length: 30 }, (_, index) =>
-        conversation(`c${index}`, index, index === 0 ? turns : [turn(`q${index}`, 'user')]),
-      ),
-    });
-    expect(stored.conversations[0].turns[1].sources[0].text).toBe('passage of a1');
-  });
-
-  it('keeps conversations holding a saved answer in localStorage’s copy', () => {
-    const recent = Array.from({ length: LOCAL_STORAGE_MAX_CONVERSATIONS + 5 }, (_, index) =>
-      conversation(`recent${index}`, 1000 + index, [turn(`q${index}`, 'user')]),
-    );
-    const old = conversation('old-saved', 1, [turn('q', 'user'), turn('a', 'assistant', { saved: true })]);
-    const kept = conversationsForLocalStorage({
-      version: 2,
-      activeConversationId: null,
-      conversations: [...recent, old],
-    });
-    expect(kept).toHaveLength(LOCAL_STORAGE_MAX_CONVERSATIONS);
-    expect(kept.map((c) => c.id)).toContain('old-saved');
-  });
-});
 
 function entry(question: string, createdAt: number, status = 'ok'): QueryLogEntryResponse {
   return { created_at: createdAt, question, status, top_score: null, mode: 'question', trace_id: null };
@@ -178,20 +131,5 @@ describe('pass 13 helpers', () => {
     expect(markdown).toContain('## How long?');
     expect(markdown).toContain('Twenty days [1].');
     expect(markdown).toContain('[1] a.pdf');
-  });
-});
-
-describe('saved answers past the stored turn limit', () => {
-  it('keeps a saved answer and its question however far back', () => {
-    const turns: ChatTurn[] = [
-      turn('q0', 'user'),
-      turn('a0', 'assistant', { saved: true }),
-      ...Array.from({ length: 10 }, (_, index) =>
-        turn(`t${index}`, index % 2 === 0 ? 'user' : 'assistant'),
-      ),
-    ];
-    const compact = compactForStorage(conversation('c', 1, turns), 4);
-    expect(compact.turns.map((item) => item.id)).toEqual(['q0', 'a0', 't6', 't7', 't8', 't9']);
-    expect(compact.turns[1].sources[0].text).toBe('passage of a0');
   });
 });

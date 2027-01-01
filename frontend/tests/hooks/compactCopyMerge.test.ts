@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import {
   CHAT_STORAGE_FALLBACK_TURNS,
@@ -61,7 +61,7 @@ const load = (local: Conversation, stored: Conversation, streaming: string | nul
 const hear = (mine: Conversation, theirs: Conversation) =>
   mergeConversations(storage(mine), [theirs], false, undefined, 60).conversations[0];
 
-describe('pass 46: loading a newer compact copy', () => {
+describe('loading a newer compact copy', () => {
   it('puts back the turns and passage text it dropped, keeping its own edit', () => {
     const full = chat(75);
     const local = { ...compact(full), title: 'Renamed' };
@@ -100,7 +100,7 @@ describe('pass 46: loading a newer compact copy', () => {
   });
 });
 
-describe('pass 46: a cut copy that also carries saved answers', () => {
+describe('a cut copy that also carries saved answers', () => {
   it('keeps the turns between the saved answer and the last ones', () => {
     const mine = saving(chat(75), 'a3');
     const theirs = compact(mine);
@@ -148,5 +148,41 @@ describe('pass 46: a cut copy that also carries saved answers', () => {
     const mine = saving(chat(75), 'a3');
     const theirs = { ...chat(51), editedAt: 50 };
     expect(ids(hear(mine, theirs))).toEqual(ids(theirs));
+  });
+});
+
+const turn = (id: string): ChatTurn => ({
+  id,
+  role: 'user',
+  content: id,
+  sources: [],
+  timestamp: 1,
+  timings: null,
+  traceId: null,
+});
+
+describe('a shortened copy and another tab’s full one', () => {
+  const chat = (turns: ChatTurn[], updatedAt: number): Conversation => ({
+    id: 'c1',
+    title: 'Long',
+    createdAt: 1,
+    updatedAt,
+    turns,
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("puts back the turns this tab's shortened copy dropped, from another tab's full one", () => {
+    const all = Array.from({ length: 150 }, (_, index) => turn(`t${index}`));
+    const mine = storage(chat(all.slice(-100), 9));
+
+    const merged = mergeConversations(mine, [chat(all, 5)]);
+
+    expect(merged.conversations[0].turns).toHaveLength(150);
+    expect(merged.conversations[0].updatedAt).toBe(9);
+    // Not while an answer is streaming into it here.
+    expect(mergeConversations(mine, [chat(all, 5)], false, undefined, 10, 'c1')).toBe(mine);
   });
 });

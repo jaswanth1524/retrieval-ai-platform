@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatTurn } from '../../src/components/ChatMessage';
-import { answerStreamHandlers, createDeltaBuffer } from '../../src/hooks/streamHandlers';
+import { answerStreamHandlers, createDeltaBuffer, GENERATING_LABEL } from '../../src/hooks/streamHandlers';
+import { stageLabel } from '../../src/hooks/useChat';
 
 function manualFrames() {
   const queued = new Map<number, () => void>();
@@ -108,5 +109,26 @@ describe('streamHandlers', () => {
     handlers.onFollowups?.(['', '  ']);
     handlers.onFollowups?.(['What next?']);
     expect(followups).toEqual([['What next?']]);
+  });
+});
+
+describe('a stage the client does not know, mid-answer', () => {
+  it('keeps the writing label once text has started', () => {
+    const stages: string[] = [];
+    const buffer = createDeltaBuffer({ current: '' }, () => undefined, () => 1, () => undefined);
+    const handlers = answerStreamHandlers(false, buffer, {
+      enterStage: (label) => stages.push(label),
+      stageLabel,
+      updateAnswer: () => undefined,
+      setFollowups: () => undefined,
+      done: () => undefined,
+    });
+    handlers.onStage?.('some_future_stage');
+    handlers.onDelta?.('Leave is ');
+    handlers.onStage?.('some_future_stage');
+    handlers.onStage?.('verifying_citations');
+    expect(stages[0]).toBe(stageLabel(''));
+    expect(stages.at(-2)).toBe(GENERATING_LABEL);
+    expect(stages.at(-1)).toBe(stageLabel('verifying_citations'));
   });
 });

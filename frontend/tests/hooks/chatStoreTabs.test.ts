@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatTurn } from '../../src/components/ChatMessage';
+import type { ChatStorageV2 } from '../../src/hooks/chatPersistence';
 import { loadChatStore, resetChatStoreConnection, saveChatStore } from '../../src/hooks/chatStore';
 import { withStoredConversations } from '../../src/hooks/useChatPersistence';
 
@@ -26,7 +28,14 @@ beforeEach(async () => {
   await saveChatStore(null);
 });
 
-describe('pass 21: chat store saves', () => {
+// What another tab's announcement looks like (pass 22: a tab skips its own).
+function otherTabSaved(): void {
+  const channel = new BroadcastChannel('docrag-chat');
+  channel.postMessage({ type: 'saved', from: 'another-tab' });
+  channel.close();
+}
+
+describe('chat store saves', () => {
   it('writes nothing when the merge throws, instead of this tab’s copy', async () => {
     const theirs = stored('other-tab', 'kept');
     await saveChatStore(theirs);
@@ -58,14 +67,7 @@ describe('pass 21: chat store saves', () => {
   });
 });
 
-// What another tab's announcement looks like (pass 22: a tab skips its own).
-function otherTabSaved(): void {
-  const channel = new BroadcastChannel('docrag-chat');
-  channel.postMessage({ type: 'saved', from: 'another-tab' });
-  channel.close();
-}
-
-describe('pass 21: another tab’s save', () => {
+describe('another tab’s save', () => {
   it('is announced and heard, but not by the tab that saved', async () => {
     const { announceHistorySaved, onHistorySaved } = await import('../../src/utils/chatChannel');
     let heard = 0;
@@ -90,5 +92,57 @@ describe('pass 21: another tab’s save', () => {
     await waitFor(() =>
       expect(result.current.conversations.map((c) => c.id)).toContain('other-tab'),
     );
+  });
+});
+
+function turn(id: string, role: ChatTurn['role'], content: string, extra: Partial<ChatTurn> = {}): ChatTurn {
+  return { id, role, content, sources: [], timestamp: 1, timings: null, traceId: null, ...extra };
+}
+
+describe('IndexedDB writes from two tabs', () => {
+  it("keep the other tab's conversations instead of overwriting them", async () => {
+    resetChatStoreConnection();
+    const conversation = (id: string) => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 5,
+      turns: [turn(`${id}-q`, 'user', 'Q'), turn(`${id}-a`, 'assistant', 'A')],
+    });
+    const otherTab = { version: 2, activeConversationId: 'b', conversations: [conversation('b')] };
+    await saveChatStore(otherTab);
+    const mine = { version: 2, activeConversationId: 'a', conversations: [conversation('a')] };
+    await saveChatStore(mine, (stored) => {
+      const kept = (stored as typeof otherTab).conversations;
+      return { ...mine, conversations: [...mine.conversations, ...kept] };
+    });
+    const saved = (await loadChatStore()) as typeof otherTab;
+    expect(saved.conversations.map((c) => c.id).sort()).toEqual(['a', 'b']);
+  });
+});
+
+describe('what a tab writes to IndexedDB', () => {
+  it("adds the other tab's conversations and never brings back one deleted here", async () => {
+    const { withStoredConversations } = await import('../../src/hooks/useChatPersistence');
+    const conversation = (id: string, updatedAt = 5) => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt,
+      turns: [turn(`${id}-q`, 'user', 'Q'), turn(`${id}-a`, 'assistant', 'A')],
+    });
+    const mine = {
+      version: 2,
+      activeConversationId: 'a',
+      conversations: [conversation('a')],
+      deleted: [{ id: 'gone', at: Date.now() }],
+    } as unknown as ChatStorageV2;
+    const stored = {
+      version: 2,
+      activeConversationId: 'b',
+      conversations: [conversation('b'), conversation('gone', 4)],
+    };
+    const written = withStoredConversations(mine, stored, null) as ChatStorageV2;
+    expect(written.conversations.map((c) => c.id).sort()).toEqual(['a', 'b']);
   });
 });

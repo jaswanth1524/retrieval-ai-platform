@@ -2,9 +2,8 @@ import 'fake-indexeddb/auto';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { ChatTurn } from '../../src/components/ChatMessage';
-import { loadChatStore, resetChatStoreConnection, saveChatStore } from '../../src/hooks/chatStore';
-import { useAnswerQueries } from '../../src/hooks/chat/answers';
 import type { ChatStorageV2 } from '../../src/hooks/chatPersistence';
+import { useAnswerQueries } from '../../src/hooks/chat/answers';
 import { mergeRegenerated, withVersionRestored } from '../../src/utils/answerVersions';
 import { parsePassageLink, passageLinkUrl } from '../../src/utils/deepLink';
 
@@ -86,53 +85,5 @@ describe('pass 20: Needs review', () => {
     const [narrowed, summary] = result.current.answersIn('');
     expect(summary).toMatchObject({ question: 'Summarize a.pdf', task: true });
     expect(narrowed).toMatchObject({ question: 'Leave?', narrowing: { section: 'Leave' } });
-  });
-});
-
-describe('pass 20: IndexedDB writes from two tabs', () => {
-  it("keep the other tab's conversations instead of overwriting them", async () => {
-    resetChatStoreConnection();
-    const conversation = (id: string) => ({
-      id,
-      title: id,
-      createdAt: 1,
-      updatedAt: 5,
-      turns: [turn(`${id}-q`, 'user', 'Q'), turn(`${id}-a`, 'assistant', 'A')],
-    });
-    const otherTab = { version: 2, activeConversationId: 'b', conversations: [conversation('b')] };
-    await saveChatStore(otherTab);
-    const mine = { version: 2, activeConversationId: 'a', conversations: [conversation('a')] };
-    await saveChatStore(mine, (stored) => {
-      const kept = (stored as typeof otherTab).conversations;
-      return { ...mine, conversations: [...mine.conversations, ...kept] };
-    });
-    const saved = (await loadChatStore()) as typeof otherTab;
-    expect(saved.conversations.map((c) => c.id).sort()).toEqual(['a', 'b']);
-  });
-});
-
-describe('pass 20: what a tab writes to IndexedDB', () => {
-  it("adds the other tab's conversations and never brings back one deleted here", async () => {
-    const { withStoredConversations } = await import('../../src/hooks/useChatPersistence');
-    const conversation = (id: string, updatedAt = 5) => ({
-      id,
-      title: id,
-      createdAt: 1,
-      updatedAt,
-      turns: [turn(`${id}-q`, 'user', 'Q'), turn(`${id}-a`, 'assistant', 'A')],
-    });
-    const mine = {
-      version: 2,
-      activeConversationId: 'a',
-      conversations: [conversation('a')],
-      deleted: [{ id: 'gone', at: Date.now() }],
-    } as unknown as ChatStorageV2;
-    const stored = {
-      version: 2,
-      activeConversationId: 'b',
-      conversations: [conversation('b'), conversation('gone', 4)],
-    };
-    const written = withStoredConversations(mine, stored, null) as ChatStorageV2;
-    expect(written.conversations.map((c) => c.id).sort()).toEqual(['a', 'b']);
   });
 });

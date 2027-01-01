@@ -8,7 +8,7 @@ function leave(): boolean {
   return event.defaultPrevented;
 }
 
-describe('pass 21: leaving mid-answer', () => {
+describe('leaving mid-answer', () => {
   it('asks first only while active', () => {
     const { rerender, unmount } = renderHook(({ active }) => useLeaveGuard(active), {
       initialProps: { active: false },

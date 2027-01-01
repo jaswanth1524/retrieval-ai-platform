@@ -57,33 +57,6 @@ describe('pass 16: answer versions', () => {
   });
 });
 
-describe('pass 16: labels', () => {
-  it('labels set in another tab during an answer are kept', async () => {
-    const { mergeConversations } = await import('../../src/hooks/chatPersistence');
-    const mine = {
-      id: 'c',
-      title: 'Plans',
-      createdAt: 1,
-      updatedAt: 5,
-      editedAt: 5,
-      turns: [turn('q', 'user', 'Hi?'), turn('a', 'assistant', 'streaming…')],
-    };
-    const theirs = { ...mine, editedAt: 9, updatedAt: 9, labels: ['hr'], turns: [mine.turns[0]] };
-    const merged = mergeConversations(
-      { version: 2, activeConversationId: 'c', conversations: [mine] },
-      [theirs],
-      false,
-      undefined,
-      10,
-      'c',
-    );
-    const [kept] = merged.conversations;
-    expect(kept.labels).toEqual(['hr']);
-    // The streaming answer is not replaced by the other tab's copy.
-    expect(kept.turns).toHaveLength(2);
-  });
-});
-
 describe('pass 16: ingest warnings', () => {
   it('what indexing left out is said when the document is indexed', async () => {
     const { ingestNote } = await import('../../src/utils/ingestNotes');

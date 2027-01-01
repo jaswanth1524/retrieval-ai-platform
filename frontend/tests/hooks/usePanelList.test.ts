@@ -49,3 +49,49 @@ describe('usePanelList', () => {
     expect(result.current.items).toBeNull();
   });
 });
+
+describe('rail lists', () => {
+  it('keep their rows while a Refresh reads them again', async () => {
+    let finish: (items: string[]) => void = () => undefined;
+    const fetchItems = vi
+      .fn()
+      .mockResolvedValueOnce(['one'])
+      .mockImplementationOnce(() => new Promise<string[]>((resolve) => (finish = resolve)));
+    const { result } = renderHook(() => usePanelList(true, fetchItems, vi.fn(), 'Could not load.'));
+    await waitFor(() => expect(result.current.items).toEqual(['one']));
+    act(() => result.current.load());
+    expect(result.current.items).toEqual(['one']);
+    expect(result.current.refreshing).toBe(true);
+    await act(async () => finish(['two']));
+    expect(result.current.items).toEqual(['two']);
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it('drop another workspace’s rows at once', async () => {
+    const fetchItems = vi.fn().mockResolvedValueOnce(['a']).mockImplementation(() => new Promise(() => undefined));
+    const { result, rerender } = renderHook(
+      ({ space }) => usePanelList(true, fetchItems, vi.fn(), 'Could not load.', space),
+      { initialProps: { space: 'one' } },
+    );
+    await waitFor(() => expect(result.current.items).toEqual(['a']));
+    rerender({ space: 'two' });
+    expect(result.current.items).toBeNull();
+  });
+});
+
+describe('the trace list keeps its rows while a filter re-reads it', () => {
+  it('blanks only for another workspace', async () => {
+    let calls = 0;
+    const fetchItems = vi.fn(async () => [`row-${++calls}`]);
+    const { result, rerender } = renderHook(
+      ({ filter, workspace }) => usePanelList(true, fetchItems, () => undefined, 'x', `${workspace}/${filter}`, workspace),
+      { initialProps: { filter: 'any', workspace: 'hr' } },
+    );
+    await waitFor(() => expect(result.current.items).toEqual(['row-1']));
+    rerender({ filter: 'unanswered', workspace: 'hr' });
+    expect(result.current.items).toEqual(['row-1']);
+    await waitFor(() => expect(result.current.items).toEqual(['row-2']));
+    rerender({ filter: 'unanswered', workspace: 'legal' });
+    expect(result.current.items).toBeNull();
+  });
+});
