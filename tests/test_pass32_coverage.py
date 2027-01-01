@@ -68,48 +68,6 @@ def test_a_read_only_snapshot_is_logged_not_raised(
 # --- api/routes/migrate.py: a bundle's workspace that can't be unpacked here ------------
 
 
-@pytest.mark.parametrize(
-    ("label", "settings", "existing", "note"),
-    [
-        ("Not A Name!", {}, [], "not a workspace name"),
-        ("hr", {"workspaces_enabled": False}, [], "workspaces are off here"),
-        ("hr", {"workspaces_enabled": True}, "full", "workspaces can exist; left out"),
-    ],
-)
-def test_a_workspace_that_cant_exist_here_is_noted_and_skipped(
-    monkeypatch: pytest.MonkeyPatch,
-    label: str,
-    settings: dict[str, object],
-    existing: object,
-    note: str,
-) -> None:
-    from types import SimpleNamespace
-
-    import api.routes.migrate as migrate_routes
-    from api.imports import BackgroundImport
-    from tests.factories import make_test_settings
-
-    names = [f"w{index}" for index in range(migrate_routes.MAX_WORKSPACES)]
-    monkeypatch.setattr(
-        migrate_routes, "list_workspaces", lambda *_: names if existing == "full" else []
-    )
-    status = BackgroundImport(
-        id="i", kind="migrate", name="b", workspace="", collection="c", started_at=0.0
-    )
-    server = SimpleNamespace(settings=make_test_settings(**settings), client=None)
-    migrate_routes._unpack_workspace(
-        None,
-        {},
-        {"name": label},
-        server,
-        None,
-        None,
-        status,  # type: ignore[arg-type]
-    )
-    assert status.failed == 1
-    assert note in status.problems[0]
-
-
 # --- eval/harness.py: the retrieval baseline gate --------------------------------------
 
 

@@ -1,9 +1,11 @@
-"""Pass 31: migration bundle snapshot transfer and manifest reading (api/migrate.py)."""
+"""Qdrant snapshots in a migration bundle, and reading its manifest (api/migrate.py)."""
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
+import time
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -194,3 +196,118 @@ def test_recover_workspace_uploads_then_forgets_the_cached_collection(
     assert recovered == [("ws_docs", b"snap")]
     assert forgotten == ["c", "ws_docs"]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "settings", "existing", "note"),
+    [
+        ("Not A Name!", {}, [], "not a workspace name"),
+        ("hr", {"workspaces_enabled": False}, [], "workspaces are off here"),
+        ("hr", {"workspaces_enabled": True}, "full", "workspaces can exist; left out"),
+    ],
+)
+def test_a_workspace_that_cant_exist_here_is_noted_and_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    settings: dict[str, object],
+    existing: object,
+    note: str,
+) -> None:
+    from types import SimpleNamespace
+
+    import api.routes.migrate as migrate_routes
+    from api.imports import BackgroundImport
+    from tests.factories import make_test_settings
+
+    names = [f"w{index}" for index in range(migrate_routes.MAX_WORKSPACES)]
+    monkeypatch.setattr(
+        migrate_routes, "list_workspaces", lambda *_: names if existing == "full" else []
+    )
+    status = BackgroundImport(
+        id="i", kind="migrate", name="b", workspace="", collection="c", started_at=0.0
+    )
+    server = SimpleNamespace(settings=make_test_settings(**settings), client=None)
+    migrate_routes._unpack_workspace(
+        None,
+        {},
+        {"name": label},
+        server,
+        None,
+        None,
+        status,  # type: ignore[arg-type]
+    )
+    assert status.failed == 1
+    assert note in status.problems[0]
+
+
+def _iso(at: float) -> str:
+    return datetime.datetime.fromtimestamp(at, datetime.UTC).replace(tzinfo=None).isoformat()
+
+
+class _Snapshots:
+    def __init__(self, listed: list[Any], fail_create: bool = True) -> None:
+        self.listed, self.fail_create = listed, fail_create
+        self.deleted: list[str] = []
+
+    def create_snapshot(self, collection_name: str, wait: bool) -> Any:
+        raise TimeoutError("timed out")
+
+    def list_snapshots(self, collection_name: str) -> list[Any]:
+        return self.listed
+
+    def delete_snapshot(self, collection_name: str, snapshot_name: str) -> None:
+        self.deleted.append(snapshot_name)
+
+
+def test_a_failed_snapshot_removes_the_one_qdrant_went_on_to_make() -> None:
+    now = time.time()
+    client = _Snapshots(
+        [
+            SimpleNamespace(name="old", creation_time=_iso(now - 3600)),
+            SimpleNamespace(name="just-made", creation_time=_iso(now + 1)),
+        ]
+    )
+    settings = make_test_settings(qdrant_url="http://qdrant:6333")
+    snapshots = migrate.QdrantSnapshots(client, settings)  # type: ignore[arg-type]
+    assert snapshots.write("docs", __import__("io").BytesIO()) is False
+    assert client.deleted == ["just-made"]
+
+
+def test_a_server_snapshot_is_asked_for_with_the_long_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qdrant_client.qdrant_remote import QdrantRemote
+
+    asked: list[Any] = []
+
+    def post(url: str, **kwargs: Any) -> httpx.Response:
+        asked.append((url, kwargs["timeout"]))
+        return httpx.Response(
+            200, json={"result": {"name": "snap-9"}}, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(migrate.httpx, "post", post)
+    client = SimpleNamespace(_client=object.__new__(QdrantRemote))
+    settings = make_test_settings(qdrant_url="http://qdrant:6333/")
+    made = migrate.QdrantSnapshots(client, settings)._create("docs")  # type: ignore[arg-type]
+    assert made.name == "snap-9"
+    assert asked == [("http://qdrant:6333/collections/docs/snapshots", migrate._SNAPSHOT_TIMEOUT)]
+
+
+def test_an_export_being_sent_outlives_its_removal(tmp_path: Path) -> None:
+    from api.routes.migrate import _held_copy
+
+    bundle = tmp_path / "docrag-migrate-1.zip"
+    bundle.write_bytes(b"bundle")
+    held = _held_copy(bundle)
+    assert held is not None and held != bundle
+    bundle.unlink()
+    assert held.read_bytes() == b"bundle"
+    assert _held_copy(bundle) is None
+    # A link a download left (the client went away) is swept by a later download.
+    bundle.write_bytes(b"again")
+    (tmp_path / "docrag-sending-1000-abc.zip").write_bytes(b"old")
+    fresh = _held_copy(bundle)
+    assert fresh is not None and fresh.exists()
+    assert not (tmp_path / "docrag-sending-1000-abc.zip").exists()
+    assert held.exists()  # its time is now: still being sent

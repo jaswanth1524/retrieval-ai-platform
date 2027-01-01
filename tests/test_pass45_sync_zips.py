@@ -5,15 +5,12 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import os
-import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from cli.admin_commands import verify_bundle
 from cli.client import DocragClient, DocragError
 from cli.document_commands import cmd_sync, sync_tag
 
@@ -79,35 +76,6 @@ def test_sync_deletes_nothing_beside_a_folder_it_cannot_read(
 
 
 # ---- zips --------------------------------------------------------------------------------
-
-
-def _zip(members: dict[str, bytes]) -> bytes:
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, content in members.items():
-            archive.writestr(name, content)
-    return out.getvalue()
-
-
-def _damaged_member(content: bytes, name: bytes) -> bytes:
-    raw = bytearray(content)
-    at = raw.find(name) + len(name)
-    raw[at : at + 12] = b"\xff" * 12
-    return bytes(raw)
-
-
-def test_verifying_a_damaged_bundle_reports_it(tmp_path: Path) -> None:
-    # zlib.error: the command ended in a traceback.
-    listed = json.dumps({"documents": [{"original": "o/a.txt"}]}).encode()
-    backup = _damaged_member(_zip({"manifest.json": listed, "o/a.txt": b"text " * 400}), b"o/a.txt")
-    manifest = {"migrate_version": 1, "workspaces": [{"name": "hr", "backup": "hr.zip"}]}
-    bundle = tmp_path / "bundle.zip"
-    with zipfile.ZipFile(bundle, "w") as archive:
-        archive.writestr("manifest.json", json.dumps(manifest))
-        archive.writestr("hr.zip", backup)
-    out = io.StringIO()
-    assert verify_bundle(bundle, argparse.Namespace(json=False), out) == 1
-    assert "problem: hr:" in out.getvalue()
 
 
 # ---- Markup and RTF the libraries reject ---------------------------------------------------

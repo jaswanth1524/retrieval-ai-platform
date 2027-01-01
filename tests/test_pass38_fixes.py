@@ -5,11 +5,8 @@ refresh checks."""
 
 from __future__ import annotations
 
-from typing import Any
-
 import httpx
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
@@ -114,14 +111,6 @@ def test_a_change_from_another_port_of_an_allowed_host_is_refused() -> None:
     assert cross_site_refusal("POST", headers, settings, "/documents/reindex") is None
 
 
-def test_a_legacy_default_workspace_keeps_its_backups_apart() -> None:
-    from api.workspaces import storage_label
-
-    assert storage_label("") == "default"
-    assert storage_label("legal") == "legal"
-    assert storage_label("default") not in ("default", "")
-
-
 def test_the_webhook_never_carries_the_copy_commands_output() -> None:
     from api.scheduled_backup import _webhook_reason
 
@@ -129,89 +118,6 @@ def test_the_webhook_never_carries_the_copy_commands_output() -> None:
     assert "secret" not in _webhook_reason(said)
     assert _webhook_reason(said).startswith("the copy command failed (exit 1)")
     assert _webhook_reason("/srv/backups/legal: Permission denied") == "see the server log"
-
-
-class _Backlog:
-    def has_spare_room(self, size: int) -> bool:
-        return True
-
-
-class _RacingQueue:
-    """Refuses the first ``refusals`` reservations as full (an upload took the room)."""
-
-    def __init__(self, refusals: int) -> None:
-        self.refusals = refusals
-        self.backlog = _Backlog()
-        self.queued: list[str] = []
-
-    def enqueue(self, **values: Any) -> None:
-        if self.refusals:
-            self.refusals -= 1
-            raise HTTPException(503, "Queue full.")
-        self.queued.append(values["filename"])
-
-
-def test_a_rebuild_that_loses_the_race_for_room_waits_and_queues() -> None:
-    from api.imports import ENQUEUE_ATTEMPTS
-    from api.rebuild import rebuild
-    from tests.helpers.rebuild import IndexedNames, StoredOriginals, rebuild_status
-
-    store = StoredOriginals({"a.md": b"x"}, {"a.md": 1})
-    queue = _RacingQueue(refusals=2)
-    status = rebuild_status()
-    rebuild(["a.md"], IndexedNames(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
-    assert queue.queued == ["a.md"]
-    assert (status.queued, status.failed) == (1, 0)
-    # A queue that never makes room: given up on, and noted.
-    queue = _RacingQueue(refusals=ENQUEUE_ATTEMPTS)
-    status = rebuild_status()
-    rebuild(["a.md"], IndexedNames(), make_test_settings(), store, queue, status)  # type: ignore[arg-type]
-    assert (status.queued, status.failed) == (0, 1)
-
-
-def test_a_manual_check_sets_the_next_scheduled_one() -> None:
-    from api.repository import DocumentMetadata
-    from api.url_refresh import record_check
-    from api.url_refresh_state import MemoryRefreshStateStore
-
-    store = MemoryRefreshStateStore()
-    settings = make_test_settings(url_refresh_interval_minutes=60)
-    fields = {name: None for name in DocumentMetadata.__dataclass_fields__}
-    meta = DocumentMetadata(  # type: ignore[arg-type]
-        **{
-            **fields,
-            "chunk_count": 1,
-            "page_count": 1,
-            "uploaded_at": 0.0,
-            "source_url": "https://docs.example.com/a",
-            "source_refresh_minutes": None,
-            "tags": (),
-        }
-    )
-    record_check(store, settings, "a.html", meta, "unchanged", clock=lambda: 1000.0)
-    state = store.get_all(str(settings.qdrant_collection))["a.html"]
-    assert (state.last_checked, state.last_outcome, state.failures) == (1000.0, "unchanged", 0)
-    assert state.next_due == 1000.0 + 3600.0
-
-
-def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
-    from qdrant_client import models
-
-    from api.workspaces import collection_for
-
-    clear_dependency_caches()
-    settings = route_settings(workspaces_enabled=True)
-    qdrant = QdrantClient(":memory:")
-    with TestClient(hermetic_app(settings, qdrant)) as client:
-        # Made before "default" was reserved.
-        qdrant.create_collection(
-            collection_for(str(settings.qdrant_collection), "default"),
-            vectors_config=models.VectorParams(size=4, distance=models.Distance.COSINE),
-        )
-        refused = client.delete("/workspaces/default")
-        assert refused.status_code == 409
-        assert "before the name was reserved" in refused.json()["detail"]
-    clear_dependency_caches()
 
 
 def test_an_mcp_fetch_held_to_some_hosts_follows_no_redirect_off_them(

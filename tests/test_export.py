@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 import time
 import zipfile
@@ -178,3 +179,56 @@ def test_close_wakes_a_reader_waiting_on_the_next_block() -> None:
     assert outcome == ["stopped"]
     with pytest.raises(StopIteration):
         next(stream)
+
+
+def test_an_original_dated_before_1980_is_exported(tmp_path: Path) -> None:
+    from api.export import _write_member
+
+    old = tmp_path / "old.txt"
+    old.write_bytes(b"from 1970")
+    os.utime(old, (0, 0))
+    target = io.BytesIO()
+    with zipfile.ZipFile(target, "w") as archive, old.open("rb") as source:
+        _write_member(archive, "originals/old.txt", source)
+    with zipfile.ZipFile(io.BytesIO(target.getvalue())) as archive:
+        assert archive.read("originals/old.txt") == b"from 1970"
+        assert archive.getinfo("originals/old.txt").date_time[0] == 1980
+
+
+def test_a_second_archive_download_waits_for_the_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import api.routes.documents_url as documents_write
+    from api.dependencies import clear_dependency_caches
+    from tests.routes_http.support import hermetic_app
+    from tests.routes_http.support import make_settings as route_settings
+
+    clear_dependency_caches()
+    app = hermetic_app(route_settings(url_ingest_enabled=True), QdrantClient(":memory:"))
+    with TestClient(app) as client:
+        assert documents_write._archive_fetches.acquire(blocking=False)  # noqa: SLF001
+        try:
+            busy = client.post(
+                "/documents/archive-from-url", json={"url": "https://example.com/a.zip"}
+            )
+        finally:
+            documents_write._archive_fetches.release()  # noqa: SLF001
+        assert busy.status_code == 503 and busy.headers["Retry-After"] == "30"
+    clear_dependency_caches()
+
+
+def test_an_export_that_cant_open_its_scratch_file_lets_go_of_the_lock(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import api.routes.backup as backup_routes
+    import api.routes.migrate as migrate_routes
+    from tests.helpers.servers import running_server
+
+    def unwritable(directory: Path | None) -> Path:
+        raise OSError(28, "No space left on device")
+
+    with running_server(monkeypatch, raw_document_dir=str(tmp_path / "raw")) as client:
+        monkeypatch.setattr(migrate_routes, "_scratch_file", unwritable)
+        with pytest.raises(OSError):
+            client.get("/admin/migrate/export")
+        assert not backup_routes._export_running.locked()

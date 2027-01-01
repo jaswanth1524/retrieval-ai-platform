@@ -20,7 +20,8 @@ from api.keys import key_table
 from api.raw_documents import RawDocumentStore
 from api.startup import recovery
 from api.workspaces import list_workspaces, settings_for
-from tests.routes_http.support import upload_and_wait, wait_until
+from tests.routes_http.support import hermetic_app, upload_and_wait, wait_until
+from tests.routes_http.support import make_settings as route_settings
 from tests.test_cli import run
 from tests.test_import_feed import Server
 
@@ -211,3 +212,23 @@ def test_the_cli_names_the_workspace_to_rebuild() -> None:
     assert run(client, "rebuild", "legal")[0] == 0
     assert run(client, "rebuild")[0] == 0
     assert json.loads(sent[0]) == {"workspace": "legal"} and sent[1] == b""
+
+
+def test_a_legacy_workspace_named_default_is_not_deleted_by_that_name() -> None:
+    from qdrant_client import models
+
+    from api.workspaces import collection_for
+
+    clear_dependency_caches()
+    settings = route_settings(workspaces_enabled=True)
+    qdrant = QdrantClient(":memory:")
+    with TestClient(hermetic_app(settings, qdrant)) as client:
+        # Made before "default" was reserved.
+        qdrant.create_collection(
+            collection_for(str(settings.qdrant_collection), "default"),
+            vectors_config=models.VectorParams(size=4, distance=models.Distance.COSINE),
+        )
+        refused = client.delete("/workspaces/default")
+        assert refused.status_code == 409
+        assert "before the name was reserved" in refused.json()["detail"]
+    clear_dependency_caches()

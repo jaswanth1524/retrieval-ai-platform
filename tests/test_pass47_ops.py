@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 
-from api.rebuild import _tags
 from api.workspace_settings import WorkspaceSettingsStore
 from cli.__main__ import main as cli_main
 from cli.client import DocragError
@@ -59,12 +57,6 @@ def test_settings_that_could_not_be_saved_do_not_apply(
         assert store.get("legal") == {"rerank_min_score": 0.3}
 
 
-def test_a_rebuild_leaves_tags_open_when_none_were_recorded() -> None:
-    assert _tags({"uploaded_at": 5.0}) is None  # the front matter's then apply
-    assert _tags({"tags": []}) == ()
-    assert _tags({"tags": ["hr"]}) == ("hr",)
-
-
 # ---- E7-E9: the command line ---------------------------------------------------------------
 
 
@@ -74,23 +66,6 @@ def test_a_cancelled_extraction_exits_1(capsys: pytest.CaptureFixture[str]) -> N
 
     assert run(client, "extract", "--field", "v", "--doc", "a.md")[0] == 1
     assert "cancelled" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("member", ["shares.jsonl", "audit.jsonl"])
-def test_migrate_verify_reads_the_shares_and_the_audit_log(tmp_path: Path, member: str) -> None:
-    bundle = tmp_path / "server.zip"
-    with zipfile.ZipFile(bundle, "w") as archive:
-        archive.writestr("manifest.json", json.dumps({"migrate_version": 1, "workspaces": []}))
-        archive.writestr(member, '{"question": "how long is parental leave"}\n')
-    client = mock_client(lambda _: httpx.Response(200, json={}))
-    assert run(client, "migrate", "verify", str(bundle))[0] == 0
-
-    data = bytearray(bundle.read_bytes())
-    data[bytes(data).index(b"parental")] ^= 0x20
-    bundle.write_bytes(bytes(data))
-
-    code, said = run(client, "migrate", "verify", str(bundle))
-    assert code == 1 and "can't be read" in said
 
 
 def test_a_key_file_saved_by_notepad_works(

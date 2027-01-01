@@ -11,73 +11,6 @@ from api.dependencies import clear_dependency_caches
 from tests.routes_http.support import hermetic_app, make_settings, upload_and_wait
 
 
-def test_verify_does_not_decompress_a_member_bigger_than_restore_reads(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import io
-    import json
-    import zipfile
-
-    from api import restore
-
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(
-            "manifest.json",
-            json.dumps({"manifest_version": 1, "documents": []}),
-        )
-        archive.writestr("feedback.jsonl", b"\0" * 4096)
-        archive.writestr("originals/big.txt", b"\0" * 512)
-    buffer.seek(0)
-    monkeypatch.setattr(restore, "VERIFY_MAX_MEMBER_BYTES", 1024)
-    read: list[str] = []
-    real_open = zipfile.ZipFile.open
-
-    def spy(self: zipfile.ZipFile, name: object, *args: object, **kwargs: object) -> object:
-        read.append(getattr(name, "filename", str(name)))
-        return real_open(self, name, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(zipfile.ZipFile, "open", spy)
-    check = restore.verify_backup(buffer, 256)
-    # Past the check's own cap: not decompressed, and said so.
-    assert "feedback.jsonl" not in read
-    assert any("more than a check reads" in problem for problem in check.problems)
-    # Past the upload cap: restore refuses it by size; not decompressed, not "damage".
-    assert "originals/big.txt" not in read
-    assert not any("big.txt" in problem for problem in check.problems)
-
-
-def test_pruning_keeps_the_newest_backup_that_passed_its_check(tmp_path: object) -> None:
-    import threading
-    from pathlib import Path
-
-    from api.restore import BackupCheck
-    from api.scheduled_backup import ScheduledBackup
-    from tests.factories import make_test_settings
-
-    root = Path(str(tmp_path))
-    settings = make_test_settings(backup_dir=str(root), backup_keep=1)
-    loop = ScheduledBackup(settings, None, lambda: [], None, threading.Lock())  # type: ignore[arg-type]
-    directory = root / "default"
-    directory.mkdir()
-    names = [
-        "docrag-20260101-000000.zip",
-        "docrag-20260102-000000.zip",
-        "docrag-20260103-000000.zip",
-    ]
-    for name in names:
-        (directory / name).write_bytes(b"zip")
-    loop.record_check(directory / names[0], BackupCheck())
-    loop.record_check(directory / names[1], BackupCheck(problems=["damaged"]))
-    loop.record_check(directory / names[2], BackupCheck(problems=["damaged"]))
-    loop._prune(directory)
-    assert sorted(p.name for p in directory.glob("docrag-*.zip")) == [names[0], names[2]]
-
-    loop.by_workspace["gone"] = object()  # type: ignore[assignment]
-    loop.forget_workspace("gone")
-    assert "gone" not in loop.by_workspace
-
-
 def test_a_backup_download_counts_against_the_rate_limit() -> None:
     from api.request_guard import is_rate_limited
 
@@ -100,20 +33,6 @@ def test_the_cli_preview_raises_a_docrag_error_for_an_error_response(tmp_path: o
     )
     with pytest.raises(DocragError, match="Unsupported"):
         DocragClient("http://docrag.test", http=http).preview(file)
-
-
-def test_a_restored_document_keeps_its_watched_folder_only_when_its_file_is_there(
-    tmp_path: object,
-) -> None:
-    from pathlib import Path
-
-    from api.restore import _watched_from
-
-    folder = Path(str(tmp_path))
-    (folder / "here.txt").write_text("x")
-    assert _watched_from({"watched_from": str(folder)}, "here.txt") == str(folder)
-    assert _watched_from({"watched_from": str(folder)}, "elsewhere.txt") is None
-    assert _watched_from({"watched_from": "relative/path"}, "here.txt") is None
 
 
 def test_doctor_finds_risky_settings(tmp_path: object) -> None:

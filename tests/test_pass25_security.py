@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
 import api.dependencies as dependencies
 from api.keys import key_table
-from api.scheduled_backup import copy_backup
 from tests.routes_http.support import keyed_client, make_settings
 
 
@@ -40,36 +38,6 @@ def test_a_workspace_limited_key_cannot_send_a_test_notification(tmp_path: Path)
         # A key with every workspace gets as far as "notifications are off".
         allowed = client.post("/admin/notify-test", headers={"X-API-Key": "shared"})
         assert allowed.status_code == 404
-
-
-def test_the_copy_command_does_not_get_the_server_keys(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen = tmp_path / "env.txt"
-    script = f"import os,pathlib;pathlib.Path({str(seen)!r}).write_text(chr(10).join(os.environ))"
-    secrets_set = [
-        "API_KEY",
-        "API_READ_KEY",
-        "QDRANT_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENAI_COMPATIBLE_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "NOTIFY_URL",
-        "api_key",
-    ]
-    for name in secrets_set:
-        monkeypatch.setenv(name, f"secret-{name}")
-    # What a copy tool needs stays.
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "for-the-copy-tool")
-    settings = make_settings(
-        api_key="k", api_read_key="r", backup_copy_command=f'{sys.executable} -c "{script}"'
-    )
-    backup = tmp_path / "backup.zip"
-    backup.write_bytes(b"zip")
-    assert copy_backup(settings, backup) is None
-    names = set(seen.read_text().splitlines())
-    assert not names & set(secrets_set)
-    assert {"AWS_SECRET_ACCESS_KEY", "PATH"} <= names
 
 
 @pytest.mark.asyncio

@@ -2,64 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from pathlib import Path
-
 import pytest
-from fastapi.testclient import TestClient
 
-from tests.helpers.servers import lose_the_index, server_and_qdrant
-from tests.routes_http.support import upload_and_wait, wait_until
-
-
-def _import_finished(client: TestClient, import_id: str) -> Callable[[], bool]:
-    def finished() -> bool:
-        status = client.get(f"/documents/imports/{import_id}").json()
-        return status["finished_at"] is not None
-
-    return finished
-
-
-def test_a_lost_index_is_rebuilt_from_the_originals_with_their_tags_and_dates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    raw = tmp_path / "raw"
-    with server_and_qdrant(monkeypatch, raw_document_dir=str(raw)) as (client, qdrant):
-        for index in range(3):
-            upload_and_wait(client, f"d{index}.txt", f"Intro\ndocument {index}".encode())
-        assert (
-            client.patch("/documents/d1.txt/tags", json={"tags": ["hr", "2024"]}).status_code == 200
-        )
-        before = client.get("/documents").json()
-        # An original kept by a release before details were: indexed as a plain upload.
-        (raw / "old.txt").write_bytes(b"Intro\nan older original")
-
-        lose_the_index(qdrant)
-        assert len(client.get("/documents").json()["filenames"]) == 3  # cached
-        # The check reads the index as it is now, not the cache.
-        assert len(client.get("/admin/consistency").json()["originals_without_document"]) == 4
-
-        started = client.post("/admin/rebuild")
-        assert started.status_code == 202, started.text
-        assert started.json()["originals"] == 4
-        wait_until(_import_finished(client, started.json()["import_id"]))
-        wait_until(lambda: len(client.get("/documents").json()["filenames"]) == 4)
-
-        after = client.get("/documents").json()
-        assert after["tags"] == {"d1.txt": ["hr", "2024"]}
-        for name in ("d0.txt", "d1.txt", "d2.txt"):
-            assert after["uploaded_ats"][name] == before["uploaded_ats"][name]
-        status = client.get(f"/documents/imports/{started.json()['import_id']}").json()
-        assert (status["kind"], status["state"], status["queued"]) == ("rebuild", "done", 4)
-        # Nothing left to do: a second rebuild starts nothing.
-        again = client.post("/admin/rebuild").json()
-        assert again == {"import_id": None, "originals": 0}
-
-
-def test_a_rebuild_needs_stored_originals(monkeypatch: pytest.MonkeyPatch) -> None:
-    with server_and_qdrant(monkeypatch) as (client, _):
-        refused = client.post("/admin/rebuild")
-        assert refused.status_code == 409 and "RAW_DOCUMENT_DIR" in refused.json()["detail"]
+from tests.helpers.servers import server_and_qdrant
+from tests.routes_http.support import upload_and_wait
 
 
 def test_the_settings_check_reports_the_indexes_size() -> None:

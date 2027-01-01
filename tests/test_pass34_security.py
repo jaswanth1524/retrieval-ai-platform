@@ -4,14 +4,10 @@ from __future__ import annotations
 
 import os
 import stat
-import time
-from collections import namedtuple
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-from tests.factories import make_test_settings
 
 
 def test_mcp_refuses_system_and_special_files(
@@ -76,87 +72,6 @@ def test_scheduled_backup_files_are_private(tmp_path: Path) -> None:
         handle.write(b"new")
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_bytes() == b"new"
-
-
-def test_the_copy_command_gets_no_secret_looking_variables(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from api.scheduled_backup import _copy_environment
-
-    monkeypatch.setenv("HF_TOKEN", "x")
-    monkeypatch.setenv("GROQ_API_KEY", "x")
-    monkeypatch.setenv("DB_PASSWORD", "x")
-    monkeypatch.setenv("API_KEY", "x")
-    monkeypatch.setenv("GOOGLE_API_KEY", "x")
-    monkeypatch.setenv("AZURE_API_KEY", "x")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "kept")
-    monkeypatch.setenv("RCLONE_CONFIG_PASS", "kept")
-    monkeypatch.setenv("PATH_EXTRA", "kept")
-    passed = _copy_environment()
-    stripped = {
-        "HF_TOKEN",
-        "GROQ_API_KEY",
-        "DB_PASSWORD",
-        "API_KEY",
-        "GOOGLE_API_KEY",
-        "AZURE_API_KEY",
-    }
-    assert not stripped & passed.keys()
-    assert {"AWS_SECRET_ACCESS_KEY", "RCLONE_CONFIG_PASS", "PATH_EXTRA"} <= passed.keys()
-
-
-def _scheduler(tmp_path: Path, keep_days: int, clock: list[float]):  # type: ignore[no-untyped-def]
-    import threading
-    from types import SimpleNamespace
-
-    from api.scheduled_backup import ScheduledBackup
-
-    settings = make_test_settings(backup_dir=str(tmp_path), backup_deleted_keep_days=keep_days)
-    return ScheduledBackup(
-        settings,
-        SimpleNamespace(),  # type: ignore[arg-type]
-        lambda: [],
-        None,
-        threading.Lock(),
-        clock=lambda: clock[0],
-    )
-
-
-def test_deleted_workspace_backups_are_removed_after_their_days(tmp_path: Path) -> None:
-    now = [time.time()]
-    (tmp_path / "team").mkdir()
-    (tmp_path / "team" / "docrag-20200101-000000.zip").write_bytes(b"zip")
-    scheduler = _scheduler(tmp_path, 2, now)
-    scheduler.forget_workspace("team")
-    aside = list((tmp_path / ".deleted").iterdir())
-    assert len(aside) == 1
-    scheduler.run_once()  # set aside just now: kept
-    assert aside[0].exists()
-    now[0] += 3 * 86400
-    scheduler.run_once()
-    assert not aside[0].exists()
-
-
-def test_deleted_workspace_backups_are_kept_by_default_and_doctor_says_so(
-    tmp_path: Path,
-) -> None:
-    from api.doctor import diagnose
-
-    now = [time.time() + 365 * 86400]
-    (tmp_path / "team").mkdir()
-    scheduler = _scheduler(tmp_path, 0, now)
-    scheduler.forget_workspace("team")
-    scheduler.run_once()
-    assert len(list((tmp_path / ".deleted").iterdir())) == 1
-    Usage = namedtuple("Usage", "total used free")
-    found = diagnose(
-        make_test_settings(backup_dir=str(tmp_path)),
-        memory_limit=lambda: None,
-        disk_usage=lambda path: Usage(100 * 1024**3, 0, 90 * 1024**3),
-        environ={},
-        cpu_count=8,
-    )
-    assert any(f.subject == "BACKUP_DELETED_KEEP_DAYS" for f in found)
 
 
 def test_cli_downloads_are_private(tmp_path: Path) -> None:

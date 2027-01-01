@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from qdrant_client import QdrantClient
 
 import api.extraction as extraction
@@ -297,22 +296,6 @@ def test_what_follows_a_list_is_not_part_of_it() -> None:
 
 
 # ---- S3, backups, MCP, CLI ---------------------------------------------------------------
-
-
-def test_no_secret_setting_reaches_the_backup_copy_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from api.scheduled_backup import _copy_environment
-
-    secrets = [
-        name.upper()
-        for name, field in AppSettings.model_fields.items()
-        if "SecretStr" in str(field.annotation) or isinstance(field.default, SecretStr)
-    ]
-    assert "METRICS_KEY" in secrets and len(secrets) >= 10
-    for name in secrets:
-        monkeypatch.setenv(name, "hidden")
-    assert not set(secrets) & set(_copy_environment())
 
 
 def test_the_mcp_table_says_it_is_data() -> None:

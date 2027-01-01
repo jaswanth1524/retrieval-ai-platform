@@ -1,5 +1,5 @@
-"""Pass 15 ops admin: BACKUP_DIR's backups listed, run, verified and restored over HTTP
-and the CLI, and the consistency report."""
+"""BACKUP_DIR's backups listed, run, verified and restored over HTTP and the CLI, and the
+consistency report."""
 
 from __future__ import annotations
 
