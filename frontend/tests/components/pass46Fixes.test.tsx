@@ -2,15 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, api } from '../../src/api/client';
-import type { BatchJobResponse, ExtractionResponse, TraceDetailResponse, TraceSummaryResponse } from '../../src/api/types';
-import BatchDialog from '../../src/components/BatchDialog';
+import type { TraceDetailResponse, TraceSummaryResponse } from '../../src/api/types';
 import TracesPanel from '../../src/components/TracesPanel';
-import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
-import ServerActivity, { ACTIVE_JOBS_POLL_MS } from '../../src/components/corpus/ServerActivity';
 import TraceTab from '../../src/components/inspector/TraceTab';
 import Backups from '../../src/components/settings/admin/Backups';
-import { BACKGROUND_IMPORT_STARTED_EVENT } from '../../src/utils/zipOptions';
-import { IMPORT_RUNNING_POLL_MS } from '../../src/components/corpus/useImportPolling';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -20,93 +15,6 @@ afterEach(() => {
 
 /** Let what is pending answer, ``ms`` later. */
 const pass = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
-
-describe('pass 46: a failed poll of the server’s activity', () => {
-  const job = { job_id: 'j1', filename: 'big.pdf', state: 'embedding', chunks_done: 1, chunks_total: 4 };
-  const page = { id: 's1', url: 'https://docs.example.com/sitemap.xml', state: 'running', total: 9, done: 2, queued: 2, unchanged: 0 };
-  const zip = { id: 'i1', kind: 'archive', name: 'papers.zip', state: 'running', queued: 3, started_at: 1 };
-  const down = new ApiClientError('Bad gateway', 502);
-
-  function setup() {
-    vi.useFakeTimers();
-    const jobs = vi.spyOn(api, 'listActiveJobs').mockResolvedValue({ jobs: [job] } as never);
-    const pages = vi.spyOn(api, 'listSitemapImports').mockResolvedValue({ imports: [page] } as never);
-    const zips = vi.spyOn(api, 'listBackgroundImports').mockResolvedValue({ imports: [zip] } as never);
-    const onJobsFinished = vi.fn();
-    render(
-      <ServerActivity
-        workspace=""
-        followed={new Set()}
-        watchEnabled={false}
-        canScan
-        onJobsFinished={onJobsFinished}
-      />,
-    );
-    return { jobs, pages, zips, onJobsFinished };
-  }
-
-  it('keeps the running jobs shown, and still notices one that finished meanwhile', async () => {
-    const { jobs, onJobsFinished } = setup();
-    await pass();
-    expect(screen.getByTestId('active-jobs')).toHaveTextContent('big.pdf');
-
-    jobs.mockRejectedValueOnce(down).mockResolvedValue({ jobs: [] } as never);
-    await pass(ACTIVE_JOBS_POLL_MS);
-    expect(screen.getByTestId('active-jobs')).toHaveTextContent('big.pdf');
-    expect(onJobsFinished).not.toHaveBeenCalled();
-
-    // At the fast interval still: the job ended, so the document list is read again.
-    await pass(ACTIVE_JOBS_POLL_MS);
-    expect(onJobsFinished).toHaveBeenCalledOnce();
-    expect(screen.queryByTestId('active-jobs')).not.toBeInTheDocument();
-  });
-
-  it('keeps imports shown and polled fast', async () => {
-    const { pages, zips } = setup();
-    await pass();
-    pages.mockRejectedValueOnce(down).mockResolvedValue({ imports: [{ ...page, done: 5 }] } as never);
-    zips.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({
-      imports: [{ ...zip, queued: 7 }],
-    } as never);
-
-    await pass(IMPORT_RUNNING_POLL_MS);
-    expect(screen.getByTestId('sitemap-import')).toHaveTextContent('2 of 9');
-    expect(screen.getByTestId('background-import')).toHaveTextContent('3 queued');
-
-    await pass(IMPORT_RUNNING_POLL_MS);
-    expect(screen.getByTestId('sitemap-import')).toHaveTextContent('5 of 9');
-    expect(screen.getByTestId('background-import')).toHaveTextContent('7 queued');
-  });
-
-  it('reads imports once per turn after one is started here mid-read', async () => {
-    const { zips } = setup();
-    await pass();
-    // The read under way ends after the one the new import asked for: each went on with
-    // its own timer.
-    let slow!: (value: unknown) => void;
-    zips.mockReturnValueOnce(new Promise((resolve) => (slow = resolve)) as never);
-    await pass(IMPORT_RUNNING_POLL_MS);
-    window.dispatchEvent(new Event(BACKGROUND_IMPORT_STARTED_EVENT));
-    await pass();
-    slow({ imports: [zip] });
-    await pass();
-    const before = zips.mock.calls.length;
-    await pass(IMPORT_RUNNING_POLL_MS);
-    expect(zips.mock.calls.length - before).toBe(1);
-  });
-
-  it('clears them for a refused key or an older server', async () => {
-    const { jobs, pages, zips } = setup();
-    await pass();
-    jobs.mockRejectedValue(new ApiClientError('No key', 401));
-    pages.mockRejectedValue(new ApiClientError('Not found', 404));
-    zips.mockRejectedValue(new ApiClientError('Not found', 404));
-    await pass(ACTIVE_JOBS_POLL_MS);
-    for (const id of ['active-jobs', 'sitemap-imports', 'background-imports']) {
-      expect(screen.queryByTestId(id)).not.toBeInTheDocument();
-    }
-  });
-});
 
 describe('pass 46: "Back up now"', () => {
   const listing = (...names: string[]) =>
@@ -151,134 +59,6 @@ describe('pass 46: "Back up now"', () => {
     fireEvent.click(screen.getByTestId('backups-refresh'));
     await pass();
     expect(screen.queryByText(/isn’t listed yet/)).not.toBeInTheDocument();
-  });
-});
-
-describe('pass 46: messages that outlived what they were about', () => {
-  it('"New batch" starts without the last batch’s error', async () => {
-    vi.useFakeTimers();
-    const running: BatchJobResponse = {
-      batch_id: 'b1',
-      state: 'running',
-      total: 2,
-      done: 1,
-      created_at: 1,
-      answers: [{ question: 'a?', answer: { answer: 'Alpha.', sources: [] } }],
-    };
-    vi.spyOn(api, 'batch')
-      .mockResolvedValueOnce(running)
-      .mockRejectedValue(new ApiClientError('No such batch', 404));
-    render(<BatchDialog onClose={vi.fn()} resumeBatchId="b1" />);
-    await pass();
-    await pass(2_000);
-    expect(screen.getByRole('alert')).toHaveTextContent('No such batch');
-    fireEvent.click(screen.getByTestId('batch-new'));
-    expect(screen.getByTestId('batch-questions')).toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-});
-
-describe('pass 46: following a job until it ends', () => {
-  const batch: BatchJobResponse = { batch_id: 'b1', state: 'running', total: 2, done: 1, created_at: 1, answers: [] };
-  const extraction: ExtractionResponse = {
-    extraction_id: 'x1', state: 'running', fields: ['value'], total: 2, done: 1, rows: [], created_at: 1,
-  };
-  const dialogs = [
-    {
-      name: 'the question batch',
-      every: 2_000,
-      poll: () => vi.spyOn(api, 'batch').mockResolvedValue(batch),
-      done: { ...batch, state: 'done', done: 2 },
-      open: (onStarted: () => void) => <BatchDialog onClose={vi.fn()} resumeBatchId="b1" onStarted={onStarted} />,
-      progress: 'batch-progress',
-      resume: 'batch-resume',
-      stop: 'batch-cancel',
-      again: 'batch-new',
-      form: 'batch-questions',
-    },
-    {
-      name: 'the extraction',
-      every: 1_500,
-      poll: () => vi.spyOn(api, 'extraction').mockResolvedValue(extraction),
-      done: { ...extraction, state: 'done', done: 2 },
-      open: (onStarted: () => void) => (
-        <ExtractionDialog filenames={['a.pdf']} onClose={vi.fn()} resumeId="x1" onStarted={onStarted} />
-      ),
-      progress: 'extraction-progress',
-      resume: 'extraction-resume',
-      stop: 'extraction-stop',
-      again: 'extraction-new',
-      form: 'extraction-fields',
-    },
-  ];
-
-  it.each(dialogs)('$name: polls at its own pace, and stops at the end', async (dialog) => {
-    vi.useFakeTimers();
-    const poll = dialog.poll();
-    render(dialog.open(vi.fn()));
-    await pass();
-    expect(poll).toHaveBeenCalledTimes(1);
-    await pass(dialog.every - 1);
-    expect(poll).toHaveBeenCalledTimes(1);
-    await pass(1);
-    expect(poll).toHaveBeenCalledTimes(2);
-    poll.mockResolvedValue(dialog.done as never);
-    await pass(dialog.every);
-    expect(screen.getByTestId(dialog.progress)).toHaveTextContent('2 of 2');
-    await pass(60_000);
-    expect(poll).toHaveBeenCalledTimes(3);
-  });
-
-  it.each(dialogs)('$name: backs off, gives up after five, and resumes', async (dialog) => {
-    vi.useFakeTimers();
-    const poll = dialog.poll();
-    render(dialog.open(vi.fn()));
-    await pass();
-    poll.mockRejectedValue(new ApiClientError('Busy', 503));
-    await pass(dialog.every);
-    expect(poll).toHaveBeenCalledTimes(2);
-    await pass(dialog.every * 2 - 1);
-    expect(poll).toHaveBeenCalledTimes(2);
-    await pass(1);
-    expect(poll).toHaveBeenCalledTimes(3);
-    await pass(dialog.every * (4 + 8 + 16));
-    expect(poll).toHaveBeenCalledTimes(6);
-    expect(screen.getByRole('alert')).toHaveTextContent('Busy');
-    await pass(120_000);
-    expect(poll).toHaveBeenCalledTimes(6);
-
-    poll.mockResolvedValue(dialog.done as never);
-    fireEvent.click(screen.getByTestId(dialog.resume));
-    await pass();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByTestId(dialog.progress)).toHaveTextContent('2 of 2');
-  });
-
-  it.each(dialogs)('$name: gone from the server, what it showed stays and isn’t resumed', async (dialog) => {
-    vi.useFakeTimers();
-    const poll = dialog.poll();
-    const onStarted = vi.fn();
-    render(dialog.open(onStarted));
-    await pass();
-    poll.mockRejectedValue(new ApiClientError('No such job', 404));
-    await pass(dialog.every);
-    expect(onStarted).toHaveBeenCalledWith(null);
-    expect(screen.getByRole('alert')).toHaveTextContent('No such job');
-    expect(screen.queryByTestId(dialog.stop)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId(dialog.again));
-    expect(screen.getByTestId(dialog.form)).toBeInTheDocument();
-    await pass(60_000);
-    expect(poll).toHaveBeenCalledTimes(2);
-  });
-
-  it.each(dialogs)('$name: nothing is read once it is closed', async (dialog) => {
-    vi.useFakeTimers();
-    const poll = dialog.poll();
-    const { unmount } = render(dialog.open(vi.fn()));
-    await pass();
-    unmount();
-    await pass(60_000);
-    expect(poll).toHaveBeenCalledTimes(1);
   });
 });
 

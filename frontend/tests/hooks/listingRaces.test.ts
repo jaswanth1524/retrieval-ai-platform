@@ -49,7 +49,7 @@ function slowListing(result: Awaited<ReturnType<typeof setup>>) {
   };
 }
 
-describe('pass 46: a change made while the list is being read', () => {
+describe('a change made while the list is being read', () => {
   beforeEach(() => {
     for (const mock of Object.values(api)) mock.mockReset();
   });
@@ -92,7 +92,7 @@ describe('pass 46: a change made while the list is being read', () => {
   });
 });
 
-describe('pass 46: re-indexing every out-of-date document', () => {
+describe('re-indexing every out-of-date document', () => {
   it('names the ones no original is kept of', async () => {
     const pushToast = vi.fn();
     const result = await setup(listing(['a.md', 'b.md']), pushToast);
@@ -120,5 +120,33 @@ describe('pass 46: re-indexing every out-of-date document', () => {
     expect(pushToast.mock.calls.map(([toast]) => [toast.tone, toast.body])).toEqual([
       ['warn', 'The original kept is older than what is indexed: b.md'],
     ]);
+  });
+});
+
+describe('two listings at once', () => {
+  beforeEach(() => {
+    api.listDocuments.mockReset();
+  });
+
+  it('a listing replaced by one that failed has failed too', async () => {
+    const callbacks = {
+      onAuthFailure: vi.fn(() => false),
+      onAuthRestored: vi.fn(),
+      pushToast: vi.fn(),
+      pruneScopes: vi.fn(),
+      removeFromScopes: vi.fn(),
+    };
+    const { result } = renderHook(() => useCorpus(callbacks));
+    let answer!: (value: unknown) => void;
+    api.listDocuments.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    api.listDocuments.mockRejectedValueOnce(new Error('500'));
+
+    await act(async () => {
+      const older = result.current.refreshDocuments();
+      const newer = result.current.refreshDocuments();
+      const outcomes = Promise.allSettled([older, newer]);
+      answer({ filenames: ['a.md'], chunk_counts: {}, tags: {} });
+      expect((await outcomes).map((outcome) => outcome.status)).toEqual(['rejected', 'rejected']);
+    });
   });
 });

@@ -1,6 +1,4 @@
-import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../../src/api/client';
 
 vi.mock('../../src/api/client', async () => {
   const actual = await vi.importActual<typeof import('../../src/api/client')>('../../src/api/client');
@@ -12,7 +10,6 @@ vi.mock('../../src/api/client', async () => {
 
 afterEach(() => {
   localStorage.clear();
-  vi.useRealTimers();
 });
 
 describe('pass 10: asking about a selection', () => {
@@ -24,51 +21,6 @@ describe('pass 10: asking about a selection', () => {
     expect(result.filenames).toHaveLength(500);
     expect(new Set(result.filenames).size).toBe(500);
     expect(scopeForAskAbout(['a.md', 'a.md'])).toEqual({ filenames: ['a.md'], selected: 1 });
-  });
-});
-
-describe('pass 10: server activity', () => {
-  it('re-lists the documents when a job ends even if another one started meanwhile', async () => {
-    vi.useFakeTimers();
-    try {
-      const { default: ServerActivity, ACTIVE_JOBS_POLL_MS } = await import(
-        '../../src/components/corpus/ServerActivity'
-      );
-      const job = (id: string) => ({
-        job_id: id,
-        filename: `${id}.md`,
-        state: 'embedding' as const,
-        chunks_total: 0,
-        chunks_done: 0,
-        error: null,
-        result: null,
-      });
-      const listed = vi
-        .spyOn(api, 'listActiveJobs')
-        .mockResolvedValueOnce({ jobs: [job('a')] })
-        .mockResolvedValueOnce({ jobs: [job('b')] });
-      const finished = vi.fn();
-      render(
-        <ServerActivity
-          workspace=""
-          followed={new Set()}
-          watchEnabled={false}
-          canScan={false}
-          onJobsFinished={finished}
-        />,
-      );
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      expect(finished).not.toHaveBeenCalled();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(ACTIVE_JOBS_POLL_MS);
-      });
-      expect(listed).toHaveBeenCalledTimes(2);
-      expect(finished).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

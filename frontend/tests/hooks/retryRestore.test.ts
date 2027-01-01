@@ -31,7 +31,7 @@ function setup() {
 
 const done = { job_id: 'j', filename: 'a.pdf', state: 'done', chunks_total: 1, chunks_done: 1, error: null, result: null };
 
-describe('pass 27: retrying a failed restore or refresh', () => {
+describe('retrying a failed restore or refresh', () => {
   beforeEach(() => {
     for (const mock of Object.values(api)) mock.mockReset();
     api.listDocuments.mockResolvedValue({ filenames: ['a.pdf'] });

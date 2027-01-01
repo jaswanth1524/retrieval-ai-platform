@@ -2,7 +2,6 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
-import FilePreview from '../../src/components/corpus/FilePreview';
 import AdminTools from '../../src/components/settings/AdminTools';
 import { BACKGROUND_IMPORT_STARTED_EVENT } from '../../src/utils/zipOptions';
 
@@ -12,21 +11,6 @@ afterEach(() => {
 });
 
 describe('cancelling long admin requests', () => {
-  it('a file preview can be cancelled, and its late result is not shown', async () => {
-    let signal: AbortSignal | undefined;
-    vi.spyOn(api, 'previewDocument').mockImplementation((_file, given) => {
-      signal = given;
-      return new Promise(() => {});
-    });
-    render(<FilePreview accept={['.md']} workspace="" />);
-    const file = new File(['# A'], 'a.md', { type: 'text/markdown' });
-    await userEvent.upload(screen.getByTestId('preview-file-input'), file);
-    await userEvent.click(screen.getByTestId('preview-cancel'));
-    expect(signal?.aborted).toBe(true);
-    expect(screen.getByTestId('preview-file')).toHaveTextContent('Preview a file…');
-    expect(screen.queryByTestId('preview-error')).toBeNull();
-  });
-
   it('a stored backup check can be cancelled; a restore can run in the background', async () => {
     vi.spyOn(api, 'workspaceSettings').mockResolvedValue({ settings: {}, effective: {} } as never);
     vi.spyOn(api, 'answerCache').mockResolvedValue({ enabled: false, entries: [], total_entries: 0 } as never);

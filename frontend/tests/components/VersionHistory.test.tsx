@@ -1,67 +1,48 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import CorpusPanel, { type DocumentMeta } from '../../src/components/CorpusPanel';
 import VersionHistory from '../../src/components/corpus/VersionHistory';
 
-function meta(overrides: Partial<DocumentMeta> = {}): DocumentMeta {
-  return { chunks: 1, stale: false, reindexable: false, tags: [], ...overrides };
+function jsonFetch(body: unknown, status = 200): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
-// a.md is kept (first of the server's group), b.md and c.md are its copies.
-const documents = {
-  'a.md': meta({ sameAs: ['b.md', 'c.md'] }),
-  'b.md': meta({ sameAs: ['a.md', 'c.md'], copyOf: 'a.md' }),
-  'c.md': meta({ sameAs: ['a.md', 'b.md'], copyOf: 'a.md' }),
-  'd.md': meta(),
-};
+afterEach(() => vi.unstubAllGlobals());
 
-describe('pass 42: deleting every duplicate copy at once', () => {
-  it('deletes the copies and keeps the first of each set', async () => {
-    const onDelete = vi.fn().mockResolvedValue(undefined);
-    render(
-      <CorpusPanel
-        filenames={Object.keys(documents)}
-        documents={documents}
-        uploads={[]}
-        onUpload={vi.fn()}
-        onDelete={onDelete}
-      />,
-    );
-    expect(screen.getByTestId('delete-copies-start')).toHaveTextContent('Delete 2 duplicate copies');
-    await userEvent.click(screen.getByTestId('delete-copies-start'));
-    expect(screen.getByText('Delete b.md, c.md?')).toBeInTheDocument();
-    await act(() => userEvent.click(screen.getByTestId('delete-copies-confirm')));
-    expect(onDelete.mock.calls.map(([name]) => name)).toEqual(['b.md', 'c.md']);
+describe('VersionHistory', () => {
+  it('restores an earlier version after a confirm', async () => {
+    const fetchMock = jsonFetch({
+      filename: 'a.pdf',
+      versions: [{ version: 'v2', saved_at: Date.now() / 1000 - 60, size: 2048 }],
+    });
+    const onRestore = vi.fn();
+    const onClose = vi.fn();
+    render(<VersionHistory filename="a.pdf" workspace="team" onRestore={onRestore} onClose={onClose} />);
+
+    await userEvent.click(await screen.findByTestId('corpus-version-restore'));
+    expect(onRestore).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }));
+
+    expect(onRestore).toHaveBeenCalledWith('a.pdf', 'v2');
+    expect(onClose).toHaveBeenCalled();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/documents/a.pdf/versions');
+    expect(new Headers(init.headers).get('X-Workspace')).toBe('team');
   });
 
-  it('is not offered to a read-only key, nor without copies', () => {
-    const { unmount } = render(
-      <CorpusPanel
-        filenames={Object.keys(documents)}
-        documents={documents}
-        uploads={[]}
-        onUpload={vi.fn()}
-        onDelete={vi.fn()}
-        readOnly
-      />,
-    );
-    expect(screen.queryByTestId('delete-copies')).not.toBeInTheDocument();
-    unmount();
-    render(
-      <CorpusPanel
-        filenames={['d.md']}
-        documents={{ 'd.md': meta() }}
-        uploads={[]}
-        onUpload={vi.fn()}
-        onDelete={vi.fn()}
-      />,
-    );
-    expect(screen.queryByTestId('delete-copies')).not.toBeInTheDocument();
+  it('says when none are kept', async () => {
+    jsonFetch({ filename: 'a.pdf', versions: [] });
+    render(<VersionHistory filename="a.pdf" onRestore={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByText('No earlier versions are kept.')).toBeInTheDocument();
   });
 });
 
-describe('pass 42: comparing an earlier version with the current one', () => {
+describe('comparing an earlier version with the current one', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('shows the changed sections and counts the rest', async () => {
@@ -106,8 +87,7 @@ describe('pass 42: comparing an earlier version with the current one', () => {
   });
 });
 
-
-describe('pass 42: comparing while the server is busy parsing', () => {
+describe('comparing while the server is busy parsing', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();

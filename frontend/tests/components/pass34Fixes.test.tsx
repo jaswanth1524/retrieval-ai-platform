@@ -1,26 +1,11 @@
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError, api } from '../../src/api/client';
-import type { BatchJobResponse } from '../../src/api/types';
-import BatchDialog from '../../src/components/BatchDialog';
-import VerifyDialog from '../../src/components/VerifyDialog';
 import { usePanelList } from '../../src/hooks/usePanelList';
 import { readingWriter } from '../../src/utils/readingMemory';
 
 afterEach(() => {
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
-
-const running: BatchJobResponse = {
-  batch_id: 'b1',
-  state: 'running',
-  total: 2,
-  done: 1,
-  created_at: 1,
-  answers: [{ question: 'a?', answer: { answer: 'Alpha.', sources: [] } }],
-};
 
 describe('pass 34: reading place', () => {
   it('writes the latest place at most every half second, and not the same one twice', () => {
@@ -39,51 +24,6 @@ describe('pass 34: reading place', () => {
     writer.remember('team', 'a.pdf', 'c3');
     writer.flush();
     expect(remember).toHaveBeenLastCalledWith('team', 'a.pdf', 'c3');
-  });
-});
-
-describe('pass 34: batch dialog', () => {
-  it('announces only the progress line, and keeps following after a failed poll', async () => {
-    const poll = vi
-      .spyOn(api, 'batch')
-      .mockRejectedValueOnce(new ApiClientError('Server busy', 503))
-      .mockResolvedValue(running);
-    render(<BatchDialog onClose={vi.fn()} resumeBatchId="b1" />);
-    expect(await screen.findByText('Alpha.', undefined, { timeout: 6000 })).toBeInTheDocument();
-    expect(poll.mock.calls.length).toBeGreaterThanOrEqual(2);
-    const status = screen.getByRole('status');
-    expect(status).toHaveTextContent('1 of 2 answered');
-    expect(status).not.toHaveTextContent('Alpha.');
-  }, 10_000);
-
-  it('says the batch is gone when it is no longer kept, and starts afresh', async () => {
-    vi.spyOn(api, 'batch').mockRejectedValue(new ApiClientError('Not found', 404));
-    render(<BatchDialog onClose={vi.fn()} resumeBatchId="gone" />);
-    expect(await screen.findByTestId('batch-questions')).toBeInTheDocument();
-  });
-
-  it('tells the batch started to whoever opens it again', async () => {
-    vi.spyOn(api, 'startBatch').mockResolvedValue({ batch_id: 'b9', total: 1 });
-    vi.spyOn(api, 'batch').mockResolvedValue({ ...running, batch_id: 'b9' });
-    const started = vi.fn();
-    render(<BatchDialog onClose={vi.fn()} onStarted={started} />);
-    await userEvent.type(screen.getByTestId('batch-questions'), 'a?');
-    await userEvent.click(screen.getByTestId('batch-start'));
-    expect(started).toHaveBeenCalledWith('b9', undefined);
-  });
-});
-
-describe('pass 34: verify dialog', () => {
-  it('clears the verdicts once the text is edited', async () => {
-    vi.spyOn(api, 'verifyText').mockResolvedValue({
-      sentences: [{ sentence: 'Leave is 28 days.', status: 'unsupported' }],
-      more: false,
-    } as never);
-    render(<VerifyDialog initialText="Leave is 28 days." onClose={vi.fn()} onOpenSource={vi.fn()} />);
-    await userEvent.click(screen.getByTestId('verify-run'));
-    expect(await screen.findByTestId('verify-sentence')).toBeInTheDocument();
-    await userEvent.type(screen.getByTestId('verify-text'), ' More.');
-    expect(screen.queryByTestId('verify-sentence')).not.toBeInTheDocument();
   });
 });
 

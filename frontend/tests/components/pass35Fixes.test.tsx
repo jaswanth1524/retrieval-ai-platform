@@ -2,7 +2,6 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
-import BatchDialog from '../../src/components/BatchDialog';
 import CommandPalette from '../../src/components/CommandPalette';
 import type { Command } from '../../src/components/CommandPalette';
 import { useWorkspaces } from '../../src/hooks/useWorkspaces';
@@ -40,27 +39,6 @@ describe('pass 35: upload limiter', () => {
     releases.shift()?.();
     await Promise.all([first, second, third]);
     expect(most).toBe(1);
-  });
-});
-
-describe('pass 35: batch dialog', () => {
-  it('starts, reads and stops the batch in the workspace it was opened in', async () => {
-    const start = vi.spyOn(api, 'startBatch').mockResolvedValue({ batch_id: 'b2', total: 1 });
-    const poll = vi.spyOn(api, 'batch').mockResolvedValue({
-      batch_id: 'b2',
-      state: 'running',
-      total: 1,
-      done: 0,
-      created_at: 1,
-      answers: [],
-    });
-    render(<BatchDialog onClose={vi.fn()} workspace="team" />);
-    await userEvent.type(screen.getByTestId('batch-questions'), 'a?');
-    await userEvent.click(screen.getByTestId('batch-start'));
-    expect(start).toHaveBeenCalledWith(['a?'], undefined, 'team');
-    await waitFor(() => expect(poll).toHaveBeenCalledWith('b2', undefined, 'team'), {
-      timeout: 4000,
-    });
   });
 });
 

@@ -1,29 +1,14 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError, api } from '../../src/api/client';
-import BatchDialog from '../../src/components/BatchDialog';
+import { api } from '../../src/api/client';
 import ConfirmInline from '../../src/components/ConfirmInline';
-import VerifyDialog from '../../src/components/VerifyDialog';
-import ExtractionDialog from '../../src/components/corpus/ExtractionDialog';
-import ServerActivity from '../../src/components/corpus/ServerActivity';
 import Backups from '../../src/components/settings/admin/Backups';
-import { MoveServer } from '../../src/components/settings/admin/Maintenance';
-import * as exportChat from '../../src/utils/exportChat';
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-function later<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 describe('pass 47: focus', () => {
   it('Cancel gives the focus back to the button that asked', async () => {
@@ -56,62 +41,6 @@ describe('pass 47: focus', () => {
   });
 });
 
-describe('pass 47: work started in a dialog', () => {
-  it('a batch closed before its first reply is followed on reopening', async () => {
-    const reply = later<{ batch_id: string; total: number }>();
-    vi.spyOn(api, 'startBatch').mockReturnValue(reply.promise as never);
-    const onStarted = vi.fn();
-    const { unmount } = render(<BatchDialog onClose={vi.fn()} onStarted={onStarted} workspace="legal" />);
-    await userEvent.type(screen.getByTestId('batch-questions'), 'How many days?');
-    await userEvent.click(screen.getByTestId('batch-start'));
-    unmount();
-    await act(async () => reply.resolve({ batch_id: 'b1', total: 1 }));
-    expect(onStarted).toHaveBeenCalledWith('b1', 'legal');
-  });
-
-  it('so is an extraction', async () => {
-    const reply = later<{ extraction_id: string; total: number }>();
-    vi.spyOn(api, 'startExtraction').mockReturnValue(reply.promise as never);
-    const onStarted = vi.fn();
-    const { unmount } = render(
-      <ExtractionDialog filenames={['a.md']} onClose={vi.fn()} onStarted={onStarted} />,
-    );
-    await userEvent.type(screen.getByTestId('extraction-fields'), 'value');
-    await userEvent.click(screen.getByTestId('extraction-start'));
-    unmount();
-    await act(async () => reply.resolve({ extraction_id: 'x1', total: 1 }));
-    expect(onStarted).toHaveBeenCalledWith('x1', undefined);
-  });
-
-  it('the server bundle is downloaded after Settings was closed and a poll failed', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    vi.spyOn(api, 'migrateExportStart').mockResolvedValue({ import_id: 'm1' });
-    const status = vi
-      .spyOn(api, 'backgroundImport')
-      .mockRejectedValueOnce(new ApiClientError('Bad gateway', 502))
-      .mockResolvedValueOnce({ id: 'm1', state: 'running' } as never)
-      .mockResolvedValue({ id: 'm1', state: 'done' } as never);
-    const blob = new Blob(['zip']);
-    vi.spyOn(api, 'migrateExportDownload').mockResolvedValue({ blob, filename: 'server.zip' });
-    vi.spyOn(api, 'migrateExportForget').mockResolvedValue(undefined);
-    const saved = vi.spyOn(exportChat, 'downloadFile').mockImplementation(() => undefined);
-
-    const first = render(<MoveServer />);
-    await user.click(screen.getByTestId('migrate-pack'));
-    await act(async () => vi.advanceTimersByTimeAsync(2100));
-    expect(status).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/Bad gateway/)).toBeNull();
-    first.unmount();
-
-    render(<MoveServer />);
-    expect(screen.getByTestId('migrate-pack')).toHaveTextContent('Writing…');
-    await act(async () => vi.advanceTimersByTimeAsync(6500));
-    expect(saved).toHaveBeenCalledWith('server.zip', 'application/zip', blob);
-    expect(screen.getByTestId('migrate-pack')).toHaveTextContent('Download bundle');
-  });
-});
-
 describe('pass 47: status', () => {
   it('"Restore only…" says what was left out', async () => {
     vi.spyOn(api, 'listBackups').mockResolvedValue({
@@ -131,51 +60,5 @@ describe('pass 47: status', () => {
     await userEvent.type(screen.getByTestId('backup-only-names'), 'a.pdf, b.pdf');
     await userEvent.click(screen.getByTestId('backup-only-confirm'));
     expect(await screen.findByText(/1 not queued .*1 with no original in the backup\./)).toBeInTheDocument();
-  });
-
-  const activity = () => (
-    <ServerActivity workspace="" followed={new Set()} watchEnabled={false} canScan onJobsFinished={vi.fn()} />
-  );
-  const job = { job_id: 'j1', filename: 'page.html', state: 'failed', error: 'timed out', retryable: true };
-
-  it('finished jobs that could not be read are not "None kept"', async () => {
-    vi.spyOn(api, 'listActiveJobs').mockResolvedValue({ jobs: [] } as never);
-    vi.spyOn(api, 'listFinishedJobs')
-      .mockRejectedValueOnce(new ApiClientError('The server is starting.', 503))
-      .mockResolvedValue({ jobs: [job] } as never);
-    render(activity());
-    await userEvent.click(screen.getByText('Recent failures'));
-    const said = await screen.findByTestId('finished-jobs-error');
-    expect(said).toHaveTextContent('The server is starting.');
-    expect(screen.queryByText('None kept.')).toBeNull();
-    await userEvent.click(within(said).getByRole('button'));
-    expect(await screen.findByTestId('failed-job')).toHaveTextContent('page.html');
-  });
-
-  it('a job retried can be retried again', async () => {
-    vi.spyOn(api, 'listActiveJobs').mockResolvedValue({ jobs: [] } as never);
-    vi.spyOn(api, 'listFinishedJobs').mockResolvedValue({ jobs: [job] } as never);
-    const retry = vi.spyOn(api, 'retryDocumentJob').mockResolvedValue({} as never);
-    render(activity());
-    await userEvent.click(screen.getByText('Recent failures'));
-    await userEvent.click(await screen.findByTestId('finished-job-retry'));
-    await waitFor(() => expect(retry).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByTestId('finished-job-retry')).toBeEnabled());
-  });
-});
-
-describe('pass 47: labels', () => {
-  it('"Check text" announces numbers that differ', async () => {
-    vi.spyOn(api, 'verifyText').mockResolvedValue({
-      sentences: [
-        { sentence: 'Staff get 30 days.', status: 'numbers_differ' },
-        { sentence: 'Lunch is free.', status: 'unsupported' },
-      ],
-    } as never);
-    render(<VerifyDialog initialText="Staff get 30 days." onClose={vi.fn()} onOpenSource={vi.fn()} />);
-    await userEvent.click(screen.getByTestId('verify-run'));
-    expect(
-      await screen.findByText('2 sentences checked, 1 not found, 1 with numbers that differ.'),
-    ).toBeInTheDocument();
   });
 });

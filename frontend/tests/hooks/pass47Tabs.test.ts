@@ -2,7 +2,6 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatTurn } from '../../src/components/ChatMessage';
 import { type ChatStorageV2, type Conversation, mergeConversations } from '../../src/hooks/chatPersistence';
-import { useCorpus } from '../../src/hooks/useCorpus';
 import { useScopePresets } from '../../src/hooks/useScopePresets';
 import { SCOPE_PRESETS_STORAGE_KEY, readScopePresets, writeScopePresets } from '../../src/utils/scopePresets';
 
@@ -37,7 +36,6 @@ const storage = (conversation: Conversation): ChatStorageV2 => ({
 describe('pass 47: two tabs', () => {
   beforeEach(() => {
     localStorage.clear();
-    api.listDocuments.mockReset();
   });
 
   it("puts back the turns this tab's shortened copy dropped, from another tab's full one", () => {
@@ -66,27 +64,5 @@ describe('pass 47: two tabs', () => {
 
     expect(readScopePresets('').map((preset) => preset.name)).toEqual(['Mine', 'Theirs']);
     expect(result.current.presets).toHaveLength(2);
-  });
-
-  it('a listing replaced by one that failed has failed too', async () => {
-    const callbacks = {
-      onAuthFailure: vi.fn(() => false),
-      onAuthRestored: vi.fn(),
-      pushToast: vi.fn(),
-      pruneScopes: vi.fn(),
-      removeFromScopes: vi.fn(),
-    };
-    const { result } = renderHook(() => useCorpus(callbacks));
-    let answer!: (value: unknown) => void;
-    api.listDocuments.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    api.listDocuments.mockRejectedValueOnce(new Error('500'));
-
-    await act(async () => {
-      const older = result.current.refreshDocuments();
-      const newer = result.current.refreshDocuments();
-      const outcomes = Promise.allSettled([older, newer]);
-      answer({ filenames: ['a.md'], chunk_counts: {}, tags: {} });
-      expect((await outcomes).map((outcome) => outcome.status)).toEqual(['rejected', 'rejected']);
-    });
   });
 });

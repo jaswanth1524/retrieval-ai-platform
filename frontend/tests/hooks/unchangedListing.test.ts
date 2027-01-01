@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../src/api/client';
+import type { DocumentMeta } from '../../src/components/corpus/types';
+import { keepUnchanged } from '../../src/hooks/useCorpus';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,5 +30,25 @@ describe('the corpus listing', () => {
     expect((await api.listDocuments(undefined, ''))?.filenames).toEqual(['a.md']);
     expect(seen).toEqual([null, null, '"v1"', null]);
     fetchMock.mockRestore();
+  });
+});
+
+const meta = (chunks: number, tags: string[] = []): DocumentMeta => ({
+  chunks,
+  stale: false,
+  reindexable: false,
+  tags,
+});
+
+describe('a listing that says the same', () => {
+  it('an unchanged listing keeps its objects, and a changed record only that one', () => {
+    const prev = { 'a.md': meta(3, ['hr']), 'b.md': meta(5) };
+    expect(keepUnchanged(prev, { 'a.md': meta(3, ['hr']), 'b.md': meta(5) })).toBe(prev);
+
+    const next = keepUnchanged(prev, { 'a.md': meta(3, ['hr']), 'b.md': meta(6) });
+    expect(next).not.toBe(prev);
+    expect(next['a.md']).toBe(prev['a.md']);
+    expect(next['b.md'].chunks).toBe(6);
+    expect(keepUnchanged(prev, { 'a.md': meta(3, ['hr']) })).not.toBe(prev);
   });
 });

@@ -1,22 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PublicConfigResponse } from '../../src/api/types';
 import ServerNotices from '../../src/components/ServerNotices';
 import SettingsModal from '../../src/components/SettingsModal';
 import TracesPanel from '../../src/components/TracesPanel';
 import UnansweredPanel from '../../src/components/UnansweredPanel';
-import VersionHistory from '../../src/components/corpus/VersionHistory';
 import { EMPTY_OVERRIDES } from '../../src/utils/overrides';
-
-function jsonFetch(body: unknown, status = 200): ReturnType<typeof vi.fn> {
-  const fetchMock = vi.fn(
-    async () =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
-  );
-  vi.stubGlobal('fetch', fetchMock);
-  return fetchMock;
-}
 
 function makeConfig(overrides: Partial<PublicConfigResponse> = {}): PublicConfigResponse {
   return {
@@ -46,8 +36,6 @@ function makeConfig(overrides: Partial<PublicConfigResponse> = {}): PublicConfig
     ...overrides,
   };
 }
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe('UnansweredPanel', () => {
   it('lists what the documents did not answer, with ways to follow each up', async () => {
@@ -130,34 +118,6 @@ describe('UnansweredPanel', () => {
       <UnansweredPanel questions={null} error="Forbidden" onAsk={vi.fn()} onSearch={vi.fn()} onSelectTrace={vi.fn()} />,
     );
     expect(screen.getByRole('alert')).toHaveTextContent('Forbidden');
-  });
-});
-
-describe('VersionHistory', () => {
-  it('restores an earlier version after a confirm', async () => {
-    const fetchMock = jsonFetch({
-      filename: 'a.pdf',
-      versions: [{ version: 'v2', saved_at: Date.now() / 1000 - 60, size: 2048 }],
-    });
-    const onRestore = vi.fn();
-    const onClose = vi.fn();
-    render(<VersionHistory filename="a.pdf" workspace="team" onRestore={onRestore} onClose={onClose} />);
-
-    await userEvent.click(await screen.findByTestId('corpus-version-restore'));
-    expect(onRestore).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Restore' }));
-
-    expect(onRestore).toHaveBeenCalledWith('a.pdf', 'v2');
-    expect(onClose).toHaveBeenCalled();
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain('/documents/a.pdf/versions');
-    expect(new Headers(init.headers).get('X-Workspace')).toBe('team');
-  });
-
-  it('says when none are kept', async () => {
-    jsonFetch({ filename: 'a.pdf', versions: [] });
-    render(<VersionHistory filename="a.pdf" onRestore={vi.fn()} onClose={vi.fn()} />);
-    expect(await screen.findByText('No earlier versions are kept.')).toBeInTheDocument();
   });
 });
 
