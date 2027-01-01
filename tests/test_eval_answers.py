@@ -1,4 +1,4 @@
-"""Pass 18: recorded answer evals, excluded values, chains, summaries, calibration."""
+"""Answer evals: scoring, excluded values, chains, summaries and what a run's file says."""
 
 from __future__ import annotations
 
@@ -21,10 +21,96 @@ from eval.harness import (
 )
 from eval.replay import RecordingGenerator, ReplayGenerator, ReplayMissError, answer_regressions
 from tests.helpers.eval_runs import Collab
-from tests.test_eval_harness import (
-    ScriptedGenerator,
-    make_settings,
-)
+from tests.test_eval_harness import ScriptedGenerator, make_settings
+
+
+def test_a_dataset_row_can_be_asked_within_a_scope() -> None:
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from eval.harness import Collaborators, load_retrieval_dataset, run_retrieval_eval
+    from tests.test_eval_harness import (
+        FakeEmbeddingProvider,
+        FakeRepository,
+        FakeReranker,
+        _point,
+        make_settings,
+    )
+
+    seen: list[object] = []
+
+    class Recording(FakeRepository):
+        def hybrid_search(self, settings, query_embedding, filenames=None, tags=None, **_):  # type: ignore[no-untyped-def]
+            seen.append((filenames, tags))
+            return super().hybrid_search(settings, query_embedding, filenames, tags)
+
+    class FakeCollaborators(Collaborators):
+        def __init__(self) -> None:
+            self.settings = make_settings()
+            self.repository = Recording([_point("c1", "a.md")])
+            self.embedding_provider = FakeEmbeddingProvider()
+            self.reranker = FakeReranker(["c1"])
+            self.generator = None  # type: ignore[assignment]
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "d.jsonl"
+        path.write_text(
+            '{"question": "q", "relevant_filenames": ["a.md"], "filenames": ["a.md"]}\n',
+            encoding="utf-8",
+        )
+        examples = load_retrieval_dataset(path)
+    run_retrieval_eval(examples, FakeCollaborators(), ks=(1,))
+    assert seen and seen[0][0] == ["a.md"]
+
+
+def test_answers_are_scored_on_whether_they_cite_the_right_passages() -> None:
+    from eval.answer_eval import AnswerRow, answer_metrics
+    from eval.harness import RetrievalExample
+
+    example = RetrievalExample(
+        question="q",
+        reference=None,
+        relevant_filenames=frozenset({"a.md"}),
+        relevant_chunk_ids=frozenset({"c1"}),
+    )
+    row = AnswerRow("q", "a", [], None, cited_filenames=["a.md"], cited_chunk_ids=["c1", "c2"])
+    metrics = answer_metrics([example], [row])
+    assert metrics["cited_chunk_precision"] == 0.5
+    # A passage label resolved to its chunk counts too.
+    passage_only = RetrievalExample("q", None, frozenset({"a.md"}), frozenset())
+    resolved = answer_metrics([passage_only], [row], {0: frozenset({"c2"})})
+    assert resolved["cited_chunk_precision"] == 0.5
+    assert "cited_chunk_precision" not in answer_metrics([passage_only], [row])
+
+
+def test_answer_rows_say_when_an_answer_was_cut_and_what_it_cost() -> None:
+    from eval.answer_eval import AnswerRow, answer_metrics
+    from eval.harness import RetrievalExample
+
+    rows = [
+        AnswerRow("q1", "a", [""], None, truncated=True, usage=(100, 20), cost_usd=0.001),
+        AnswerRow("q2", "a", [""], None, prompt_cut=True, top_rerank_score=0.42),
+    ]
+    examples = [RetrievalExample(q, None, frozenset(), frozenset()) for q in ("q1", "q2")]
+    metrics = answer_metrics(examples, rows)
+    assert metrics["truncated_rate"] == 0.5 and metrics["prompt_cut_rate"] == 0.5
+    back = [AnswerRow.from_dict(row.to_dict()) for row in rows]
+    assert back[0].usage == (100, 20) and back[0].cost_usd == 0.001 and back[0].truncated
+    assert back[1].prompt_cut and back[1].top_rerank_score == 0.42
+
+
+def test_an_answer_run_file_carries_its_settings_and_scores(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    from eval.compare import load_run
+
+    rows = [{"question": "q", "answer": "a", "contexts": [""], "answer_status": "answered"}]
+    new = tmp_path / "new.json"
+    new.write_text(json.dumps({"fingerprint": {}, "metrics": {}, "examples": rows}))
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(rows))
+    assert load_run(new).kind == "answer" and load_run(old).kind == "answer"
+    assert load_run(new).data == load_run(old).data
 
 
 def _example(question: str, **fields: Any) -> RetrievalExample:
@@ -229,3 +315,51 @@ def test_a_prompt_with_other_passages_gets_the_reply_for_the_same_question(tmp_p
     assert replay.loose_hits == 1
     with pytest.raises(ReplayMissError):
         replay.complete(prompt("x", question="Parental leave?"), make_settings())  # type: ignore[arg-type]
+
+
+def test_an_unanswerable_question_scoped_to_nothing_counts_as_refused() -> None:
+    from eval.answer_eval import AnswerRow, answer_metrics
+    from eval.harness import RetrievalExample
+
+    examples = [
+        RetrievalExample(q, None, frozenset(), frozenset(), expect_no_context=True)
+        for q in ("q1", "q2")
+    ]
+    rows = [
+        AnswerRow("q1", "a", [], None, answer_status="empty_scope"),
+        AnswerRow("q2", "a", [], None, answer_status="answered"),
+    ]
+    assert answer_metrics(examples, rows)["refused_unanswerable_rate"] == 0.5
+
+
+def test_errored_rows_dont_count_towards_the_answer_quality_means() -> None:
+    from eval.answer_eval import AnswerRow, answer_metrics
+    from eval.harness import RetrievalExample
+
+    examples = [RetrievalExample(q, None, frozenset(), frozenset()) for q in ("q1", "q2")]
+    rows = [
+        AnswerRow("q1", "a", [], None, answer_status="answered", unsupported_claims=2),
+        AnswerRow("q2", "", [], None, answer_status="error", error="provider down"),
+    ]
+    metrics = answer_metrics(examples, rows)
+    assert metrics["unsupported_claims_mean"] == 2.0
+    assert metrics["error_rate"] == 0.5
+
+
+def test_answer_metrics_are_reported_per_kind_of_question() -> None:
+    from eval.answer_eval import AnswerRow, metrics_by_category, question_category
+    from eval.harness import RetrievalExample
+
+    examples = [
+        RetrievalExample("q1", None, frozenset({"a.md"}), frozenset()),
+        RetrievalExample("q2", None, frozenset(), frozenset(), expect_no_context=True),
+    ]
+    rows = [
+        AnswerRow("q1", "a", ["a.md"], None, answer_status="answered"),
+        AnswerRow("q2", "no", [], None, answer_status="no_context"),
+    ]
+    assert [question_category(e) for e in examples] == ["single", "unanswerable"]
+    by_category = metrics_by_category(examples, rows)
+    assert by_category["single"]["answered_rate"] == 1.0
+    assert by_category["unanswerable"]["refused_unanswerable_rate"] == 1.0
+    assert metrics_by_category(examples[:1], rows[:1]) == {}

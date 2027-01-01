@@ -1,21 +1,22 @@
-"""Pass 24: a loose replay hit's citations follow its passages when they reorder."""
+"""Recorded replies replayed: citations that follow their passages."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
-from eval.replay import (
-    RecordingGenerator,
-    ReplayGenerator,
-    renumber_citations,
-    source_fingerprints,
-)
+import pytest
+
+from eval.replay import RecordingGenerator, ReplayGenerator, renumber_citations, source_fingerprints
+from tests.test_eval_harness import ScriptedGenerator, make_settings
 
 CURRENT = (
     "[{n}] filename=travel_policy.md; page=1; section=Per diem\n"
     "The daily meal allowance abroad is sixty euros."
 )
+
+
 ARCHIVED = (
     "[{n}] filename=travel_policy_2019_archived.md; page=1; section=Per diem\n"
     "The 2019 daily meal allowance abroad was forty-five euros."
@@ -83,3 +84,15 @@ def test_lists_are_renumbered_and_a_passage_gone_keeps_its_number() -> None:
     )
     assert renumber_citations("x [1]", recorded, {1: "a"}) is None
     assert renumber_citations("x [1] [3]", recorded, {2: "a"}) == "x [2] [3]"
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x0c"])
+def test_a_recorded_reply_with_a_line_separator_replays(tmp_path: Path, separator: str) -> None:
+    # splitlines() cut the JSON in two there: the whole recording was unreadable.
+    path = tmp_path / "replies.jsonl"
+    reply = f"One line{separator}and another [1]."
+    ask: Any = [{"role": "user", "content": "q"}]
+    settings = make_settings()
+    recorder = RecordingGenerator(ScriptedGenerator(reply), path)
+    assert recorder.complete(ask, settings) == reply
+    assert ReplayGenerator(path).complete(ask, settings) == reply

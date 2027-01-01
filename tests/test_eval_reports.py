@@ -1,14 +1,18 @@
-"""CLI profiles, shell completion and Markdown answers; eval run diffs and reports."""
+"""Eval runs compared and reported."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from eval.compare import diff_runs, format_diff, load_run, ragas_scores, render_report
+from eval.compare import Run, diff_runs, format_diff, load_run, ragas_scores, render_report
+from eval.harness import RetrievalExample, run_answer_eval
 from eval.harness import main as harness_main
+from tests.helpers.eval_runs import Collab
+from tests.test_eval_harness import ScriptedGenerator
 
 
 def _retrieval(path: Path, scores: dict[str, float], aggregate: float) -> Path:
@@ -144,3 +148,59 @@ def test_per_format_metrics_are_reported_and_diffed(tmp_path: Path) -> None:
     assert "  .pdf filename hit@1: 1.000 → 0.500 (-0.500)" in format_diff(diff)
     page = render_report(load_run(after), title="t")
     assert "<h2>By format</h2>" in page and "<td>.docx</td>" in page
+
+
+def _diff(before: str, after: str, **flags: Any) -> tuple[int, int]:
+    def one(status: str) -> Run:
+        error = {"error": "timeout"} if status == "error" else {}
+        row = {"question": "q", "answer": "", "answer_status": status, **error, **flags}
+        return Run("answer", [row])
+
+    diff = diff_runs(one(before), one(after))
+    return len(diff.regressed), len(diff.improved)
+
+
+def test_inventing_an_answer_is_a_regression_on_an_unanswerable_question() -> None:
+    unanswerable = {"expect_no_context": True}
+    assert _diff("no_context", "answered", **unanswerable) == (1, 0)
+    assert _diff("answered", "insufficient_context", **unanswerable) == (0, 1)
+    assert _diff("no_context", "empty_scope", **unanswerable) == (0, 0)
+    assert _diff("no_context", "error", **unanswerable) == (1, 0)
+    # Uncited: it answered, only without saying from what.
+    assert _diff("no_context", "uncited", **unanswerable) == (1, 0)
+
+
+@pytest.mark.parametrize("flags", [{}, {"expect_no_context": False}, {"labelled": False}])
+def test_refusing_is_a_regression_on_any_other_question(flags: dict[str, bool]) -> None:
+    # {}: a run from before rows carried it. labelled False only means no file is named.
+    assert _diff("no_context", "answered", **flags) == (0, 1)
+    assert _diff("answered", "no_context", **flags) == (1, 0)
+
+
+def test_one_run_that_marks_the_question_is_enough() -> None:
+    old = Run("answer", [{"question": "q", "answer": "", "answer_status": "no_context"}])
+    new = Run(
+        "answer",
+        [{"question": "q", "answer": "a", "answer_status": "answered", "expect_no_context": True}],
+    )
+    assert len(diff_runs(old, new).regressed) == 1
+
+
+def _example(question: str, relevant: tuple[str, ...] = (), **fields: Any) -> RetrievalExample:
+    return RetrievalExample(question, None, frozenset(relevant), frozenset(), **fields)
+
+
+def _answer_run(tmp_path: Path, name: str, reply: str) -> Path:
+    examples = [
+        *(_example(f"q{n}?", ("a.md",), answer_contains=("c1",)) for n in range(4)),
+        _example("unknown?", expect_no_context=True),
+    ]
+    path = tmp_path / name
+    assert run_answer_eval(examples, Collab(ScriptedGenerator(reply)), path) == 0  # type: ignore[arg-type]
+    return path
+
+
+def test_an_answer_run_marks_its_unanswerable_questions(tmp_path: Path) -> None:
+    path = _answer_run(tmp_path, "run.json", "It is c1 [1].")
+    rows = json.loads(path.read_text())["examples"]
+    assert [row["expect_no_context"] for row in rows] == [False] * 4 + [True]

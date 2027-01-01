@@ -1,4 +1,4 @@
-"""Pass 26: a change can't quietly lower the eval baselines it is judged against."""
+"""A change can't quietly lower the eval baselines it is judged against."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ import pytest
 from eval.baseline_guard import dropped, main
 
 ANSWERS = {"fingerprint": {}, "metrics": {"fact_hit_rate": 0.9, "uncited_rate": 0.1}}
+
+
 RETRIEVAL = {"fingerprint": {}, "aggregate": {"chunk": {"hit@1": 0.9, "mrr": 0.95}}}
 
 

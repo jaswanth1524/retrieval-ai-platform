@@ -1,4 +1,4 @@
-"""Pass 21: features."""
+"""Calibrating the relevance bar from the traces."""
 
 from __future__ import annotations
 

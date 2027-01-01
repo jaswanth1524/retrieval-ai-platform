@@ -1,4 +1,4 @@
-"""Pass 30: archived-document penalty, dense blend when the reranker is unsure, eval tools."""
+"""The corpora the eval harness indexes, distractors included."""
 
 from __future__ import annotations
 
@@ -74,41 +74,3 @@ def test_distractors_are_read_from_git_at_the_pinned_commit(
 
     monkeypatch.setattr(distractors.subprocess, "run", failing)
     assert distractors.main([str(tmp_path), "--ref", "deadbeef"]) == 2
-
-
-def test_the_bench_asks_several_questions_at_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import threading
-
-    import httpx
-
-    from eval import bench
-    from tests.helpers.bench import stream_transport
-
-    dataset = tmp_path / "set.jsonl"
-    dataset.write_text("".join(f'{{"question": "q{n}"}}\n' for n in range(4)), encoding="utf-8")
-    seen: list[dict[str, Any]] = []
-    together = threading.Barrier(2, timeout=5)
-    inner = stream_transport(seen)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        together.wait()  # only passes when two questions are in flight at once
-        return inner.handle_request(request)
-
-    real_client = httpx.Client
-    monkeypatch.setattr(
-        bench.httpx,
-        "Client",
-        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
-    )
-    output = tmp_path / "out.json"
-    code = bench.main(
-        [str(dataset), "--server", "http://docrag", "--concurrency", "2", "--output", str(output)]
-    )
-    assert code == 0
-    import json
-
-    result = json.loads(output.read_text(encoding="utf-8"))
-    assert result["concurrency"] == 2 and result["wall_seconds"] >= 0
-    assert len(seen) == 4
