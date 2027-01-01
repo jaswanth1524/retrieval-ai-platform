@@ -226,7 +226,7 @@ def test_the_type_shape_check_catches_each_kind_of_drift() -> None:
     ], found
 
 
-USE_CHAT = ROOT / "frontend" / "src" / "hooks" / "useChat.ts"
+STAGES = ROOT / "frontend" / "src" / "hooks" / "chat" / "stageLabels.ts"
 HISTORY = ROOT / "frontend" / "src" / "utils" / "history.ts"
 
 
@@ -244,7 +244,7 @@ def test_every_stage_the_server_sends_is_named_by_the_ui_and_the_cli() -> None:
     from cli.__main__ import STAGE_NAMES
 
     block = re.search(
-        r"const STAGE_LABELS: Record<string, string> = \{(.*?)\};", USE_CHAT.read_text(), re.S
+        r"const STAGE_LABELS: Record<string, string> = \{(.*?)\};", STAGES.read_text(), re.S
     )
     assert block is not None
     ui_stages = set(re.findall(r"^\s*(\w+):", block.group(1), re.M))
