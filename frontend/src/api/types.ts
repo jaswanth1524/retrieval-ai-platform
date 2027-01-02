@@ -521,12 +521,20 @@ export interface CalculationFilter {
 }
 
 export interface CalculationQuery {
-  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count' | 'count_distinct';
+  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count' | 'count_distinct' | 'range';
   column?: string | null;
   sheet?: string | null;
   filters?: CalculationFilter[];
   group_by?: string | null;
   group_by_period?: 'month' | 'quarter' | 'year' | null;
+  /** Only the rows (or groups) with the largest or smallest values; `nth`: the last of them. */
+  top?: number | null;
+  bottom?: number | null;
+  nth?: boolean;
+  /** A percentage of the rows that pass these conditions; [] is all rows. */
+  share_of?: CalculationFilter[] | null;
+  /** Two values of `group_by` whose results are compared. */
+  difference?: [string, string] | null;
 }
 
 export interface CitedCalculation {

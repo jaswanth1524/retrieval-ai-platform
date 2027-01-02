@@ -65,7 +65,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.streaming import ClosingStreamingResponse
-from api.table_query import calculate_over
+from api.table_query import calculate_over, describe_result
 from api.tables_kept import over_tables
 from api.url_fetch import (
     loggable_url,
@@ -437,7 +437,8 @@ async def calculate_over_document(
     finally:
         _preview_slots.release()
     return CalculationResponse(
-        **{**asdict(result), "query": asdict(result.query), "rows_used": result.rows_used}
+        **{**asdict(result), "query": asdict(result.query), "rows_used": result.rows_used},
+        text=describe_result(result),
     )
 
 

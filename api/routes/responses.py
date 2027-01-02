@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections.abc import Sequence
 
 from api.calculation import TableFilter, TableQuery
 from api.generation import ChatMessage, StageTimings
 from api.retrieval import payload_optional_int
 from api.schemas import (
+    CalculationFilter,
     CalculationQuery,
     DocumentChunkResponse,
     HistoryMessageRequest,
@@ -153,7 +155,16 @@ def table_query(request: CalculationQuery) -> TableQuery:
         operation=request.operation,
         column=request.column,
         sheet=request.sheet,
-        filters=tuple(TableFilter(each.column, each.test, each.value) for each in request.filters),
+        filters=_conditions(request.filters),
         group_by=request.group_by,
         group_by_period=request.group_by_period,
+        top=request.top,
+        bottom=request.bottom,
+        nth=request.nth,
+        share_of=None if request.share_of is None else _conditions(request.share_of),
+        difference=request.difference,
     )
+
+
+def _conditions(filters: Sequence[CalculationFilter]) -> tuple[TableFilter, ...]:
+    return tuple(TableFilter(each.column, each.test, each.value) for each in filters)

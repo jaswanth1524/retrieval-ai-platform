@@ -84,6 +84,8 @@ validate-evals:
 	uv run python -m eval.make_mixed_corpus --check
 	uv run python -m eval.extraction_eval --validate-only
 	uv run python -m eval.calculation_eval --validate-only
+	uv run python -m eval.calculation_eval --validate-only \
+		--dataset eval/datasets/calculation_ranks_questions.jsonl
 
 # Ignored: CVE-2026-137940 (Pillow 13.0.0, no fixed release yet): ImageMath's divide and
 # modulo crash on a crafted image; nothing here or in the dependencies calls ImageMath.

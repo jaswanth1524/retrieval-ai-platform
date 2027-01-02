@@ -195,6 +195,9 @@ Spreadsheet calculations have one too: `make eval-calculation EVAL_ARGS="--provi
 47 questions over two lists, a workbook and a page of rules
 (`eval/datasets/calculation_questions.jsonl`): 32 need a figure from every row, 15 must not
 lead to a calculation. Run it with the setting off for the comparison.
+`--dataset eval/datasets/calculation_ranks_questions.jsonl` asks 23 more about the same
+files: 20 for a second or third place, the top few, a share or a difference, and 3 that only
+sound like one.
 
 `harness sweep DATASET --grid rerank_min_score=0.1,0.15,0.2 rerank_fallback_count=0,3` ranks
 each question once and replays passage selection under every combination, printing hit@k

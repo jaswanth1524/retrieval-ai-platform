@@ -175,6 +175,27 @@ def test_the_route_works_a_figure_out(tmp_path: Path) -> None:
         assert gone.status_code == 404
 
 
+def test_the_route_ranks_shares_and_compares(tmp_path: Path) -> None:
+    with asking(tmp_path, PlanningGenerator()) as client:
+        assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"
+        url = "/documents/sales.csv/calculate"
+        north = {"column": "region", "test": "equals", "value": "North"}
+        plain = {"operation": "sum", "column": "q1"}
+        share = client.post(url, json={**plain, "filters": [north], "share_of": []}).json()
+        assert share["value"] == "81.25%" and share["query"]["share_of"] == []
+        assert "81.25% of the 1,600" in share["text"]
+        apart = {"group_by": "region", "difference": ["north", "south"]}
+        found = client.post(url, json={**plain, **apart}).json()
+        assert found["value"] == "1,000" and found["query"]["difference"] == ["North", "South"]
+        # What it says of itself asks for the same again.
+        assert client.post(url, json=found["query"]).json()["value"] == "1,000"
+        second = client.post(url, json={**plain, "group_by": "region", "top": 2, "nth": True})
+        assert [group["group"] for group in second.json()["groups"]] == ["South"]
+        refused = client.post(url, json={**plain, "nth": True})
+        assert refused.status_code == 400 and "nth needs top" in refused.json()["detail"]
+        assert client.post(url, json={**plain, "top": 0}).status_code == 422
+
+
 def test_without_stored_originals_the_route_says_so(tmp_path: Path) -> None:
     with asking(tmp_path, PlanningGenerator(), raw_document_dir="") as client:
         assert upload_and_wait(client, "sales.csv", SALES)["state"] == "done"

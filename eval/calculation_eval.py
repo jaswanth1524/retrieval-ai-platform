@@ -3,8 +3,9 @@
 ``eval/corpus_calculations`` holds invented orders and deliveries (CSV), a workbook of machines
 and a page of rules; ``eval/datasets/calculation_questions.jsonl`` asks 47 questions of
 them. Thirty-two need a figure from every row of a sheet; fifteen must not lead to a
-calculation (a rule in the text, or one row's own value). Asked of a running server
-through the public API::
+calculation (a rule in the text, or one row's own value). ``--dataset`` takes
+``calculation_ranks_questions.jsonl`` too: ranks, the top few, shares and differences.
+Asked of a running server through the public API::
 
     python -m eval.calculation_eval --server http://localhost:8000 --output results.json
 

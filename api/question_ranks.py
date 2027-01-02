@@ -6,11 +6,10 @@ the total of everything for "the top three", both called exact."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
-# How many rows or groups one calculation may take from an end.
-PLACES_MAX = 1000
+from api.calculation import PLACES_MAX
 
 
 @dataclass(frozen=True)
@@ -21,6 +20,10 @@ class Place:
     count: int
     end: Literal["top", "bottom"]
     nth: bool = False
+    # What ranks them, where the word says so: "latest" a date, "oldest" an age or a date.
+    of: Literal["", "date", "age"] = ""
+    # Where in the question what is ranked starts, right after these words.
+    at: int = field(default=0, compare=False)
 
 
 _COUNTS = {
@@ -101,6 +104,8 @@ _FIRST_FEW_RES = tuple(
         rf"(?<![\w.,]){_NUMBER}\s+(?:single\s+|individual\s+)?(?:les\s+)?{_END}(?!\w)",
         rf"(?<![\w.,]){_NUMBER}\s+[^\W\d_]+\s+(?:les\s+|las\s+|los\s+|le\s+|i\s+|as\s+|os\s+)?"
         r"(?:(?P<top>m[áa]s|mais|pi[ùu]|plus)|(?P<bottom>menos|meno|moins))(?!\w)",
+        rf"(?<![\w.,]){_NUMBER}\s+(?:[^\W\d_]+\s+){{1,3}}(?:with|having|that\s+ha(?:ve|d)|mit|avec|con|com)"
+        rf"\s+(?:the\s+|de[nrm]\s+|les?\s+|la\s+|las\s+|los\s+|el\s+)?{_END}(?!\w)",
         rf"\b(?:which|what|who|welche|quel(?:le)?s|qu[ée]|quais|quali)\s+(?:(?:are|were)\s+)?(?:the\s+)?{_NUMBER}"
         rf"\s+[^\W\d_][^?!.;:]*?\b{_END}(?!\w)",
     )
@@ -122,19 +127,30 @@ def asked_place(question: str) -> Place | None:
     if found is not None:
         ordinal = found["ordinal"] or found["ordinal2"]
         low = found["bottom"] or (found["after"] or "").lower() in ("menos", "meno", "moins")
-        return Place(_ORDINALS[ordinal.lower()], "bottom" if low else "top", nth=True)
+        end: Literal["top", "bottom"] = "bottom" if low else "top"
+        return Place(_ORDINALS[ordinal.lower()], end, True, _ranked_by(found), found.end())
     for pattern in _FIRST_FEW_RES:
         found = pattern.search(question)
         if found is not None:
             said = found["count"].lower()
             count = int(said) if said.isdecimal() else _COUNTS[said]
             if 1 <= count <= PLACES_MAX:
-                return Place(count, "bottom" if found["bottom"] else "top")
+                end = "bottom" if found["bottom"] else "top"
+                # "Which two suppliers delivered the least": the noun follows the number.
+                return Place(count, end, False, _ranked_by(found), found.start("count"))
     found = _CAME_RE.search(question)
     if found is not None:
         ordinal = found["ordinal"] or found["ordinal2"]
-        return Place(2 if found["runner"] else _ORDINALS[ordinal.lower()], "top", nth=True)
+        place = 2 if found["runner"] else _ORDINALS[ordinal.lower()]
+        return Place(place, "top", nth=True, at=found.end())
     return None
+
+
+def _ranked_by(found: re.Match[str]) -> Literal["", "date", "age"]:
+    word = (found["top"] or found["bottom"] or "").lower()
+    if word in ("latest", "newest", "earliest"):
+        return "date"
+    return "age" if word in ("oldest", "youngest") else ""
 
 
 def asks_for_several_places(question: str) -> bool:

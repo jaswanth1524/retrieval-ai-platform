@@ -16,7 +16,9 @@ MAX_FILTERS = 5
 # What a sheet, a column or a condition's value may be called in one.
 NAME_MAX_CHARS = 500
 
-Operation = Literal["sum", "average", "median", "min", "max", "count", "count_distinct"]
+Operation = Literal["sum", "average", "median", "min", "max", "count", "count_distinct", "range"]
+# How many rows or groups one calculation may take from an end.
+PLACES_MAX = 1000
 # What the dates of a grouping column are put together by.
 Period = Literal["month", "quarter", "year"]
 FilterTest = Literal[
@@ -42,6 +44,17 @@ class TableQuery:
     group_by: str | None = None
     # With ``group_by`` naming a column of dates: one result per month, quarter or year.
     group_by_period: Period | None = None
+    # Only the rows with the ``top`` largest values (or the ``bottom`` smallest): "max" and
+    # "min" list them, "sum" and "average" take them together. With ``group_by`` it is the
+    # groups. ``nth``: the last of them alone, so ``top=3`` is the third largest.
+    top: int | None = None
+    bottom: int | None = None
+    nth: bool = False
+    # A share, for "sum" and "count": what the rows that pass ``filters`` are of the rows that
+    # pass these, which are some of ``filters``. Empty: of all rows.
+    share_of: tuple[TableFilter, ...] | None = None
+    # Two values of ``group_by``: how far their results are apart.
+    difference: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -60,4 +73,8 @@ class Calculation:
 
         query = dict(data["query"])
         query["filters"] = tuple(TableFilter(**each) for each in query.get("filters") or ())
+        if query.get("share_of") is not None:
+            query["share_of"] = tuple(TableFilter(**each) for each in query["share_of"])
+        if query.get("difference") is not None:
+            query["difference"] = tuple(query["difference"])
         return cls(**{**data, "query": TableQuery(**query)})

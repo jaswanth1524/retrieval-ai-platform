@@ -150,9 +150,11 @@ curl -X POST localhost:8000/documents/sales.xlsx/calculate -H 'Content-Type: app
 
 Or `docrag calculate sales.xlsx sum Q1 --by Region --where "Status=Paid"`.
 
-- `operation`: `sum`, `average`, `median`, `min`, `max`, `count` (which needs no `column`) or
-  `count_distinct`: how many different values the column holds, whatever their capitals,
-  spaces and hyphens; empty cells aren't counted.
+
+- `operation`: `sum`, `average`, `median`, `min`, `max`, `range` (the highest less
+  the lowest), `count` (which needs no `column`) or `count_distinct`: how many different
+  values the column holds, whatever their capitals, spaces and hyphens; empty cells aren't
+  counted.
 - `group_by`: one result for each value of that column, the largest first. With
   `group_by_period` (`month`, `quarter` or `year`; `--per` in the CLI) a column of dates is
   grouped by "2026-03", "2026-Q1" or "2026"; rows without a date are the group "(no date)".
@@ -185,3 +187,19 @@ row of names, for sure where both rows of names are bold; it is then called "Dat
 the cells tell the tables apart, and in ODS, CSV and TSV files, no figure is given: put each
 table on a sheet of its own. Notes, a source or a total after a blank row are no table. Two
 tables that hold words only are not told apart.
+
+Four more fields ask for more than one plain figure:
+
+| Asked | Request | `docrag calculate orders.csv ...` |
+|---|---|---|
+| The third largest order | `max`, `"top": 3, "nth": true` | `max Amount --top 3 --nth` |
+| The five smallest orders | `min`, `"bottom": 5` | `min Amount --bottom 5` |
+| The total (or `average`) of the three largest | `sum`, `"top": 3` | `sum Amount --top 3` |
+| The two customers who bought the most | `sum`, `"group_by": "Customer", "top": 2` | `sum Amount --by Customer --top 2` |
+| How much of all revenue is the North's | `sum`, filter Region=North, `"share_of": []` | `sum Amount --where "Region=North" --share` |
+| How many of the West's orders are open | `count`, filters Region=West and Status=Open, `"share_of"`: the first | `count --where "Status=Open" --of "Region=West"` |
+| How much more East sold than West | `sum`, `"group_by": "Region", "difference": ["East", "West"]` | `sum Amount --by Region --difference East West` |
+| How far the highest and the lowest are apart | `range` | `range Amount` |
+
+Rows and groups that share the last one's value are counted in `tied`, and `text` says the
+result in words. A share is refused when an amount is below zero.

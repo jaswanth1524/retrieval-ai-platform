@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, Field
 
-from api.calculation import MAX_FILTERS, FilterTest, Operation, Period
+from api.calculation import MAX_FILTERS, PLACES_MAX, FilterTest, Operation, Period
 from api.schemas.limits import CALCULATION_NAME_MAX_CHARS
 
 
@@ -42,6 +44,25 @@ class CalculationQuery(BaseModel):
     # With `group_by` naming a column of dates: one result for each month ("2026-03"),
     # quarter ("2026-Q1") or year.
     group_by_period: Period | None = None
+    # Only the rows with the `top` largest values (or the `bottom` smallest): "max" (with
+    # `bottom`, "min") lists them, "sum" and "average" take them together. With `group_by`,
+    # the groups with the largest or smallest results. `nth`: the last of them alone, so
+    # `top` 3 is the third largest.
+    top: int | None = Field(default=None, ge=1, le=PLACES_MAX)
+    bottom: int | None = Field(default=None, ge=1, le=PLACES_MAX)
+    nth: bool = False
+    # For "sum" and "count": the percentage that the rows passing `filters` are of those
+    # passing these, which are some of `filters`. [] is all rows.
+    share_of: list[CalculationFilter] | None = Field(default=None, max_length=MAX_FILTERS)
+    # Two values of `group_by` (with `group_by_period`, "2026-03", "2026-Q1" or "2026"): how
+    # far their results are apart.
+    difference: (
+        tuple[
+            Annotated[str, Field(min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)],
+            Annotated[str, Field(min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)],
+        ]
+        | None
+    ) = None
 
 
 class CalculationGroupResponse(BaseModel):
@@ -49,6 +70,8 @@ class CalculationGroupResponse(BaseModel):
     # null: no row of the group has a number in the column.
     value: str | None
     rows_used: int
+    # With `share_of`: the amount `value` is the percentage for.
+    amount: str | None = None
 
 
 class CalculationResponse(BaseModel):
@@ -69,10 +92,14 @@ class CalculationResponse(BaseModel):
     rows: str
     # With `group_by`: one result per value (or per month, quarter or year), the largest first.
     groups: list[CalculationGroupResponse] = []
-    # "min" and "max": the first rows holding the value.
+    # "min" and "max": the first rows holding the value; with `top` or `bottom`, the rows taken.
     held_by: list[str] = []
+    # With `top` or `bottom`: how many more rows (or groups) share the last one's value.
+    tied: int = 0
     # What reading the file left out (hidden rows).
     notes: list[str] = []
+    # The result in words, as an answer's source says it.
+    text: str = ""
 
 
 class CitedCalculation(BaseModel):
