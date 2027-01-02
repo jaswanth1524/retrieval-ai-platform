@@ -429,6 +429,21 @@ describe('pollDocumentJob', () => {
       await vi.advanceTimersByTimeAsync(10_000);
       await expect(promise).resolves.toMatchObject({ state: 'done' });
 
+      // A restart that loads its models for a minute and a half: the job goes on after it.
+      let down = true;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          if (down) throw new TypeError('connection refused');
+          return jsonResponse(200, done);
+        }),
+      );
+      const restarted = api.pollDocumentJob('j1');
+      await vi.advanceTimersByTimeAsync(90_000);
+      down = false;
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(restarted).resolves.toMatchObject({ state: 'done' });
+
       vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(404, { detail: 'Unknown job.' })));
       await expect(api.pollDocumentJob('gone')).rejects.toMatchObject({ statusCode: 404 });
     } finally {

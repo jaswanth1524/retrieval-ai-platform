@@ -56,8 +56,9 @@ def requeue_interrupted_jobs(
 ) -> list[str]:
     """Start again, once, each re-index and URL fetch the last restart cut off
     (REQUEUE_INTERRUPTED_JOBS; the sqlite job store remembers which they were): the new
-    jobs' ids. Uploads, imports and version restores can't be (their bytes weren't
-    kept); a job that can't be queued now is logged and left failed, for its Retry."""
+    jobs' ids. Uploads are resumed by ``api.startup.uploads`` and imports by
+    ``resume_imports``; version restores can't be (their bytes weren't kept). A job that
+    can't be queued now is logged and left failed, for its Retry."""
 
     interrupted = getattr(get_ingest_job_store(), "interrupted_at_open", ())
     if not interrupted:

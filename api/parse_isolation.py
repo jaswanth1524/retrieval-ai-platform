@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import platform
+import signal
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -126,6 +127,10 @@ class ParseMemoryError(ParseInterruptedError):
     """The parse needed more memory than PARSE_MEMORY_LIMIT_MB allows: a limit the
     operator can raise, not proof the file is bad — so transient too (error type
     ``parse_memory``), retried once the limit is raised, not given up on."""
+
+
+class ParseStoppedError(ParseInterruptedError):
+    """Ctrl-C stopped the parser process along with the server."""
 
 
 class ParseEnvironmentError(ParseInterruptedError):
@@ -238,6 +243,10 @@ def _work_in_child(
     """The child's whole life: ``work`` done on the file, and its result (or what went
     wrong) sent back."""
 
+    if multiprocessing.parent_process() is not None:
+        # Ctrl-C reaches the child too. It ends by the signal, which its exit code then
+        # says, not by a KeyboardInterrupt some parser may catch.
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
     try:
         # The child starts with no logging set up: its warnings bypassed LOG_FORMAT=json
         # and LOG_LEVEL.
@@ -345,6 +354,10 @@ def _in_child(
         except EOFError:
             # The child died without a word: killed for memory, or a crash in native code.
             process.join(timeout=5)  # for its exit code
+            if process.exitcode == -signal.SIGINT:
+                raise ParseStoppedError(
+                    f"Reading '{filename}' was stopped along with the server."
+                ) from None
             raise ParseInterruptedError(
                 f"Reading '{filename}' failed: the parser process exited unexpectedly "
                 f"(exit code {process.exitcode})."

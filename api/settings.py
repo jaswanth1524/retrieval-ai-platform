@@ -531,9 +531,9 @@ class AppSettings(BaseSettings):
     backup_copy_command: str = ""
     # How long BACKUP_COPY_COMMAND may run before the copy (and the backup) fails.
     backup_copy_timeout_seconds: PositiveInt = 1800
-    # Where background imports keep their uploaded zip while they run; with it set, an
-    # import a restart cut off goes on at startup. Empty: the system temp directory,
-    # and a restart forgets them.
+    # Where background imports keep their uploaded zip while they run, and uploads wait
+    # to be indexed; with it set, what a restart cut off goes on at startup. Empty: the
+    # system temp directory (uploads: memory), and a restart forgets them.
     import_spool_dir: str = ""
     # Background imports (zips, backups, bundles) waiting for the import thread past
     # which another is refused with 429 before its file is copied: each waiting one keeps

@@ -203,6 +203,8 @@ class JobStore(Protocol):
         refresh_minutes: int | None = None,
     ) -> IngestJob: ...
 
+    def put_back(self, job: IngestJob) -> None: ...
+
     def get(self, job_id: str) -> IngestJob | None: ...
 
     def update(self, job_id: str, **fields: object) -> None: ...
@@ -253,6 +255,13 @@ class IngestJobStore:
             self._jobs[job.id] = job
             self._prune_finished_locked()
         return job
+
+    def put_back(self, job: IngestJob) -> None:
+        """A job an earlier start of the server took on, under the id its client has."""
+
+        with self._lock:
+            self._jobs[job.id] = replace(job)
+            self._prune_finished_locked()
 
     def get(self, job_id: str) -> IngestJob | None:
         """Return a snapshot of a job's current status, or None if unknown/pruned.
@@ -482,11 +491,24 @@ class SqliteIngestJobStore:
             tags=tags,
             refresh_minutes=refresh_minutes,
         )
+        self._insert(job)
+        return job
+
+    def put_back(self, job: IngestJob) -> None:
+        """``IngestJobStore.put_back``: over its own row, which opening the file marked
+        as interrupted."""
+
+        with self._lock, self._connect() as conn:
+            removed = int(conn.execute("DELETE FROM jobs WHERE id = ?", (job.id,)).rowcount)
+            self._rows = None if self._rows is None else self._rows - removed
+        self._insert(job)
+
+    def _insert(self, job: IngestJob) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO jobs (id, filename, state, chunks_total, chunks_done, "
                 "error, result_json, created_at_wall, workspace, kind, source_url, tags_json, "
-                "refresh_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "refresh_minutes, error_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     job.id,
                     job.filename,
@@ -499,8 +521,9 @@ class SqliteIngestJobStore:
                     job.workspace,
                     job.kind,
                     job.source_url,
-                    json.dumps(list(tags)) if tags is not None else None,
-                    refresh_minutes,
+                    json.dumps(list(job.tags)) if job.tags is not None else None,
+                    job.refresh_minutes,
+                    job.error_type,
                 ),
             )
             if self._rows is not None:
@@ -510,7 +533,6 @@ class SqliteIngestJobStore:
             except BaseException:
                 self._rows = None  # the transaction rolls back: count again
                 raise
-        return job
 
     def get(self, job_id: str) -> IngestJob | None:
         with self._lock, self._connect() as conn:

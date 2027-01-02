@@ -252,6 +252,16 @@ waits (it says so in its problems) and then sends again what failed; after an ho
 stops, and goes on at the next start. It ends once the indexing jobs it queued have.
 `MIN_FREE_BYTES` refuses uploads, imports and backups (507) before they fill the disk.
 
+**Uploads that survive a restart:** with the same setting (Compose and `docrag init` set
+it), an uploaded document is kept on disk until it is indexed. After a restart or a crash
+it goes on under the same job, so the browser and `docrag ingest` keep following it. A
+newer upload of the same name, or a delete, always wins over one that was waiting.
+Cancelling the job removes its copy. A document that was being indexed when the server
+went down unexpectedly is tried once more; if the server goes down again, its job fails and
+`NOTIFY_URL` gets `ingest_failed`. An orderly stop doesn't count as a try. When the
+disk is nearly full the document is still indexed, but not kept for a restart. Renames
+and restored versions aren't kept: start them again.
+
 **When an original can't be kept** (a full disk, `RAW_DOCUMENT_DIR` on): the document is
 indexed, its job carries a warning and `NOTIFY_URL` gets `original_not_kept`. The same
 file uploaded again changes nothing. When the bytes are new, the older original becomes

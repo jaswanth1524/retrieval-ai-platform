@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-from api import otel
+from api import otel, waiting_uploads
 from api.audit import set_audit_store
 from api.background import BackgroundLoop
 from api.batch_jobs import batch_job_store
@@ -70,6 +70,7 @@ from api.startup.loops import (
     start_url_refresher,
 )
 from api.startup.recovery import requeue_interrupted_jobs, resume_imports, watch_for_lost_index
+from api.startup.uploads import start_resuming_uploads
 from api.startup.warmup import (
     start_background_warmup,
     start_llm_preload,
@@ -142,6 +143,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     registers = None
     backup = None
     try:
+        # Before the watchers and the first request: what comes after them is newer.
+        start_resuming_uploads(settings, lost_index_stop)
         # One at a time: if a later folder fails to start, the earlier ones are still
         # in ``watchers`` and stopped below.
         for folder in watch_folders(settings):
@@ -202,6 +205,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         lost_index_stop.set()
+        waiting_uploads.stop()
         # Their threads would go on calling the model while the executors shut down.
         batch_job_store().abort()
         extraction_store().abort()

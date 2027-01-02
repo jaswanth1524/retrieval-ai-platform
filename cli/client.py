@@ -39,9 +39,11 @@ FINISHED_JOB_STATES = ("done", "failed", "unknown")
 HISTORY_MAX_MESSAGES = 12
 HISTORY_MESSAGE_MAX_CHARS = 4000
 HISTORY_CHAR_BUDGET = 8000
-# A job poll that fails this many times in a row (the server unreachable, a 5xx or a
+# A poll that fails this many times in a row (the server unreachable, a 5xx or a
 # 429) ends the wait as "unknown"; fewer are a blip, and the job goes on on the server.
 JOB_POLL_MAX_FAILURES = 3
+# An upload's job goes on after a restart, which loads the models first: about two minutes.
+UPLOAD_POLL_MAX_FAILURES = 120
 # `index_files` keeps at most this many uploads indexing at once: enough to keep the
 # server's ingest workers busy, well under its job retention (INGEST_JOBS_MAX_RETAINED,
 # 50 by default — a finished job is evicted past it, and would read as unknown) and its
@@ -1100,7 +1102,7 @@ class DocragClient:
 
     def _poll_job(self, job_id: str) -> dict[str, Any]:
         """The job's status; ``unknown`` (with the error) for one the server lost, or
-        after ``JOB_POLL_MAX_FAILURES`` failed polls in a row; ``unreachable`` for one
+        after ``UPLOAD_POLL_MAX_FAILURES`` failed polls in a row; ``unreachable`` for one
         failed poll before that — a restart or a dropped connection is no reason to
         report a job that is still indexing as failed."""
 
@@ -1109,7 +1111,7 @@ class DocragClient:
         except DocragError as exc:
             failures = self._poll_failures.get(job_id, 0) + 1
             error = {"job_id": job_id, "error": str(exc), "status_code": exc.status_code}
-            if _transient(exc) and failures < JOB_POLL_MAX_FAILURES:
+            if _transient(exc) and failures < UPLOAD_POLL_MAX_FAILURES:
                 self._poll_failures[job_id] = failures
                 return {**error, "state": "unreachable"}
             self._poll_failures.pop(job_id, None)
