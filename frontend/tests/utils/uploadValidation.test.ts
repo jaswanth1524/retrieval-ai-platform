@@ -4,6 +4,8 @@ import {
   acceptedExtensions,
   extensionsLabel,
   formatBytes,
+  isArchive,
+  uploadExtensions,
   validateUploads,
 } from '../../src/utils/uploadValidation';
 
@@ -49,5 +51,19 @@ describe('server-supplied upload types', () => {
     expect(extensionsLabel(['.pdf', '.md', '.markdown', '.html', '.htm', '.eml'])).toBe(
       'pdf md html eml',
     );
+  });
+});
+
+describe('extensionsLabel', () => {
+  it('says code files as one word in the dropzone', () => {
+    expect(extensionsLabel(['.pdf', '.py', '.ts', '.json', '.jpeg', '.jpg'])).toBe('pdf json jpg code');
+  });
+});
+
+describe('zip files', () => {
+  it('uploads take a zip of documents', () => {
+    expect(uploadExtensions(['.pdf'])).toEqual(['.pdf', '.zip']);
+    expect(isArchive(new File(['x'], 'Docs.ZIP'))).toBe(true);
+    expect(isArchive(new File(['x'], 'a.pdf'))).toBe(false);
   });
 });

@@ -40,6 +40,8 @@ VerifyStatus = Literal["supported", "numbers_differ", "unsupported", "no_claim",
 
 # Sentences checked in one request (each is a search and a rerank).
 MAX_VERIFY_SENTENCES = 20
+# Sentences of an answer its self-check looks at: no search, so the whole of a long one.
+MAX_SELF_CHECK_SENTENCES = 200
 # Passages looked through for each sentence.
 VERIFY_PASSAGES = 3
 
@@ -153,7 +155,7 @@ def check_sentence(
     # unspaced read differently with two).
     figures = claim_figures(apart(plain))
 
-    def stated(text: str, chunk: RerankedChunk) -> set[str]:
+    def stated(text: str, chunk: RerankedChunk) -> frozenset[str]:
         # With what the prompt's source line showed (its file name and section): "the
         # archived 2019 policy" of travel_policy_2019_archived.md, as unsupported_numbers
         # already allows. gpt-5-mini names documents that way.
@@ -172,7 +174,7 @@ def check_sentence(
             return SentenceCheck(sentence, "supported", chunk, quote)
         differing.append(SentenceCheck(sentence, "numbers_differ", chunk, quote, missing))
     if together and differing:
-        everywhere = set().union(*(stated(chunk.text, chunk) for chunk in chunks))
+        everywhere = frozenset().union(*(stated(chunk.text, chunk) for chunk in chunks))
         if not figures_missing(figures, everywhere):
             return replace(differing[0], status="supported", missing_numbers=())
     # No passage states the numbers itself: one whose neighbours do still supports it
@@ -268,14 +270,15 @@ def self_check(
     """An answer's sentences checked against its own sources — no search, no LLM: each
     citing sentence against the passages it cites, an uncited one against all of them.
     What the answer says that its passages don't (``unsupported``) or says with other
-    numbers (``numbers_differ``), sentence by sentence (at most MAX_VERIFY_SENTENCES).
+    numbers (``numbers_differ``), sentence by sentence (at most MAX_SELF_CHECK_SENTENCES).
     ``whole`` holds the cited passages in full by chunk id: a source's own ``text`` is
     a short excerpt, which a claim backed further down its passage isn't found in.
 
     ``meaning`` (SELF_CHECK_MEANING_BAR): a sentence the word check finds unsupported
     is scored against its passages by the cross-encoder; one scoring ``meaning_bar`` or
     more is ``supported`` after all — a paraphrase ("€60 per day" for "a daily meal
-    allowance of sixty euros") shares too few words to be found. Never for different
+    allowance of sixty euros") shares too few words to be found. One reranker call each,
+    so for MAX_VERIFY_SENTENCES of them at most. Never for different
     numbers (``numbers_differ``) or a sentence citing a source there is none of."""
 
     if not sources:
@@ -289,7 +292,8 @@ def self_check(
             passages[source.source_number].append(_calculated(passage, source.calculation))
     checks: list[SentenceCheck] = []
     prose = _CITATION_RE.sub(" ", answer)
-    for sentence in sentences_of(answer)[:MAX_VERIFY_SENTENCES]:
+    scored = 0
+    for sentence in sentences_of(answer)[:MAX_SELF_CHECK_SENTENCES]:
         # "The documents don't cover the expense policy." claims nothing to look for:
         # flagged as unsupported, it read as a mistake in a partial answer (gpt-4o-mini).
         if only_declines(sentence):
@@ -307,9 +311,16 @@ def self_check(
             lambda _, c=chosen: c,  # type: ignore[misc]
             widen,
             passages=len(chosen),
-            together=len(cited) > 1,
+            # Uncited, it was held against all of them, and may join what several say.
+            together=len(cited) != 1,
         )
-        if check.status == "unsupported" and meaning is not None and meaning_bar > 0:
+        if (
+            check.status == "unsupported"
+            and meaning is not None
+            and meaning_bar > 0
+            and scored < MAX_VERIFY_SENTENCES
+        ):
+            scored += 1
             check = _by_meaning(check, chosen, widen, meaning, meaning_bar)
         checks.append(_across_languages(check, prose, chosen, widen))
     return checks
@@ -389,7 +400,7 @@ def recheck(
             search,
             widen,
             passages=MAX_RECHECK_PASSAGES,
-            together=len(wanted) > 1,
+            together=len(wanted) != 1,
         )
         checks.append(_across_languages(check, prose, against[:MAX_RECHECK_PASSAGES], widen))
     return checks, len(sentences) > MAX_VERIFY_SENTENCES

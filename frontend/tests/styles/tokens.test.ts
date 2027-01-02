@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -60,4 +60,31 @@ describe('theme tokens', () => {
       }
     });
   }
+});
+
+// The colours above are checked against their surfaces as they are written. Opacity
+// thins them out after that: a candidate left out of the answer was at 2.1:1.
+describe('opacity', () => {
+  const DISABLED = /:disabled|\[aria-disabled='true'\]/;
+  // Drawn shapes with no text in them.
+  const SHAPES = new Set(['.corpus-panel__bar-fill--waiting', '.skeleton-rows__bar--line']);
+
+  it('never dims text, but for controls that can’t be used (which WCAG leaves out)', () => {
+    const files = globSync('src/**/*.css', { cwd: resolve(__dirname, '../..') });
+    expect(files.length).toBeGreaterThan(20);
+    const dimmed: string[] = [];
+    for (const file of files) {
+      const rules = readFileSync(resolve(__dirname, '../..', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const [, selectors, body] of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const opacity = body.match(/(?<![-\w])opacity:\s*([\d.]+)(%?)/);
+        const value = opacity ? Number(opacity[1]) / (opacity[2] ? 100 : 1) : 1;
+        // 0 is not there at all (a fade's start, a button shown on hover).
+        if (value === 0 || value >= 1) continue;
+        for (const selector of selectors.split(',').map((each) => each.trim())) {
+          if (!DISABLED.test(selector) && !SHAPES.has(selector)) dimmed.push(`${file}: ${selector}`);
+        }
+      }
+    }
+    expect(dimmed).toEqual([]);
+  });
 });

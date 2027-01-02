@@ -38,8 +38,9 @@ from api.routes.deps import (
     TraceGrantDep,
     TraceOwnerDep,
     TraceStoreDep,
+    charge_runs,
 )
-from api.routes.questions import charge_runs, question_slot
+from api.routes.questions import question_slot
 from api.routes.responses import trace_detail_response, trace_summary_response
 from api.schemas import (
     REQUEST_FILENAME_MAX_CHARS,

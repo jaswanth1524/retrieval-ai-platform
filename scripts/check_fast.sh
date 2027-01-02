@@ -20,11 +20,11 @@ else
   made=$(mktemp -d "${tmp%/}/docrag-check.XXXXXX") || exit 2
   logs=$made
 fi
-port=${CHECK_E2E_PORT:-4173} # frontend/playwright.config.ts
+port=${E2E_PORT:-4173} # frontend/playwright.config.ts
 mkdir -p "$logs" && rm -f "$logs"/*.status
 
 if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-  echo "Port $port is taken: the browser tests would test what runs there. Stop it first." >&2
+  echo "Port $port is taken: the browser tests would test what runs there. Stop it first, or set E2E_PORT." >&2
   exit 2
 fi
 

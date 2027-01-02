@@ -5,7 +5,8 @@ import { useStableHandler } from './useStableHandler';
 // Polls that may fail in a row (backing off) before it stops and offers Resume.
 const MAX_POLL_FAILURES = 5;
 const MAX_POLL_DELAY_MS = 30_000;
-const FINISHED = new Set(['done', 'cancelled', 'failed']);
+export const FINISHED_JOB_STATES = new Set(['done', 'cancelled', 'failed']);
+const FINISHED = FINISHED_JOB_STATES;
 
 interface FollowedJobOptions<T> {
   /** The job as it is on the server now. */
@@ -15,6 +16,8 @@ interface FollowedJobOptions<T> {
   resumeId?: string | null;
   /** The server no longer has the job (finished long ago, or a restart). */
   onGone: () => void;
+  /** It ended, with its results on screen. */
+  onEnded?: (id: string) => void;
   lostMessage: string;
 }
 
@@ -28,6 +31,7 @@ export function useFollowedJob<T extends { state: string }>({
   pollMs,
   resumeId,
   onGone,
+  onEnded,
   lostMessage,
 }: FollowedJobOptions<T>) {
   const [job, setJob] = useState<T | null>(null);
@@ -58,7 +62,8 @@ export function useFollowedJob<T extends { state: string }>({
           if (!alive.current) return;
           setJob(latest);
           setError(null);
-          if (!FINISHED.has(latest.state)) follow(id);
+          if (FINISHED.has(latest.state)) onEnded?.(id);
+          else follow(id);
         })
         .catch((err) => {
           if (!alive.current) return;

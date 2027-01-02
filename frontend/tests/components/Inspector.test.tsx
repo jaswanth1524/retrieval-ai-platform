@@ -164,6 +164,7 @@ describe('Inspector', () => {
         candidates: [
           makeCandidate({ point_id: 'p1', drop_reason: 'context_limit', selected_for_context: false }),
           makeCandidate({ point_id: 'p2', drop_reason: 'some_new_reason', kept: false }),
+          makeCandidate({ point_id: 'p3' }),
         ],
       }),
     );
@@ -172,6 +173,9 @@ describe('Inspector', () => {
     const rows = await screen.findAllByTestId('retrieval-candidate');
     expect(rows[0]).toHaveTextContent('beyond context limit');
     expect(rows[1]).toHaveTextContent('some new reason');
+    // In words, not only in how the row is drawn.
+    expect(rows[0]).toHaveTextContent('Not used');
+    expect(rows[2]).not.toHaveTextContent('Not used');
   });
 
   it('draws the citation retry as its own span, so the bars add up to the total', async () => {

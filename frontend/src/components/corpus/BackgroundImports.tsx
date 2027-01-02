@@ -31,6 +31,7 @@ export default function BackgroundImports({
         <p key={item.id} className="corpus-panel__watch-note" data-testid="background-import">
           <span className="mono">{item.name}</span> ({IMPORT_KINDS[item.kind] ?? item.kind}):{' '}
           {item.queued ?? 0} queued
+          {item.indexed ? `, ${item.indexed} indexed` : ''}
           {item.skipped ? `, ${item.skipped} skipped` : ''}
           {item.failed ? `, ${item.failed} failed` : ''}
           {item.state === 'cancelled'

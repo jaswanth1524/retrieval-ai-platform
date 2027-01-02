@@ -12,6 +12,7 @@ import type {
 } from './api/types';
 import type { ChatMode } from './components/ChatHeader';
 import type { FeedbackPayload } from './components/ChatMessage';
+import { addAnswerNote } from './utils/answerNote';
 import { NEW_CONVERSATION_DRAFT, pruneDrafts } from './utils/drafts';
 import { QUESTION_INPUT_ID } from './utils/id';
 import ContextPanel from './components/ContextPanel';
@@ -24,14 +25,16 @@ import RailPanels from './components/RailPanels';
 import { loadMarkdown } from './components/markdownLoader';
 import type { RailPanel } from './components/IconRail';
 import type { InspectorTab } from './components/Inspector';
+import type { ScheduleDraft } from './components/settings/ScheduledQuestions';
 import type { SearchRequestFromElsewhere } from './components/SearchPanel';
-import { basketPassage, clearBasket, quotesToMarkdown, removeFromBasket, removeQuote } from './utils/collected';
+import { basketPassage, quotesToMarkdown } from './utils/collected';
 import { downloadFile } from './utils/exportChat';
 import { recallReading } from './utils/readingMemory';
 import { MAX_CONVERSATIONS, MAX_PINNED_CONVERSATIONS } from './hooks/chatPersistence';
 import { useChat, type SavedAnswer } from './hooks/useChat';
 import { useScopePresets } from './hooks/useScopePresets';
 import { useCollected } from './hooks/useCollected';
+import { useLastJobs } from './hooks/useLastJobs';
 import { useConversationLifecycle } from './hooks/useConversationLifecycle';
 import { useLinks, type SourceView } from './hooks/useLinks';
 import { useShares } from './hooks/useShares';
@@ -132,7 +135,7 @@ function App() {
     release: releaseToast,
   } = useToasts();
   // Quotes and the passage basket, kept in this browser and followed across tabs.
-  const { quotes, setQuotes, basket, setBasket, keepQuote, collectPassages } =
+  const { quotes, basket, keepQuote, collectPassages, deleteQuote, removePassages, emptyBasket } =
     useCollected(pushToast);
   const [notifyOnAnswer, setNotifyOnAnswer] = useState(
     () => readStored(NOTIFY_STORAGE_KEY) === 'true',
@@ -210,6 +213,7 @@ function App() {
     importConversations,
     importPreview,
     historyReady,
+    readyToAsk,
     trashedVersion,
     allConversationsJson,
     historyPort,
@@ -269,6 +273,7 @@ function App() {
     handleDismissUpload,
     handleCancelUpload,
     handleReindex,
+    handleRename,
     handleRefreshFromUrl,
     handleSetRefreshInterval,
     handleRestoreVersion,
@@ -322,6 +327,7 @@ function App() {
     relistCorpus,
     refreshConfig,
     retryBoot,
+    notListed,
   } = useAppBoot({
     refreshDocuments,
     onConfig: applyConfig,
@@ -365,7 +371,23 @@ function App() {
     },
   });
   // Search results found under one API key stay off screen under the next.
-  useEffect(() => onApiKeyChange(() => setSearchResetKey((key) => key + 1)), []);
+  const refreshForKey = useStableHandler(() => {
+    refreshDocuments().catch((err) => {
+      noteAuthFailure(err);
+    });
+    // A different key may unlock more (or less), workspaces included.
+    void refreshAccess();
+    if (workspacesEnabled) void reloadWorkspaces();
+  });
+  useEffect(
+    () =>
+      onApiKeyChange((elsewhere) => {
+        setSearchResetKey((key) => key + 1);
+        // Set in this tab, Settings asks for these once it has saved everything.
+        if (elsewhere) refreshForKey();
+      }),
+    [refreshForKey],
+  );
   // Read by the key-workspace effect below (it outlives one render's handler).
   const chooseWorkspaceRef = useRef(chooseWorkspace);
   chooseWorkspaceRef.current = chooseWorkspace;
@@ -395,6 +417,7 @@ function App() {
       restoreVersion: (filename: string, version: string) =>
         void handleRestoreVersion(filename, version, workspace),
       reindex: (filename: string) => void handleReindex(filename, workspace),
+      rename: (filename: string, newName: string) => void handleRename(filename, newName, workspace),
       reindexMany: (filenames: string[]) => void handleReindexMany(filenames, workspace),
     }),
     [
@@ -404,6 +427,7 @@ function App() {
       handleSetRefreshInterval,
       handleRestoreVersion,
       handleReindex,
+      handleRename,
       handleReindexMany,
       workspace,
     ],
@@ -513,6 +537,7 @@ function App() {
     turns,
     conversationTitle: conversations.find((c) => c.id === activeConversationId)?.title ?? 'New chat',
     pushToast,
+    onAuthFailure: noteAuthFailure,
   });
   const usage = usageTotal(turns);
   const usageLabel = usage
@@ -671,7 +696,9 @@ function App() {
             ? 'Upload a document to start.'
             : booting
               ? 'Connecting…'
-              : undefined;
+              : !readyToAsk
+                ? 'Loading your conversations…'
+                : undefined;
   const activeConversation = conversations.find((c) => c.id === activeConversationId);
   const streamingTitle = conversations.find((c) => c.id === streamingConversationId)?.title;
   const streamingElsewhereHint = `Still answering in “${streamingTitle ?? 'another conversation'}” — you can type, and send once it finishes.`;
@@ -944,10 +971,35 @@ function App() {
   // "Check text against the documents": the text it opens with (null: closed).
   const [verifyText, setVerifyText] = useState<string | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
-  // The batch last started (it runs on after its dialog closes): reopening follows it.
-  // With its workspace: a batch is found only there, and following it from another
-  // got a 404 that forgot it for good.
-  const [lastBatch, setLastBatch] = useState<{ id: string; workspace: string } | null>(null);
+  // The documents the extraction dialog reads (null: closed; none: the last one's results).
+  const [extracting, setExtracting] = useState<string[] | null>(null);
+  const extractingOpen = extracting !== null;
+  // The dialog opened the viewer at a value's passage: hidden (kept) until it closes.
+  const [extractionAway, setExtractionAway] = useState(false);
+  useEffect(() => {
+    if (sourceView === null) setExtractionAway(false);
+  }, [sourceView]);
+  const {
+    lastBatch,
+    lastExtraction,
+    started: jobStarted,
+    seen: jobSeen,
+    forget: forgetJob,
+  } = useLastJobs({
+    workspace,
+    open: useMemo(() => ({ batch: batchOpen, extraction: extractingOpen }), [batchOpen, extractingOpen]),
+    push: pushToast,
+    dismiss: dismissToast,
+    show: (kind) => {
+      setPaletteOpen(false);
+      if (kind === 'batch') setBatchOpen(true);
+      else setExtracting([]);
+    },
+  });
+  const openLastExtraction = useStableHandler(() => setExtracting([]));
+  // The registers dialog, at one of them when an extraction was just kept.
+  const [registers, setRegisters] = useState<{ id?: string } | null>(null);
+  const openRegisters = useStableHandler(() => setRegisters({}));
   const unsaveAnswer = useCallback(
     (conversationId: string, turnId: string) => setTurnSaved(turnId, false, conversationId),
     [setTurnSaved],
@@ -960,6 +1012,20 @@ function App() {
   const openSettings = useCallback(() => {
     if (configLoaded) setSettingsOpen(true);
   }, [configLoaded]);
+  // "Ask this on a schedule": Settings opens at that form, with the question in it and the
+  // documents the conversation is scoped to.
+  const [scheduleFrom, setScheduleFrom] = useState<ScheduleDraft | null>(null);
+  const fullAccess = access === 'full' || access === 'open';
+  const canSchedule = fullAccess && Boolean(config?.scheduled_questions_enabled);
+  const scheduleQuestion = useStableHandler((question: string) => {
+    setScheduleFrom({
+      question,
+      filenames: scope.filenames,
+      tags: scope.tags,
+      alsoNarrowed: scopePages !== undefined,
+    });
+    openSettings();
+  });
   const closePanelDrawer = useCallback(() => setPanelDrawerOpen(false), []);
   const changeProvider = useCallback((provider: LlmProvider) => {
     setSelectedProvider(provider);
@@ -989,7 +1055,7 @@ function App() {
     savePreset: saveScopePreset,
     deletePreset: deleteScopePreset,
     applyPreset: applyScopePreset,
-  } = useScopePresets(workspace, indexedFilenames, corpusListed, setScope);
+  } = useScopePresets(workspace, indexedFilenames, corpusListed, setScope, pushToast);
   const saveCurrentScope = useCallback(
     (name: string) => saveScopePreset(name, scope),
     [saveScopePreset, scope],
@@ -1047,6 +1113,12 @@ function App() {
   );
   // From the Unanswered panel: into the composer (not sent — usually a document has to
   // be added first), on narrow screens closing the drawer it was picked in.
+  // The list shows the new document before the answer says it is there.
+  const addMissingAnswer = useStableHandler(async (question: string, answer: string) => {
+    const added = await addAnswerNote(question, answer, workspace);
+    await refreshDocuments().catch(noteAuthFailure);
+    return added;
+  });
   const askUnansweredAgain = useStableHandler((question: string) => {
     suggestQuestion(question);
     if (panelCollapsed) setPanelDrawerOpen(false);
@@ -1129,6 +1201,7 @@ function App() {
         shortcutsOpen ||
         verifyText !== null ||
         batchOpen ||
+        ((extractingOpen || registers !== null) && !extractionAway) ||
         summaryFilenames !== null,
       togglePalette: () => setPaletteOpen((prev) => !prev),
       closePalette: () => setPaletteOpen(false),
@@ -1219,9 +1292,6 @@ function App() {
     }
   }, [askAgainPending, activeConversationId, regenerateQuestion]);
   // Stable, so the Collected panel (memo) isn't drawn again on every streamed commit.
-  const removeQuoteById = useStableHandler((id: string) => setQuotes(removeQuote(id)));
-  const removeBasketPassages = useStableHandler((ids: string[]) => setBasket(removeFromBasket(ids)));
-  const emptyBasket = useStableHandler(() => setBasket(clearBasket()));
   const askAboutBasket = useStableHandler((question: string, chunkIds: string[]) => {
     askAboutPassages(question, chunkIds);
   });
@@ -1289,12 +1359,7 @@ function App() {
     pushToast({ tone: 'good', title: 'Settings saved' });
     // A newly entered API key only takes effect on the next request; without this
     // refetch the "API key required" state and empty corpus stayed until a manual reload.
-    refreshDocuments().catch((err) => {
-      noteAuthFailure(err);
-    });
-    // A different key may unlock more (or less), workspaces included.
-    void refreshAccess();
-    if (workspacesEnabled) void reloadWorkspaces();
+    refreshForKey();
   };
   const changeNotifyOnAnswer = (value: boolean) => {
     setNotifyOnAnswer(value);
@@ -1466,6 +1531,7 @@ function App() {
             onDismissUpload: handleDismissUpload,
             onCancelUpload: readOnly ? undefined : handleCancelUpload,
             onReindex: config?.raw_documents_enabled && !readOnly ? here.reindex : undefined,
+            onRename: config?.raw_documents_enabled && !readOnly ? here.rename : undefined,
             onReindexMany: config?.raw_documents_enabled && !readOnly ? here.reindexMany : undefined,
             onReindexAllStale:
               config?.raw_documents_enabled && !readOnly ? handleReindexAllStale : undefined,
@@ -1480,9 +1546,10 @@ function App() {
             onSummarize: summarizeDocuments,
             onAskAbout: askAbout,
             summaryMaxDocuments: config?.summary_max_documents,
-            canExtract: Boolean(config?.extraction_enabled),
-            onOpenSource: handleOpenSource,
-            viewerOpen: sourceView !== null,
+            onExtract: config?.extraction_enabled ? setExtracting : undefined,
+            onOpenLastExtraction:
+              config?.extraction_enabled && lastExtraction ? openLastExtraction : undefined,
+            onOpenRegisters: config?.registers_enabled ? openRegisters : undefined,
             onRefreshFromUrl: config?.url_ingest_enabled && !readOnly ? here.refresh : undefined,
             onSetRefreshInterval: readOnly ? undefined : here.setRefreshInterval,
             onRestoreVersion:
@@ -1557,8 +1624,8 @@ function App() {
             basket,
             workspace,
             onOpenPassage: openCollected,
-            onRemoveQuote: removeQuoteById,
-            onRemovePassages: removeBasketPassages,
+            onRemoveQuote: deleteQuote,
+            onRemovePassages: removePassages,
             onClearBasket: emptyBasket,
             onAskAbout: askAboutBasket,
             askDisabled: summarizeDisabled,
@@ -1572,6 +1639,8 @@ function App() {
             onAsk: askUnansweredAgain,
             onSearch: searchForPassages,
             onSelectTrace: handleSelectTrace,
+            onAddAnswer: readOnly ? undefined : addMissingAnswer,
+            workspace,
           }}
         />
       </ContextPanel>
@@ -1584,6 +1653,8 @@ function App() {
           warmingModels,
           servicesDown,
           llmProvider: readiness?.llm_provider,
+          missingModel: readiness?.llm_model_missing ?? null,
+          notListed,
           updatedTo,
           workspacesEnabled,
           onReload: reloadPage,
@@ -1619,10 +1690,12 @@ function App() {
           answeringElsewhereTurnIds: otherTabAnswers.unknownTurn ? undefined : otherTabAnswers.turnIds,
           onAskEverywhere: askEverywhere,
           onSearchPassages: searchForPassages,
+          onAddAnswer: readOnly ? undefined : addMissingAnswer,
           onToggleSaved: setTurnSaved,
           onCopyLink: copyLink,
           onShareLink: shareAnswer,
           onAskWithin: summarizeDisabled ? undefined : askWithinSources,
+          onSchedule: canSchedule ? scheduleQuestion : undefined,
           onReformat: reformatAnswer,
           onContinue: continueAnswer,
           otherProviders,
@@ -1664,11 +1737,11 @@ function App() {
           recallQuestion,
           // Typing is fine while the app boots; only sending waits for it.
           disabled: apiStatus === 'unauthorized' || noDocs,
-          sendHeld: booting || connectionLost || (pending && !streamingHere),
+          sendHeld: booting || !readyToAsk || connectionLost || (pending && !streamingHere),
           // The startup wait and a lost connection queue a send (it goes once the
           // server answers again, rather than failing into an error turn); waiting
           // for another conversation's answer to finish doesn't send this one later.
-          sendQueueable: (booting || connectionLost) && !(pending && !streamingHere),
+          sendQueueable: (booting || !readyToAsk || connectionLost) && !(pending && !streamingHere),
           hint:
             composerHint ??
             (pending && !streamingHere
@@ -1718,6 +1791,8 @@ function App() {
           setSourceView(null);
           setShortcutsOpen(false);
           setBatchOpen(false);
+          setExtracting(null);
+          setRegisters(null);
           setVerifyText(null);
           setSummaryFilenames(null);
           closeShare();
@@ -1747,10 +1822,51 @@ function App() {
           batchOpen && {
             filenames: selectedFilenames,
             onClose: () => setBatchOpen(false),
-            resumeBatchId: lastBatch?.workspace === workspace ? lastBatch.id : null,
-            onStarted: (id: string | null, startedIn?: string) =>
-              setLastBatch(id ? { id, workspace: startedIn ?? workspace } : null),
+            resumeBatchId: lastBatch,
+            onStarted: (id: string | null, startedIn?: string) => {
+              if (id) jobStarted('batch', id, startedIn ?? workspace);
+              else if (lastBatch) forgetJob('batch', lastBatch);
+            },
+            onEnded: (id: string) => jobSeen('batch', id),
             workspace,
+          }
+        }
+        extraction={
+          extracting && {
+            filenames: extracting,
+            onClose: () => setExtracting(null),
+            resumeId: lastExtraction,
+            onStarted: (id: string | null, startedIn?: string) => {
+              if (id) jobStarted('extraction', id, startedIn ?? workspace);
+              else if (lastExtraction) forgetJob('extraction', lastExtraction);
+            },
+            onEnded: (id: string) => jobSeen('extraction', id),
+            workspace,
+            onOpenSource: (filename, chunkId, highlights, where) => {
+              setExtractionAway(true);
+              handleOpenSource(filename, chunkId, highlights, where);
+            },
+            hidden: extractionAway && sourceView !== null,
+            onKept:
+              config?.registers_enabled && !readOnly
+                ? (id: string) => {
+                    setExtracting(null);
+                    setRegisters({ id });
+                  }
+                : undefined,
+          }
+        }
+        registers={
+          registers && {
+            openId: registers.id,
+            workspace,
+            readOnly,
+            onClose: () => setRegisters(null),
+            onOpenSource: (filename, chunkId, highlights, where) => {
+              setExtractionAway(true);
+              handleOpenSource(filename, chunkId, highlights, where);
+            },
+            hidden: extractionAway && sourceView !== null,
           }
         }
         verify={
@@ -1758,6 +1874,7 @@ function App() {
             initialText: verifyText,
             filenames: selectedFilenames,
             onClose: () => setVerifyText(null),
+            workspace,
             onOpenSource: (filename, chunkId, quotes) => {
               setVerifyText(null);
               handleOpenSource(filename, chunkId, quotes);
@@ -1770,6 +1887,7 @@ function App() {
             filenames: summaryFilenames,
             onRun: (instruction, pages) => runSummary(summaryFilenames, instruction, pages),
             onClose: () => setSummaryFilenames(null),
+            workspace,
           }
         }
         settings={
@@ -1778,14 +1896,18 @@ function App() {
             config,
             serverVersion,
             readiness,
-            showAdmin: access === 'full' || access === 'open',
+            showAdmin: fullAccess,
+            scheduleFrom,
             keyName,
             keyWorkspaces,
             serverHistory,
             onRestored: followRestoredJobs,
             overrides: advancedOptions,
             onOverridesChange: updateAdvancedOptions,
-            onClose: () => setSettingsOpen(false),
+            onClose: () => {
+              setSettingsOpen(false);
+              setScheduleFrom(null);
+            },
             onSaved: settingsSaved,
             disabled: pending,
             notifyOnAnswer,

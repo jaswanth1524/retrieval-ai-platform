@@ -9,6 +9,7 @@ uploaded, and ``POST /documents/{filename}/reindex`` re-chunks a document from t
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -45,6 +46,10 @@ VERSIONS_DIR = ".versions"
 DETAILS_DIR = ".meta"
 # Directories of the store's own, never a document's.
 OWN_DIRECTORIES = (VERSIONS_DIR, DETAILS_DIR)
+# There while a rebuild from the originals hasn't been through all of them: a restart goes
+# on with it, and nothing is deleted for having no document. Among the details, where no
+# document's can be (its name has no supported type).
+REBUILD_MARKER = "rebuild-unfinished"
 _DETAILS_MAX_BYTES = 64 * 1024
 _VERSION_ID = re.compile(r"\d{1,20}")
 
@@ -80,6 +85,8 @@ class RawDocumentStore:
         # Set once the details of originals stored before details were kept have been
         # written (``original_details.record_missing_details``).
         self.details_backfilled = False
+        # Each original's SHA-256 with the identity it was read at (``content_sha256``).
+        self._hashes: dict[str, tuple[tuple[int, int], str]] = {}
         self._directory.mkdir(parents=True, exist_ok=True)
         self._sweep_stale_temp_files()
 
@@ -108,9 +115,13 @@ class RawDocumentStore:
                 logger.warning("Could not remove stale temp file %s", temp, exc_info=True)
 
     def save(self, filename: str, content: bytes) -> None:
-        """Write atomically: a crash mid-write leaves the previous original intact."""
+        """Write atomically: a crash mid-write leaves the previous original intact.
+        The bytes already stored are left alone: there is nothing to write, and on a full
+        disk trying to cost the only copy."""
 
         target = self._path_for(filename)
+        if self._holds(target, content):
+            return
         # Made again if it went: deleting a workspace removes its directory, and a store
         # built for it before (cached, or the folder watcher's) must still work if a
         # workspace of that name is created again.
@@ -120,7 +131,7 @@ class RawDocumentStore:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(content)
             if self._keep_versions > 0 and _is_file(target):
-                self._keep_as_version(target, filename, content)
+                self._keep_as_version(target, filename)
             # A name with folders ("reports/2024/q1.pdf") is kept under them.
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(temp_path, target)
@@ -128,17 +139,28 @@ class RawDocumentStore:
             Path(temp_path).unlink(missing_ok=True)
             raise
 
+    @staticmethod
+    def _holds(path: Path, content: bytes) -> bool:
+        """Whether ``path`` is already a file of exactly these bytes."""
+
+        try:
+            return (
+                _is_file(path)
+                and path.stat().st_size == len(content)
+                and path.read_bytes() == content
+            )
+        except OSError:
+            return False
+
     def _versions_dir(self, filename: str) -> Path:
         return self._directory / VERSIONS_DIR / _store_name(filename)
 
-    def _keep_as_version(self, current: Path, filename: str, incoming: bytes) -> None:
-        """Move the current original into its versions (unless it is the same bytes),
-        then drop all but the newest ``keep_versions``. A failure here is logged: the
-        new original is saved either way."""
+    def _keep_as_version(self, current: Path, filename: str) -> None:
+        """Put the current original into its versions, then drop all but the newest
+        ``keep_versions``. A failure here is logged: the new original is saved either
+        way."""
 
         try:
-            if current.stat().st_size == len(incoming) and current.read_bytes() == incoming:
-                return
             directory = self._versions_dir(filename)
             directory.mkdir(parents=True, exist_ok=True)
             kept = directory / str(time.time_ns())
@@ -229,6 +251,14 @@ class RawDocumentStore:
             old.unlink(missing_ok=True)
         return (directory / version).is_file()
 
+    def move_versions(self, filename: str, new_name: str) -> None:
+        """Give ``filename``'s earlier versions to the document it was renamed to."""
+
+        target = self._versions_dir(new_name)
+        for path in self._version_paths(filename):
+            target.mkdir(parents=True, exist_ok=True)
+            os.replace(path, target / path.name)
+
     def _details_path(self, filename: str) -> Path:
         # Laid out as the originals are (``.meta/<name>``), so a name that is refused
         # as a file-and-folder clash there can't clash here either.
@@ -266,6 +296,17 @@ class RawDocumentStore:
         """Whether details are kept for ``filename`` (one stat)."""
 
         return self._details_path(filename).is_file()
+
+    def begin_rebuild(self) -> None:
+        marker = self._directory / DETAILS_DIR / REBUILD_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+
+    def end_rebuild(self) -> None:
+        (self._directory / DETAILS_DIR / REBUILD_MARKER).unlink(missing_ok=True)
+
+    def rebuild_unfinished(self) -> bool:
+        return (self._directory / DETAILS_DIR / REBUILD_MARKER).exists()
 
     def names_with_details(self) -> set[str]:
         """Names whose details are kept (one walk of their directory)."""
@@ -338,6 +379,31 @@ class RawDocumentStore:
             return None
         return stat.st_size, stat.st_mtime_ns
 
+    def content_sha256(self, filename: str) -> str | None:
+        """The stored original's SHA-256, or None when none is stored. Read once: kept
+        until its size or modification time changes, since the scheduled re-index and the
+        consistency check ask again on every pass."""
+
+        identity = self.identity(filename)  # before the read: what the bytes are
+        if identity is None:
+            self._hashes.pop(filename, None)
+            return None
+        known = self._hashes.get(filename)
+        if known is not None and known[0] == identity:
+            return known[1]
+        handle = self.open(filename)
+        if handle is None:
+            return None
+        try:
+            with handle:
+                digest = hashlib.sha256()
+                while block := handle.read(1 << 20):
+                    digest.update(block)
+        except OSError:
+            return None
+        self._hashes[filename] = (identity, digest.hexdigest())
+        return digest.hexdigest()
+
     def open(self, filename: str) -> BinaryIO | None:
         """An open handle on the stored original, or None when none is stored.
 
@@ -388,10 +454,35 @@ class RawDocumentStore:
                 return  # not empty (or already gone)
             folder = folder.parent
 
+    def set_aside_current(self, filename: str) -> bool:
+        """What a failed save leaves: the current original no longer describes the newly
+        indexed bytes, so it becomes an earlier version (a rename needs no room on a full
+        disk), or goes when versions aren't kept. True when there was one.
+
+        With versions kept it is never deleted: without a free block even the versions'
+        folder can't be made, and it stays where it is (False) until the next save makes
+        it a version. Whoever reads it compares its hash with the indexed one."""
+
+        current = self._path_for(filename)
+        if self._keep_versions > 0 and _is_file(current):
+            try:
+                newest = next(iter(self._version_paths(filename)), None)
+                # Linked there already, when only the new file taking its place failed.
+                if newest is None or not newest.samefile(current):
+                    directory = self._versions_dir(filename)
+                    directory.mkdir(parents=True, exist_ok=True)
+                    os.replace(current, directory / str(time.time_ns()))
+                    for old in self._version_paths(filename)[self._keep_versions :]:
+                        old.unlink(missing_ok=True)
+                    return True
+            except OSError:
+                logger.warning("Could not keep %s as a version", filename, exc_info=True)
+                return False
+        return self.remove_current(filename)
+
     def remove_current(self, filename: str) -> bool:
-        """Remove only the current original, keeping its earlier versions: what a failed
-        save leaves behind must not describe the newly indexed bytes, but the history
-        before them is still right. True when there was one to remove."""
+        """Remove only the current original, keeping its earlier versions, which are
+        still right. True when there was one to remove."""
 
         path = self._path_for(filename)
         if not _is_file(path):
@@ -407,6 +498,13 @@ class RawDocumentStore:
 # and the other workspaces' stores (``<raw>/workspaces/<name>``). No document name can
 # start with one of them (``documents.RESERVED_FIRST_FOLDERS``, hidden folders).
 _NOT_DOCUMENT_FOLDERS = frozenset({*OWN_DIRECTORIES, "workspaces"})
+
+
+def stored_names_in(directory: str) -> set[str]:
+    """``RawDocumentStore.stored_names`` of a folder that may not be there: a store
+    makes its folder when it is built."""
+
+    return _files_under(Path(directory), skip_top=_NOT_DOCUMENT_FOLDERS)
 
 
 def _files_under(root: Path, skip_top: frozenset[str] = frozenset()) -> set[str]:

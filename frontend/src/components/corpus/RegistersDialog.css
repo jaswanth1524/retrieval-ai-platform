@@ -1,0 +1,42 @@
+/* Both classes: the shared stylesheet can load after this one, and its width won. */
+.summary-dialog.registers-dialog {
+  width: min(1100px, calc(100vw - 32px));
+}
+
+.registers-dialog .summary-dialog__actions {
+  flex-wrap: wrap;
+}
+
+.registers-dialog__filters input {
+  flex: 1 1 12em;
+  max-width: 24em;
+}
+
+.registers-dialog__filters :is(input, select),
+.registers-dialog__head :is(input, select) {
+  max-width: 100%;
+}
+
+.registers-dialog__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.registers-dialog__sort {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.registers-dialog__sort:hover {
+  text-decoration: underline;
+}
+
+.registers-dialog__table--old {
+  color: var(--muted);
+}

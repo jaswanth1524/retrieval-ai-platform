@@ -35,7 +35,7 @@ JOB_POLL_SECONDS = 1.0
 # the server no longer knows (evicted from its job store, or the server restarted).
 FINISHED_JOB_STATES = ("done", "failed", "unknown")
 # History the server takes (REQUEST_HISTORY_MAX_MESSAGES and _MESSAGE_MAX_CHARS in
-# api/schemas.py), and the total the web UI keeps it to (useChat.buildHistory).
+# api/schemas), and the total the web UI keeps it to (useChat.buildHistory).
 HISTORY_MAX_MESSAGES = 12
 HISTORY_MESSAGE_MAX_CHARS = 4000
 HISTORY_CHAR_BUDGET = 8000
@@ -251,6 +251,15 @@ def _sendable(name: str) -> str:
     except UnicodeEncodeError as exc:
         raise DocragError("its name is not valid UTF-8; rename it") from exc
     return name
+
+
+def _register_view(filters: Sequence[str], sort: str | None, descending: bool) -> dict[str, Any]:
+    view: dict[str, Any] = {"filter": list(filters)} if filters else {}
+    if sort:
+        view["sort"] = sort
+        if descending:
+            view["descending"] = "true"
+    return view
 
 
 class DocragClient:
@@ -1125,16 +1134,28 @@ class DocragClient:
         result: dict[str, Any] = self._json("POST", f"/documents/{_quote_name(filename)}/reindex")
         return result
 
+    def rename(self, filename: str, new_name: str) -> dict[str, Any]:
+        """Index a document again under ``new_name`` and delete the old one; the job."""
+
+        result: dict[str, Any] = self._json(
+            "POST", f"/documents/{_quote_name(filename)}/rename", json={"new_name": new_name}
+        )
+        return result
+
     def reindex_stale(self) -> dict[str, Any]:
         """Re-index every document chunked under older settings: ``jobs`` and ``deferred``."""
 
         result: dict[str, Any] = self._json("POST", "/documents/reindex")
         return result
 
-    def refresh(self, filename: str) -> dict[str, Any]:
-        """Fetch a URL-ingested document again: the accepted job, or ``unchanged``."""
+    def refresh(self, filename: str, *, accept_redirect: bool = False) -> dict[str, Any]:
+        """Fetch a URL-ingested document again: the accepted job, or ``unchanged``. One
+        whose URL now leads to another page is a 409, unless ``accept_redirect``."""
 
-        result: dict[str, Any] = self._json("POST", f"/documents/{_quote_name(filename)}/refresh")
+        body = {"json": {"accept_redirect": True}} if accept_redirect else {}
+        result: dict[str, Any] = self._json(
+            "POST", f"/documents/{_quote_name(filename)}/refresh", **body
+        )
         return result
 
     def set_refresh_interval(self, filename: str, minutes: int | None) -> dict[str, Any]:
@@ -1241,8 +1262,15 @@ class DocragClient:
         result: dict[str, Any] = self._json("GET", "/watch")
         return result
 
-    def watch_scan(self) -> None:
-        self._request("POST", "/watch/scan")
+    def watch_scan(self, *, allow_deletions: bool = False, workspace: str | None = None) -> None:
+        body: dict[str, Any] = {"allow_deletions": True} if allow_deletions else {}
+        if workspace:
+            body["workspace"] = workspace
+        # Without a body as before: a server older than these options takes none.
+        if body:
+            self._request("POST", "/watch/scan", json=body)
+        else:
+            self._request("POST", "/watch/scan")
 
     def export(self, destination: Path, *, include_versions: bool = False) -> int:
         """Stream ``GET /export`` into ``destination``; returns the bytes written.
@@ -1382,6 +1410,80 @@ class DocragClient:
 
     def delete_schedule(self, schedule_id: str) -> None:
         self._request("DELETE", f"/schedules/{_quote(schedule_id)}")
+
+    def registers(self) -> list[dict[str, Any]]:
+        """This workspace's registers (extractions kept as tables), newest first."""
+
+        result: dict[str, Any] = self._json("GET", "/registers")
+        return list(result.get("registers", []))
+
+    def create_register(
+        self,
+        name: str,
+        extraction_id: str,
+        tags: Sequence[str] | None = None,
+        all_documents: bool = False,
+    ) -> dict[str, Any]:
+        """A finished extraction kept, over its own documents unless told more."""
+
+        body: dict[str, Any] = {"name": name, "extraction_id": extraction_id}
+        if tags:
+            body["tags"] = list(tags)
+        if all_documents:
+            body["all_documents"] = True
+        result: dict[str, Any] = self._json("POST", "/registers", json=body)
+        return result
+
+    def register(
+        self,
+        register_id: str,
+        *,
+        filters: Sequence[str] = (),
+        sort: str | None = None,
+        descending: bool = False,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """A page of a register's rows; ``filters`` as "value >= 40,000 EUR"."""
+
+        params = _register_view(filters, sort, descending)
+        result: dict[str, Any] = self._json(
+            "GET",
+            f"/registers/{_quote(register_id)}",
+            params={**params, "offset": offset, "limit": limit},
+        )
+        return result
+
+    def register_csv(
+        self,
+        register_id: str,
+        *,
+        filters: Sequence[str] = (),
+        sort: str | None = None,
+        descending: bool = False,
+    ) -> str:
+        """Every row the filters leave, as the server's CSV."""
+
+        return self._request(
+            "GET",
+            f"/registers/{_quote(register_id)}/csv",
+            params=_register_view(filters, sort, descending),
+        ).text
+
+    def rename_register(self, register_id: str, name: str) -> dict[str, Any]:
+        result: dict[str, Any] = self._json(
+            "PATCH", f"/registers/{_quote(register_id)}", json={"name": name}
+        )
+        return result
+
+    def run_register(self, register_id: str) -> dict[str, Any]:
+        """Have what waits, and what failed, read now."""
+
+        result: dict[str, Any] = self._json("POST", f"/registers/{_quote(register_id)}/run")
+        return result
+
+    def delete_register(self, register_id: str) -> None:
+        self._request("DELETE", f"/registers/{_quote(register_id)}")
 
     def recheck(self, answer: str, sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """``POST /questions/recheck``: a saved answer against the documents now."""
@@ -1694,10 +1796,12 @@ class DocragClient:
         result: dict[str, Any] = self._json("POST", "/admin/notify-test")
         return result
 
-    def rebuild(self) -> dict[str, Any]:
-        """``POST /admin/rebuild``: index every stored original that has no document."""
+    def rebuild(self, workspace: str = "") -> dict[str, Any]:
+        """``POST /admin/rebuild``: index every stored original that has no document, in
+        ``workspace`` when given (which may be one whose index is gone altogether)."""
 
-        result: dict[str, Any] = self._json("POST", "/admin/rebuild")
+        body: dict[str, Any] = {"json": {"workspace": workspace}} if workspace else {}
+        result: dict[str, Any] = self._json("POST", "/admin/rebuild", **body)
         return result
 
     def repair(self, **remedies: bool) -> dict[str, Any]:

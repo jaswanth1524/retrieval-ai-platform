@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, cast
 
 from api.parsers.common import (
@@ -149,23 +152,175 @@ _MAX_SPAN = 64
 _MAX_COLUMNS = 1000
 
 
-def _rows_of(table: Any) -> tuple[list[list[str]], list[list[tuple[int, int]]], int]:
-    """Each row's cells by column, its cells merged across columns, and how many of the
-    first rows are headers (``<th>`` alone). A cell merged down is given to every row it
+def _outer_tables(element: Any) -> list[Any]:
+    """The tables under ``element`` that are in no other table."""
+
+    return [each for each in element.find_all("table") if each.find_parent("table") is None]
+
+
+def _own_rows(table: Any) -> list[Any]:
+    """The table's rows, without those of a table inside it."""
+
+    return [row for row in table.find_all("tr") if row.find_parent("table") is table]
+
+
+def _own_cells(row: Any) -> list[Any]:
+    return list(row.find_all(["th", "td"], recursive=False))
+
+
+# More than a line of text: what a page's column holds, and a row of figures doesn't.
+_PROSE_CHARS = 80
+# Tables in tables: past any real page's, the rest is read as one table's text.
+_MAX_LAYOUT_DEPTH = 32
+_PARAGRAPH_TAGS = ("p", "div", "li", "dd", "dt", "blockquote", "pre", *_HTML_HEADING_TAGS)
+
+
+@dataclass
+class _Cell:
+    """What a cell holds beside plain text, which says whether its table is a table."""
+
+    element: Any
+    text: str
+
+    @cached_property
+    def headed(self) -> int:
+        """How much of the text is headings."""
+
+        return sum(_text_length(each) for each in self.element.find_all(list(_HTML_HEADING_TAGS)))
+
+    @cached_property
+    def holds_a_table(self) -> bool:
+        """A table of its own, not one that puts a picture beside a product's name."""
+
+        wide = Counter(
+            id(row.find_parent("table"))
+            for row in self.element.find_all("tr")
+            if sum(next(cell.stripped_strings, "") != "" for cell in _own_cells(row)) > 1
+        )
+        return any(count > 1 for count in wide.values())
+
+    @property
+    def is_page(self) -> bool:
+        """A part of a page: a table, or a heading with text under it."""
+
+        return self.holds_a_table or (0 < self.headed <= len(self.text) - _PROSE_CHARS)
+
+    @cached_property
+    def is_prose(self) -> bool:
+        """Several paragraphs, or lines with a blank one between them."""
+
+        if len(self.text) < _PROSE_CHARS:
+            return False
+        paragraphs = [
+            each
+            for each in self.element.find_all(list(_PARAGRAPH_TAGS))
+            if _text_length(each) and each.find(list(_PARAGRAPH_TAGS)) is None
+        ]
+        return len(paragraphs) > 1 or any(
+            _next_shown(each) == "br" for each in self.element.find_all("br")
+        )
+
+
+def _next_shown(element: Any) -> str | None:
+    """The name of the element right after this one; None when text comes first."""
+
+    following = element.next_sibling
+    while following is not None and following.name is None and not str(following).strip():
+        following = following.next_sibling
+    return None if following is None else following.name
+
+
+def _page_rows(table: Any) -> dict[int, Any]:
+    """The rows of a table that only place what they hold: headings, paragraphs and other
+    tables, as most emails and old websites are built. Read as a table, all of it was one
+    long line. A row of data stays one, whatever is in its cells: several that hold a
+    heading or a paragraph beside a short cell (jobs by year, products and prices) are
+    records, and under column names every row of more than one cell is. By ``id``: two
+    empty rows are equal to BeautifulSoup."""
+
+    rows: list[tuple[Any, list[_Cell], bool]] = []  # whether it is one cell and no more
+    wide: list[tuple[Any, list[_Cell]]] = []
+    tied: list[list[Any]] = []  # rows a merged cell runs through, together
+    open_until = 0
+    for at, row in enumerate(_own_rows(table)):
+        cells = _own_cells(row)
+        covered = at < open_until
+        if covered:
+            tied[-1].append(row)
+        end = max((at + _span(cell, "rowspan") for cell in cells), default=at)
+        if end > max(open_until, at + 1):
+            if not covered:
+                tied.append([row])
+            open_until = end
+        filled = [_Cell(cell, text) for cell in cells if (text := _shown_words(cell))]
+        if not filled:
+            continue
+        rows.append((row, filled, len(cells) == 1 and not covered))
+        if len(filled) > 1 or covered:
+            # A cell merged down (a menu, a region) says nothing of what the row is.
+            own = [cell for cell in filled if _span(cell.element, "rowspan") == 1]
+            wide.append((row, own or filled))
+    several = {id(row) for row, _ in wide}
+    named = table.find("caption", recursive=False) is not None or (
+        any(
+            cell.element.name == "th" and not cell.is_page for _, cells, _ in rows for cell in cells
+        )
+        and any(cell.element.name == "td" for _, cells, _ in rows for cell in cells)
+    )
+    found = [
+        row
+        for row, cells, alone in rows
+        if (alone or (len(cells) == 1 and id(row) not in several))
+        and (
+            cells[0].headed
+            or cells[0].holds_a_table
+            or (not named and (alone or not wide or cells[0].is_prose))
+        )
+    ]
+    if not named:
+        pages = [(row, cells) for row, cells in wide if any(cell.is_page for cell in cells)]
+        if len(wide) == 1 or all(
+            cell.is_page or cell.headed or cell.is_prose for _, cells in wide for cell in cells
+        ):
+            found += [
+                row
+                for row, cells in wide
+                if any(cell.is_page or cell.headed or cell.is_prose for cell in cells)
+            ]
+        elif len(pages) == 1 or all(cell.is_page for _, cells in pages for cell in cells):
+            found += [row for row, _ in pages]
+    placing = {id(row): row for row in found}
+    for together in tied:
+        if any(id(row) in placing for row in together):
+            placing |= {id(row): row for row in together}
+    return placing
+
+
+def _shown_words(element: Any) -> str:
+    return " ".join(element.get_text(" ").split())
+
+
+def _rows_of(
+    table: Any, without: Collection[int]
+) -> tuple[list[list[str]], list[list[tuple[int, int]]], int, list[Any]]:
+    """Each row's cells by column, its cells merged across columns, how many of the first
+    rows are headers (``<th>`` alone), and the rows themselves, without those whose ``id``
+    is in ``without``. A cell merged down is given to every row it
     covers, and one merged across keeps its columns, so the values after it stay under
     their own headers."""
 
     rows: list[list[str]] = []
     spans: list[list[tuple[int, int]]] = []
+    elements: list[Any] = []
     headers = 0
     down: dict[int, tuple[int, str]] = {}  # column -> rows still covered, text
-    for row in table.find_all("tr"):
-        if row.find_parent("table") is not table:
-            continue  # a nested table's rows belong to it
+    for row in _own_rows(table):
+        if id(row) in without:
+            continue
         cells: list[str] = []
         across: list[tuple[int, int]] = []
         below: dict[int, tuple[int, str]] = {}
-        for cell in [*row.find_all(["th", "td"], recursive=False), None]:
+        for cell in [*_own_cells(row), None]:
             while len(cells) in down:
                 left, merged = down[len(cells)]
                 if left > 1:
@@ -191,26 +346,55 @@ def _rows_of(table: Any) -> tuple[list[list[str]], list[list[tuple[int, int]]], 
         headers += marked and headers == len(rows)
         rows.append(cells)
         spans.append(across)
-    return rows, spans, headers
+        elements.append(row)
+    return rows, spans, headers, elements
 
 
-def _render_table(table: Any) -> str:
-    """A table as one line per row ("| col: value; ..."), each row self-describing like
-    a CSV row; the header is the first row when it is made of <th> cells."""
+def _replace_table(table: Any, depth: int = 0) -> None:
+    """Put a table's text in its place: one line per row ("| col: value; ..."), each row
+    self-describing like a CSV row; the header is the first row when it is made of <th>
+    cells. A row that only places parts of a page (``_page_rows``) gives way to its cells,
+    each a block, the tables in them replaced in turn."""
 
-    rows, spans, headers = _rows_of(table)
-    if not rows:
-        return ""
+    from bs4.element import NavigableString
+
+    placing = _page_rows(table) if depth < _MAX_LAYOUT_DEPTH else {}
+    rows, spans, headers, elements = _rows_of(table, placing)
     titles: list[str] = []
     header: list[str] = []
     if headers:
         titles, header, rows = split_merged_header(rows, spans, headers)
-    lines = [f"| {render_row(header, row)}" for row in rows if render_row(header, row)]
+    under = elements[len(elements) - len(rows) :]
+    lines = {
+        id(element): f"| {line}"
+        for element, row in zip(under, rows, strict=True)
+        if (line := render_row(header, row))
+    }
     if not lines and any(header):
-        lines = ["| " + "; ".join(cell for cell in dict.fromkeys(header) if cell)]
+        lines = {id(elements[-1]): "| " + "; ".join(cell for cell in dict.fromkeys(header) if cell)}
     caption = table.find("caption", recursive=False)
-    said = _inline_text(caption) if caption is not None else ""
-    return _BLOCK_BREAK.join(part for part in (said, *titles, "\n".join(lines)) if part)
+    parts: list[Any] = [_inline_text(caption) if caption is not None else "", *titles]
+    together: list[str] = []
+    for row in _own_rows(table):
+        if id(row) in placing:
+            parts.append("\n".join(together))
+            together = []
+            for cell in _own_cells(row):
+                cell.extract()
+                cell.name = "div"
+                for inner in _outer_tables(cell):
+                    _replace_table(inner, depth + 1)
+                parts.append(cell)
+        elif id(row) in lines:
+            together.append(lines[id(row)])
+    parts.append("\n".join(together))
+    table.clear(decompose=True)
+    table.name = "div"
+    for part in parts:
+        if isinstance(part, str):
+            # The rows with their breaks in one text, which keeps its lines (``_sections``).
+            part = NavigableString(f"{_BLOCK_BREAK}{part}{_BLOCK_BREAK}")
+        table.append(part)
 
 
 # An inline style that hides the element: what a browser never shows the reader.
@@ -312,13 +496,13 @@ def _sections(
 
     from bs4.element import NavigableString
 
-    for table in body.find_all("table"):
-        if table.decomposed or table.find_parent("table") is not None:
-            continue
-        table.replace_with(NavigableString(f"{_BLOCK_BREAK}{_render_table(table)}{_BLOCK_BREAK}"))
+    for table in _outer_tables(body):
+        _replace_table(table)
     for block in body.find_all(list(_BLOCK_TAGS)):
-        block.insert_before(NavigableString(_BLOCK_BREAK))
-        block.insert_after(NavigableString(_BLOCK_BREAK))
+        # Inside it, not beside it: that has to find the block among its siblings, which
+        # took minutes on a page of tens of thousands of paragraphs.
+        block.insert(0, NavigableString(_BLOCK_BREAK))
+        block.append(NavigableString(_BLOCK_BREAK))
 
     sections: list[DocumentSection] = []
     current_section = cap_section(default_section if default_section else title_tag)
@@ -335,6 +519,7 @@ def _sections(
                     section=current_section,
                     text=section_text,
                     boundary="semantic",
+                    whole_rows=True,
                 )
             )
 

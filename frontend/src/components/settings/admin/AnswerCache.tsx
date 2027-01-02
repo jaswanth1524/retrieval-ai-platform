@@ -71,6 +71,7 @@ export default function AnswerCache({ version = 0 }: { version?: number }) {
                 );
             }}
             returnTo="answer-cache-clear"
+            leaves="heading"
             confirmTestId="answer-cache-clear-confirm"
           />
         ) : (

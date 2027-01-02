@@ -32,7 +32,9 @@ export function refreshSummary(status: UrlRefreshStatusResponse, now: number = D
         : status.last_outcome === 'queued'
           ? // A full fetch was indexed (the same bytes are still left as they were).
             'fetched'
-          : 'unchanged';
+          : status.last_outcome === 'redirected'
+            ? 'its address now leads to another page, refresh to decide · checked'
+            : 'unchanged';
     parts.push(`${outcome} ${formatRelativeTimeAgo(status.last_checked * 1000, now)}`);
   }
   if (status.refresh_minutes === 0) parts.push('not checked automatically');

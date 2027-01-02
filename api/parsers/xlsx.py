@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime
+import math
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import lru_cache
@@ -33,6 +35,7 @@ from api.parsers.common import (
     title_text,
 )
 from api.parsers.odt import warn_hidden
+from api.parsers.sheet_tables import Block, list_ranges, split_tables
 from api.settings import AppSettings
 
 # openpyxl reads sheet XML as it goes, but shared strings are held in memory; see
@@ -48,7 +51,8 @@ def parse_xlsx_document(
     A sheet is a page (its position in the workbook), so a citation names the sheet by
     page number and by its section label, ``"<sheet> · Rows 4-53"`` — spreadsheet row
     numbers, blank rows included, as with CSV. The first non-blank row of a sheet is its
-    header, below any title rows (``split_title_rows``). Cells hold their last computed
+    header, below any title rows (``split_title_rows``); a second table on a sheet has its
+    own (``sheet_tables``). Cells hold their last computed
     values (``data_only``), with the percent or currency sign their format shows; formulas
     are not evaluated, and one saved without a value is warned about. Charts and images
     are skipped, and so are hidden sheets unless INDEX_HIDDEN_CONTENT is on.
@@ -90,7 +94,8 @@ def parse_xlsx_document(
             # Hidden rows and columns (INDEX_HIDDEN_CONTENT) and merged cells, read
             # from the sheet's XML: the read-only reader reports neither. Row numbers
             # stay the sheet's.
-            layout = _sheet_layout(layouts, getattr(sheet, "_worksheet_path", ""))
+            path = getattr(sheet, "_worksheet_path", "")
+            layout = _sheet_layout(layouts, path)
             unsaved += layout.unsaved_formulas
             hidden_rows, hidden_columns = (
                 (frozenset(), frozenset()) if hidden else (layout.rows, layout.columns)
@@ -100,6 +105,10 @@ def parse_xlsx_document(
             # The first rows again, their merges across columns filled in: which of them
             # is the header is known only once any title rows above it are.
             heads: list[tuple[int, list[str]]] = []
+            # The rows under a blank one, and how the few from there on look (and the first).
+            after_blank: set[int] = set()
+            looks: list[tuple[int, bool]] = []
+            blank, looked_at = False, MAX_TITLE_ROWS + 2
 
             def shown_values(texts: list[str], hide: frozenset[int] = hidden_columns) -> list[str]:
                 return [text for column, text in enumerate(texts, start=1) if column not in hide]
@@ -115,10 +124,18 @@ def parse_xlsx_document(
                 _fill_merged(texts, number, layout, anchors, header=not records)
                 values = shown_values(texts)
                 if not any(value.strip() for value in values):
+                    blank = blank or number not in hidden_rows
                     continue
                 if number in hidden_rows:
                     skipped_rows += 1
                     continue
+                if blank and records:
+                    after_blank.add(number)
+                    looked_at = MAX_TITLE_ROWS + 2
+                blank = False
+                if looked_at:
+                    looked_at -= 1
+                    looks.append((number, _stands_out(row)))
                 records.append((number, values))
                 if len(records) <= MAX_TITLE_ROWS + 1:
                     _fill_merged(texts, number, layout, anchors, header=True)
@@ -129,11 +146,27 @@ def parse_xlsx_document(
                 column - 1 - sum(1 for each in hidden_columns if each < column)
                 for column in layout.unsaved_columns - hidden_columns
             )
-            sections.extend(
-                _sheet_sections(
-                    filename, page, sheet.title, records, rows_per_section, without_value
+            stand_out = {
+                number
+                for at, (number, marked) in enumerate(looks)
+                if marked and not (at + 1 < len(looks) and looks[at + 1][1])
+            }
+            ranges = list_ranges(layouts, path, _range_bounds)
+            blocks = split_tables(records, ranges, hidden_columns, after_blank, stand_out)
+            for block in blocks:
+                sections.extend(
+                    _sheet_sections(
+                        filename,
+                        page,
+                        sheet.title,
+                        block.records,
+                        rows_per_section,
+                        frozenset(at - block.left for at in without_value if at >= block.left),
+                        block if len(blocks) > 1 or block.is_list else None,
+                        alone=len(blocks) == 1,
+                        after_blank=frozenset(after_blank),
+                    )
                 )
-            )
     except DocumentParseError:
         raise
     except Exception as exc:
@@ -201,7 +234,7 @@ def _sheet_layout(archive: ZipFile | None, sheet_path: str) -> _SheetLayout:
             # Such rows, and one unreadable attribute, used to make the whole sheet
             # read as hiding nothing.
             last_row = 0
-            for _, element in ElementTree.iterparse(xml):  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+            for _, element in ElementTree.iterparse(xml):  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
                 tag = element.tag.rsplit("}", 1)[-1]
                 if tag == "row":
                     number = _int_attribute(element, "r") or last_row + 1
@@ -408,10 +441,15 @@ def _sheet_sections(
     records: list[tuple[int, list[str]]],
     rows_per_section: int,
     unsaved: frozenset[int] = frozenset(),
+    block: Block | None = None,
+    *,
+    alone: bool = True,
+    after_blank: frozenset[int] | None = None,
 ) -> list[DocumentSection]:
     if not records:
         return []
     sheet = title
+    name = sheet if alone else f"{sheet} (rows {records[0][0]}-{records[-1][0]})"
     titles, records = split_title_rows(records)
     if titles:
         title = title[:_TITLED_SHEET_CHARS].strip()
@@ -427,7 +465,19 @@ def _sheet_sections(
                 boundary="isolated",
             )
         ]
-    note_table(Table(sheet, header, data_rows, page, unsaved))
+    note_table(
+        Table(
+            name,
+            header,
+            data_rows,
+            page,
+            unsaved,
+            sheet=sheet,
+            is_list=block is not None and block.is_list,
+            unsure=block is not None and block.unsure,
+            after_blank=after_blank,
+        )
+    )
     sections: list[DocumentSection] = []
     if said := title_text(titles):
         sections.append(
@@ -455,6 +505,14 @@ def _sheet_sections(
             )
         )
     return sections
+
+
+def _stands_out(row: Sequence[Any]) -> bool:
+    """Whether every filled cell of a row is in bold, as names mostly are. Not a colour:
+    that marks rows of data too."""
+
+    filled = [cell for cell in row if cell.value not in (None, "")]
+    return bool(filled) and all(cell.font.b for cell in filled)
 
 
 def _shown(cell: Any) -> str:
@@ -533,6 +591,10 @@ def _cell_text(value: object) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
+    if isinstance(value, float) and math.isfinite(value):
+        # Fifteen digits, as Excel keeps and shows: 4.35 * 100 is stored as 434.99999999999994.
+        shown = f"{value:.15g}"
+        return f"{Decimal(shown):f}" if "e+" in shown else shown
     if isinstance(value, datetime.datetime):
         if value.time() == datetime.time(0):
             return value.date().isoformat()

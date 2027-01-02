@@ -25,6 +25,8 @@ CODE_EXTENSIONS = frozenset(
         ".py",
         ".js",
         ".ts",
+        ".jsx",
+        ".tsx",
         ".go",
         ".java",
         ".rs",
@@ -269,7 +271,7 @@ def parse_xml_document(filename: str, content: bytes, text: str) -> list[Documen
     if declares_dtd(content):
         raise DocumentParseError(f"'{filename}' declares a DTD or entities; it is not read.")
     try:
-        root = ElementTree.fromstring(text)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        root = ElementTree.fromstring(text)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
         # One element alone has no field to name: read as its text.
         if _is_data(root) and (sections := _data_sections(filename, root)):
             return sections

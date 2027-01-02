@@ -21,8 +21,9 @@ from api.dependencies import (
     get_url_refresh_state_store,
     require_api_key,
 )
-from api.document_names import stored_filename
+from api.document_names import indexing_now, stored_filename
 from api.document_ops import (
+    original_is_outdated,
     require_raw_store,
     staleness,
 )
@@ -31,8 +32,9 @@ from api.documents import (
 )
 from api.metrics import corpus_documents
 from api.original_details import record_missing_details
-from api.parse_isolation import parse_with_limit, read_with_limit
-from api.repository import DocumentMetadata
+from api.parse_isolation import parse_with_limit
+from api.raw_documents import RawDocumentStore
+from api.repository import DocumentMetadata, VectorRepository
 from api.routes.deps import (
     RawDocumentStoreDep,
     SettingsDep,
@@ -63,7 +65,8 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.streaming import ClosingStreamingResponse
-from api.table_query import calculate
+from api.table_query import calculate_over
+from api.tables_kept import over_tables
 from api.url_fetch import (
     loggable_url,
 )
@@ -429,7 +432,7 @@ async def calculate_over_document(
         )
     try:
         result = await run_in_threadpool(
-            read_with_limit, partial(calculate, table_query(request)), name, content, settings
+            over_tables, partial(calculate_over, table_query(request)), name, content, settings
         )
     finally:
         _preview_slots.release()
@@ -557,6 +560,26 @@ def document_content(
     )
 
 
+def _original_is_older(
+    repository: VectorRepository, settings: AppSettings, store: RawDocumentStore, name: str
+) -> bool:
+    """``original_is_outdated`` for a download: one point read, and the document's
+    metadata only when that disagrees. A download works without the index, so one that
+    can't be asked is no reason to refuse it."""
+
+    try:
+        indexed = repository.content_sha256_of(settings, name)
+        if indexed is None or store.content_sha256(name) in (None, indexed):
+            return False
+        if name in indexing_now(settings):
+            return False  # between its new passages and its new original
+        meta = repository.document_metadata(settings, name)
+        return meta is not None and original_is_outdated(repository, settings, store, name, meta)
+    except Exception:  # noqa: BLE001 - see above
+        logger.warning("Could not check the original of %r against the index.", name)
+        return False
+
+
 # Guarded at least as strictly as GET /documents/{filename}/content above: raw
 # original bytes are strictly more sensitive than derived chunk text. Returns 404
 # both when raw_document_dir is unset (feature off) and when it's set but this
@@ -564,12 +587,20 @@ def document_content(
 # the same "not found" either way, not a distinct "feature unavailable" state.
 @router.get("/documents/{filename:path}/original", dependencies=[Depends(require_api_key)])
 def document_original(
-    filename: str, raw_store: RawDocumentStoreDep, settings: SettingsDep
+    filename: str,
+    raw_store: RawDocumentStoreDep,
+    settings: SettingsDep,
+    repository: VectorRepositoryDep,
 ) -> Response:
     filename = stored_filename(filename)
     path = raw_store.path(filename) if raw_store is not None else None
-    if path is None:
+    if raw_store is None or path is None:
         raise DocumentNotFoundError(f"No stored original for '{filename}'.")
+    if _original_is_older(repository, settings, raw_store, filename):
+        raise DocumentNotFoundError(
+            f"The stored original of '{filename}' is an older version than the one "
+            "indexed. Upload the file again to have it kept."
+        )
     # Open before building the response. FileResponse re-stats and opens the path
     # only when the response is sent, so a DELETE landing in between turned this
     # 404 into a 500; an already-open handle keeps streaming the bytes it opened

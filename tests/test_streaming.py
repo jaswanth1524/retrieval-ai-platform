@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import threading
 from collections.abc import Generator, Iterator
 
 import pytest
 from starlette.types import Message
 
+from api.openai_format import ChatChunks, answer_alone
 from api.streaming import ClosingStreamingResponse
 
 
@@ -180,3 +182,29 @@ def test_the_client_leaving_stops_the_work_at_once_under_asgi_2_3_too() -> None:
 
     asyncio.run(scenario())
     assert stop.is_set() and stopped_after and stopped_after[0] < 3
+
+
+def test_a_stream_error_carries_the_status_a_response_would_have() -> None:
+    from api.routes.questions import stream_error_status
+    from api.tracing import TraceNotFoundError
+
+    assert stream_error_status(TraceNotFoundError("gone")) == 404
+    assert stream_error_status(RuntimeError("boom")) is None
+
+
+@pytest.mark.parametrize(
+    "streamed",
+    [
+        "[1] filename=leave.md; page=1; section=Leave\nStaff get 28 days [1].",
+        "Staff get 28 days [1, section=Leave].",
+        "Staff get 28 days [ [1] filename=leave.md; page=1; section=Leave ].",
+    ],
+)
+def test_a_repeated_source_line_does_not_send_the_answer_twice(streamed: str) -> None:
+    chunks = ChatChunks(include_usage=False)
+    chunks({"type": "delta", "text": streamed})
+    frames = chunks({"type": "done", "answer": "Staff get 28 days [1].", "sources": []})
+
+    sent = [json.loads(frame[6:]) for frame in frames.split("\n\n")[:-2]]
+    assert "".join(c["choices"][0]["delta"].get("content", "") for c in sent) == ""
+    assert "filename=" not in answer_alone(streamed) and "section=" not in answer_alone(streamed)

@@ -101,7 +101,8 @@ Please report it privately through the repository's **Security** tab
 - **Workspaces and keys.** `API_KEY` and `API_READ_KEY` can use every workspace. A
   named key (`API_KEYS_FILE`) can be limited to some; it is refused elsewhere (403,
   before the server says whether the workspace exists) and from routes that span every
-  workspace (metrics, the doctor, migration, every workspace's audit log).
+  workspace (metrics, the doctor, migration, every workspace's audit log). The same goes
+  for a person signed in through the proxy with a `[[user]]` table in that file.
 - **Shared answers** (`SHARES_ENABLED`) copy answers and their passage excerpts into
   `SHARE_STORE_PATH`. A link opens only with a key that may use the workspace it came
   from; it is not public. Delete a share (Settings → Shared links) to withdraw it. The
@@ -155,7 +156,7 @@ Please report it privately through the repository's **Security** tab
   scrape-only key accepted there and nowhere else: give Prometheus that one. It must
   differ from the shared keys, and it is answered while its address is locked out for
   wrong keys, so make it long (`docrag new-key`).
-- **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`) and their earlier
+- **What is kept on disk.** Stored originals (`RAW_DOCUMENT_DIR`, on in Docker) and their earlier
   versions (`RAW_DOCUMENT_VERSIONS`) are the uploaded files as sent; deleting a document
   removes both from the server. Scheduled backups include the earlier versions, and a
   deleted document stays in older backups until `BACKUP_KEEP` rotates them out. The query log

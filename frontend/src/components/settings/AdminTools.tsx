@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { getWorkspace } from '../../api/client';
-import type { DocumentJobAcceptedResponse } from '../../api/types';
+import type { DocumentJobAcceptedResponse, PublicConfigResponse } from '../../api/types';
 import AnswerCache from './admin/AnswerCache';
 import Backups, { CheckUploadedBackup } from './admin/Backups';
+import Features from './admin/Features';
 import {
   AuditLog,
   Consistency,
@@ -17,8 +18,10 @@ import WorkspaceSettings from './admin/WorkspaceSettings';
 /** The full key's tools for this workspace: its own relevance settings, its cached
  *  answers, its scheduled backups and a consistency check. Loaded when opened. */
 export default function AdminTools({
+  config,
   onRestored,
 }: {
+  config?: PublicConfigResponse | null;
   /** A stored backup was restored: its documents' jobs, to follow as an upload's. */
   onRestored?: (jobs: DocumentJobAcceptedResponse[]) => void;
 }) {
@@ -33,6 +36,7 @@ export default function AdminTools({
       <AnswerCache version={cacheVersion} />
       <Backups onRestored={onRestored} />
       <CheckUploadedBackup />
+      {config && <Features config={config} />}
       <SettingsCheck />
       <Consistency />
       <Rebuild />

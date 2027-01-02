@@ -1,0 +1,482 @@
+{
+  "aggregate": {
+    "chunk": {
+      "hit@1": 1.0,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "hit@6": 1.0,
+      "hit@8": 1.0,
+      "mrr": 1.0,
+      "ndcg@1": 1.0,
+      "ndcg@3": 1.0,
+      "ndcg@5": 1.0,
+      "ndcg@6": 1.0,
+      "ndcg@8": 1.0,
+      "recall@1": 1.0,
+      "recall@3": 1.0,
+      "recall@5": 1.0,
+      "recall@6": 1.0,
+      "recall@8": 1.0
+    },
+    "filename": {
+      "hit@1": 1.0,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "hit@6": 1.0,
+      "hit@8": 1.0,
+      "mrr": 1.0,
+      "ndcg@1": 1.0,
+      "ndcg@3": 1.0,
+      "ndcg@5": 1.0,
+      "ndcg@6": 1.0,
+      "ndcg@8": 1.0,
+      "recall@1": 1.0,
+      "recall@3": 1.0,
+      "recall@5": 1.0,
+      "recall@6": 1.0,
+      "recall@8": 1.0
+    }
+  },
+  "fingerprint": {
+    "archived_document_penalty": 0.3,
+    "arm": "reranked",
+    "chunk_overlap_tokens": 8,
+    "chunk_size_tokens": 48,
+    "chunker_version": 11,
+    "context_diversity_enabled": true,
+    "context_diversity_max_similarity": 0.6,
+    "context_neighbor_max_chars": 0,
+    "context_neighbor_radius": 1,
+    "dense_passage_prefix": "",
+    "dense_query_instruction": "Represent this sentence for searching relevant passages: ",
+    "dense_retrieval_limit": 50,
+    "embedding_model_tag": "fastembed:BAAI/bge-small-en-v1.5",
+    "fused_top_n": 50,
+    "min_section_words": 0,
+    "platform_machine": "arm64",
+    "qdrant_quantization": "none",
+    "query_decomposition_enabled": false,
+    "query_decomposition_max_parts": 3,
+    "query_expansion_count": 3,
+    "query_expansion_enabled": false,
+    "recency_boost_weight": 0.0,
+    "rerank_candidates": 40,
+    "rerank_dense_blend": 0.5,
+    "rerank_dense_blend_below": 0.3,
+    "rerank_fallback_count": 3,
+    "rerank_max_passage_chars": 800,
+    "rerank_min_score": 0.15,
+    "rerank_relative_floor": 0.0,
+    "rerank_top_k": 8,
+    "reranker_batch_size": 8,
+    "reranker_model": "jinaai/jina-reranker-v2-base-multilingual",
+    "reranker_onnx_file": "auto",
+    "rrf_k": 60,
+    "sparse_embedding_model": "Qdrant/BM25",
+    "sparse_language": "english",
+    "sparse_retrieval_limit": 50
+  },
+  "k_values": [
+    1,
+    3,
+    5,
+    6,
+    8
+  ],
+  "labelled": {
+    "chunk": 8,
+    "filename": 8
+  },
+  "latency_ms": {
+    "mean": 563.7,
+    "p50": 505.1,
+    "p95": 978.0
+  },
+  "per_question": [
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 61.8,
+        "rerank_ms": 905.5,
+        "search_ms": 4.9,
+        "total_ms": 978.0
+      },
+      "question": "What is the meal allowance abroad in 2026?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 14.4,
+        "rerank_ms": 483.4,
+        "search_ms": 4.6,
+        "total_ms": 505.1
+      },
+      "question": "What is the hotel cap per night for 2026?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 7.7,
+        "rerank_ms": 571.0,
+        "search_ms": 3.0,
+        "total_ms": 585.0
+      },
+      "question": "How many days ahead do I have to book flights for a trip in 2026?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.6,
+        "rerank_ms": 532.7,
+        "search_ms": 2.9,
+        "total_ms": 542.8
+      },
+      "question": "After how many hours of flight is business class allowed in 2026?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.6,
+        "rerank_ms": 521.5,
+        "search_ms": 2.2,
+        "total_ms": 529.3
+      },
+      "question": "I fly to Rome in March 2026: what can I spend on meals a day?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.6,
+        "rerank_ms": 466.9,
+        "search_ms": 2.3,
+        "total_ms": 477.7
+      },
+      "question": "Which daily meal allowance do I put on form 2040 for a trip abroad?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 3.7,
+        "rerank_ms": 426.1,
+        "search_ms": 2.5,
+        "total_ms": 435.7
+      },
+      "question": "How far ahead must flights for project 2085 be booked?"
+    },
+    {
+      "chunk": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "filename": {
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "hit@6": 1.0,
+        "hit@8": 1.0,
+        "mrr": 1.0,
+        "ndcg@1": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "ndcg@6": 1.0,
+        "ndcg@8": 1.0,
+        "recall@1": 1.0,
+        "recall@3": 1.0,
+        "recall@5": 1.0,
+        "recall@6": 1.0,
+        "recall@8": 1.0
+      },
+      "formats": [
+        ".md"
+      ],
+      "latency_ms": {
+        "embed_ms": 4.0,
+        "rerank_ms": 446.9,
+        "search_ms": 2.9,
+        "total_ms": 455.9
+      },
+      "question": "What can a hotel cost per night on a trip in January 2027?"
+    }
+  ],
+  "question_count": 8
+}

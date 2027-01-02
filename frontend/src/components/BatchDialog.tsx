@@ -3,6 +3,7 @@ import { api, apiErrorMessage } from '../api/client';
 import type { BatchJobResponse } from '../api/types';
 import { useDialog } from '../hooks/useDialog';
 import { useFollowedJob } from '../hooks/useFollowedJob';
+import { useKeptDraft } from '../hooks/useKeptDraft';
 import { batchCsv, batchMarkdown, batchQuestions, MAX_BATCH_QUESTIONS } from '../utils/batch';
 import { downloadFile } from '../utils/exportChat';
 import './SummaryDialog.css';
@@ -21,6 +22,8 @@ interface BatchDialogProps {
   /** A batch was started (its id, for ``resumeBatchId`` next time), or the one kept
    *  is done with (null: New batch, or the server no longer has it). */
   onStarted?: (batchId: string | null, workspace?: string) => void;
+  /** Its end has been shown here. */
+  onEnded?: (batchId: string) => void;
   /** The workspace the dialog was opened in: the batch is started, read and stopped
    *  there, whatever the app switches to meanwhile. */
   workspace?: string;
@@ -34,12 +37,13 @@ export default function BatchDialog({
   onClose,
   resumeBatchId,
   onStarted,
+  onEnded,
   workspace: openedIn,
 }: BatchDialogProps) {
   // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
   const [workspace] = useState(openedIn);
   const dialogRef = useDialog(true, onClose);
-  const [text, setText] = useState('');
+  const [text, setText] = useKeptDraft(`batch\n${workspace ?? ''}`);
   const [starting, setStarting] = useState(false);
   const { job, setJob, running, error, setError, lost, clearErrors, follow, resume, reset, alive } =
     useFollowedJob<BatchJobResponse>({
@@ -47,6 +51,7 @@ export default function BatchDialog({
       pollMs: POLL_MS,
       resumeId: resumeBatchId,
       onGone: () => onStarted?.(null),
+      onEnded,
       lostMessage: 'Lost track of the batch.',
     });
   const questions = batchQuestions(text);

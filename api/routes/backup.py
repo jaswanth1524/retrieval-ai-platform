@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
+import hashlib
 import logging
 import tempfile
 import threading
@@ -15,18 +17,25 @@ from typing import IO, Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
+from qdrant_client import QdrantClient
 
+from api import lost_index
 from api.audit import audit
 from api.audit_log import AuditLog
 from api.chunking import TokenCounter
-from api.consistency import LostIndexError, consistency_report, repair
+from api.consistency import LostIndexError, RepairBlockedError, consistency_report, repair
 from api.dependencies import (
     ALL_WORKSPACES_ERROR,
+    check_workspace_access,
+    get_app_settings,
     get_audit_log,
     get_token_counter,
+    get_workspace_settings_store,
+    raw_store_for,
     request_grant,
     require_all_workspaces,
     require_full_key,
+    with_workspace_settings,
 )
 from api.doctor import diagnose
 from api.document_names import (
@@ -39,24 +48,26 @@ from api.documents import (
 )
 from api.export import build_export
 from api.feedback import FeedbackStore
+from api.import_feed import ImportFeed
 from api.imports import (
-    ENQUEUE_ATTEMPTS,
     BackgroundImport,
+    ImportProgress,
+    ProgressPart,
     adopt_upload,
+    forget,
     remember,
     spool_directory,
     spool_upload,
-    wait_for_room,
 )
 from api.imports import importing_into as background_import_into
 from api.imports import start as start_import
-from api.ingest_jobs import IngestQueue
-from api.ingestion import IngestRefusedError
+from api.ingest_jobs import IngestQueue, backlog_full_error
+from api.ingestion import IngestRefusedError, filename_write_lock
 from api.keys import KeyGrant
 from api.notify import TEST_EVENT, NotifyError, current_notifier
 from api.parse_isolation import parse_with_limit
 from api.raw_documents import RawDocumentStore
-from api.rebuild import originals_to_rebuild, rebuild
+from api.rebuild import originals_to_rebuild, start_rebuild
 from api.repository import VectorRepository
 from api.restore import (
     MAX_MEMBERS,
@@ -70,6 +81,7 @@ from api.restore import (
 from api.routes.deps import (
     FeedbackStoreDep,
     IngestQueueDep,
+    QdrantClientDep,
     RawDocumentStoreDep,
     SettingsDep,
     TokenCounterDep,
@@ -101,17 +113,33 @@ from api.schemas import (
     DrillDocumentResponse,
     ImportResponse,
     NotifyTestResponse,
+    RebuildRequest,
     RebuildResponse,
 )
 from api.settings import AppSettings
 from api.storage import require_free_space, require_import_room
 from api.streaming import ClosingStreamingResponse
-from api.workspaces import storage_label, workspace_of
+from api.workspace_extras import put_back
+from api.workspace_settings import WorkspaceSettingsStore
+from api.workspaces import (
+    RESERVED_NAMES,
+    WorkspaceError,
+    document_key,
+    list_workspaces,
+    settings_for,
+    storage_label,
+    validate_name,
+    workspace_of,
+)
 from api.zip_safety import open_zip, too_many_entries
 
 logger = logging.getLogger("api.routes.documents")
 
 router = APIRouter()
+
+BaseSettingsDep = Annotated[AppSettings, Depends(get_app_settings)]
+GrantDep = Annotated[KeyGrant, Depends(request_grant)]
+WorkspaceSettingsStoreDep = Annotated[WorkspaceSettingsStore, Depends(get_workspace_settings_store)]
 
 
 # Held while an export streams; a second one meanwhile is a 409.
@@ -143,7 +171,12 @@ def export_corpus(
     try:
         # Streamed as it is written: nothing is spooled to /tmp or held in memory.
         archive = build_export(
-            settings, repository, raw_store, feedback_store, include_versions=include_versions
+            settings,
+            repository,
+            raw_store,
+            feedback_store,
+            include_versions=include_versions,
+            own_settings=get_workspace_settings_store().get,
         )
     except BaseException:
         _export_running.release()
@@ -238,8 +271,7 @@ def import_backup(
                 spool.unlink(missing_ok=True)
             else:
                 spool.close()
-            if record is not None:
-                record.unlink(missing_ok=True)
+            forget(record)
 
         return _restore_in_background(
             spool,
@@ -250,7 +282,7 @@ def import_backup(
             raw_store,
             feedback_store,
             cleanup=cleanup,
-            resumable=record is not None,
+            record=record,
         )
     return _restore(file.file, repository, settings, queue, raw_store, feedback_store)
 
@@ -309,12 +341,13 @@ def _restore_in_background(
     *,
     cleanup: Callable[[], None] = lambda: None,
     source: str | None = None,
-    resumable: bool = False,
+    record: Path | None = None,
     resumed: bool = False,
     only: frozenset[str] | None = None,
 ) -> ImportResponse:
     """Check the backup's manifest now (a bad one is a 400 here, not a failed import),
-    then restore it on the import thread, waiting for room instead of deferring."""
+    then restore it on the import thread, waiting for room instead of deferring.
+    ``record`` is what lets the next start run it again."""
 
     try:
         with open_zip(path) as archive:
@@ -344,6 +377,7 @@ def _restore_in_background(
                 source=source,
                 status=status,
                 only=only,
+                progress=ImportProgress.beside(record).of(""),
             )
         note_outcome(status, outcome)
 
@@ -354,7 +388,7 @@ def _restore_in_background(
         str(settings.qdrant_collection),
         run,
         cleanup=cleanup,
-        resumable=resumable,
+        resumable=record is not None,
         resumed=resumed,
     )
     return ImportResponse(
@@ -388,10 +422,12 @@ def _restore(
     status: BackgroundImport | None = None,
     only: frozenset[str] | None = None,
     dry_run: bool = False,
+    progress: ProgressPart | None = None,
 ) -> ImportResponse:
     """Restore one backup into ``settings``' workspace: an upload (``/import``) or one
     of BACKUP_DIR's (``source`` names it, for the audit). With ``status`` (a background
-    import) a full queue is waited out instead of deferring, and its count follows.
+    import) a full queue is waited out instead of deferring, and its counts follow to
+    the end of its jobs (``progress``: what an earlier run of it had done).
     ``dry_run``: what it would restore, skip and reject, with nothing queued, stored or
     changed (feedback included)."""
 
@@ -399,6 +435,7 @@ def _restore(
     # read per document, each job finishing mid-import moved the corpus generation
     # and the next document paid for a fresh listing.
     known: set[str] | None = None
+    feed = ImportFeed(queue, status, progress) if status is not None else None
 
     def enqueue(
         filename: str,
@@ -418,59 +455,82 @@ def _restore(
         # After the name checks: a dry run rejects what the restore would.
         if dry_run:
             return DocumentJobAcceptedResponse(job_id="", filename=filename, state="queued")
-        for attempt in range(ENQUEUE_ATTEMPTS):
-            try:
-                accepted = queue.enqueue(
-                    filename=filename,
-                    content=content,
-                    raw_store=raw_store,
-                    uploaded_at=uploaded_at,
-                    # A restore never overwrites: a document uploaded while it waited for
-                    # room (a background restore can wait hours) is newer than the
-                    # backup's copy.
-                    precondition=lambda name=filename: _still_absent(  # type: ignore[misc]
-                        repository, settings, name
-                    ),
-                    tags=tags,
-                    source=source,
-                    watched_from=watched_from,
-                    kind="import",
-                )
-            except HTTPException as exc:
-                # Room went to an upload between the check and the reservation: a
-                # background restore waits for it again (cancelled: deferred).
-                if (
-                    exc.status_code == 503
-                    and status is not None
-                    and attempt < ENQUEUE_ATTEMPTS - 1
-                    and wait_for_room(queue.backlog.has_spare_room, len(content), status)
-                ):
-                    continue
-                raise
-            break
-        if status is not None:
-            status.queued += 1
+        send = functools.partial(
+            queue.enqueue,
+            filename=filename,
+            content=content,
+            raw_store=raw_store,
+            uploaded_at=uploaded_at,
+            # A restore never overwrites: a document uploaded while it waited for room (a
+            # background restore can wait hours) is newer than the backup's copy.
+            precondition=lambda: _still_absent(repository, settings, filename),
+            tags=tags,
+            source=source,
+            watched_from=watched_from,
+            kind="import",
+        )
+        if feed is None:
+            return send()
+        accepted = feed.send(filename, len(content), lambda on_end: send(on_end=on_end))
+        if accepted is None:  # cancelled while it waited: deferred
+            raise backlog_full_error()
         return accepted
 
     def has_room(size: int) -> bool:
         if dry_run:
             return True
-        if status is None:
+        if feed is None:
             return queue.backlog.has_room(size)
-        return wait_for_room(queue.backlog.has_spare_room, size, status)
+        return feed.room(size)
+
+    def add_original(filename: str, read: Callable[[], bytes | None]) -> bool:
+        """Store the backup's original of a document indexed here without one, when it is
+        the file that is indexed: a re-index from another would bring its text back."""
+
+        assert raw_store is not None
+        if raw_store.size(filename) is not None:
+            return False
+        content = read()
+        if content is None:
+            return False
+        digest = hashlib.sha256(content).hexdigest()
+        with filename_write_lock(document_key(settings, filename)):
+            if (
+                raw_store.size(filename) is not None
+                or repository.content_sha256_of(settings, filename) != digest
+            ):
+                return False
+            raw_store.save(filename, content)
+        # Its tags and source are written beside it at the next listing.
+        raw_store.details_backfilled = False
+        return True
 
     # The last step of recovering from an embedding change (export, delete all,
     # import): an emptied collection is rebuilt here; a non-empty one is a 409.
-    if not dry_run:
-        repository.ensure_writable(settings)
+    # Indexed, or being indexed: importing the same backup again while the first import's
+    # jobs run must not queue each document a second time.
+    done: set[str] = set()
+
+    def ready() -> set[str]:
+        if not dry_run:
+            repository.ensure_writable(settings)
+        return set(known_filenames(repository, settings))
+
+    existing = feed.steady(ready) if feed is not None else ready()
+    if progress is not None:
+        # After a restart, also what there was when it began and what it had put back: a
+        # document deleted since stays deleted.
+        done = set(progress.results())
+        before = progress.began()
+        if before is None:
+            progress.begin(dict.fromkeys(existing))
+        existing |= done | set(before or {})
     try:
         # A dry run reads every original through, as a verify does: one at a time.
         with _one_verify() if dry_run else contextlib.nullcontext():
             outcome = restore_backup(
                 upload,
-                # Indexed, or being indexed: importing the same backup again while the
-                # first import's jobs run must not queue each document a second time.
-                existing_filenames=set(known_filenames(repository, settings)),
+                existing_filenames=existing,
                 max_original_bytes=int(settings.max_upload_bytes),
                 has_room=has_room,
                 enqueue=enqueue,
@@ -479,6 +539,7 @@ def _restore(
                 keep_version=raw_store.add_version
                 if raw_store is not None and not dry_run
                 else None,
+                add_original=add_original if raw_store is not None and not dry_run else None,
                 # One of BACKUP_DIR's own (``source`` names it): no upload caps.
                 # A backup this server wrote (BACKUP_DIR) is trusted past the upload caps; one
                 # inside an uploaded migration bundle is an upload like any other.
@@ -494,6 +555,8 @@ def _restore(
             )
     except BackupImportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if feed is not None:
+        feed.finish()
     if dry_run:
         return ImportResponse(
             jobs=[],
@@ -506,6 +569,16 @@ def _restore(
             would_restore=[job.filename for job in outcome.jobs],
             dry_run=True,
         )
+    extras = put_back(
+        values=outcome.workspace_settings,
+        glossary=outcome.glossary,
+        settings=settings,
+        own_settings=get_workspace_settings_store(),
+        name=workspace_of(settings),
+    )
+    if status is not None and not (source or "").startswith("bundle:"):
+        for note in extras.notes:  # a bundle says so itself
+            status.note(note)
     audit(
         "backup.import",
         workspace=workspace_of(settings),
@@ -520,12 +593,16 @@ def _restore(
     return ImportResponse(
         jobs=outcome.jobs,
         deferred=outcome.deferred,
-        skipped=outcome.skipped,
+        # Not those an earlier run of it put back: they are counted as they ended.
+        skipped=[name for name in outcome.skipped if name not in done],
         missing_originals=outcome.missing_originals,
         rejected=outcome.rejected,
         feedback_imported=outcome.feedback_imported,
         feedback_skipped=outcome.feedback_skipped,
         versions_restored=outcome.versions_restored,
+        originals_added=outcome.originals_added,
+        settings_restored=extras.settings,
+        glossary_restored=extras.glossary,
     )
 
 
@@ -843,8 +920,8 @@ def restore_stored_backup(
             raw_store,
             feedback_store,
             source=name,
-            cleanup=(lambda: kept.unlink(missing_ok=True)) if kept is not None else lambda: None,
-            resumable=record is not None,
+            cleanup=lambda: forget(kept),
+            record=record,
             only=chosen,
         )
     with path.open("rb") as handle:
@@ -899,7 +976,12 @@ def list_audit(
     response_model=DoctorResponse,
     dependencies=[Depends(require_full_key), Depends(require_all_workspaces)],
 )
-def run_doctor(repository: VectorRepositoryDep, settings: SettingsDep) -> DoctorResponse:
+def run_doctor(
+    repository: VectorRepositoryDep,
+    settings: SettingsDep,
+    base: BaseSettingsDep,
+    client: QdrantClientDep,
+) -> DoctorResponse:
     try:
         counts = {
             name: meta.chunk_count for name, meta in repository.filename_metadata(settings).items()
@@ -907,14 +989,37 @@ def run_doctor(repository: VectorRepositoryDep, settings: SettingsDep) -> Doctor
     except Exception:  # noqa: BLE001 - the index's checks are left out, the rest still run
         logger.warning("Doctor: could not read the document listing.", exc_info=True)
         counts = {}
+    try:
+        lost = _lost_now(repository, client, base)
+    except Exception:  # noqa: BLE001 - as above
+        logger.warning("Doctor: could not look for lost indexes.", exc_info=True)
+        lost = {}
     return DoctorResponse(
         findings=[
             DoctorFindingResponse(**dataclasses.asdict(finding))
             for finding in diagnose(
-                settings, chunk_counts=counts, index=repository.index_size(settings)
+                settings,
+                chunk_counts=counts,
+                index=repository.index_size(settings),
+                lost=lost,
             )
         ]
     )
+
+
+def _lost_now(
+    repository: VectorRepository, client: QdrantClient, base: AppSettings
+) -> dict[str, int]:
+    """Every workspace whose index looks lost, and how many originals it has."""
+
+    gone = lost_index.lost_workspaces(client, base)
+    lost = {name: len(lost_index.missing_originals(base, name)) for name in gone}
+    names = list_workspaces(client, base.qdrant_collection) if base.workspaces_enabled else []
+    for each in [base, *(settings_for(base, name) for name in names)]:
+        found = lost_index.emptied_index(repository, each, raw_store_for(each))
+        if found is not None:
+            lost[found.label] = len(found.originals)
+    return lost
 
 
 # How the index and the stored originals agree (api/consistency.py). A report only.
@@ -940,6 +1045,12 @@ def check_consistency(
     "/admin/consistency/repair",
     response_model=ConsistencyRepairResponse,
     dependencies=[Depends(require_full_key)],
+    responses={
+        409: {
+            "description": "Nothing is deleted: the index looks lost, an import is running "
+            "in this workspace, or a rebuild is unfinished."
+        }
+    },
 )
 def repair_consistency(
     request: ConsistencyRepairRequest,
@@ -961,7 +1072,7 @@ def repair_consistency(
             reindex_incomplete=request.reindex_incomplete,
             delete_despite_lost_index=request.delete_despite_lost_index,
         )
-    except LostIndexError as exc:
+    except (LostIndexError, RepairBlockedError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit(
         "admin.repair",
@@ -975,19 +1086,36 @@ def repair_consistency(
 
 # The way back from a lost index (api/rebuild.py): every stored original with no
 # document is indexed again, in the background, with the tags and source kept beside it.
+# Naming a workspace in the body also makes its collection again when that is what was
+# lost, as long as originals are kept for it: a typo makes nothing.
 @router.post(
     "/admin/rebuild",
     response_model=RebuildResponse,
     status_code=202,
     dependencies=[Depends(require_full_key)],
-    responses={409: {"description": "Originals aren't kept, or the index can't be written."}},
+    responses={
+        404: {"description": "No such workspace, and no originals are kept for one."},
+        409: {"description": "Originals aren't kept, or the index can't be written."},
+    },
 )
 def rebuild_from_originals(
     repository: VectorRepositoryDep,
     settings: SettingsDep,
     raw_store: RawDocumentStoreDep,
     queue: IngestQueueDep,
+    base: BaseSettingsDep,
+    client: QdrantClientDep,
+    grant: GrantDep,
+    store: WorkspaceSettingsStoreDep,
+    request: RebuildRequest | None = None,
 ) -> RebuildResponse:
+    missing = False
+    if request is not None and request.workspace is not None:
+        named, missing = _workspace_to_rebuild(request.workspace, base, client, grant)
+        settings = with_workspace_settings(named, store)
+        raw_store = raw_store_for(settings)
+        service = queue.ingest_service.for_settings(settings)
+        queue = dataclasses.replace(queue, ingest_service=service)
     if raw_store is None:
         raise HTTPException(
             status_code=409,
@@ -1003,20 +1131,46 @@ def rebuild_from_originals(
             detail="An import (a rebuild, a restore or a zip) is still running in this "
             "workspace; try again when it finishes.",
         )
-    repository.ensure_writable(settings)
+    if missing:
+        repository.bring_back(settings)
+    else:
+        repository.ensure_writable(settings)
     names = originals_to_rebuild(repository, settings, raw_store)
     if not names:
+        raw_store.end_rebuild()  # one that stopped half way has nothing left to do
         return RebuildResponse(originals=0)
-    store = raw_store
-    started = start_import(
-        "rebuild",
-        f"{len(names)} originals",
-        workspace_of(settings),
-        str(settings.qdrant_collection),
-        lambda status: rebuild(names, repository, settings, store, queue, status),
-    )
+    started = start_rebuild(names, repository, settings, raw_store, queue)
     audit("admin.rebuild", workspace=workspace_of(settings), originals=len(names))
     return RebuildResponse(import_id=started.id, originals=len(names))
+
+
+def _workspace_to_rebuild(
+    named: str, base: AppSettings, client: QdrantClient, grant: KeyGrant
+) -> tuple[AppSettings, bool]:
+    """The settings of the workspace named, and whether its collection is gone."""
+
+    try:
+        name = validate_name(named)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if name in RESERVED_NAMES:
+        name = ""
+    # Before anything is looked up: a key kept out of a workspace learns nothing of it.
+    check_workspace_access(grant, name)
+    if not name:
+        return base, False
+    if not base.workspaces_enabled:
+        raise HTTPException(status_code=400, detail="Workspaces are not enabled on this server.")
+    missing = name not in list_workspaces(client, base.qdrant_collection)
+    if missing:
+        if not lost_index.missing_originals(base, name):
+            raise HTTPException(
+                status_code=404,
+                detail=f"No workspace named '{name}', and no originals are kept for one.",
+            )
+        if not grant.everywhere:  # as for POST /workspaces, which makes one too
+            raise HTTPException(status_code=403, detail=ALL_WORKSPACES_ERROR)
+    return settings_for(base, name), missing
 
 
 # One notification now, to check NOTIFY_URL end to end (sent on the request, so the

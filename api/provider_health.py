@@ -8,6 +8,7 @@ from threading import Lock
 import httpx
 from qdrant_client import QdrantClient
 
+from api.llm import is_ollama_model
 from api.settings import AppSettings
 
 OLLAMA_REACHABILITY_TIMEOUT_SECONDS = 1.5
@@ -17,6 +18,8 @@ OLLAMA_REACHABILITY_TIMEOUT_SECONDS = 1.5
 OLLAMA_REACHABILITY_TTL_SECONDS = 10.0
 
 _ollama_cache: dict[str, tuple[float, bool]] = {}
+# The models each address listed at its last successful probe.
+_ollama_pulled: dict[str, list[str]] = {}
 # Held across the probe itself: concurrent misses for one URL wait for a single probe
 # instead of each sending their own.
 _ollama_cache_lock = Lock()
@@ -27,6 +30,7 @@ def clear_ollama_reachability_cache() -> None:
 
     with _ollama_cache_lock:
         _ollama_cache.clear()
+        _ollama_pulled.clear()
 
 
 def check_ollama_reachable_cached(settings: AppSettings) -> bool:
@@ -56,8 +60,36 @@ def check_ollama_reachable(settings: AppSettings) -> bool:
             timeout=OLLAMA_REACHABILITY_TIMEOUT_SECONDS,
         )
     except (httpx.HTTPError, httpx.InvalidURL):
+        _ollama_pulled.pop(settings.ollama_base_url, None)
         return False
+    pulled = _listed_models(response) if response.is_success else None
+    if pulled is None:
+        _ollama_pulled.pop(settings.ollama_base_url, None)
+    else:
+        _ollama_pulled[settings.ollama_base_url] = pulled
     return response.is_success
+
+
+def _listed_models(response: httpx.Response) -> list[str] | None:
+    try:
+        return [str(model.get("name", "")) for model in response.json().get("models", [])]
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def is_pulled(wanted: str, pulled: list[str]) -> bool:
+    return any(is_ollama_model(wanted, name) for name in pulled)
+
+
+def missing_ollama_model(settings: AppSettings) -> str | None:
+    """LLM_MODEL when Ollama answered the last probe without it, else None. Asks nothing
+    itself. Ollama being up said nothing of this: the first question was what failed."""
+
+    wanted = settings.llm_model.strip()
+    pulled = _ollama_pulled.get(settings.ollama_base_url)
+    if settings.llm_provider != "ollama" or not wanted or pulled is None:
+        return None
+    return None if is_pulled(wanted, pulled) else wanted
 
 
 def check_qdrant_reachable(client: QdrantClient) -> bool:

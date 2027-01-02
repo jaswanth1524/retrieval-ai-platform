@@ -152,4 +152,14 @@ test('fields are extracted from the selected documents as a table', async ({ pag
   expect(api.extractionBodies).toEqual([
     { fields: [{ name: 'value', description: 'the total contract value' }], filenames: ['a.pdf', 'b.pdf'] },
   ]);
+
+  // Still there after a reload, with nothing selected.
+  await page.reload();
+  await page.getByTestId('rail-corpus').click();
+  await page.getByTestId('last-extraction').click();
+  await expect(dialog.getByTestId('extraction-row')).toHaveCount(2);
+  await dialog.getByTestId('extraction-new').click();
+  await expect(dialog).toContainText('Select documents in the corpus panel');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('last-extraction')).toBeHidden();
 });

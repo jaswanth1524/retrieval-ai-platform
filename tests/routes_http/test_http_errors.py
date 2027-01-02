@@ -206,6 +206,10 @@ def test_job_error_message_redacts_unexpected_exception_text() -> None:
 def test_ingest_error_type_classifies_known_domain_errors() -> None:
     assert ingest_error_type(EmptyDocumentError("x")) == "document"
     assert ingest_error_type(IngestionError("x")) == "ingestion"
+    # A write Qdrant wasn't there for is Qdrant's failure, not the document's.
+    write_failed = IngestionError("x")
+    write_failed.__cause__ = VectorStoreUnavailableError("y")
+    assert ingest_error_type(write_failed) == "vector_store_unavailable"
     assert ingest_error_type(VectorStoreUnavailableError("x")) == "vector_store_unavailable"
     assert ingest_error_type(CollectionSchemaError("x")) == "collection_schema"
     assert ingest_error_type(ValueError("x")) == "unexpected"

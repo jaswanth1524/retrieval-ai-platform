@@ -11,6 +11,7 @@ export interface ReadinessResponse {
   status: 'ok' | 'degraded' | 'warming';
   qdrant: boolean;
   generation_provider: boolean;
+  llm_model_missing?: string | null;
   llm_provider: string;
   /** False when the index was built for another embedding setup (questions get 409). */
   index_compatible?: boolean;
@@ -23,6 +24,8 @@ export interface ReadinessResponse {
   models?: Record<string, 'ok' | 'failed' | 'fallback' | 'warming'>;
   /** With BACKUP_DIR: the last scheduled backup (null until one has run). */
   last_backup?: BackupStatusResponse | null;
+  /** Workspaces with stored originals and no indexed document (["(hidden)"] with a key). */
+  lost_indexes?: string[];
 }
 
 /** The last scheduled backup written or attempted. */
@@ -106,6 +109,8 @@ export interface PublicConfigResponse {
   query_log_enabled?: boolean;
   /** EXTRACTION_ENABLED: POST /extractions (fields read out of each document). */
   extraction_enabled?: boolean;
+  /** REGISTER_STORE_PATH: an extraction can be kept as a register (/registers). */
+  registers_enabled?: boolean;
   /** Replaced originals are kept (RAW_DOCUMENT_VERSIONS): versions can be restored. */
   document_versions_enabled?: boolean;
   /** TRACE_STORE_PATH: traces survive a restart and all of them can be exported. */
@@ -129,6 +134,9 @@ export interface WatchStatusResponse {
   deferred: string[];
   retrying: WatchRetry[];
   gave_up: string[];
+  /** Kept although their files are gone, which may not have been deleted. */
+  held_deletions?: string[];
+  held_reason?: string | null;
 }
 
 /** What the caller's API key unlocks (GET /access). */
@@ -152,6 +160,9 @@ export interface ImportResponse {
   feedback_skipped: number;
   /** Earlier versions put back (a backup with versions; absent from older servers). */
   versions_restored?: number;
+  originals_added?: number;
+  settings_restored?: boolean;
+  glossary_restored?: number;
   /** Restored in the background (background=true): follow it in the import list. */
   import_id?: string | null;
   /** A dry run (dry_run=true): nothing changed; ``would_restore`` lists what would be. */
@@ -328,6 +339,8 @@ export interface DocumentReindexAllResponse {
   failed?: string[];
   /** Stale, but no original is kept to re-index from: upload these again. */
   no_original?: string[];
+  /** Stale, but the original kept is older than what is indexed: upload these again. */
+  originals_outdated?: string[];
 }
 
 export interface DocumentJobStatusResponse {
@@ -389,7 +402,7 @@ export interface UrlRefreshStatusResponse {
   /** Its own interval in minutes (0 = never); null = the server's. */
   refresh_minutes?: number | null;
   last_checked?: number | null;
-  /** unchanged, queued or failed. */
+  /** unchanged, queued, failed or redirected (its address leads to another page). */
   last_outcome?: string | null;
   failures?: number;
   /** Unix seconds; null when it is never checked. */
@@ -508,7 +521,7 @@ export interface CalculationFilter {
 }
 
 export interface CalculationQuery {
-  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count';
+  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count' | 'count_distinct';
   column?: string | null;
   sheet?: string | null;
   filters?: CalculationFilter[];
@@ -685,6 +698,14 @@ export interface TraceConfigResponse {
   context_neighbor_radius?: number | null;
   /** Closest passages used when none cleared the bar (0 = none). */
   rerank_fallback_count?: number | null;
+  /** The optional searches and calculations, and how much of a passage was reranked. */
+  multi_hop_retrieval?: string | null;
+  query_decomposition_enabled?: boolean | null;
+  query_decomposition_max_parts?: number | null;
+  insufficient_context_second_hop?: boolean | null;
+  spreadsheet_calculations?: boolean | null;
+  rerank_max_passage_chars?: number | null;
+  rerank_passage_window?: string | null;
 }
 
 /** GET /query-log: one logged question (QUERY_LOG_ENABLED). */
@@ -1006,6 +1027,8 @@ export interface ConsistencyResponse {
   stale: string[];
   duplicate_groups: string[][];
   in_flight: string[];
+  /** The original kept is an older version than the one indexed. */
+  originals_outdated?: string[];
 }
 
 export interface ArchiveSkipResponse {
@@ -1027,6 +1050,8 @@ export interface SitemapIngestResponse {
   urls: string[];
   left_out: number;
   child_sitemaps: number;
+  /** What wasn't read ("url: why"): sitemaps of an index that failed or were left out. */
+  notes?: string[];
   /** Follow it at GET /documents/sitemap-imports/{import_id}. */
   import_id?: string | null;
 }
@@ -1113,6 +1138,8 @@ export interface BackgroundImportResponse {
   started_at: number;
   finished_at?: number | null;
   queued?: number;
+  /** Of those queued, indexed by now: the import ends when all their jobs have. */
+  indexed?: number;
   skipped?: number;
   failed?: number;
   problems?: string[];
@@ -1362,7 +1389,7 @@ export interface ExtractionRequest {
 
 export interface ExtractedValueResponse {
   field: string;
-  /** found / unsupported / not_found; extensible. */
+  /** found / unsupported / not_in_source / not_found / not_read; extensible. */
   status: string;
   value?: string | null;
   sources?: CitationResponse[];
@@ -1376,11 +1403,88 @@ export interface ExtractionRowResponse {
   truncated?: boolean;
   /** The model server read only part of a prompt: fields it never saw are missing. */
   prompt_cut?: boolean;
+  /** Fields whose model call failed, and why, when others were read. */
+  incomplete?: string | null;
 }
 
 export interface ExtractionStartedResponse {
   extraction_id: string;
   total: number;
+}
+
+/** POST /registers: a finished extraction kept as a register, over its own documents
+ *  unless ``tags`` or ``all_documents`` say more. */
+export interface RegisterCreateRequest {
+  name: string;
+  extraction_id: string;
+  tags?: string[] | null;
+  all_documents?: boolean;
+}
+
+export interface RegisterFieldResponse {
+  name: string;
+  description?: string;
+}
+
+export interface RegisterResponse {
+  id: string;
+  name: string;
+  fields: RegisterFieldResponse[];
+  /** What it covers: these documents, those with any of the tags, or every one. */
+  filenames?: string[] | null;
+  tags?: string[];
+  all_documents?: boolean;
+  created_at: number;
+  created_by: string;
+  /** The documents it covers, and of them those to be read (again) and those that couldn't be. */
+  documents: number;
+  waiting: number;
+  failed: number;
+  /** The server reads new and changed documents (EXTRACTION_ENABLED). */
+  updating: boolean;
+}
+
+export interface RegisterListResponse {
+  registers: RegisterResponse[];
+}
+
+export interface RegisterSourceResponse {
+  page: number;
+  section: string;
+  chunk_id: string;
+  quotes?: string[];
+}
+
+export interface RegisterValueResponse {
+  field: string;
+  /** As an extracted value's; extensible. */
+  status: string;
+  value?: string | null;
+  sources?: RegisterSourceResponse[];
+}
+
+export interface RegisterRowResponse {
+  filename: string;
+  /** read / changed / waiting / failed; extensible. */
+  state: string;
+  values?: RegisterValueResponse[];
+  error?: string | null;
+  truncated?: boolean;
+  prompt_cut?: boolean;
+  incomplete?: string | null;
+  read_at?: number | null;
+  content_sha256?: string | null;
+  /** The filtered fields this document can't be held against: shown all the same. */
+  uncertain?: string[];
+}
+
+/** GET /registers/{id}: a page of rows, filtered and sorted by the server. */
+export interface RegisterRowsResponse {
+  register_info: RegisterResponse;
+  rows: RegisterRowResponse[];
+  /** The rows the filters leave on every page, and how many of them are uncertain. */
+  total: number;
+  uncertain: number;
 }
 
 /** GET /extractions/{id}: the rows read so far, in the documents' order. */

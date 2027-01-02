@@ -5,8 +5,11 @@ import logging
 import pytest
 from pydantic import ValidationError
 
-from api.main import MEASURED_SAFE_RERANKER_BATCH_SIZE, warn_on_risky_reranker_config
 from api.settings import AppSettings
+from api.startup.config_checks import (
+    MEASURED_SAFE_RERANKER_BATCH_SIZE,
+    warn_on_risky_reranker_config,
+)
 
 
 def test_llm_temperature_rejects_below_zero() -> None:
@@ -229,7 +232,7 @@ def test_risky_reranker_batch_size_warns_without_refusing_to_boot(
         _env_file=None, reranker_batch_size=32, rerank_candidates=50
     )
 
-    with caplog.at_level(logging.WARNING, logger="api.main"):
+    with caplog.at_level(logging.WARNING, logger="api.startup.config_checks"):
         warn_on_risky_reranker_config(settings)
 
     assert "RERANKER_BATCH_SIZE=32" in caplog.text
@@ -246,7 +249,7 @@ def test_batch_size_above_candidates_warns_that_batching_is_a_no_op(
         _env_file=None, reranker_batch_size=64, rerank_candidates=50
     )
 
-    with caplog.at_level(logging.WARNING, logger="api.main"):
+    with caplog.at_level(logging.WARNING, logger="api.startup.config_checks"):
         warn_on_risky_reranker_config(settings)
 
     # The historical incident config trips both rules.
@@ -255,7 +258,7 @@ def test_batch_size_above_candidates_warns_that_batching_is_a_no_op(
 
 
 def test_default_reranker_config_logs_no_warning(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.WARNING, logger="api.main"):
+    with caplog.at_level(logging.WARNING, logger="api.startup.config_checks"):
         warn_on_risky_reranker_config(AppSettings(_env_file=None))  # type: ignore[call-arg]
 
     assert caplog.text == ""
@@ -278,10 +281,10 @@ def test_job_store_backend_rejects_unknown_value() -> None:
 def test_an_unconfigured_default_provider_is_warned_about_at_startup(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from api.main import warn_on_unconfigured_provider
+    from api.startup.config_checks import warn_on_unconfigured_provider
     from tests.factories import make_test_settings
 
-    with caplog.at_level("WARNING", logger="api.main"):
+    with caplog.at_level("WARNING", logger="api.startup.config_checks"):
         warn_on_unconfigured_provider(make_test_settings(llm_provider="openai", openai_api_key=""))
         warn_on_unconfigured_provider(make_test_settings(llm_provider="ollama"))
 

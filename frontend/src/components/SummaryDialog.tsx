@@ -1,5 +1,6 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { useDialog } from '../hooks/useDialog';
+import { useKeptDraft } from '../hooks/useKeptDraft';
 import { isImeComposing } from '../utils/keyboard';
 import { MAX_QUESTION_CHARS } from '../utils/limits';
 import './SummaryDialog.css';
@@ -9,6 +10,8 @@ interface SummaryDialogProps {
   filenames: string[];
   onRun: (instruction: string | undefined, pages?: { min?: number; max?: number }) => void;
   onClose: () => void;
+  /** The workspace the documents are in. */
+  workspace?: string;
 }
 
 function page(value: string): number | undefined {
@@ -18,11 +21,17 @@ function page(value: string): number | undefined {
 
 /** Asks what a summary or comparison should concentrate on (optional) before it runs:
  *  "deadlines", "what changed for contractors". Enter with it empty is a general one. */
-export default function SummaryDialog({ filenames, onRun, onClose }: SummaryDialogProps) {
+export default function SummaryDialog({ filenames, onRun, onClose, workspace }: SummaryDialogProps) {
   const dialogRef = useDialog(true, onClose);
-  const [focus, setFocus] = useState('');
-  const [fromPage, setFromPage] = useState('');
-  const [toPage, setToPage] = useState('');
+  const about = ['summary', workspace ?? '', ...filenames].join('\n');
+  const [focus, setFocus] = useKeptDraft(about);
+  const [fromPage, setFromPage] = useKeptDraft(`${about}\n\nfrom`);
+  const [toPage, setToPage] = useKeptDraft(`${about}\n\nto`);
+  const forget = () => {
+    setFocus('');
+    setFromPage('');
+    setToPage('');
+  };
   const inputId = useId();
   const compare = filenames.length === 2;
   const brief = filenames.length > 2;
@@ -31,10 +40,15 @@ export default function SummaryDialog({ filenames, onRun, onClose }: SummaryDial
     : brief
       ? `Brief on ${filenames.length} documents`
       : `Summarize ${filenames[0]}`;
+  const cancel = () => {
+    forget();
+    onClose();
+  };
   const run = () => {
     const instruction = focus.trim();
     const min = page(fromPage);
     const max = page(toPage);
+    forget();
     if (min === undefined && max === undefined) onRun(instruction || undefined);
     else onRun(instruction || undefined, { min, max });
   };
@@ -104,7 +118,7 @@ export default function SummaryDialog({ filenames, onRun, onClose }: SummaryDial
             </div>
           )}
           <div className="summary-dialog__actions">
-            <button type="button" className="summary-dialog__cancel" onClick={onClose}>
+            <button type="button" className="summary-dialog__cancel" onClick={cancel}>
               Cancel
             </button>
             <button type="submit" className="summary-dialog__primary" data-testid="summary-run">

@@ -163,7 +163,7 @@ def compare(
 
     known = _source_numbers(apart(said)) | _source_numbers(apart(then))
     news = figures_missing(claim_figures(apart(says)), known)
-    news -= news - _source_numbers(apart(edited))
+    news -= figures_missing([news], _source_numbers(apart(edited)))
     # Certain once a figure the answer before took from its passages is gone from them.
     # A new one alone may have stood there all along, uncited, or only be written another
     # way ("the fourth day", "day 4"): the model is asked.

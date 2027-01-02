@@ -212,7 +212,7 @@ def _ask_once(
 
     streamed: list[str] = []
     reporter = StageReporter(sys.stderr)
-    output_format = getattr(args, "format", None) or ("json" if args.json else "text")
+    output_format = "json" if args.json else getattr(args, "format", None) or "text"
     as_json = output_format == "json"
     # Markdown is written once the answer is final: its [n] markers become footnotes.
     streaming = output_format == "text"
@@ -278,6 +278,7 @@ def read_questions(path: str) -> list[str]:
 
 
 _ENDED_EARLY = "not answered (the batch ended early)"
+_INTERRUPTED = "not answered (interrupted)"
 
 
 def _print_error(exc: DocragError) -> None:
@@ -297,6 +298,8 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     earlier = read_answers(_read_text(since), since) if since else None
     answers: list[dict[str, Any]] = []
 
+    interrupted = False
+
     def unanswered(questions: list[str], why: str) -> None:
         answers.extend({"question": q, "error": why} for q in questions)
 
@@ -311,6 +314,10 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
                 raise
             _print_error(exc)
             job, why = exc.job, f"not read ({exc})"
+        except BatchInterrupted as exc:
+            if not exc.job.get("answers"):
+                raise
+            interrupted, job, why = True, exc.job, _INTERRUPTED
         answers = list(job.get("answers", []))
         missing = range(len(answers) + 1, int(job.get("total", 0)) + 1)
         unanswered([f"question {n}" for n in missing], why)
@@ -333,6 +340,13 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
                     answers.extend(client.ask_batch(part, **scope))
                     continue
                 started = client.start_batch_job(part, **scope)
+            except KeyboardInterrupt:
+                # The answers before were paid for: shown, not lost with this request.
+                if not answers:
+                    raise
+                interrupted = True
+                unanswered(part + later, _INTERRUPTED)
+                break
             except DocragError as exc:
                 if not answers:
                     raise
@@ -352,6 +366,14 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
                 answers.extend(read)
                 unanswered(part[len(read) :], f"not read ({exc})")
                 unanswered(later, f"not asked (batch {started['batch_id']} couldn't be read)")
+                break
+            except BatchInterrupted as exc:
+                read = exc.job.get("answers", [])
+                if not answers and not read:
+                    raise
+                interrupted = True
+                answers.extend(read)
+                unanswered(part[len(read) :] + later, _INTERRUPTED)
                 break
             answers.extend(got)
             if len(got) < len(part):
@@ -392,6 +414,8 @@ def cmd_ask_many(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
                 for note in grounding_notes(answer):
                     print(f"   ({note})", file=out)
             print(file=out)
+    if interrupted:
+        return 130  # the shell's code for a run ended by Ctrl-C
     if any(item.get("answer") is None for item in answers):
         return 1
     if args.strict and any(
@@ -424,6 +448,14 @@ def _print_changes(
 
 # How often a followed background batch is read.
 BATCH_POLL_SECONDS = 2.0
+
+
+class BatchInterrupted(KeyboardInterrupt):
+    """Ctrl-C while a background batch was followed; ``job`` is its last status read."""
+
+    def __init__(self, job: dict[str, Any]) -> None:
+        super().__init__()
+        self.job = job
 
 
 class BatchUnread(DocragError):
@@ -471,8 +503,8 @@ def follow_batch(
     except KeyboardInterrupt:
         # Best effort: a server out of reach must not turn the 130 into its own error.
         with contextlib.suppress(DocragError):
-            client.cancel_batch_job(batch_id)
-        raise
+            job = client.cancel_batch_job(batch_id) or job
+        raise BatchInterrupted(job) from None
 
 
 def cmd_ask(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -567,7 +599,7 @@ def _chat_loop(
             return 1 if failed and line_editing is None else 0
         if question == "/new":
             history = []
-            print("(new conversation)", file=out)
+            print("(new conversation)", file=sys.stderr if args.json else out)
             continue
         try:
             result = _ask_once(client, args, question, out, list(history) or None)

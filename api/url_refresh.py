@@ -5,8 +5,9 @@ A document added from a URL (POST /documents/from-url) keeps where it came from 
 server's validators (ETag, Last-Modified). Once a minute this checks every workspace for
 such documents whose last check is URL_REFRESH_INTERVAL_MINUTES old and fetches each
 again the way POST /documents/{f}/refresh does: conditionally, so an unchanged page is
-a 304 and nothing is downloaded, and through the same fetch slots and backlog as the
-routes. At most URL_REFRESH_BATCH are fetched per pass.
+a 304 and nothing is downloaded (whole when the document is out of date here or its
+original is missing: ``document_ops.refresh_validators``), and through the same fetch
+slots and backlog as the routes. At most URL_REFRESH_BATCH are fetched per pass.
 
 When each document was last checked, and how, is kept by a ``RefreshStateStore``
 (api/url_refresh_state.py): in memory, or in URL_REFRESH_STATE_PATH to survive a
@@ -16,6 +17,10 @@ one waits twice as long after each failure, up to a day. A changed page whose ne
 version can't be indexed (its job fails as a document error) counts as a failure too:
 otherwise it was downloaded and parsed again at every interval, each time adding a
 failed job.
+
+A page whose URL now leads to another page (a site that has begun to ask for a sign-in
+answers every page with its own) doesn't replace its document: the check is recorded as
+"redirected", told about once, and waits for someone to accept the new address.
 """
 
 from __future__ import annotations
@@ -30,17 +35,25 @@ from api.audit import audit
 from api.background import BackgroundLoop, OwnedJobs
 from api.backoff import doubled_wait
 from api.document_names import indexing_now
-from api.document_ops import enqueue_refreshed
+from api.document_ops import enqueue_refreshed, record_final_url, refresh_validators
 from api.documents import CHUNKER_VERSION, chunking_fingerprint
 from api.ingest_jobs import IngestQueue
 from api.jobs import IngestJob
 from api.metrics import url_refresh_overdue, url_refresh_total
 from api.notify import notify
 from api.qdrant_schema import CollectionSchemaError
+from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.settings import AppSettings
 from api.storage import low_on_space
-from api.url_fetch import BacklogFullError, FetchedDocument, fetch_document, fetch_slots
+from api.url_fetch import (
+    BacklogFullError,
+    FetchedDocument,
+    fetch_document,
+    fetch_slots,
+    loggable_url,
+    redirected_elsewhere,
+)
 from api.url_refresh_state import MemoryRefreshStateStore, RefreshState, RefreshStateStore
 from api.workspace_target import WorkspaceTarget
 from api.workspaces import workspace_of
@@ -113,6 +126,17 @@ def record_check(
 CHECKS_PER_BATCH = 10
 
 
+def _original_kept(store: RawDocumentStore | None, name: str, meta: DocumentMetadata) -> bool:
+    """Nothing to store for ``name``: its original is there, and is what is indexed (an
+    older one, left by a full disk, counts as missing); or originals aren't kept."""
+
+    if store is None:
+        return True
+    return store.size(name) is not None and (
+        meta.content_sha256 is None or store.content_sha256(name) == meta.content_sha256
+    )
+
+
 def _same_as_indexed(
     fetched: FetchedDocument, meta: DocumentMetadata, fingerprint: str, counter_mode: str = "hf"
 ) -> bool:
@@ -165,6 +189,8 @@ class UrlRefresher(BackgroundLoop):
         # The refreshes it queued, until they finish, with what to record when one
         # fails: (collection, filename, metadata, failures before it).
         self._jobs: OwnedJobs[tuple[str, str, DocumentMetadata, int]] = OwnedJobs()
+        # Documents told about as redirected, across a failed check in between.
+        self._told: set[tuple[str, str]] = set()
 
     def run_pass(self) -> dict[str, int]:
         return self.run_once()
@@ -262,8 +288,12 @@ class UrlRefresher(BackgroundLoop):
                 assert meta.source_url is not None
                 previous = states.get(name)
                 before = previous.failures if previous is not None else 0
-                outcome = self._refresh(target, queue, name, meta.source_url, meta, before)
-                outcomes[outcome] += 1
+                outcome = self._refresh(target, queue, name, meta.source_url, meta, previous)
+                # Its own page again, now or at the check before: another redirect is news.
+                last = previous.last_outcome if previous is not None else None
+                if outcome != "redirected" and {outcome, last} & {"unchanged", "queued"}:
+                    self._told.discard((target.settings.qdrant_collection, name))
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
                 url_refresh_total.labels(outcome=outcome).inc()
                 if outcome == "deferred":
                     break
@@ -288,6 +318,43 @@ class UrlRefresher(BackgroundLoop):
         url_refresh_overdue.set(waiting)
         return outcomes
 
+    def _keep_final_url(
+        self,
+        target: WorkspaceTarget,
+        name: str,
+        url: str,
+        meta: DocumentMetadata,
+        fetched: FetchedDocument,
+    ) -> None:
+        if meta.source_final_url is None:
+            record_final_url(
+                self._repository, target.settings, target.raw_store, name, url, fetched.final_url
+            )
+
+    def _tell_redirected(
+        self, target: WorkspaceTarget, name: str, final_url: str, previous: RefreshState | None
+    ) -> None:
+        """Say once that ``name``'s URL leads elsewhere: not at every check, nor again
+        after a check that failed in between."""
+
+        key = (target.settings.qdrant_collection, name)
+        before = previous.last_outcome if previous is not None else None
+        if before == "redirected" or (before == "failed" and key in self._told):
+            self._told.add(key)
+            return
+        self._told.add(key)
+        logger.warning(
+            "Scheduled refresh of %s: its URL now leads to %s; not replaced.",
+            name,
+            loggable_url(final_url),
+        )
+        notify(
+            "url_refresh_failed",
+            f"The address of '{name}' now leads to another page: {loggable_url(final_url)}. "
+            "The indexed version is unchanged. If the page has moved there, refresh the "
+            "document and accept the new address.",
+        )
+
     def _refresh(
         self,
         target: WorkspaceTarget,
@@ -295,7 +362,7 @@ class UrlRefresher(BackgroundLoop):
         name: str,
         url: str,
         meta: DocumentMetadata,
-        failures: int,
+        previous: RefreshState | None,
     ) -> str:
         if not queue.backlog.has_room(1) or not fetch_slots.acquire(blocking=False):
             return "deferred"  # the routes' fetches and uploads come first
@@ -303,6 +370,10 @@ class UrlRefresher(BackgroundLoop):
             # Until there is room: a refresh whose original can't be saved lost it.
             fetch_slots.release()
             return "deferred"
+        validators = refresh_validators(
+            target.settings, queue.ingest_service.counter_mode, target.raw_store
+        )
+        etag, last_modified = validators(name, meta) or (None, None)
         try:
             fetched = self._fetch(
                 url,
@@ -310,8 +381,8 @@ class UrlRefresher(BackgroundLoop):
                 # Only its type is used: it is queued under ``name``.
                 filename=name.rpartition("/")[2],
                 has_room=queue.backlog.has_room,
-                etag=meta.source_etag,
-                last_modified=meta.source_last_modified,
+                etag=etag,
+                last_modified=last_modified,
             )
         except BacklogFullError:
             return "deferred"
@@ -320,18 +391,22 @@ class UrlRefresher(BackgroundLoop):
             return "failed"
         finally:
             fetch_slots.release()
+        if redirected_elsewhere(url, meta.source_final_url, fetched.final_url):
+            self._tell_redirected(target, name, fetched.final_url, previous)
+            return "redirected"
         if fetched.not_modified:
+            self._keep_final_url(target, name, url, meta, fetched)
             return "unchanged"
         # The same bytes, indexed under today's chunker with the original kept: nothing a
         # job would change (a stale document, or one whose original is missing, still
         # goes through it — the job re-indexes or stores what is needed).
-        original_kept = target.raw_store is None or target.raw_store.size(name) is not None
-        if original_kept and _same_as_indexed(
+        if _original_kept(target.raw_store, name, meta) and _same_as_indexed(
             fetched,
             meta,
             chunking_fingerprint(target.settings, name),
             queue.ingest_service.counter_mode,
         ):
+            self._keep_final_url(target, name, url, meta, fetched)
             return "unchanged"
         try:
             accepted = enqueue_refreshed(
@@ -349,7 +424,12 @@ class UrlRefresher(BackgroundLoop):
         self._jobs.add(
             queue.job_store,
             accepted.job_id,
-            (target.settings.qdrant_collection, name, meta, failures),
+            (
+                target.settings.qdrant_collection,
+                name,
+                meta,
+                previous.failures if previous is not None else 0,
+            ),
         )
         audit(
             "document.refresh",

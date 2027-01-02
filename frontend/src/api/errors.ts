@@ -9,6 +9,8 @@ export class ApiClientError extends Error {
   /** Seconds from the response's Retry-After header (a 503 the server expects to clear). */
   retryAfterSeconds?: number;
   kind?: ApiErrorKind;
+  /** A refused refresh: the page the document's address now leads to. */
+  redirectedTo?: string;
   /** The browser's own reason for a network failure, for debugging. */
   reason?: string;
 

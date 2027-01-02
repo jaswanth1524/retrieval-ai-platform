@@ -42,6 +42,8 @@ export type QuestionStreamEvent =
       retrieval_query?: string;
       /** Each sentence against the passages it cites (absent when off). */
       verification?: AnswerCheckResponse[];
+      /** The answer had more sentences than that check looks at. */
+      verification_more?: boolean;
       chunks_read?: number;
       chunks_total?: number;
       /** Summaries: parts left out after failing twice, and notes cut off at the limit. */

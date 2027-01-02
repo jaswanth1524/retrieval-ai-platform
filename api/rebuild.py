@@ -6,11 +6,13 @@ Runs as a background import (``api/imports.py``): one at a time, fed to the inde
 queue as room frees, followed and cancelled through ``/documents/imports``. Each
 document comes back with the tags, upload time, source and watched folder kept beside
 its original (``api/original_details.py``); an original from before those were kept is
-indexed as a plain upload.
+indexed as a plain upload. One a restart cut off goes on at the next start: a marker beside
+the originals says it hasn't been through all of them (``RawDocumentStore.begin_rebuild``).
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Callable
 
@@ -18,13 +20,17 @@ from fastapi import HTTPException
 
 from api.document_names import indexing_now
 from api.documents import DocumentError, normalize_tags
-from api.imports import ENQUEUE_ATTEMPTS, BackgroundImport, wait_for_room
+from api.import_feed import ImportFeed, OnEnd
+from api.imports import BackgroundImport
+from api.imports import start as start_import
 from api.ingest_jobs import IngestQueue
 from api.ingestion import IngestRefusedError
 from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.restore import _source, _uploaded_at, _watched_from
+from api.schemas import DocumentJobAcceptedResponse
 from api.settings import AppSettings
+from api.workspaces import workspace_of
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +67,9 @@ def _queue_one(
     content: bytes,
     details: dict[str, object],
     still_absent: Callable[[str], None],
-) -> None:
-    queue.enqueue(
+    on_end: OnEnd,
+) -> DocumentJobAcceptedResponse:
+    return queue.enqueue(
         filename=name,
         content=content,
         # Already stored, byte-identical: a re-save that failed would delete it.
@@ -73,6 +80,7 @@ def _queue_one(
         source=_source(details),
         watched_from=_watched_from(details, name),
         kind="rebuild",
+        on_end=on_end,
     )
 
 
@@ -83,44 +91,79 @@ def rebuild(
     raw_store: RawDocumentStore,
     queue: IngestQueue,
     status: BackgroundImport,
-) -> None:
-    """Queue each of ``names`` from its original, waiting for room in the queue."""
+) -> bool:
+    """Queue each of ``names`` from its original, waiting for room in the queue, and see
+    their jobs end; False when it stopped before the last."""
 
     def still_absent(name: str) -> None:
         if repository.content_identity(settings, name) is not None:
             raise IngestRefusedError(f"'{name}' was indexed while the rebuild ran; left as it is.")
 
+    feed = ImportFeed(queue, status)
+    stopped = False
     for name in names:
-        if status.cancel.is_set():
-            return
         size = raw_store.size(name)
         if size is None:  # deleted since the list was read
             status.skipped += 1
             continue
-        if not wait_for_room(queue.backlog.has_spare_room, size, status):
-            return
+        if not feed.room(size):
+            break
         content = raw_store.read(name)
         if content is None:
             status.skipped += 1
             continue
-        details = raw_store.details(name)
-        for attempt in range(ENQUEUE_ATTEMPTS):
-            try:
-                _queue_one(queue, name, content, details, still_absent)
-            except HTTPException as exc:
-                # The queue filled between the check and the reservation (an upload got
-                # in): wait for room again, a few times. Anything else (the workspace is
-                # being deleted) ends the rebuild.
-                if (
-                    exc.status_code == 503
-                    and attempt < ENQUEUE_ATTEMPTS - 1
-                    and wait_for_room(queue.backlog.has_spare_room, len(content), status)
-                ):
-                    continue
-                status.failed += 1
-                status.note(f"{name}: {exc.detail}")
-                if exc.status_code != 503:
-                    return
+        try:
+            feed.send(
+                name,
+                len(content),
+                functools.partial(
+                    _queue_one, queue, name, content, raw_store.details(name), still_absent
+                ),
+            )
+        except HTTPException as exc:
+            status.failed += 1
+            status.note(f"{name}: {exc.detail}")
+            # Still no room after a few tries: on to the next. Anything else (the workspace
+            # is being deleted) ends the rebuild.
+            if exc.status_code != 503:
+                stopped = True
                 break
-            status.queued += 1
-            break
+    feed.finish()
+    return not stopped and not status.cancel.is_set()
+
+
+def start_rebuild(
+    names: list[str],
+    repository: VectorRepository,
+    settings: AppSettings,
+    raw_store: RawDocumentStore,
+    queue: IngestQueue,
+    *,
+    resumed: bool = False,
+) -> BackgroundImport:
+    """``rebuild`` as a background import, remembered beside the originals until it has
+    been through all of them (or someone cancels it)."""
+
+    raw_store.begin_rebuild()
+    unfinished = False
+
+    def run(status: BackgroundImport) -> None:
+        nonlocal unfinished
+        unfinished = True  # an error, or a refusal, leaves the rest without a document
+        whole = rebuild(names, repository, settings, raw_store, queue, status)
+        unfinished = not whole and not status.cancel.is_set()
+
+    def cleanup() -> None:
+        if not unfinished:
+            raw_store.end_rebuild()
+
+    return start_import(
+        "rebuild",
+        f"{len(names)} originals",
+        workspace_of(settings),
+        str(settings.qdrant_collection),
+        run,
+        cleanup=cleanup,
+        resumable=True,
+        resumed=resumed,
+    )

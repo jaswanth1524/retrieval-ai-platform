@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request
 
 from api.audit import audit
 from api.dependencies import request_grant, require_api_key, require_full_key
 from api.keys import KeyGrant
-from api.schemas import WatchFolderStatusResponse, WatchStatusResponse
+from api.schemas import WatchFolderStatusResponse, WatchScanRequest, WatchStatusResponse
 from api.watch import FolderWatcher
 
 
@@ -38,6 +38,10 @@ def _watchers(request: Request, grant: KeyGrant) -> list[FolderWatcher]:
     return allowed
 
 
+def _workspace_name(watcher: FolderWatcher) -> str:
+    return getattr(watcher, "workspace", "") or "default"
+
+
 def _status(request: Request, grant: KeyGrant) -> WatchStatusResponse:
     """The first folder's status (the fields every client reads), and each folder's."""
 
@@ -47,7 +51,7 @@ def _status(request: Request, grant: KeyGrant) -> WatchStatusResponse:
         WatchFolderStatusResponse.model_validate(
             {
                 **asdict(watcher.status()),
-                "workspace": getattr(watcher, "workspace", "") or "default",
+                "workspace": _workspace_name(watcher),
             }
         )
         for watcher in watchers
@@ -73,13 +77,40 @@ def register(app: FastAPI) -> None:
     # The folders of the key's own workspaces only.
     @app.post("/watch/scan", status_code=202, dependencies=[Depends(require_full_key)])
     def watch_scan_now(
-        request: Request, grant: Annotated[KeyGrant, Depends(request_grant)]
+        request: Request,
+        grant: Annotated[KeyGrant, Depends(request_grant)],
+        options: Annotated[WatchScanRequest | None, Body()] = None,
     ) -> WatchStatusResponse:
+        options = options or WatchScanRequest()
         watchers = _watchers(request, grant)
+        if options.workspace is not None:
+            watchers = [w for w in watchers if _workspace_name(w) == options.workspace]
+            if not watchers:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"No watched folder indexes into workspace '{options.workspace}'.",
+                )
+        # Only where something is held: a yes is for names someone has seen.
+        allowing = (
+            [w for w in watchers if w.status().held_deletions] if options.allow_deletions else []
+        )
+        if len(allowing) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Several watched folders hold deletions; allow them one at a time, by "
+                f"'workspace': {', '.join(_workspace_name(w) for w in allowing)}.",
+            )
         for watcher in watchers:
-            watcher.scan_now()
+            if watcher in allowing:
+                watcher.scan_now(allow_deletions=True)
+            else:
+                watcher.scan_now()
         # Each folder's workspace (WATCH_DIRS feeds several), not WATCH_WORKSPACE alone.
         for workspace in dict.fromkeys(getattr(w, "workspace", "") for w in watchers):
-            audit("watch.scan", workspace=workspace)
+            allowed = [w for w in allowing if getattr(w, "workspace", "") == workspace]
+            if allowed:
+                audit("watch.scan", workspace=workspace, allow_deletions=True)
+            else:
+                audit("watch.scan", workspace=workspace)
         # The status as of the previous pass: the new one runs on the watchers' threads.
         return _status(request, grant)

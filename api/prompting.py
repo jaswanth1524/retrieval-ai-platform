@@ -459,7 +459,7 @@ def fit_prompt_to_context_window(
         if size() <= budget:
             break
         if chunks[index].expanded_text is not None:
-            chunks[index] = replace(chunks[index], expanded_text=None)
+            chunks[index] = replace(chunks[index], expanded_text=None, context_pages=None)
     while size() > budget:
         if len(chunks) > 1:
             # The lowest-ranked one; a passage carrying a calculation goes last.

@@ -183,7 +183,7 @@ def test_docx_text_in_content_controls_tracked_insertions_and_fields_is_read() -
 
     text = parse_document_bytes("leave.docx", _docx(build))[0].text
     assert text == (
-        "Leave\nStaff get twenty days of leave.\nCarry-over ends in March.\nSee section 4"
+        "Leave\n\nStaff get twenty days of leave.\n\nCarry-over ends in March.\n\nSee section 4"
     )
 
 
@@ -201,8 +201,8 @@ def test_docx_tables_read_each_cell_once_and_label_their_rows() -> None:
 
     text = parse_document_bytes("grades.docx", _docx(build))[0].text
     assert (
-        text
-        == "Grade | Days | Note\nMerged | x\nGrade | Days\nGrade: A; Days: 20\nGrade: B; Days: 25"
+        text == "| Grade | Days | Note\n| Merged | x\n\n"
+        "| Grade | Days\n| Grade: A; Days: 20\n| Grade: B; Days: 25"
     )
 
 

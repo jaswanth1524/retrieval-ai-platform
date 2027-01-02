@@ -281,10 +281,12 @@ PARSERS: dict[str, Parser] = {
     ".xlsm": parse_xlsx_document,
     ".pptx": _parse_pptx,
     ".pptm": _parse_pptx,
+    ".ppsx": _parse_pptx,
     ".md": _parse_markdown,
     ".markdown": _parse_markdown,
     ".html": _parse_html,
     ".htm": _parse_html,
+    ".xhtml": _parse_html,
     ".csv": _parse_csv,
     ".tsv": _parse_tsv,
     ".txt": _parse_txt,
@@ -295,6 +297,7 @@ PARSERS: dict[str, Parser] = {
     ".ipynb": _parse_ipynb,
     ".json": _parse_json,
     ".jsonl": _parse_jsonl,
+    ".ndjson": _parse_jsonl,
     ".xml": _parse_xml,
     ".rtf": _parse_rtf,
     ".srt": _parse_subtitles,
@@ -380,6 +383,17 @@ PARSER_REVISIONS: dict[str, int] = dict.fromkeys(
 )  # fmt: skip
 # Excel: codes with their zeros ("00007"), durations in hours ("30:00:00").
 PARSER_REVISIONS |= {".xlsx": 2, ".xlsm": 2}
+# Pass 54. Table rows and list items stay whole, a Word heading in a style of its own starts
+# a section, a web page's or email's layout table keeps its headings and inner tables. Excel:
+# two tables on a sheet are read as two, numbers show fifteen digits.
+PARSER_REVISIONS |= dict.fromkeys(
+    (
+        ".docx", ".docm", ".odt", ".odp", ".pptx", ".pptm", ".ppsx",
+        ".html", ".htm", ".xhtml", ".epub", ".eml", ".msg", ".mbox",
+    ),
+    2,
+)  # fmt: skip
+PARSER_REVISIONS |= {".xlsx": 3, ".xlsm": 3}
 
 
 # The smallest share of CHUNK_SIZE_TOKENS a window keeps for text, whatever the
@@ -452,6 +466,9 @@ class DocumentSource:
     # PATCH .../refresh-settings landing meanwhile isn't undone. ``refresh_minutes``
     # is used only when the document is gone or now comes from another URL.
     carry_refresh: bool = False
+    # Where the fetch ended, after any redirects (``url_fetch.final_address``): a refresh
+    # that ends elsewhere doesn't replace the document. None: not known (yet).
+    final_url: str | None = None
 
 
 class CarriedDetails(NamedTuple):
@@ -514,6 +531,7 @@ class DocumentChunk:
     source_etag: str | None = None
     source_last_modified: str | None = None
     source_refresh_minutes: int | None = None
+    source_final_url: str | None = None
     # The watched folder (WATCH_DIR, resolved) a document is kept in step with: how the
     # watcher knows, after a restart, which documents are its own to delete when their
     # file is gone. Carried over by re-uploads and re-indexes, as tags are.
@@ -537,6 +555,7 @@ class DocumentChunk:
     PAYLOAD_SOURCE_ETAG_KEY: ClassVar[str] = "source_etag"
     PAYLOAD_SOURCE_LAST_MODIFIED_KEY: ClassVar[str] = "source_last_modified"
     PAYLOAD_SOURCE_REFRESH_MINUTES_KEY: ClassVar[str] = "source_refresh_minutes"
+    PAYLOAD_SOURCE_FINAL_URL_KEY: ClassVar[str] = "source_final_url"
     PAYLOAD_WATCHED_FROM_KEY: ClassVar[str] = "watched_from"
 
     def to_payload(self) -> dict[str, str | int | float | list[str]]:
@@ -572,6 +591,7 @@ class DocumentChunk:
             (self.PAYLOAD_SOURCE_ETAG_KEY, self.source_etag),
             (self.PAYLOAD_SOURCE_LAST_MODIFIED_KEY, self.source_last_modified),
             (self.PAYLOAD_SOURCE_REFRESH_MINUTES_KEY, self.source_refresh_minutes),
+            (self.PAYLOAD_SOURCE_FINAL_URL_KEY, self.source_final_url),
             (self.PAYLOAD_WATCHED_FROM_KEY, self.watched_from),
             ("doc_date", self.doc_date),
         ):
@@ -659,7 +679,7 @@ def parse_document_bytes(
     return kept if dated is None else [replace(s, doc_date=dated) for s in kept]
 
 
-_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx", ".docm", ".pptm", ".xlsm"})
+_OFFICE_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx", ".docm", ".pptm", ".xlsm", ".ppsx"})
 _CORE_DATE_RE = {
     tag: re.compile(rf"<dcterms:{tag}\b[^>]*>\s*([0-9T:.+Z-]{{10,35}})\s*</dcterms:{tag}>")
     for tag in ("modified", "created")

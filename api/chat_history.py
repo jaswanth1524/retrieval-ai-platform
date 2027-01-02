@@ -193,9 +193,12 @@ class ChatHistoryStore:
         workspace: str,
         conversation: Mapping[str, Any],
         base_revision: int,
+        *,
+        capped: bool = True,
     ) -> int:
         """Store ``conversation`` over the copy of ``base_revision`` (0: none was known);
-        its new revision. ``ValueError``: it can't be stored as JSON."""
+        its new revision. ``ValueError``: it can't be stored as JSON. ``capped=False``: past
+        the limit too."""
 
         payload = _encoded(conversation)
         with self._lock, self._connect() as conn:
@@ -210,7 +213,7 @@ class ChatHistoryStore:
                 (count,) = conn.execute(
                     "SELECT COUNT(*) FROM chats WHERE owner = ? AND deleted_at IS NULL", (owner,)
                 ).fetchone()
-                if count >= self._max:
+                if capped and count >= self._max:
                     raise ChatLimitError
             revision = self._next_revision(conn, owner)
             conn.execute(
@@ -284,8 +287,9 @@ class ChatHistoryStore:
                 )
 
     def import_row(self, row: Mapping[str, Any]) -> bool:
-        """A conversation from another server's bundle; False when its owner has one of
-        that id here, or it isn't one."""
+        """A conversation from another server's bundle, past the limit here if need be (the
+        newest were dropped, and nobody told); False when its owner has one of that id
+        here, or it isn't one."""
 
         owner, workspace, conversation = (
             row.get("owner"),
@@ -300,8 +304,8 @@ class ChatHistoryStore:
         if self.get(owner, conversation["id"]) is not None:
             return False
         try:
-            self.save(owner, conversation["id"], workspace, conversation, 0)
-        except (ChatLimitError, StaleRevision, ValueError, OverflowError):
+            self.save(owner, conversation["id"], workspace, conversation, 0, capped=False)
+        except (StaleRevision, ValueError, OverflowError):
             return False
         return True
 

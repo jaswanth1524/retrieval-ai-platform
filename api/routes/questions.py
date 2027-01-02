@@ -50,9 +50,7 @@ from api.pipeline import (
     timings_dict,
 )
 from api.qdrant_schema import WorkspaceGoneError
-from api.rate_limit import retry_after_seconds
 from api.repository import PassageFilter
-from api.request_guard import charge_rate_limit
 from api.reranking import RerankedChunk
 from api.routes.deps import (
     DocumentSummarizerDep,
@@ -62,6 +60,7 @@ from api.routes.deps import (
     TraceOwnerDep,
     TraceStoreDep,
     WorkspaceSpannerDep,
+    charge_runs,
 )
 from api.routes.responses import (
     history_messages,
@@ -97,7 +96,7 @@ from api.sse import (
 from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
 from api.tracing import TraceNotFoundError
-from api.verify import Widener, self_check
+from api.verify import MAX_SELF_CHECK_SENTENCES, Widener, self_check, sentences_of
 
 logger = logging.getLogger(__name__)
 
@@ -333,6 +332,12 @@ def _source_number(chunk: RerankedChunk | None, sources: Sequence[SourceCitation
     return next((s.source_number for s in sources if s.chunk_id == chunk.chunk_id), None)
 
 
+def more_than_checked(answer: str) -> bool:
+    """A self-checked answer has more sentences than are looked at."""
+
+    return len(sentences_of(answer)) > MAX_SELF_CHECK_SENTENCES
+
+
 def with_answer_checks(
     settings: AppSettings,
     event: DoneEvent,
@@ -352,6 +357,7 @@ def with_answer_checks(
     )
     if checks is not None:
         event["verification"] = checks
+        event["verification_more"] = more_than_checked(event["answer"])
 
 
 def stream_error_status(exc: BaseException) -> int | None:
@@ -370,19 +376,6 @@ def charge_batch(http_request: Request, questions: Sequence[str]) -> None:
     guard charged the request one token, and a batch of 20 is 20 model calls."""
 
     charge_runs(http_request, len(questions), "a batch counts each of its questions")
-
-
-def charge_runs(http_request: Request, runs: int, counted: str) -> None:
-    """429 unless RATE_LIMIT_PER_MINUTE has room for ``runs`` searches or model calls
-    (the guard charged one already); ``counted`` says what was counted."""
-
-    wait = charge_rate_limit(http_request.scope, runs - 1)
-    if wait > 0:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Too many requests: {counted}.",
-            headers={"Retry-After": str(retry_after_seconds(wait))},
-        )
 
 
 def check_question_text(question: str) -> None:
@@ -687,6 +680,15 @@ def answered_response(
             source_count=len(grounded.sources),
             timings=timings,
         )
+    checks = answer_checks(
+        settings,
+        grounded.answer_status,
+        grounded.answer,
+        grounded.sources,
+        pipeline.widener(question_overrides(request)),
+        pipeline.cited_passages,
+        pipeline.meaning_scores,
+    )
     return QuestionResponse(
         answer=grounded.answer,
         sources=[CitationResponse(**asdict(source)) for source in grounded.sources],
@@ -707,20 +709,8 @@ def answered_response(
         passages_left_out=grounded.passages_left_out,
         followups=grounded.followups,
         usage=usage_response(grounded.usage, grounded.cost_usd),
-        verification=[
-            AnswerCheckResponse(**check)
-            for check in answer_checks(
-                settings,
-                grounded.answer_status,
-                grounded.answer,
-                grounded.sources,
-                pipeline.widener(question_overrides(request)),
-                pipeline.cited_passages,
-                pipeline.meaning_scores,
-            )
-            or []
-        ]
-        or None,
+        verification=[AnswerCheckResponse(**check) for check in checks or []] or None,
+        verification_more=bool(checks) and more_than_checked(grounded.answer),
     )
 
 

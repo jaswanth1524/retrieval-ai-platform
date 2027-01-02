@@ -8,9 +8,14 @@ Qdrant version lives in three files no tool updates together.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import textwrap
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -111,3 +116,34 @@ def test_a_version_heading_does_not_match_a_longer_version() -> None:
 
     assert changelog_section(changelog, "0.2.0").strip() == "- final notes"
     assert changelog_section(changelog, "0.2.0-rc.1").strip() == "- rc notes"
+
+
+def test_nothing_is_published_before_every_check_has_passed() -> None:
+    """The plain image was pushed and signed before the OCR one was scanned, and notes over
+    GitHub's limit failed the release after both were public."""
+
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    first_push = workflow.index("push: true")
+    checks = [m.start() for m in re.finditer(r'exit-code: "1"|imports ok|-gt \$', workflow)]
+    assert len(checks) == 7  # four scans, two starts, the notes' length
+    assert max(checks) < first_push
+
+
+@pytest.mark.parametrize(("size", "code"), [(1000, 0), (125_000, 1)])
+def test_notes_longer_than_github_takes_stop_the_release(
+    tmp_path: Path, size: int, code: int
+) -> None:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    step = workflow.split("- name: CHANGELOG has this version", 1)[1].split("run: |\n", 1)[1]
+    script = textwrap.dedent(step.split("\n\n      - uses:", 1)[0])
+    (tmp_path / "CHANGELOG.md").write_text(f"## 9.9.9\n{'x' * size}\n\n## 9.9.8\nold\n")
+    done = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=tmp_path,
+        env={**os.environ, "GITHUB_REF_NAME": "v9.9.9"},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == code, done.stdout + done.stderr
+    if code == 0:
+        assert (tmp_path / "notes.md").read_text().strip() == "x" * size

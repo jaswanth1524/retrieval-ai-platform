@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { api, apiErrorMessage, getWorkspace } from '../../api/client';
+import { ApiClientError } from '../../api/errors';
 import type { DocumentJobAcceptedResponse } from '../../api/types';
 import type { UploadItem } from '../../components/CorpusPanel';
 import { SITEMAP_STARTED_EVENT } from '../../components/corpus/SitemapImports';
@@ -119,6 +120,16 @@ export function documentMutations({
     await refreshAfterIngest(workspace);
   };
 
+  // Its card carries the new name; the old one's goes with the listing read at the end.
+  const handleRename = async (filename: string, newName: string, workspace = getWorkspace()) => {
+    const id = newId();
+    setUploads((prev) => [...prev, { id, filename: newName, status: 'uploading', workspace }]);
+    await runIngestJob(id, newName, workspace, (signal) =>
+      api.renameDocument(filename, newName, signal, workspace),
+    );
+    await refreshAfterIngest(workspace);
+  };
+
   // An earlier original put back (RAW_DOCUMENT_VERSIONS): indexed like an upload of
   // those bytes, and the version it replaces is kept in its turn.
   const handleRestoreVersion = async (
@@ -139,11 +150,29 @@ export function documentMutations({
 
   // A document fetched by URL, fetched again. The server asks conditionally: a source
   // that hasn't changed (304) starts no job.
-  const handleRefreshFromUrl = async (filename: string, workspace = getWorkspace()) => {
+  // Nor does one whose address now leads to another page, until that page is accepted.
+  const handleRefreshFromUrl = async (
+    filename: string,
+    workspace = getWorkspace(),
+    acceptRedirect = false,
+  ) => {
     let result;
     try {
-      result = await api.refreshDocument(filename, undefined, workspace);
+      result = await api.refreshDocument(filename, undefined, workspace, acceptRedirect);
     } catch (err) {
+      if (err instanceof ApiClientError && err.redirectedTo) {
+        deps.current.pushToast({
+          tone: 'warn',
+          title: `${filename} now leads to another page`,
+          body: `Its address opens ${err.redirectedTo}. The document was kept as it is.`,
+          sticky: true,
+          action: {
+            label: 'Use the new address',
+            run: () => void handleRefreshFromUrl(filename, workspace, true),
+          },
+        });
+        return;
+      }
       if (!deps.current.onAuthFailure(err)) {
         deps.current.pushToast({
           tone: 'bad',
@@ -254,6 +283,17 @@ export function documentMutations({
           (noOriginal.length > 3 ? ', …' : ''),
       });
     }
+    const outdated = response.originals_outdated ?? [];
+    if (outdated.length > 0) {
+      deps.current.pushToast({
+        tone: 'warn',
+        title: `${outdated.length} document${outdated.length === 1 ? '' : 's'} must be uploaded again`,
+        body:
+          'The original kept is older than what is indexed: ' +
+          outdated.slice(0, 3).join(', ') +
+          (outdated.length > 3 ? ', …' : ''),
+      });
+    }
     const items: UploadItem[] = response.jobs.map((job) => ({
       id: newId(),
       filename: job.filename,
@@ -276,6 +316,7 @@ export function documentMutations({
     handleAddSitemap,
     handleAddArchiveUrl,
     handleReindex,
+    handleRename,
     handleRestoreVersion,
     handleRefreshFromUrl,
     handleSetRefreshInterval,

@@ -77,16 +77,19 @@ _NOT_GIVEN: Any = object()
 def _follow_import(
     client: DocragClient, import_id: str, args: argparse.Namespace, out: TextIO
 ) -> int:
-    """Follow a background import (a backup, a zip, a rebuild) until it has queued
-    everything; exits 1 unless it finished with nothing failed."""
+    """Follow a background import (a backup, a zip, a rebuild) until its documents are
+    indexed (an older server: queued); exits 1 unless it finished with nothing failed."""
 
-    seen = -1
+    seen = ""
 
     def progress(status: dict[str, Any]) -> None:
         nonlocal seen
-        if not args.json and status.get("queued", 0) != seen:
-            seen = status.get("queued", 0)
-            print(f"queued {seen} so far…", file=out)
+        said = f"queued {status.get('queued', 0)} so far…"
+        if status.get("indexed"):
+            said = f"queued {status.get('queued', 0)}, indexed {status['indexed']} so far…"
+        if not args.json and said != seen:
+            seen = said
+            print(said, file=out)
 
     status = client.wait_for_import(import_id, timeout=_wait_limit(args), on_progress=progress)
     if args.json:
@@ -94,10 +97,12 @@ def _follow_import(
     else:
         for problem in status.get("problems", []):
             print(f"  {problem}", file=out)
+        counts = f"{status.get('queued', 0)} queued, "
+        if "indexed" in status:
+            counts += f"{status['indexed']} indexed, "
         print(
-            f"{status.get('queued', 0)} queued, {status.get('skipped', 0)} skipped, "
-            f"{status.get('failed', 0)} failed ({status.get('state')}); `docrag jobs` "
-            "follows their indexing",
+            f"{counts}{status.get('skipped', 0)} skipped, {status.get('failed', 0)} failed "
+            f"({status.get('state')}); `docrag jobs` lists their jobs",
             file=out,
         )
     return 0 if status.get("state") == "done" and not status.get("failed") else 1

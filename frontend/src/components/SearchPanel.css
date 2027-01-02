@@ -101,7 +101,6 @@
   font-size: 11px;
   line-height: 1.45;
   color: var(--rail-text);
-  opacity: 0.85;
   overflow-wrap: anywhere;
 }
 

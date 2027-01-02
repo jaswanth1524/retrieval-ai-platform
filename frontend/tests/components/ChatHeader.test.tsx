@@ -1,7 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ChatHeader from '../../src/components/ChatHeader';
+import { WORKSPACE_BROWSE_COMMIT_MS } from '../../src/hooks/useWorkspaceBrowse';
+
+afterEach(() => vi.useRealTimers());
 
 function baseProps(overrides: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
   return {
@@ -113,5 +116,80 @@ describe('ChatHeader', () => {
     await userEvent.keyboard('{ArrowRight}');
 
     expect(props.onSetMode).toHaveBeenCalledWith('engineer');
+  });
+});
+
+function header(overrides: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
+  const onSwitchWorkspace = vi.fn();
+  render(
+    <ChatHeader
+      title="Chat"
+      scopeLabel="All documents"
+      mode="reader"
+      onSetMode={vi.fn()}
+      hasTurns={false}
+      onClear={vi.fn()}
+      onExport={vi.fn()}
+      onOpenPalette={vi.fn()}
+      inspectorOpen={false}
+      onToggleInspector={vi.fn()}
+      workspace="hr"
+      workspaces={['hr', 'legal', 'research']}
+      onSwitchWorkspace={onSwitchWorkspace}
+      {...overrides}
+    />,
+  );
+  return { onSwitchWorkspace, select: screen.getByTestId<HTMLSelectElement>('chat-header-workspace') };
+}
+
+describe('the chat header’s workspace select', () => {
+  it('switches once after arrowing through it, not on every option', () => {
+    vi.useFakeTimers();
+    const { onSwitchWorkspace, select } = header();
+    fireEvent.keyDown(select, { key: 'ArrowDown' });
+    fireEvent.change(select, { target: { value: 'legal' } });
+    fireEvent.keyDown(select, { key: 'ArrowDown' });
+    fireEvent.change(select, { target: { value: 'research' } });
+    expect(onSwitchWorkspace).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(WORKSPACE_BROWSE_COMMIT_MS));
+    expect(onSwitchWorkspace).toHaveBeenCalledTimes(1);
+    expect(onSwitchWorkspace).toHaveBeenCalledWith('research');
+  });
+
+  it('offers the default only to a key that may use it, and always the one in use', () => {
+    const { select } = header({ defaultAllowed: false, workspace: 'archive' });
+    const values = [...select.options].map((option) => option.value);
+    expect(values).toEqual(['hr', 'legal', 'research', 'archive']);
+    expect(select.value).toBe('archive');
+  });
+
+  it('is locked by workspaceDisabled, as the workspace bar is while any answer streams', () => {
+    const { select } = header({ disabled: false, workspaceDisabled: true });
+    expect(select).toBeDisabled();
+  });
+});
+
+describe('the workspace select', () => {
+  it('switches workspace from the chat header', async () => {
+    const onSwitch = vi.fn();
+    render(
+      <ChatHeader
+        title="Chat"
+        scopeLabel="All documents"
+        mode="reader"
+        onSetMode={vi.fn()}
+        hasTurns={false}
+        onClear={vi.fn()}
+        onExport={vi.fn()}
+        onOpenPalette={vi.fn()}
+        inspectorOpen={false}
+        onToggleInspector={vi.fn()}
+        workspace=""
+        workspaces={['legal']}
+        onSwitchWorkspace={onSwitch}
+      />,
+    );
+    await userEvent.selectOptions(screen.getByTestId('chat-header-workspace'), 'legal');
+    expect(onSwitch).toHaveBeenCalledWith('legal');
   });
 });

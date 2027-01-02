@@ -174,7 +174,8 @@ def format_answer(result: StreamResult) -> str:
     lines = [str(done.get("answer", "")).strip()]
     sources = done.get("sources") or []
     if sources:
-        lines.append("\nSources:")
+        quoted = any(source.get("spans") for source in sources)
+        lines.append("\nSources:" + (f" {UNTRUSTED_NOTE}" if quoted else ""))
         for source in sources:
             lines.append(
                 f"[{source.get('source_number')}] {source.get('filename')} {_pages(source)}, "
@@ -217,6 +218,40 @@ def format_answer(result: StreamResult) -> str:
     if result.followups:
         lines.append("\nSuggested follow-ups: " + " | ".join(result.followups))
     return "\n".join(lines)
+
+
+def _passages_that_fit(
+    chunks: Sequence[dict[str, Any]], around: str | None = None
+) -> tuple[int, list[str]]:
+    """The index of the first passage shown and the passages from it, as many as one reply
+    holds: from the start, or outwards from the passage ``around``, which is always
+    among them (from the start, long passages before it filled the reply first)."""
+
+    blocks = []
+    for chunk in chunks:
+        text = str(chunk.get("text", ""))
+        if len(text) > _READ_PASSAGE_CHARS:
+            text = text[:_READ_PASSAGE_CHARS].rstrip() + " … [passage cut]"
+        blocks.append(
+            f"[{chunk.get('chunk_ordinal')}] {_pages(chunk)} · "
+            f"{chunk.get('section') or '-'}\n{text}"
+        )
+    ids = [chunk.get("chunk_id") for chunk in chunks]
+    # Always at least one passage, so reading on from the note advances.
+    start = ids.index(around) if around in ids else 0
+    end, used = start + 1, len(blocks[start])
+    growing = True
+    while growing:
+        growing = False
+        if end < len(blocks) and used + len(blocks[end]) <= _READ_TOTAL_CHARS:
+            used += len(blocks[end])
+            end += 1
+            growing = True
+        if start > 0 and around in ids and used + len(blocks[start - 1]) <= _READ_TOTAL_CHARS:
+            start -= 1
+            used += len(blocks[start])
+            growing = True
+    return start, blocks[start:end]
 
 
 def format_trace(trace: dict[str, Any]) -> str:
@@ -470,6 +505,8 @@ def format_extraction(job: dict[str, Any]) -> str:
         if row.get("error"):
             notes.append(f"{name}: not read ({row['error']})")
             continue
+        if row.get("incomplete"):
+            notes.append(f"{name}: {row['incomplete']}")
         if row.get("truncated"):
             notes.append(f"{name}: the reply was cut off; fields after the cut may be missing")
         if row.get("prompt_cut"):
@@ -478,13 +515,15 @@ def format_extraction(job: dict[str, Any]) -> str:
         cells = []
         for field in fields:
             value = values.get(field) or {}
-            if value.get("status") in (None, "not_found"):
-                cells.append("—")
+            if value.get("status") in (None, "not_found", "not_read"):
+                cells.append("not read" if value.get("status") == "not_read" else "—")
             elif value.get("status") == "unsupported":
                 cells.append(f"{_cell(str(value.get('value') or ''))} (no source cited)")
             else:
                 pages = sorted({source.get("page") for source in value.get("sources") or []})
                 cited = ", ".join(f"p. {page}" for page in pages)
+                if value.get("status") == "not_in_source":
+                    cited += " doesn't state it"
                 cells.append(f"{_cell(str(value.get('value') or ''))} ({cited})")
         lines.append(f"| {_cell(name)} | " + " | ".join(cells) + " |")
     state = job.get("state")
@@ -505,6 +544,7 @@ def _run_extraction(
     deadline = time.monotonic() + EXTRACT_TOOL_MAX_SECONDS
     finished = False
     failures = 0
+    job: dict[str, Any] = {}
     try:
         while True:
             try:
@@ -515,7 +555,10 @@ def _run_extraction(
                 if exc.status_code not in _EXTRACT_RETRY_STATUSES or (
                     failures >= _EXTRACT_POLL_ATTEMPTS
                 ):
-                    raise
+                    if not job.get("rows"):
+                        raise
+                    # The rows read so far cost their model calls: not thrown away.
+                    return format_extraction({**job, "state": "stopped", "error": str(exc)})
                 time.sleep(_EXTRACT_POLL_SECONDS * failures)
                 continue
             failures = 0
@@ -822,6 +865,54 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         )
 
     @server.tool(annotations=_READ_ONLY)
+    async def calculate(
+        filename: str,
+        operation: Literal["sum", "average", "median", "min", "max", "count", "count_distinct"],
+        column: str | None = None,
+        where: list[str] | None = None,
+        by: str | None = None,
+        per: Literal["month", "quarter", "year"] | None = None,
+        sheet: str | None = None,
+        workspace: str | None = None,
+    ) -> str:
+        """Work a figure out over every row of a spreadsheet (xlsx, csv, ods), exactly and
+        with no LLM: use it rather than adding up passages, which show only some rows.
+        Needs the stored original on the server (RAW_DOCUMENT_DIR).
+
+        column: the column to take it of (count works without one, counting rows;
+        count_distinct counts the different values in it: "how many customers"). where:
+        only rows that pass every test, each like "Region=North", "Status!=Paid",
+        "Amount>=100" or "Name~inc" (contains). by: one result per value of this column;
+        with per, a column of dates, one per month, quarter or year. sheet: which one,
+        when several have the columns. A wrong column name is answered with the names the
+        sheet has."""
+
+        from cli.document_commands import calculation_filters, calculation_lines
+
+        if column is None and operation != "count":
+            raise ToolError(f"Name the column to take the {operation} of.")
+        if per is not None and by is None:
+            raise ToolError("per needs by, naming a column of dates.")
+        try:
+            filters = calculation_filters(where or [])
+        except ValueError as exc:
+            raise ToolError(f"where: {exc}") from None
+        query = {
+            "operation": operation,
+            "column": column,
+            "sheet": sheet,
+            "filters": filters,
+            "group_by": by,
+            "group_by_period": per,
+        }
+
+        def work(client: DocragClient, _: Callable[[], bool]) -> str:
+            result = client.calculate(filename, {k: v for k, v in query.items() if v is not None})
+            return "\n".join([UNTRUSTED_NOTE, *calculation_lines(result, per)])
+
+        return await call(work, workspace)
+
+    @server.tool(annotations=_READ_ONLY)
     async def read_document(
         filename: str,
         start: int = 1,
@@ -851,24 +942,10 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
             total = page.get("total_chunks")
             if not chunks:
                 return f"No passages from {first} on (the document has {total})."
-            blocks: list[str] = []
-            used = 0
-            last = first - 1
-            for chunk in chunks:
-                text = str(chunk.get("text", ""))
-                if len(text) > _READ_PASSAGE_CHARS:
-                    text = text[:_READ_PASSAGE_CHARS].rstrip() + " … [passage cut]"
-                block = (
-                    f"[{chunk.get('chunk_ordinal')}] {_pages(chunk)} · "
-                    f"{chunk.get('section') or '-'}\n{text}"
-                )
-                # Always at least one passage, so reading on from the note advances.
-                if blocks and used + len(block) > _READ_TOTAL_CHARS:
-                    break
-                blocks.append(block)
-                used += len(block)
-                ordinal = chunk.get("chunk_ordinal")
-                last = ordinal if isinstance(ordinal, int) else last + 1
+            shown_from, blocks = _passages_that_fit(chunks, around_chunk_id)
+            first += shown_from
+            ordinal = chunks[shown_from + len(blocks) - 1].get("chunk_ordinal")
+            last = ordinal if isinstance(ordinal, int) else first + len(blocks) - 1
             body = "\n\n".join(blocks)
             shown = f"passage {first}" if first == last else f"passages {first}-{last}"
             result = f"{filename}: {shown} of {total}\n{UNTRUSTED_NOTE}\n\n{body}"
@@ -1125,6 +1202,8 @@ def index_status_text(client: DocragClient) -> str:
         f"model {ready.get('llm_provider')} "
         f"{'reachable' if ready.get('generation_provider') else 'NOT reachable'})"
     ]
+    if missing := ready.get("llm_model_missing"):
+        lines.append(f"Ollama has no {missing}: answers fail until it is pulled.")
     if not ready.get("index_compatible", True):
         lines.append(f"Index: incompatible — {ready.get('index_detail') or 're-ingest needed'}")
     failed_models = [
@@ -1158,6 +1237,10 @@ def index_status_text(client: DocragClient) -> str:
         lines.append(f"Last backup: {state}")
     if ready.get("backups_failing"):
         lines.append("Backups failing: " + ", ".join(ready["backups_failing"]))
+    if ready.get("lost_indexes"):
+        lines.append(
+            "Indexes that look lost (`docrag rebuild`): " + ", ".join(ready["lost_indexes"])
+        )
     running = client.active_jobs()
     failed = client.finished_jobs(failed_only=True, limit=5)
     lines.append(f"Indexing jobs: {len(running)} queued or running, {len(failed)} failed recently")
@@ -1167,7 +1250,7 @@ def index_status_text(client: DocragClient) -> str:
     for item in imports:
         lines.append(
             f"Import {item.get('kind')} '{item.get('name')}': {item.get('state')}, "
-            f"{item.get('queued', 0)} queued so far"
+            f"{item.get('queued', 0)} queued and {item.get('indexed', 0)} indexed so far"
         )
     lines.extend(_sitemap_lines(client.sitemap_imports()))
     return "\n".join(lines)
@@ -1289,6 +1372,7 @@ def _add_write_tools(server: MCPServer, call: Call) -> None:
             if dry_run:
                 pages = found.get("pages") or []
                 lines = [f"{page.get('state')}  {page.get('url')}" for page in pages]
+                lines += found.get("notes") or []
                 return "\n".join([f"{len(urls)} page(s) listed:", *lines])
             return (
                 f"Adding {len(urls)} page(s) ({found.get('left_out', 0)} left out) as import "

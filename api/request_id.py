@@ -17,6 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import Executor, Future
 from contextvars import ContextVar
 
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api import otel
@@ -76,8 +77,19 @@ class RequestIdMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
+        failed = False
         try:
             await self.app(scope, receive, send_with_id)
+        except Exception:
+            # Starlette's own 500 is sent from outside this middleware, without the id the
+            # person needs to find the error in the log.
+            failed = True
+            if status == 0:
+                await JSONResponse(
+                    {"detail": f"Unexpected server error (request id {request_id})."},
+                    status_code=500,
+                )(scope, receive, send_with_id)
+            raise
         finally:
             if access_logger.isEnabledFor(logging.INFO):
                 access_logger.info(
@@ -95,7 +107,10 @@ class RequestIdMiddleware:
                         }
                     },
                 )
-            request_id_var.reset(token)
+            if not failed:
+                # Kept after a failure: the server logs the traceback once this returns,
+                # on the same task, and that line needs the id most.
+                request_id_var.reset(token)
 
 
 class RequestIdFilter(logging.Filter):

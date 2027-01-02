@@ -1255,6 +1255,37 @@ def test_watch_shows_retries_give_ups_and_starts_a_pass() -> None:
     assert "skip    z.bin: unsupported" in out
 
 
+def test_watch_names_held_deletions_and_allows_those_of_one_folder(
+    tmp_path: Path,
+) -> None:
+    def folder(workspace: str, held: list[str]) -> dict[str, object]:
+        reason = "share is empty" if held else None
+        return {
+            "folder": f"/srv/{workspace}",
+            "workspace": workspace,
+            "held_deletions": held,
+            "held_reason": reason,
+        }
+
+    folders = [folder("default", []), folder("legal", ["b.txt"])]
+    sent: list[bytes] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            sent.append(request.content)
+        return httpx.Response(200, json={**folders[0], "files": 1, "folders": folders})
+
+    client = DocragClient("http://test", transport=httpx.MockTransport(answer))
+    code, out = run(client, "watch")
+    assert code == 0 and "held    b.txt" in out
+    assert "docrag watch --allow-deletions legal" in out
+    code, out = run(client, "watch", "--allow-deletions", "legal")
+    assert code == 0 and "deleting: b.txt" in out
+    assert json.loads(sent[0]) == {"allow_deletions": True, "workspace": "legal"}
+    code, out = run(client, "watch", "--scan")
+    assert code == 0 and sent[1] == b""
+
+
 def test_chat_reports_a_server_error_and_goes_on(
     client: DocragClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1544,7 +1575,7 @@ def test_import_in_the_background_follows_the_server_import(
         zipped.writestr("originals/a.txt", "Intro\nalpha")
     code, out = run(client, "import", str(archive), "--background")
     assert code == 0, out
-    assert "1 queued, 0 skipped, 0 failed (done)" in out
+    assert "1 queued, 1 indexed, 0 skipped, 0 failed (done)" in out
 
 
 def test_ingest_sends_a_zip_in_the_background_and_waits_until_it_is_queued(

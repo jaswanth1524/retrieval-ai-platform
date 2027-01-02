@@ -313,7 +313,7 @@ export function sanitizeTurn(value: unknown): ChatTurn | null {
   }
   const style = turn.role === 'assistant' ? sanitizeStyle(turn.style) : undefined;
   if (style) sanitized.style = style;
-  if (Array.isArray(turn.previousIds) && turn.role === 'assistant') {
+  if (Array.isArray(turn.previousIds) && (turn.role === 'assistant' || turn.role === 'user')) {
     const ids = turn.previousIds.filter(
       (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100,
     );
@@ -426,6 +426,7 @@ export function sanitizeConversation(value: unknown): Conversation | null {
     scope: sanitizeScope(raw.scope),
   };
   if (validTime(raw.editedAt, NaN) === raw.editedAt) conversation.editedAt = raw.editedAt;
+  if (validTime(raw.clearedAt, NaN) === raw.clearedAt) conversation.clearedAt = raw.clearedAt;
   if (raw.pinned === true) conversation.pinned = true;
   const labels = cleanLabels(raw.labels);
   if (labels.length > 0) conversation.labels = labels;
@@ -490,7 +491,7 @@ export function sanitizeScope(value: unknown): ConversationScope | undefined {
   return scope;
 }
 
-// A question spans at most this many workspaces (api/schemas.py SEARCH_WORKSPACES_MAX).
+// A question spans at most this many workspaces (api/schemas SEARCH_WORKSPACES_MAX).
 export const MAX_SCOPE_WORKSPACES = 10;
 
 /** An answer's Reformat style, within what Settings → Answers offers; undefined for

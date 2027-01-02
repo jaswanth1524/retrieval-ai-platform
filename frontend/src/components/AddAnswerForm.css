@@ -1,0 +1,53 @@
+/* Colours are inherited: it stands both in an answer (light) and in the dark side panel. */
+.add-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.add-answer p {
+  margin: 0;
+}
+
+.add-answer input,
+.add-answer textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--rule-hi);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.add-answer textarea {
+  resize: vertical;
+}
+
+.add-answer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.add-answer__button {
+  padding: 3px 10px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.add-answer__button:disabled,
+.add-answer__button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}

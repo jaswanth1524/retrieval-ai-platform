@@ -30,9 +30,13 @@ from api.document_names import (
     stored_filename,
 )
 from api.document_ops import (
+    PageRedirectedError,
     enqueue_refreshed,
     free_or_from,
     held_by_another_source,
+    record_final_url,
+    refresh_validators,
+    refuse_redirected,
 )
 from api.documents import (
     DocumentError,
@@ -42,6 +46,8 @@ from api.documents import (
     normalize_tags,
 )
 from api.imports import spool_directory
+from api.jobs import JobStore
+from api.raw_documents import RawDocumentStore
 from api.repository import VectorRepository
 from api.routes.deps import (
     IngestQueueDep,
@@ -58,6 +64,7 @@ from api.schemas import (
     ArchiveUploadResponse,
     ArchiveUrlIngestRequest,
     DocumentJobAcceptedResponse,
+    DocumentRefreshRequest,
     DocumentRefreshResponse,
     SitemapIngestRequest,
     SitemapIngestResponse,
@@ -70,12 +77,14 @@ from api.sitemap import (
     PageImport,
     read_sitemap,
     start_page_import,
+    tried_pages,
     without_fragment,
 )
 from api.storage import require_free_space, require_import_room
 from api.url_fetch import (
     FetchedDocument,
     fetch_document,
+    final_address,
     loggable_url,
 )
 from api.url_refresh import record_check
@@ -94,23 +103,40 @@ SITEMAP_READ_BUDGET_FETCHES = 3
 
 
 def _names_and_sources(
-    repository: VectorRepository, settings: AppSettings
+    repository: VectorRepository,
+    settings: AppSettings,
+    counter_mode: str = "hf",
+    raw_store: RawDocumentStore | None = None,
+    jobs: JobStore | None = None,
 ) -> tuple[dict[str, str | None], dict[str, KnownPage]]:
-    """Every name in use, with the URL its document came from (None for an upload and
-    for a name with an upload in flight); and each fetched document by its URL."""
+    """Every name in use, with the URL its document came from (None for an upload, also
+    one in flight); and each fetched document by its URL."""
 
+    validators = refresh_validators(settings, counter_mode, raw_store)
     names: dict[str, str | None] = dict.fromkeys(indexing_now(settings))
     pages: dict[str, KnownPage] = {}
+    # A page still being indexed (an import just before this one, a URL just added) is
+    # that page: without its source here it was stored again under a longer name.
+    if names and jobs is not None:
+        coming: dict[str, set[str | None]] = {}
+        for job in jobs.list_active(workspace_of(settings)):
+            url = without_fragment(job.source_url) if job.source_url else None
+            coming.setdefault(job.filename, set()).add(url)
+        for name in names:
+            # One name with an upload in flight too could end as either.
+            if len(sources := coming.get(name, {None})) == 1:
+                (names[name],) = sources
+                if names[name] is not None:
+                    pages[str(names[name])] = KnownPage(None, name=name)
     for name, meta in repository.filename_metadata(settings).items():
         source = without_fragment(meta.source_url) if meta.source_url else None
         names[name] = source
         if source:
-            pages[source] = KnownPage(
-                # One cut off part way is fetched again, whatever the sitemap's lastmod.
-                None if meta.incomplete else meta.uploaded_at,
-                meta.source_etag,
-                meta.source_last_modified,
-            )
+            # One cut off part way, out of date here or without its original is fetched
+            # again, whatever the sitemap's lastmod.
+            sent = None if meta.incomplete else validators(name, meta)
+            page = KnownPage(None) if sent is None else KnownPage(meta.uploaded_at, *sent)
+            pages[source] = dataclasses.replace(page, name=name, final_url=meta.source_final_url)
     return names, pages
 
 
@@ -193,6 +219,16 @@ async def add_from_sitemap(
             same_host_redirects=request.same_host_redirects,
         )
 
+    read_index = functools.partial(
+        _names_and_sources,
+        repository,
+        settings,
+        queue.ingest_service.counter_mode,
+        raw_store,
+        queue.job_store,
+    )
+    # Which pages the limit goes to; read again below, as the listing can take a minute.
+    _, indexed = await run_in_threadpool(read_index)
     if not _url_fetch_slots.acquire(blocking=False):
         raise HTTPException(
             status_code=429,
@@ -207,10 +243,13 @@ async def add_from_sitemap(
             same_host=request.same_host,
             limit=limit,
             budget_seconds=SITEMAP_READ_BUDGET_FETCHES * float(settings.url_ingest_timeout_seconds),
+            indexed=indexed,
+            tried=tried_pages(workspace_of(settings)),
         )
     finally:
         _url_fetch_slots.release()
-    known, indexed = await run_in_threadpool(_names_and_sources, repository, settings)
+    notes = [f"{loggable_url(where)}: {why}" for where, why in found.problems]
+    known, indexed = await run_in_threadpool(read_index)
     if request.dry_run:
         return SitemapIngestResponse(
             urls=found.urls,
@@ -222,6 +261,7 @@ async def add_from_sitemap(
                 )
                 for url in found.urls
             ],
+            notes=notes,
         )
 
     def fetch_page(
@@ -251,7 +291,8 @@ async def add_from_sitemap(
             indexed=indexed,
             lastmods=found.lastmods,
             still_ours=functools.partial(free_or_from, repository, settings),
-            reread=functools.partial(_names_and_sources, repository, settings),
+            reread=read_index,
+            keep_final_url=functools.partial(record_final_url, repository, settings, raw_store),
         ),
         url=request.url,
         problems=found.problems,
@@ -264,6 +305,7 @@ async def add_from_sitemap(
         left_out=found.left_out,
         child_sitemaps=len(found.child_sitemaps),
         import_id=status.id,
+        notes=notes,
     )
 
 
@@ -439,7 +481,11 @@ async def upload_document_from_url(
         raw_store=raw_store,
         # The URL asked for (not where a redirect went): what a refresh fetches again.
         source=DocumentSource(
-            request.url.strip(), fetched.etag, fetched.last_modified, request.refresh_minutes
+            request.url.strip(),
+            fetched.etag,
+            fetched.last_modified,
+            request.refresh_minutes,
+            final_url=final_address(fetched.final_url),
         ),
         tags=given_tags,
         dedupe=True,
@@ -474,7 +520,10 @@ async def upload_document_from_url(
             "description": "Unchanged at the source (304); nothing was fetched.",
         },
         404: {"description": "No such document, it wasn't fetched by URL, or URL ingest is off."},
-        409: {"description": "The document is being indexed."},
+        409: {
+            "description": "The document is being indexed; or its URL now leads to another "
+            "page (`redirected_to`), which replaces it only with `accept_redirect`."
+        },
     },
 )
 async def refresh_document_from_url(
@@ -484,6 +533,7 @@ async def refresh_document_from_url(
     queue: IngestQueueDep,
     raw_store: RawDocumentStoreDep,
     refresh_state: Annotated[RefreshStateStore, Depends(get_url_refresh_state_store)],
+    request: DocumentRefreshRequest | None = None,
 ) -> DocumentJobAcceptedResponse | Response:
     if not settings.url_ingest_enabled:
         raise HTTPException(status_code=404, detail="URL ingest is not enabled.")
@@ -505,6 +555,11 @@ async def refresh_document_from_url(
             status_code=409, detail=f"'{name}' is being indexed; refresh it once that finishes."
         )
     await run_in_threadpool(repository.ensure_writable, settings)
+    validators = refresh_validators(settings, queue.ingest_service.counter_mode, raw_store)
+    sent = await run_in_threadpool(lambda: validators(name, meta))
+    accept_redirect = request is not None and request.accept_redirect
+    # Accepting another address: its own answer, not a "not modified" to this one's ETag.
+    etag, last_modified = (None if accept_redirect else sent) or (None, None)
     fetched = await _fetch_for_ingest(
         queue,
         functools.partial(
@@ -515,11 +570,27 @@ async def refresh_document_from_url(
             # a fetched name can't carry (a long one was refused).
             filename=name.rpartition("/")[2],
             has_room=queue.backlog.has_room,
-            etag=meta.source_etag,
-            last_modified=meta.source_last_modified,
+            etag=etag,
+            last_modified=last_modified,
         ),
     )
+    if not accept_redirect:
+        try:
+            refuse_redirected(name, meta, fetched)
+        except PageRedirectedError:
+            await run_in_threadpool(record_check, refresh_state, settings, name, meta, "redirected")
+            raise
     if fetched.not_modified:
+        if meta.source_final_url is None:
+            await run_in_threadpool(
+                record_final_url,
+                repository,
+                settings,
+                raw_store,
+                name,
+                meta.source_url,
+                fetched.final_url,
+            )
         # A check like the scheduled one's: its next pass waits from here.
         await run_in_threadpool(record_check, refresh_state, settings, name, meta, "unchanged")
         return Response(

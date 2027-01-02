@@ -120,6 +120,15 @@ export function removeQuote(id: string): Quote[] {
   return next;
 }
 
+/** ``quote``, deleted a moment ago, back where it was. */
+export function putBackQuote(quote: Quote): Quote[] {
+  const current = readQuotes();
+  if (current.some((kept) => kept.id === quote.id)) return current;
+  const next = [...current, quote].sort((a, b) => b.savedAt - a.savedAt).slice(0, MAX_QUOTES);
+  writeList(QUOTES_STORAGE_KEY, next);
+  return next;
+}
+
 export function readBasket(): BasketPassage[] {
   const passages: BasketPassage[] = [];
   for (const raw of readList(BASKET_STORAGE_KEY)) {
@@ -159,6 +168,24 @@ export function addToBasket(added: BasketPassage[]): BasketPassage[] {
 export function removeFromBasket(chunkIds: string[]): BasketPassage[] {
   const gone = new Set(chunkIds);
   const next = readBasket().filter((passage) => !gone.has(passage.chunkId));
+  writeList(BASKET_STORAGE_KEY, next);
+  return next;
+}
+
+/** The passages of ``before`` (the basket then) that were taken out, back in their places
+ *  — as far as there is room beside what was added since. */
+export function putBackPassages(before: BasketPassage[], removed: BasketPassage[]): BasketPassage[] {
+  const current = readBasket();
+  const here = new Set(current.map((passage) => passage.chunkId));
+  const missing = removed.filter((passage) => !here.has(passage.chunkId));
+  const back = new Set(
+    missing.slice(0, Math.max(0, MAX_BASKET - current.length)).map((passage) => passage.chunkId),
+  );
+  const known = new Set(before.map((passage) => passage.chunkId));
+  const next = [
+    ...before.filter((passage) => here.has(passage.chunkId) || back.has(passage.chunkId)),
+    ...current.filter((passage) => !known.has(passage.chunkId)),
+  ];
   writeList(BASKET_STORAGE_KEY, next);
   return next;
 }

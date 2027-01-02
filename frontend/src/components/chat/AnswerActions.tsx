@@ -21,6 +21,7 @@ type AnswerActionsProps = Pick<
   | 'onCopyLink'
   | 'onShareLink'
   | 'onAskWithin'
+  | 'onSchedule'
   | 'onToggleSaved'
   | 'regenerateQuestion'
   | 'regenerateTask'
@@ -44,6 +45,7 @@ export default function AnswerActions({
   onCopyLink,
   onShareLink,
   onAskWithin,
+  onSchedule,
   onToggleSaved,
   regenerateQuestion,
   regenerateTask,
@@ -163,6 +165,26 @@ export default function AnswerActions({
           Ask within these sources
         </button>
       )}
+      {/* Not a summary (a schedule asks questions), nor one over picked passages or
+          several workspaces: a schedule is asked in one, of documents and tags. */}
+      {onSchedule &&
+        turn.content &&
+        regenerateQuestion &&
+        !regenerateTask &&
+        !regenerateNarrowing?.chunk_ids?.length &&
+        !fromSeveralWorkspaces &&
+        !streamStage && (
+          <button
+            type="button"
+            className="chat-message__copy"
+            // A follow-up as it was searched: on its own, "and for contractors?" asks nothing.
+            onClick={() => onSchedule(turn.searchedAs ?? regenerateQuestion)}
+            title="Have the server ask this again and say when the answer changes"
+            data-testid="chat-message-schedule"
+          >
+            Ask this on a schedule
+          </button>
+        )}
       {turn.content && onToggleSaved && !streamStage && !turn.incomplete && (
         <button
           type="button"

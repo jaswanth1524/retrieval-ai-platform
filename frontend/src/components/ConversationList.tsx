@@ -135,6 +135,20 @@ function ConversationList({
   // What a bulk action acts on: the picked rows still listed. A search or filter typed
   // after picking used to leave hidden rows picked, and Delete removed them unseen.
   const chosen = visible.filter((conversation) => picked.has(conversation.id)).map((c) => c.id);
+  const addBulkLabel = () => {
+    const label = bulkLabel?.trim();
+    if (!label || chosen.length === 0) return;
+    for (const id of chosen) {
+      const current = conversations.find((c) => c.id === id)?.labels ?? [];
+      onSetLabels?.(id, [...current, label]);
+    }
+    endSelecting();
+  };
+  const bulkLabelButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelBulkLabel = () => {
+    setBulkLabel(null);
+    requestAnimationFrame(() => bulkLabelButtonRef.current?.focus());
+  };
   const deletable = chosen.filter((id) => id !== streamingId);
   useEffect(() => {
     onVisibleOrder?.(visibleKey ? visibleKey.split(',') : []);
@@ -407,30 +421,43 @@ function ConversationList({
               confirmTestId="conversation-bulk-delete-confirm"
             />
           ) : bulkLabel !== null ? (
-            <input
-              className="conversation-list__edit"
-              value={bulkLabel}
-              autoFocus
-              placeholder="label to add"
-              list="conversation-label-names"
-              onChange={(event) => setBulkLabel(event.target.value)}
-              onKeyDown={(event) => {
-                if (isImeComposing(event)) return;
-                if (event.key === 'Enter' && bulkLabel.trim()) {
-                  for (const id of chosen) {
-                    const current = conversations.find((c) => c.id === id)?.labels ?? [];
-                    onSetLabels?.(id, [...current, bulkLabel.trim()]);
+            <>
+              <input
+                className="conversation-list__edit"
+                value={bulkLabel}
+                autoFocus
+                placeholder="label to add"
+                list="conversation-label-names"
+                onChange={(event) => setBulkLabel(event.target.value)}
+                onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
+                  if (event.key === 'Enter') addBulkLabel();
+                  if (event.key === 'Escape') {
+                    event.stopPropagation();
+                    cancelBulkLabel();
                   }
-                  endSelecting();
-                }
-                if (event.key === 'Escape') {
-                  event.stopPropagation();
-                  setBulkLabel(null);
-                }
-              }}
-              aria-label="Label to add to the selected conversations"
-              data-testid="conversation-bulk-label-input"
-            />
+                }}
+                aria-label="Label to add to the selected conversations"
+                data-testid="conversation-bulk-label-input"
+              />
+              <button
+                type="button"
+                className="conversation-list__label"
+                disabled={!bulkLabel.trim() || chosen.length === 0}
+                onClick={addBulkLabel}
+                data-testid="conversation-bulk-label-add"
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                className="conversation-list__label"
+                onClick={cancelBulkLabel}
+                data-testid="conversation-bulk-label-cancel"
+              >
+                Cancel
+              </button>
+            </>
           ) : (
             <>
               <span className="conversation-list__bulk-count" aria-live="polite">
@@ -495,6 +522,7 @@ function ConversationList({
                   className="conversation-list__label"
                   disabled={chosen.length === 0}
                   onClick={() => setBulkLabel('')}
+                  ref={bulkLabelButtonRef}
                   data-testid="conversation-bulk-label"
                 >
                   Label

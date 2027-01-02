@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import re
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal
@@ -85,6 +85,9 @@ class DocumentSection:
     # Each line of ``text`` is one unit, on its own line in the chunk text, with no row
     # labels (a JSON document's ``path: value`` facts).
     line_units: bool = False
+    # Lines starting with "| " are table rows (``table_text``) among paragraphs: each is one
+    # unit, whatever sentences are in its cells, and a list's number stays with its item.
+    whole_rows: bool = False
     # The file's own date (``documents.document_date``), the same on every section.
     doc_date: float | None = None
     # Which attachment of an email it is from ("" for the document's own text): no
@@ -278,6 +281,30 @@ def render_row(header: list[str], row: list[str]) -> str:
         column = header[index] if index < len(header) and header[index] else f"col{index + 1}"
         parts.append(f"{column}: {cell}")
     return "; ".join(parts)
+
+
+def table_text(titles: Iterable[str], rows: Iterable[str]) -> str:
+    """A table among paragraphs: its titles, then its rows, each "| ..." on a line of its
+    own, where the chunker breaks (``DocumentSection.whole_rows``)."""
+
+    lines = "\n".join(f"| {row}" for row in rows if row.strip())
+    return "\n\n".join(part for part in (*titles, lines) if part)
+
+
+_BLANK_LINES_RE = re.compile(r"\n\s*\n")
+
+
+def as_paragraphs(text: str) -> str:
+    """Text whose every line is a paragraph (a slide's text box), with the blank line
+    between them that the chunker breaks at: a list of bullets was one long sentence."""
+
+    return "\n\n".join(line for line in text.split("\n") if line.strip())
+
+
+def as_one_item(text: str) -> str:
+    """A list item's text without blank lines, which would cut it in two."""
+
+    return _BLANK_LINES_RE.sub("\n", text)
 
 
 def row_groups(
@@ -506,6 +533,15 @@ class Table:
     separator: str = ""
     # Whether it writes "1.234,5" (``table_query``); None when nothing says.
     decimal_comma: bool | None = False
+    # The sheet's own name, where it holds several tables and ``name`` says which.
+    sheet: str = ""
+    # Whether it is one table for sure (Excel's own), and whether where it starts or ends
+    # is only likely (``sheet_tables``).
+    is_list: bool = False
+    unsure: bool = False
+    # The numbers of the rows under a blank one. None: every gap in the numbers is one (a
+    # text file has no hidden rows).
+    after_blank: frozenset[int] | None = None
 
 
 class StoredCell(str):

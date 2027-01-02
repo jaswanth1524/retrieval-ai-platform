@@ -134,3 +134,26 @@ test('a card keeps its height when it loses focus', async ({ page, api }) => {
   });
   expect(after).toBe(before);
 });
+
+test('a document is given another name, and a taken one is said', async ({ page, api }) => {
+  api.documents = ['guide.md', 'notes.md'];
+  api.config = { raw_documents_enabled: true };
+  api.reindexableFilenames = ['guide.md'];
+  api.jobSteps = [{ status: 200, body: { state: 'done', chunks_done: 2, chunks_total: 2 } }];
+  await open(page);
+  await page.getByTestId('rail-corpus').click();
+  const card = page.locator('[data-corpus-card="guide.md"]');
+  await expect(page.locator('[data-corpus-card="notes.md"]').getByTestId('corpus-rename')).toHaveCount(0);
+  await card.getByTestId('corpus-rename').click();
+  await page.keyboard.press('Escape');
+  await expect(card.getByTestId('corpus-rename')).toBeFocused();
+  await card.getByTestId('corpus-rename').click();
+  await card.getByTestId('corpus-rename-input').fill('notes.md');
+  await card.getByTestId('corpus-rename-save').click();
+  await expect(page.getByText('already a document named')).toBeVisible();
+  await card.getByTestId('corpus-rename').click();
+  await card.getByTestId('corpus-rename-input').fill('hr/handbook.md');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-corpus-card="hr/handbook.md"]')).toBeVisible();
+  await expect(card).toHaveCount(0);
+});

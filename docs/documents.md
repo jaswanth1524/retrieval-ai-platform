@@ -11,13 +11,20 @@ was indexed go through the same queue as uploads (a full queue waits for the nex
 Subfolders are included, dotfiles and unsupported types skipped; documents are stored by
 file name, so two files with the same name are one document (the second is skipped and
 logged). `WATCH_DELETE_MISSING=true` also deletes the document of a file removed from the
-folder — only documents the watcher saw there, never other uploads, and none while the folder
-is empty: a network drive that dropped looks the same, so delete the last ones yourself. A file the server
+folder: only documents the watcher saw there, never other uploads. Some deletions are held
+until you allow them, because a network drive that dropped looks the same: all of them while
+the folder lists no files; those of a subfolder that is on another device now, became a
+symbolic link or (for files last seen before a restart) is empty; and 10 or more
+documents, if they are more than half of those seen, gone in one pass. `GET /watch`, the
+corpus panel and `docrag watch` name them, `NOTIFY_URL` gets `watch_deletions_held`, and
+`docrag watch --allow-deletions` (`POST /watch/scan` with `{"allow_deletions": true}`) lets
+the next pass delete the ones listed. A file the server
 refuses (a bad name, a conflict) waits until it changes; one whose read or indexing job
 fails is tried again after `WATCH_INTERVAL_SECONDS` × 2ⁿ, up to `WATCH_MAX_RETRIES` times
 (`WATCH_RETRY_MAX_SECONDS` at most between tries). `GET /watch` reports the last pass
-(files, problems, what is retrying or gave up), `POST /watch/scan` (full key) runs one now,
-and the corpus panel shows both. A file only touched is not re-embedded. With Compose, mount
+(files, problems, what is retrying or gave up), `POST /watch/scan` (full key) runs one now
+and tries again the files given up on because Qdrant, the embedding model or the disk
+failed, and the corpus panel shows both. A file only touched is not re-embedded. With Compose, mount
 the folder read-only and point `WATCH_DIR` at it (see the commented line in
 `docker-compose.yml`). More folders, each into its own workspace:
 `WATCH_DIRS="/srv/hr=>hr;/srv/legal=>legal"` (the same folder twice, one inside
@@ -39,12 +46,15 @@ and `S3_DELETE_MISSING`. Objects are named by
 their key below the prefix (`reports/q1.pdf`; `S3_KEEP_PATHS=false` for the last part
 only), listed every `S3_INTERVAL_SECONDS` (300) and handled as watched files are: read
 once unchanged across two listings, re-indexed when they change, retried, and deleted
-only when they are gone from a complete listing. `GET /watch` and the corpus panel show
+only when they are gone from a complete listing (10 or more, if more than half, wait to
+be allowed as above). `GET /watch` and the corpus panel show
 the bucket as `s3://bucket/prefix`. Use `S3_ADDRESSING=virtual` for a service that wants
 `https://bucket.endpoint/key`. Hidden objects and `~$` lock files are skipped, and a key
 no document can be named after (a leading space; with `S3_KEEP_PATHS`, `a//b.pdf`) is
-listed in `GET /watch`'s problems and left alone. `docrag doctor` lists the bucket once
-and says what is wrong when it can't (a wrong secret, region or bucket name).
+listed in `GET /watch`'s problems and left alone, without holding up the rest. When the
+service refuses the listing, `GET /watch` shows its own error (`AccessDenied`,
+`RequestTimeTooSkewed`: this server's clock is wrong) and what to do about it, as
+`docrag doctor` does when it lists the bucket once.
 
 ## Multilingual documents
 
@@ -99,6 +109,25 @@ Only documents of that type are marked as out of date in the documents panel; ev
 else stays as it is. `docrag reindex --stale` updates them
 from their stored originals (`RAW_DOCUMENT_DIR`); without originals, upload them again.
 
+A stored original that is older than what is indexed (originals were off when the document
+last changed) is never re-indexed, because that would bring the old text back: the
+request answers 409, and `docrag reindex --stale` and `docrag check` name such documents.
+Upload the current file again.
+
+## Renaming a document
+
+`docrag rename OLD NEW`, the pencil on a document's card, or `POST /documents/{name}/rename`
+(`{"new_name": "..."}`) gives a document another name or folder. It needs the stored original
+(`RAW_DOCUMENT_DIR`): a document's name is part of what is searched, so it is indexed again
+under the new name and the old one is deleted last. If that is interrupted, both are there;
+delete the one you don't want.
+
+Its tags, upload time, source address, earlier versions, and place in scheduled questions and registers come along.
+The file type can't change, nor can only the letter case (rename it twice for that). A
+document from a watched folder is renamed there instead. Earlier answers keep citing the old
+name, and those citations no longer open; a conversation limited to the old name says it
+isn't found.
+
 ## Hidden Office content
 
 **Hidden Office content** (hidden XLSX sheets, rows and columns, DOCX and RTF hidden text, hidden
@@ -121,13 +150,18 @@ curl -X POST localhost:8000/documents/sales.xlsx/calculate -H 'Content-Type: app
 
 Or `docrag calculate sales.xlsx sum Q1 --by Region --where "Status=Paid"`.
 
-- `operation`: `sum`, `average`, `median`, `min`, `max` or `count` (which needs no `column`).
+- `operation`: `sum`, `average`, `median`, `min`, `max`, `count` (which needs no `column`) or
+  `count_distinct`: how many different values the column holds, whatever their capitals,
+  spaces and hyphens; empty cells aren't counted.
 - `group_by`: one result for each value of that column, the largest first. With
   `group_by_period` (`month`, `quarter` or `year`; `--per` in the CLI) a column of dates is
   grouped by "2026-03", "2026-Q1" or "2026"; rows without a date are the group "(no date)".
 - `filters` (at most 5, all must hold): `equals`, `not_equals`, `contains`, `greater`,
-  `greater_or_equal`, `less`, `less_or_equal`. Dates are written `2026-03-01`, in the
-  request and in the sheet; a day includes its times.
+  `greater_or_equal`, `less`, `less_or_equal`. Dates are written `2026-03-01` in the
+  request; the sheet may also have `31/12/2026`, `31.12.2026` or a month's name
+  (`3 March 2026`, `March 3, 2026`, `03-Mar-2026`, also in German, French, Spanish and five
+  other languages). A day includes its times. `03-Mar-26` is read only when the column's
+  other dates say of which century it is.
 - `sheet` may be left out when only one sheet has the columns.
 
 The rows are the ones that are indexed: the same header row, no hidden rows or columns. A
@@ -144,3 +178,10 @@ counted (`rows_skipped`). The value comes back with its unit and English separat
 column mixes currencies or two ways of writing numbers, when nothing in a text file says
 whether `1.234` is a thousand or a decimal, or when a column holds formulas saved without
 their value. It needs the stored originals (`RAW_DOCUMENT_DIR`).
+
+**Two tables on one sheet.** An Excel sheet's second table is read under its own column names
+when Excel says where it is ("Format as table") or when it starts after a blank row with a
+row of names, for sure where both rows of names are bold; it is then called "Data (rows 5-6)". Where only the blank row and the look of
+the cells tell the tables apart, and in ODS, CSV and TSV files, no figure is given: put each
+table on a sheet of its own. Notes, a source or a total after a blank row are no table. Two
+tables that hold words only are not told apart.

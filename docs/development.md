@@ -38,7 +38,7 @@ npm run build                  # tsc -b && vite build -> frontend/dist
 npm run lint                   # oxlint
 npm run typecheck:tests        # type-check the vitest suite (vitest itself doesn't)
 npx playwright install chromium   # once: browser for the E2E suite
-npm run e2e                    # Playwright E2E: prod build + mocked API (desktop + mobile smoke)
+npm run e2e                    # Playwright E2E: prod build + mocked API (desktop + mobile smoke); E2E_PORT=4180 beside another checkout's
 npm run e2e:smoke              # @smoke specs only
 ```
 

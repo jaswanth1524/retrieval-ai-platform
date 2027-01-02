@@ -93,6 +93,8 @@ class DoneEvent(TypedDict):
     retrieval_query: NotRequired[str]
     # ANSWER_SELF_CHECK: each sentence against the passages it cites.
     verification: NotRequired[list[dict[str, Any]]]
+    # It had more sentences than are checked.
+    verification_more: NotRequired[bool]
     prompt_cached: NotRequired[bool]
     prompt_cut: NotRequired[bool]
     # Picked passages (chunk_ids) the prompt had no room for (GroundedAnswer).

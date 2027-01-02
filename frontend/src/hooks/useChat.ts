@@ -1,49 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiClientError, api, apiErrorMessage, getWorkspace } from '../api/client';
-import type { QuestionStreamHandlers } from '../api/client';
-import type {
-  FeedbackRating,
-  HistoryMessage,
-  LlmProvider,
-  QuestionOptions,
-  QuestionOverrides,
-} from '../api/types';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { FeedbackRating, LlmProvider, QuestionOptions, QuestionOverrides } from '../api/types';
 import type { ChatTurn } from '../components/ChatMessage';
+import { buildHistory, historyForQuestion } from '../utils/history';
 import { newId } from '../utils/id';
-import { chatStoreAvailable } from './chatStore';
-import { useChatPersistence } from './useChatPersistence';
-import type { HistoryPort } from './useServerHistory';
-import { liveText } from './chat/liveText';
-import { useConversationActions } from './useConversationActions';
-import { GENERATING_LABEL, answerStreamHandlers, createDeltaBuffer } from './streamHandlers';
-import { ANSWER_RUN_FIELDS, mergeRegenerated } from '../utils/answerVersions';
-import { sanitizeStyle } from './chat/sanitize';
-import type { ImportItem } from './useConversationActions';
+import { sliceWhole } from '../utils/text';
+import { addToTrash } from '../utils/trash';
 import { useAnswerQueries, type SavedAnswer } from './chat/answers';
-import { withBusyRetry } from './chat/busyRetry';
 import { conversationsJson } from './chat/persist';
+import type { StageTiming } from './chat/stageLabels';
 import { useConversationSummaries } from './chat/summaries';
-import type { AnswerOutcome } from './useBackgroundNotice';
 import { useTurnMarks } from './chat/turnMarks';
+import { useAskRun } from './chat/useAskRun';
+import { useCapTrash } from './chat/useCapTrash';
 import { useConversationScopes } from './chat/useConversationScopes';
-// Re-exported for the components and tests that import it from here.
-export type { SavedAnswer } from './chat/answers';
-export { BUSY_RETRY_ATTEMPTS, busyRetrySeconds, countDown, withBusyRetry } from './chat/busyRetry';
-
-/** How often streamed answer text is applied (see createDeltaBuffer's use below). */
-export const STREAM_FLUSH_MS = 50;
-/** How often streamed text is written into the chat history (the thread shows it
- *  every STREAM_FLUSH_MS through ``liveText``). */
-export const STREAM_COMMIT_MS = 1000;
-export type { ImportItem } from './useConversationActions';
+import { useHistoryGate } from './chat/useHistoryGate';
 import {
   EMPTY_SCOPE,
   TITLE_MAX_CHARS,
-  applyDeleteHeldDuringStream,
   capConversations,
   conversationWorkspace,
-  coverageWorthShowing,
-  deriveTitle,
   loadStorage,
   nextEdit,
   searchConversations as searchStoredConversations,
@@ -57,8 +32,22 @@ import type {
   ConversationScope,
   ConversationSummary,
 } from './chatPersistence';
+import { chatStoreAvailable } from './chatStore';
+import { withCurrentScope } from './useAskActions';
+import type { AnswerOutcome } from './useBackgroundNotice';
+import { useChatPersistence } from './useChatPersistence';
+import { useConversationActions } from './useConversationActions';
+import type { ImportItem } from './useConversationActions';
+import type { HistoryPort } from './useServerHistory';
 
-// Re-exported for the components and tests that import them from here.
+// Re-exported for the components and tests that import them from here. One question's run
+// (asking, streaming, its stage) is chat/useAskRun.ts.
+export type { SavedAnswer } from './chat/answers';
+export { answeredTurn } from './chat/answeredTurn';
+export { BUSY_RETRY_ATTEMPTS, busyRetrySeconds, countDown, withBusyRetry } from './chat/busyRetry';
+export { stageLabel } from './chat/stageLabels';
+export type { StageTiming } from './chat/stageLabels';
+export { STREAM_COMMIT_MS, STREAM_FLUSH_MS } from './chat/useAskRun';
 export { mergeConversations } from './chatPersistence';
 export type {
   Conversation,
@@ -66,47 +55,9 @@ export type {
   ConversationScope,
   ConversationSummary,
 } from './chatPersistence';
-
-// History sent with a question lives in utils/history; re-exported for the components
-// and tests that import it from here.
-import { buildHistory, historyForQuestion } from '../utils/history';
-import { addManyToTrash, addToTrash } from '../utils/trash';
-import { busyStageLabel } from '../utils/stages';
-import { withCurrentScope } from './useAskActions';
-import { sliceWhole } from '../utils/text';
+export type { ImportItem } from './useConversationActions';
 export { buildHistory, historyForQuestion };
-
-// Server stage labels mapped to what the reader sees. Anything the server sends that
-// isn't listed here falls back to the generic label, so a new backend stage can never
-// surface a raw protocol string in the UI or break an older frontend.
-const STAGE_LABELS: Record<string, string> = {
-  condensing: 'reading the conversation…',
-  searching: 'searching documents…',
-  waiting_for_model: 'waiting for the model — another question is using it…',
-  joining_identical_question: 'the same question is being answered — waiting for it…',
-  calculating: 'calculating over the spreadsheet…',
-  reading: 'reading the passages…',
-  verifying_citations: 'checking citations…',
-  continuing: 'continuing the answer…',
-  reading_documents: 'reading the document…',
-  summarizing: 'taking notes…',
-  combining: 'combining notes…',
-};
-const DEFAULT_STAGE_LABEL = 'retrieving…';
-/** When the question in flight was asked and its current stage began (epoch ms), and how
- *  long the local model should take to read the prompt (the server's estimate). */
-export interface StageTiming {
-  askedAt: number;
-  stageStartedAt: number;
-  etaMs: number | null;
-}
-
-export function stageLabel(stage: string, progress?: { step: number; steps: number }): string {
-  if (stage === 'summarizing' && progress && progress.steps > 1) {
-    return `taking notes, part ${progress.step} of ${progress.steps}…`;
-  }
-  return STAGE_LABELS[stage] ?? DEFAULT_STAGE_LABEL;
-}
+export { withoutRegenerateAttempt } from '../utils/answerVersions';
 
 export interface UseChatResult {
   /** For useServerHistory: the stored history and how to change it. */
@@ -114,6 +65,8 @@ export interface UseChatResult {
   turns: ChatTurn[];
   /** False until the full history has loaded from IndexedDB (true where there is none). */
   historyReady: boolean;
+  /** False while a question sent now would wait for the history to load. */
+  readyToAsk: boolean;
   /** Bumped when this hook put conversations into Recently deleted itself: one the
    *  history cap let go, or a conversation's turns before a Clear. */
   trashedVersion: number;
@@ -235,127 +188,11 @@ export interface UseChatResult {
   setTurnReviewed: (conversationId: string, turnId: string, reviewed: boolean) => void;
 }
 
-function makeTurn(role: ChatTurn['role'], content: string, sources: ChatTurn['sources'] = []): ChatTurn {
-  return {
-    id: newId(),
-    role,
-    content,
-    sources,
-    timestamp: Date.now(),
-    timings: null,
-    traceId: null,
-  };
-}
 
 const NO_TURNS: ChatTurn[] = [];
 
-type DoneArgs = Parameters<NonNullable<QuestionStreamHandlers['onDone']>>;
-
-/** The answer ``turn`` becomes at the stream's `done` frame. */
-export function answeredTurn(
-  turn: ChatTurn,
-  answer: DoneArgs[0],
-  sources: DoneArgs[1],
-  timings: DoneArgs[2],
-  traceId: DoneArgs[3],
-  cached: DoneArgs[4],
-  grounding: DoneArgs[5],
-): ChatTurn {
-  const status = grounding?.answerStatus;
-  const emptyScope = status === 'empty_scope';
-  const notFound = status === 'insufficient_context' || status === 'no_context' || emptyScope;
-  return {
-    ...turn,
-    content: answer,
-    sources,
-    // The passages it was given, kept when it found nothing in them, so the reader can
-    // see what was looked at (text dropped: CitationCard opens the passage by chunk id).
-    ...(notFound && turn.sources.length > 0 && sources.length === 0
-      ? {
-          contextSources: turn.sources.map(({ spans: _spans, ...source }) => ({
-            ...source,
-            text: '',
-          })),
-        }
-      : {}),
-    ...(grounding?.autoCited ? { autoCited: true } : {}),
-    ...(grounding?.passagesLeftOut ? { passagesLeftOut: grounding.passagesLeftOut } : {}),
-    ...(grounding?.unsupportedClaims ? { unsupportedClaims: grounding.unsupportedClaims } : {}),
-    ...(grounding?.unsupportedNumbers ? { unsupportedNumbers: grounding.unsupportedNumbers } : {}),
-    ...(grounding?.searchedAs ? { searchedAs: grounding.searchedAs } : {}),
-    ...(grounding?.flaggedSentences?.length ? { flaggedSentences: grounding.flaggedSentences } : {}),
-    ...(grounding?.selfChecked ? { selfChecked: true } : {}),
-    timings,
-    traceId,
-    ...(cached ? { cached: true } : {}),
-    ...(notFound ? { notFound: true } : {}),
-    ...(emptyScope ? { emptyScope: true } : {}),
-    ...(status === 'uncited' ? { uncited: true } : {}),
-    ...(grounding?.weakMatches ? { weakMatch: true } : {}),
-    ...(grounding?.truncated ? { truncated: true } : {}),
-    ...(grounding?.nothingAdded ? { continueAddedNothing: true } : {}),
-    ...(grounding?.promptCut ? { promptCut: true } : {}),
-    ...(grounding?.coverage && coverageWorthShowing(grounding.coverage)
-      ? { coverage: grounding.coverage }
-      : {}),
-    ...(typeof grounding?.topRerankScore === 'number'
-      ? { topRerankScore: grounding.topRerankScore }
-      : {}),
-    ...(typeof grounding?.rerankMinScore === 'number'
-      ? { rerankMinScore: grounding.rerankMinScore }
-      : {}),
-    ...(grounding?.usage
-      ? {
-          usage: {
-            prompt: grounding.usage.prompt_tokens,
-            completion: grounding.usage.completion_tokens,
-            ...(typeof grounding.usage.cost_usd === 'number'
-              ? { costUsd: grounding.usage.cost_usd }
-              : {}),
-          },
-        }
-      : {}),
-  };
-}
-
-interface TrailingStream {
-  conversationId: string | null;
-  controller: AbortController;
-}
-
-
-/** ``turns`` without a stopped Regenerate's own pair: its answer (``answerId``, when it
- *  was created) and the copy of ``question`` asked last for it. */
-export function withoutRegenerateAttempt(
-  turns: ChatTurn[],
-  answerId: string,
-  question: string,
-): ChatTurn[] {
-  const kept = turns.filter((turn) => turn.id !== answerId);
-  const last = kept[kept.length - 1];
-  return last?.role === 'user' && last.content === question ? kept.slice(0, -1) : kept;
-}
-
 export function useChat(): UseChatResult {
   const [storage, setStorage] = useState<ChatStorageV2>(loadStorage);
-  const [pending, setPending] = useState(false);
-  const [stage, setStage] = useState<string | null>(null);
-  const [stageTiming, setStageTiming] = useState<StageTiming | null>(null);
-  // Which conversation the answer in flight is written to (null when none is), and the
-  // one asked in last: other conversations can be opened while an answer streams.
-  const [streamingConversationId, setStreamingConversationId] = useState<string | null>(null);
-  // The answer a Continue is writing into (any answer, not only the last); null while
-  // a new answer streams at the end of the thread.
-  const [continuingTurnId, setContinuingTurnId] = useState<string | null>(null);
-  // The new answer in flight (told to other tabs, so only it reads "answering in
-  // another tab" there); a Continue changes nothing stored before it ends.
-  const [answeringTurnId, setAnsweringTurnId] = useState<string | null>(null);
-  // How the last question (or Continue, or Regenerate) ended, told by the run itself:
-  // read off the thread, a failed Continue or a stopped Regenerate (which put the old
-  // answer back) looked answered.
-  const [lastOutcome, setLastOutcome] = useState<AnswerOutcome | null>(null);
-  const [askedConversationId, setAskedConversationId] = useState<string | null>(null);
-
   const { conversations, activeConversationId } = storage;
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeConversationId) ??
@@ -372,6 +209,27 @@ export function useChat(): UseChatResult {
 
   const storageRef = useRef(storage);
   storageRef.current = storage;
+  const {
+    runAsk,
+    pending,
+    stage,
+    stageTiming,
+    streamingConversationId,
+    continuingTurnId,
+    answeringTurnId,
+    lastOutcome,
+    askedConversationId,
+    setPending,
+    setStage,
+    setStreamingConversationId,
+    setAskedConversationId,
+    streamingTurnIdRef,
+    streamingConversationIdRef,
+    bufferedDeltaRef,
+    regeneratingRef,
+    runsRef,
+    inflightRef,
+  } = useAskRun(setStorage, storageRef, activeConversationRef);
   // The conversation asked in last, for what the background notice says once it ends.
   const askedTurns = useMemo(
     () =>
@@ -380,46 +238,15 @@ export function useChat(): UseChatResult {
       NO_TURNS,
     [conversations, askedConversationId, activeConversation],
   );
-  // The assistant turn being streamed right now, if any — see the pagehide flush.
-  const streamingTurnIdRef = useRef<string | null>(null);
-  // The conversation it streams into, and the text not yet applied to it (deltas are
-  // applied once per animation frame, and a hidden tab runs no frames).
-  const streamingConversationIdRef = useRef<string | null>(null);
-  const bufferedDeltaRef = useRef('');
   const { persistError, persistPartial, historyReady, historyLoaded } = useChatPersistence(storage, setStorage, pending, {
     storageRef,
     streamingTurnIdRef,
     streamingConversationIdRef,
     bufferedDeltaRef,
+    regeneratingRef,
+    runsRef,
   });
-  // Conversations the history cap (MAX_CONVERSATIONS) let go go to Recently deleted, as
-  // a delete does: dropped silently, a month-old conversation was simply gone. One that
-  // left with a tombstone was deleted (here, in another tab, or to make room for an
-  // import the user confirmed) and is the deleter's to trash. Watched only once the
-  // full history has loaded: the first-paint copy is a subset of it.
-  const [trashedVersion, setTrashedVersion] = useState(0);
-  const onTrashed = useCallback(() => setTrashedVersion((version) => version + 1), []);
-  const watchedConversationsRef = useRef<Conversation[] | null>(null);
-  useEffect(() => {
-    if (!historyLoaded) {
-      watchedConversationsRef.current = null;
-      return;
-    }
-    const previous = watchedConversationsRef.current;
-    watchedConversationsRef.current = conversations;
-    if (previous === null || previous === conversations) return;
-    const live = new Set(conversations.map((conversation) => conversation.id));
-    const tombstoned = new Set((storage.deleted ?? []).map((entry) => entry.id));
-    const dropped = previous.filter(
-      (conversation) =>
-        !live.has(conversation.id) && !tombstoned.has(conversation.id) && conversation.turns.length > 0,
-    );
-    if (dropped.length === 0) return;
-    // Several at once (another device's chats came in) never push out earlier deletes.
-    if (dropped.length === 1) addToTrash(dropped[0]);
-    else addManyToTrash(dropped);
-    setTrashedVersion((version) => version + 1);
-  }, [conversations, historyLoaded, storage.deleted]);
+  const { trashedVersion, onTrashed } = useCapTrash(storage, historyLoaded);
   const {
     importConversation,
     importPreview,
@@ -432,418 +259,47 @@ export function useChat(): UseChatResult {
     renameLabel,
   } = useConversationActions(setStorage, storageRef, streamingConversationIdRef);
 
-  // Tracks the in-flight question's controller: doubles as a reentrancy guard and lets
-  // unmount cancel a hung request.
-  const inflightRef = useRef<AbortController | null>(null);
-  // Answered streams still open for their suggested follow-ups (see runAsk's finish).
-  const trailingRef = useRef(new Set<TrailingStream>());
-
-  useEffect(() => {
-    const trailing = trailingRef.current;
-    return () => {
-      inflightRef.current?.abort();
-      trailing.forEach((stream) => stream.controller.abort());
-    };
-  }, []);
-
+  const gate = useHistoryGate(historyLoaded);
+  const { readyRef: readyToAskRef, opened: historyOpened } = gate;
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
 
-  // Apply a turns-updater to one conversation (null: the active one). `touch` bumps its
-  // updatedAt; a streamed delta doesn't, so the conversation list (sorted by it) doesn't
-  // re-render on every frame of an answer.
-  const setConversationTurns = useCallback((
-    conversationId: string | null,
-    update: (turns: ChatTurn[]) => ChatTurn[],
-    touch = true,
-  ) => {
-    setStorage((prev) => {
-      const targetId =
-        conversationId ?? prev.activeConversationId ?? prev.conversations[0]?.id ?? null;
-      return {
-        ...prev,
-        conversations: prev.conversations.map((conversation) => {
-          if (conversation.id !== targetId) return conversation;
-          // Call the updater exactly once. It used to run a second time for the title,
-          // doubling the work on the hottest path in the app (every streamed delta
-          // rebuilds the turn list) and quietly requiring every updater to be pure.
-          const nextTurns = update(conversation.turns);
-          return {
-            ...conversation,
-            turns: nextTurns,
-            title:
-              conversation.title === 'New chat' ? deriveTitle(nextTurns) : conversation.title,
-            updatedAt: touch ? nextEdit(conversation) : conversation.updatedAt,
-          };
-        }),
-      };
-    });
-  }, []);
-
-  const runAsk = useCallback(async (
-    // The conversation asked in. Every update of this answer goes to it by id: written
-    // to "the active conversation", a merge from another tab that moved the active id
-    // sent the rest of the stream into a different conversation.
-    conversationId: string | null,
-    question: string,
-    history: HistoryMessage[],
-    provider?: LlmProvider,
-    overrides?: QuestionOverrides,
-    filenames?: string[],
-    options?: QuestionOptions,
-  ) => {
-    if (inflightRef.current) return;
-    const controller = new AbortController();
-    inflightRef.current = controller;
-    streamingConversationIdRef.current = conversationId;
-    setStreamingConversationId(conversationId);
-    setAskedConversationId(conversationId);
-    const startedAt = Date.now();
-    const updateTurns = (update: (turns: ChatTurn[]) => ChatTurn[], touch = true) =>
-      setConversationTurns(conversationId, update, touch);
-    let trailing: TrailingStream | null = null;
-
-    const task = options?.task;
-    // Kept on the question's turns so Retry and Regenerate look in the same passages.
-    const narrowing = options?.narrowing && Object.keys(options.narrowing).length > 0 ? options.narrowing : undefined;
-    // The first question binds the conversation to the workspace it was asked in
-    // (api/client sends that one's header); the default is recorded as no field.
-    const workspace = getWorkspace();
-    setStorage((prev) => ({
-      ...prev,
-      conversations: prev.conversations.map((conversation) => {
-        if (conversation.id !== conversationId || conversation.turns.length > 0) return conversation;
-        const { workspace: _previous, ...rest } = conversation;
-        return workspace ? { ...rest, workspace } : rest;
-      }),
-    }));
-    // "Continue": the rest of a cut-off answer is written into that answer itself — no
-    // second copy of its question, no fragment at the end of the thread — and whatever
-    // goes wrong (stopped, failed, its trace gone) leaves the answer as it was.
-    const continued =
-      options?.continueFrom && options.replacesAnswer
-        ? activeConversationRef.current?.turns.find(
-            (turn) => turn.id === options.replacesAnswer && turn.role === 'assistant',
-          )
-        : undefined;
-    if (!continued) updateTurns((prev) => {
-      // Asked again after it got no answer (stopped before the first frame, a reload
-      // mid-retrieval): it takes the unanswered question's place, not a second copy.
-      const last = prev[prev.length - 1];
-      const unanswered =
-        last?.role === 'user' &&
-        last.content === question &&
-        JSON.stringify(last.task ?? null) === JSON.stringify(task ?? null);
-      return [
-        ...(unanswered ? prev.slice(0, -1) : prev),
-        { ...makeTurn('user', question), ...(task ? { task } : {}), ...(narrowing ? { narrowing } : {}) },
-      ];
-    });
+  /** Waits for the stored history to load, for a question sent before. False when
+   *  another is on its way already, or this one was stopped. */
+  const historyThere = useCallback(async (): Promise<boolean> => {
+    if (inflightRef.current) return false;
+    const waiting = new AbortController();
+    inflightRef.current = waiting;
+    const active = activeConversationRef.current?.id ?? null;
+    // Shown as an answer on its way (Stop included), without holding the conversation as
+    // one being written to: the history loads into it.
+    setStreamingConversationId(active);
+    setAskedConversationId(active);
     setPending(true);
-    // Seeded before the first server frame arrives so there is never a gap with a
-    // pending request and no label at all.
-    setStage(DEFAULT_STAGE_LABEL);
-    const askedAt = Date.now();
-    setStageTiming({ askedAt, stageStartedAt: askedAt, etaMs: null });
-    const enterStage = (label: string, etaMs: number | null = null) => {
-      setStage(label);
-      setStageTiming({ askedAt, stageStartedAt: Date.now(), etaMs });
-    };
-    // Searched within some documents or tags: a "not found" is about those, not all.
-    const scoped = (filenames?.length ?? 0) > 0 || (options?.tags?.length ?? 0) > 0;
-
-    // The assistant turn is created lazily on the first `sources`/`delta` event so a
-    // mid-stream failure before any event arrives renders as a clean error turn.
-    const assistantTurnId = continued?.id ?? newId();
-    // A Continue changes nothing on the answer before `done` (below): a reload or a
-    // discarded tab meanwhile finds the answer as it was, not marked stopped with raw
-    // continuation text on it.
-    streamingTurnIdRef.current = continued ? null : assistantTurnId;
-    setAnsweringTurnId(continued ? null : assistantTurnId);
-    if (continued) setContinuingTurnId(assistantTurnId);
-    const updateAssistantTurn = (update: (turn: ChatTurn) => ChatTurn, touch = true) => {
-      updateTurns((prev) => {
-        const existing = prev.find((turn) => turn.id === assistantTurnId);
-        // The answer being continued was deleted or cleared meanwhile: nothing to add to.
-        if (!existing && continued) return prev;
-        if (!existing) {
-          const created: ChatTurn = { ...makeTurn('assistant', ''), id: assistantTurnId };
-          if (options?.modelLabel) created.model = options.modelLabel;
-          const style = sanitizeStyle({
-            answerFormat: options?.answerFormat,
-            answerLanguage: options?.answerLanguage,
-          });
-          if (style) created.style = style;
-          // Asked with the conversation as history: rated as a follow-up (feedback kind).
-          // A summary sends none.
-          if (!task && history.length > 0) created.followUp = true;
-          if (scoped && !task) created.scoped = true;
-          return [...prev, update(created)];
-        }
-        return prev.map((turn) => (turn.id === assistantTurnId ? update(turn) : turn));
-      }, touch);
-    };
-
-    // Streamed text is applied every STREAM_FLUSH_MS, not every animation frame.
-    // Measured on the production build (400 deltas over ~5 s): main-thread scripting per
-    // answer 197 → 67 ms and task time 436 → 186 ms, the view still following the end.
-    // Each flush re-renders the answer, re-parses its last markdown block and lays the
-    // thread out; 20 a second still reads as continuous text (a model sends ~30-80
-    // tokens a second). The first text is shown at once.
-    // A Continue's text isn't shown as it streams: the server joins it to the answer
-    // (a space or none, a restart dropped) only at `done`, and the raw pieces read
-    // "butbusiness" or repeated the answer until then. The answer stays as it was, with
-    // "continuing the answer…", and `done` brings the whole text.
-    // Pass 33: the history takes the text every STREAM_COMMIT_MS; the thread shows what
-    // came since through ``liveText`` every STREAM_FLUSH_MS (only it re-renders then).
-    const pendingText = continued ? { current: '' } : bufferedDeltaRef;
-    let committed = 0;
-    let tailTimer: number | null = null;
-    const showTail = () => {
-      tailTimer = null;
-      if (!continued) liveText.set(assistantTurnId, committed, pendingText.current);
-    };
-    const commitBuffer = createDeltaBuffer(
-      pendingText,
-      (text) => {
-        if (continued) return;
-        committed += text.length;
-        updateAssistantTurn((turn) => ({ ...turn, content: turn.content + text }), false);
-        showTail();
-      },
-      (flush) => window.setTimeout(flush, STREAM_COMMIT_MS),
-      (id) => window.clearTimeout(id),
-      true,
-    );
-    const deltas = {
-      push(text: string) {
-        commitBuffer.push(text);
-        if (tailTimer === null && pendingText.current) {
-          tailTimer = window.setTimeout(showTail, STREAM_FLUSH_MS);
-        }
-      },
-      flush() {
-        if (tailTimer !== null) window.clearTimeout(tailTimer);
-        tailTimer = null;
-        commitBuffer.flush();
-        if (liveText.get().turnId === assistantTurnId) liveText.clear();
-      },
-    };
-    const flushDelta = deltas.flush;
-
-    // The answer is finished at `done`, though the stream stays open for the suggested
-    // follow-ups the server works out after it: until then the answer read as still
-    // streaming (no Regenerate or rating, Stop on screen, no "Answer ready") and the next
-    // question waited for suggestions nobody had asked for yet. Run once — at `done`, or
-    // when the stream ends without one — so a question asked in between keeps its state.
-    let finished = false;
-    let outcome: AnswerOutcome = 'answered';
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      setLastOutcome(outcome);
-      flushDelta();
-      streamingTurnIdRef.current = null;
-      streamingConversationIdRef.current = null;
-      setStreamingConversationId(null);
-      setContinuingTurnId(null);
-      setAnsweringTurnId(null);
-      if (inflightRef.current === controller) inflightRef.current = null;
-      if (conversationId) {
-        setStorage((prev) => applyDeleteHeldDuringStream(prev, conversationId, startedAt));
-      }
-      setPending(false);
-      setStage(null);
-      setStageTiming(null);
-    };
-    // A newer question makes waiting for suggestions moot: in this conversation only the
-    // last answer shows its own, and one still waited for in another conversation held
-    // the server's question slot (one on a local model), so this question met a 429
-    // countdown. Stopped, freeing the slot.
-    trailingRef.current.forEach((trailing) => trailing.controller.abort());
-
-    try {
-      // A 429 (every question slot busy, or the rate limit) arrives before any frame:
-      // waited out with a countdown and asked again, up to BUSY_RETRY_ATTEMPTS times,
-      // instead of an error turn telling the user to do exactly that by hand. Stop
-      // cancels the wait.
-      await withBusyRetry(
-        () =>
-          api.askQuestionStream(
-            question,
-            provider,
-            overrides,
-            filenames,
-            history,
-            answerStreamHandlers(Boolean(task), deltas, {
-              // A Continue reads "continuing the answer…" while the model writes.
-              enterStage: continued
-                ? (label, etaMs) =>
-                    enterStage(label === GENERATING_LABEL ? stageLabel('continuing') : label, etaMs)
-                : enterStage,
-              stageLabel,
-              // A Continue's sources are the answer's own, and its new trace id is only
-              // stored once written (`done`): set before, the Inspector looked it up
-              // while the server had no such trace yet and said it was gone.
-              updateAnswer: continued ? () => undefined : updateAssistantTurn,
-              // Onto this answer by id, and never creating it: by now it may have been
-              // cleared or deleted, and other questions may have been asked since.
-              setFollowups: (followups) =>
-                setConversationTurns(
-                  conversationId,
-                  (prev) =>
-                    prev.some((turn) => turn.id === assistantTurnId)
-                      ? prev.map((turn) => (turn.id === assistantTurnId ? { ...turn, followups } : turn))
-                      : prev,
-                  false,
-                ),
-              done: (answer, sources, timings, traceId, cached, grounding) => {
-                updateAssistantTurn((turn) => {
-                  if (!continued) {
-                    return answeredTurn(turn, answer, sources, timings, traceId, cached, grounding);
-                  }
-                  // The whole answer now: what described its first part (how it ended,
-                  // its checks and notes, a rating of that text) no longer applies, and
-                  // what the continuation cost is added to what that part did.
-                  const whole: Partial<ChatTurn> = { ...turn };
-                  for (const field of ANSWER_RUN_FIELDS) delete whole[field];
-                  // Finished now, however its first part ended.
-                  delete whole.stopped;
-                  delete whole.incomplete;
-                  const done = answeredTurn(
-                    { ...(whole as ChatTurn), timings: null },
-                    answer,
-                    sources,
-                    timings,
-                    traceId,
-                    cached,
-                    grounding,
-                  );
-                  const before = continued.usage;
-                  if (!before) return done;
-                  // The continuation reported no usage: the first part's still counts.
-                  if (!done.usage) return { ...done, usage: before };
-                  const cost =
-                    before.costUsd === undefined && done.usage.costUsd === undefined
-                      ? {}
-                      : { costUsd: (before.costUsd ?? 0) + (done.usage.costUsd ?? 0) };
-                  return {
-                    ...done,
-                    usage: {
-                      prompt: before.prompt + done.usage.prompt,
-                      completion: before.completion + done.usage.completion,
-                      ...cost,
-                    },
-                  };
-                });
-                // Regenerated: the answer it replaces becomes its earlier version (only
-                // now — a regenerate that failed leaves the old answer where it was).
-                const replaces = continued ? undefined : options?.replacesAnswer;
-                if (replaces) {
-                  updateTurns((prev) => mergeRegenerated(prev, replaces, assistantTurnId));
-                }
-                finish();
-                // Still open for follow-ups; aborted on unmount or by a newer question here.
-                trailing = { conversationId, controller };
-                trailingRef.current.add(trailing);
-              },
-            }),
-            controller.signal,
-            // The workspace it was asked in: a retry after a 429 countdown went to
-            // whichever one the reader had switched to meanwhile.
-            { ...options, workspace },
-          ),
-        controller.signal,
-        (left) => setStage(busyStageLabel(left)),
-        () => setStage(DEFAULT_STAGE_LABEL),
-      );
-    } catch (err) {
-      flushDelta();
-      if (!finished) outcome = controller.signal.aborted ? 'stopped' : 'failed';
-      // A user-initiated Stop aborts `controller`; a timeout aborts askQuestionStream's
-      // own private controller instead, leaving this one untouched. So the flag is true
-      // only for a deliberate cancel — where whatever streamed so far should simply
-      // stand, with no error row claiming the request failed.
-      if (continued) {
-        // As it was before Continue. A trace the server no longer has (a restart, the
-        // buffer moved on) or an older server: it can't be continued at all — said
-        // once, the button gone. Anything else may work on another try.
-        const status = err instanceof ApiClientError ? err.statusCode : undefined;
-        const gone = !controller.signal.aborted && (status === 404 || status === 409);
-        const failed = controller.signal.aborted ? undefined : apiErrorMessage(err, 'Something went wrong.');
-        // Onto the answer as it is now, not the copy taken when Continue was pressed: a
-        // rating, a save, a note or a source marked irrelevant meanwhile stay.
-        updateTurns((prev) =>
-          prev.map((turn) =>
-            turn.id === assistantTurnId
-              ? {
-                  ...turn,
-                  ...(gone ? { cannotContinue: true } : {}),
-                  ...(failed && !gone ? { continueFailed: failed } : {}),
-                }
-              : turn,
-          ),
-        );
-      } else if (controller.signal.aborted && options?.replacesAnswer) {
-        // A Regenerate stopped: the answer it was to replace stays the answer, and the
-        // second copy of its question (with whatever streamed) goes, rather than ending
-        // the thread with the same question asked twice.
-        updateTurns((prev) => withoutRegenerateAttempt(prev, assistantTurnId, question));
-      } else if (controller.signal.aborted) {
-        // Drop a content-less assistant turn: cancelling after `sources` but before the
-        // first delta would otherwise leave an empty answer bubble behind. A partial one
-        // is kept but marked, so after a reload it doesn't read as a finished answer.
-        updateTurns((prev) =>
-          prev
-            .filter((turn) => turn.id !== assistantTurnId || turn.content !== '')
-            .map((turn) => (turn.id === assistantTurnId ? { ...turn, stopped: true } : turn)),
-        );
-      } else if (options?.replacesAnswer) {
-        // A Regenerate failed: the answer it was to replace stays, with why, instead of
-        // the same question asked twice and an error row whose Retry no longer
-        // replaced anything.
-        const message = apiErrorMessage(err, 'Something went wrong.');
-        const replaced = options.replacesAnswer;
-        updateTurns((prev) =>
-          withoutRegenerateAttempt(prev, assistantTurnId, question).map((turn) =>
-            turn.id === replaced ? { ...turn, regenerateFailed: message } : turn,
-          ),
-        );
-      } else {
-        const message = apiErrorMessage(err, 'Something went wrong.');
-        // Whatever streamed before the failure is a fragment. Left unmarked it read as a
-        // finished answer: it offered Regenerate and feedback, and went back to the
-        // model as history on the next question.
-        // (An assistant turn with no text yet is kept as it was: it carries the trace
-        // link to the partial server-side trace.)
-        updateTurns((prev) => [
-          ...prev.map((turn) =>
-            turn.id === assistantTurnId && turn.content !== '' ? { ...turn, incomplete: true } : turn,
-          ),
-          {
-            ...makeTurn('error', message),
-            question,
-            ...(task ? { task } : {}),
-            ...(narrowing ? { narrowing } : {}),
-          },
-        ]);
-      }
-    } finally {
-      if (trailing) trailingRef.current.delete(trailing);
-      finish();
-    }
-    // Only refs and stable setters are closed over — see activeConversationRef above.
-  }, [setConversationTurns]);
+    setStage('loading your earlier messages…');
+    await historyOpened(waiting.signal);
+    inflightRef.current = null;
+    if (!waiting.signal.aborted) return true;
+    setStreamingConversationId(null);
+    setPending(false);
+    setStage(null);
+    return false;
+  }, [historyOpened, inflightRef, setAskedConversationId, setPending, setStage, setStreamingConversationId]);
 
   const ask = useCallback(
-    (
+    async (
       question: string,
       provider?: LlmProvider,
       overrides?: QuestionOverrides,
       filenames?: string[],
       options?: QuestionOptions,
     ) => {
-      const turns = activeConversationRef.current?.turns ?? [];
+      const askedIn = activeConversationRef.current?.id;
+      if (!readyToAskRef.current && !(await historyThere())) return;
+      const conversation =
+        storageRef.current.conversations.find((each) => each.id === askedIn) ??
+        activeConversationRef.current;
+      const turns = conversation?.turns ?? [];
       // Regenerating (or reformatting) an answer: with the conversation as it stood
       // when its question was asked — an earlier answer's later turns are no part of
       // it — and in the style it was asked for, unless another is asked for now.
@@ -857,8 +313,8 @@ export function useChat(): UseChatResult {
         replaced?.style && options && !options.answerFormat && !options.answerLanguage
           ? { ...options, ...replaced.style }
           : options;
-      return runAsk(
-        activeConversationRef.current?.id ?? null,
+      await runAsk(
+        conversation ?? null,
         question,
         history,
         provider,
@@ -867,7 +323,7 @@ export function useChat(): UseChatResult {
         restyled,
       );
     },
-    [runAsk],
+    [runAsk, historyThere, readyToAskRef],
   );
 
   const editAndResend = useCallback(
@@ -879,10 +335,18 @@ export function useChat(): UseChatResult {
       filenames?: string[],
       options?: QuestionOptions,
     ) => {
+      const editedIn = activeConversationRef.current?.id;
+      if (!readyToAskRef.current && !(await historyThere())) return;
       if (inflightRef.current) return;
-      const source = activeConversationRef.current;
+      const source = storageRef.current.conversations.find((each) => each.id === editedIn);
       const index = source?.turns.findIndex((turn) => turn.id === turnId) ?? -1;
-      if (!source || index < 0 || source.turns[index].role !== 'user') return;
+      if (!source || index < 0 || source.turns[index].role !== 'user') {
+        // Shown as waiting for the history until now.
+        setStreamingConversationId(null);
+        setPending(false);
+        setStage(null);
+        return;
+      }
       // Passages the question was asked about (or without) stay with it when it is
       // edited; otherwise the conversation's scope applies, as for any new question.
       const asked = source.turns[index].narrowing;
@@ -924,7 +388,7 @@ export function useChat(): UseChatResult {
         conversations: capConversations([fork, ...prev.conversations], fork.id),
       }));
       await runAsk(
-        fork.id,
+        fork,
         question,
         buildHistory(prior),
         provider,
@@ -933,7 +397,15 @@ export function useChat(): UseChatResult {
         editedOptions,
       );
     },
-    [runAsk],
+    [
+      runAsk,
+      historyThere,
+      readyToAskRef,
+      inflightRef,
+      setPending,
+      setStage,
+      setStreamingConversationId,
+    ],
   );
 
   const { setScope, pruneScopes, removeFromScopes } = useConversationScopes(setStorage, historyLoaded);
@@ -942,39 +414,38 @@ export function useChat(): UseChatResult {
   // don't re-render on every streamed delta.
   const cancel = useCallback(() => {
     inflightRef.current?.abort();
-  }, []);
+  }, [inflightRef]);
 
   // While an answer streams, only the conversation it is written to is held: the others
   // can be opened, started, cleared and deleted (the answer goes to its own by id).
-  const isStreamingInto = (id: string | undefined | null) =>
-    pendingRef.current && id != null && id === streamingConversationIdRef.current;
+  const isStreamingInto = useCallback(
+    (id: string | undefined | null) =>
+      pendingRef.current && id != null && id === streamingConversationIdRef.current,
+    [streamingConversationIdRef],
+  );
 
   const clear = useCallback(() => {
     const active = activeConversationRef.current;
     if (isStreamingInto(active?.id)) return;
+    // Cleared here: a copy from before is not to be joined back in.
+    if (active) runsRef.current.delete(active.id);
     if (active && active.turns.length > 0) {
       // Its turns can be had back from Recently deleted, as a copy of their own (the
       // conversation itself stays, empty, so its id is live).
       addToTrash({ ...active, id: newId(), title: `${active.title} (cleared)`, pinned: false });
-      setTrashedVersion((version) => version + 1);
+      onTrashed();
     }
     setStorage((prev) => ({
       ...prev,
-      conversations: prev.conversations.map((conversation) =>
-        conversation.id === prev.activeConversationId
-          ? // The title came from the first question, which is gone now. An edit (not
-            // just activity), so the empty version wins over other tabs' copies.
-            {
-              ...conversation,
-              turns: [],
-              title: 'New chat',
-              updatedAt: nextEdit(conversation),
-              editedAt: nextEdit(conversation),
-            }
-          : conversation,
-      ),
+      conversations: prev.conversations.map((conversation) => {
+        if (conversation.id !== prev.activeConversationId) return conversation;
+        // The title came from the first question, which is gone now. An edit (not just
+        // activity), so the empty version wins over other tabs' copies.
+        const at = nextEdit(conversation);
+        return { ...conversation, turns: [], title: 'New chat', updatedAt: at, editedAt: at, clearedAt: at };
+      }),
     }));
-  }, []);
+  }, [isStreamingInto, onTrashed, runsRef]);
 
   // Returns what was deleted, so the caller can offer it back (restoreConversation).
   const deleteConversation = useCallback((id: string): Conversation | null => {
@@ -982,7 +453,7 @@ export function useChat(): UseChatResult {
     const removed = storageRef.current.conversations.find((conversation) => conversation.id === id);
     setStorage((prev) => withoutConversation(prev, id, Date.now()));
     return removed ?? null;
-  }, []);
+  }, [isStreamingInto]);
 
   const restoreConversation = useCallback((conversation: Conversation, usedNow = false) => {
     setStorage((prev) => withConversationRestored(prev, conversation, usedNow));
@@ -1017,6 +488,7 @@ export function useChat(): UseChatResult {
   return {
     turns,
     historyReady,
+    readyToAsk: gate.ready,
     trashedVersion,
     streamingConversationId,
     answeringTurnId,

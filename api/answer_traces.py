@@ -93,6 +93,15 @@ class TraceRecording:
             citation_retry_mode=effective_settings.citation_retry_mode,
             llm_max_tokens=int(effective_settings.llm_max_tokens),
             query_expansion_count=int(effective_settings.query_expansion_count),
+            multi_hop_retrieval=effective_settings.multi_hop_retrieval,
+            query_decomposition_enabled=bool(effective_settings.query_decomposition_enabled),
+            query_decomposition_max_parts=int(effective_settings.query_decomposition_max_parts),
+            insufficient_context_second_hop=bool(
+                effective_settings.insufficient_context_second_hop
+            ),
+            spreadsheet_calculations=bool(effective_settings.spreadsheet_calculations),
+            rerank_max_passage_chars=int(effective_settings.rerank_max_passage_chars),
+            rerank_passage_window=effective_settings.rerank_passage_window,
         )
 
     def _phase_timings(

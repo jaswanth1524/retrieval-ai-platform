@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import multiprocessing
+from typing import Any
 
 import pytest
 
+from api.document_ops import retry_refusal
 from api.documents import DocumentParseError, EmptyDocumentError, parse_document_bytes
-from api.parse_isolation import parse_with_limit
+from api.ingest_jobs import ingest_error_type
+from api.jobs import IngestJob
+from api.parse_isolation import ParseInterruptedError, parse_with_limit
 from tests.factories import make_test_settings
+from tests.routes_http.support import make_settings
 from tests.samples import xlsx_bytes
 
 
@@ -126,3 +131,35 @@ def test_a_document_fault_in_a_real_child_stays_a_document_error() -> None:
             make_test_settings(parse_timeout_seconds=60),
         )
     assert ingest_error_type(raised.value) == "document"
+
+
+def test_a_stopped_parse_is_its_own_transient_error_type() -> None:
+    assert ingest_error_type(ParseInterruptedError("took too long")) == "parse_timeout"
+    job = IngestJob(
+        id="j", filename="a.txt", state="failed", kind="reindex", error_type="parse_timeout"
+    )
+    assert retry_refusal(job) is None
+
+
+def _out_of_memory(connection: Any, *args: object) -> None:
+    connection.send(("memory", None))
+    connection.close()
+
+
+def test_a_parse_that_runs_out_of_memory_names_the_setting() -> None:
+    from api.parse_isolation import parse_with_limit
+
+    settings = make_settings(parse_timeout_seconds=30, parse_memory_limit_mb=64)
+    from api.documents import DocumentParseError
+
+    with pytest.raises(DocumentParseError, match="PARSE_MEMORY_LIMIT_MB") as caught:
+        parse_with_limit("a.txt", b"x", settings, _target=_out_of_memory)
+    # A limit the operator can raise: transient (retried), not a bad file.
+    from api.ingest_jobs import ingest_error_type
+    from api.jobs import IngestJob
+
+    assert ingest_error_type(caught.value) == "parse_memory"
+    job = IngestJob(
+        id="j", filename="a.txt", state="failed", kind="reindex", error_type="parse_memory"
+    )
+    assert retry_refusal(job) is None

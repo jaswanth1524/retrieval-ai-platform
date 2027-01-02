@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import HTTPException
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from api.documents import (
     DocumentError,
@@ -99,6 +100,8 @@ class JobHandle:
         self.future: Future[None] | None = None
         self.cancel_requested = False
         self.writing = False
+        # What the job failed with, for ``IngestRequest.on_end``.
+        self.error: BaseException | None = None
 
     def check_cancelled(self) -> None:
         with self._lock:
@@ -156,6 +159,30 @@ def job_error_message(exc: Exception) -> str:
     return "Ingestion failed due to an unexpected server error."
 
 
+# The error types that are nothing to do with the document: Qdrant or the embedding model
+# couldn't be used, and the same bytes index once it can.
+OUTAGE_ERROR_TYPES = frozenset({"vector_store_unavailable", "embedding"})
+
+
+def _qdrant_failed(exc: BaseException | None) -> bool:
+    """Whether Qdrant couldn't be reached, or answered with an error of its own, looking
+    through the ``IngestionError`` a failed write is reported as."""
+
+    while exc is not None:
+        if isinstance(exc, VectorStoreUnavailableError) or is_vector_store_unavailable(exc):
+            return True
+        if isinstance(exc, UnexpectedResponse) and (exc.status_code or 0) >= 500:
+            return True
+        exc = exc.__cause__
+    return False
+
+
+def ingest_outage(exc: BaseException) -> bool:
+    """Whether ``exc`` is Qdrant or the embedding model being away (OUTAGE_ERROR_TYPES)."""
+
+    return isinstance(exc, Exception) and ingest_error_type(exc) in OUTAGE_ERROR_TYPES
+
+
 def ingest_error_type(exc: Exception) -> str:
     """Coarse error_type label for docrag_ingest_jobs_total{outcome="failed"}."""
 
@@ -168,12 +195,12 @@ def ingest_error_type(exc: Exception) -> str:
     if isinstance(exc, DocumentError):
         return "document"
     if isinstance(exc, IngestionError):
-        return "ingestion"
+        return "vector_store_unavailable" if _qdrant_failed(exc) else "ingestion"
     if isinstance(exc, EmbeddingError):
         return "embedding"
     if isinstance(exc, CollectionSchemaError):
         return "collection_schema"
-    if isinstance(exc, VectorStoreUnavailableError) or is_vector_store_unavailable(exc):
+    if _qdrant_failed(exc):
         return "vector_store_unavailable"
     return "unexpected"
 
@@ -218,6 +245,16 @@ class IngestRequest:
     # refused as superseded (the re-index's own precondition refuses it instead, when
     # the original it read has been replaced meanwhile).
     ordered: bool = True
+    # Run once it is indexed and its original stored (whether it was is the argument),
+    # before the job is done: a rename's other half. Its warnings join the job's; raising
+    # fails the job.
+    then: Callable[[bool], list[str]] | None = None
+    # Called with the job's own release: what else was held for it.
+    on_release: Callable[[], None] | None = None
+    # Told once how the job ended: None, or the error it failed with (an
+    # ``IngestCancelledError`` for one that was cancelled or never ran). Who asks deals
+    # with an outage too, so those aren't reported one by one.
+    on_end: Callable[[BaseException | None], None] | None = None
 
 
 # Their failures are reported under their own events (watch_gave_up after its retries,
@@ -240,6 +277,20 @@ def _report_failure(request: IngestRequest, settings: AppSettings, error: str) -
         )
     except Exception:  # noqa: BLE001 - a notification never fails the job it reports
         logger.warning("Could not report the failed job for %r.", request.filename, exc_info=True)
+
+
+def _report_unkept_original(request: IngestRequest, settings: AppSettings, reason: str) -> None:
+    """``original_not_kept`` to NOTIFY_URL: indexed, but its bytes aren't stored."""
+
+    try:
+        notify(
+            "original_not_kept",
+            f"'{request.filename}' (workspace '{workspace_of(settings) or 'default'}') was "
+            f"indexed, but its original file could not be kept ({reason}). Upload it again "
+            "once that is fixed.",
+        )
+    except Exception:  # noqa: BLE001 - a notification never fails the job it reports
+        logger.warning("Could not report the unkept original of %r.", request.filename)
 
 
 def run_ingest_job(
@@ -301,6 +352,9 @@ def run_ingest_job(
         if sequence is not None:
             ingest_sequencer.check(key, sequence)
 
+    # Why the original isn't stored, when it couldn't be: a warning on the job.
+    unkept: list[str] = []
+
     def save_original() -> None:
         if sequence is not None and request.ordered:
             ingest_sequencer.mark_applied(key, sequence)
@@ -308,23 +362,24 @@ def run_ingest_job(
             return
         try:
             raw_store.save(filename, content)
-        except OSError:
+        except OSError as exc:
             # The index is already updated; failing the job would report a document
             # as not indexed when it is. The original is an opt-in extra — but a
             # previous version's original must not outlive the index it described, or
             # /original would serve bytes that no longer match what is indexed. No
-            # original (404) beats a wrong one. Its earlier versions stay: they are
+            # original (404) beats a wrong one: it joins its earlier versions, which are
             # still right, and a full disk shouldn't cost the document its history.
             logger.exception("Indexed %r but could not store its original bytes.", filename)
+            reason = exc.strerror or type(exc).__name__
+            unkept.append(
+                f"Indexed, but its original file could not be kept ({reason}): it can't be "
+                "downloaded or re-indexed until it is uploaded again."
+            )
+            _report_unkept_original(request, ingest_service.settings, reason)
             try:
-                raw_store.remove_current(filename)
+                raw_store.set_aside_current(filename)
             except OSError:
-                logger.exception(
-                    "Could not remove the outdated original of %r either; "
-                    "GET /documents/%s/original may serve the previous version.",
-                    filename,
-                    filename,
-                )
+                logger.exception("Could not remove the outdated original of %r either.", filename)
 
     started = time.monotonic()
     try:
@@ -347,6 +402,8 @@ def run_ingest_job(
     except IngestCancelledError as exc:
         # Asked for, not a fault: one line, no traceback.
         logger.info("Ingest job %s for %r cancelled.", job_id, filename)
+        if handle is not None:
+            handle.error = exc
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
         ingest_jobs_total.labels(outcome="failed", error_type="cancelled").inc()
         finish(state="failed", error=job_error_message(exc), error_type="cancelled")
@@ -354,11 +411,14 @@ def run_ingest_job(
     except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
         logger.warning("Ingest job %s for %r failed: %s", job_id, filename, exc, exc_info=True)
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
+        if handle is not None:
+            handle.error = exc
         error_type = ingest_error_type(exc)
         ingest_jobs_total.labels(outcome="failed", error_type=error_type).inc()
         ingest_job_failures_total.labels(kind=request.kind).inc()
         finish(state="failed", error=job_error_message(exc), error_type=error_type)
-        if not isinstance(exc, IngestRefusedError):
+        followed = request.on_end is not None and error_type in OUTAGE_ERROR_TYPES
+        if not isinstance(exc, IngestRefusedError) and not followed:
             _report_failure(request, ingest_service.settings, job_error_message(exc))
         return
 
@@ -367,6 +427,19 @@ def run_ingest_job(
         # lock a tag change takes, so neither overwrites the other's with older ones.
         with filename_write_lock(key):
             record_details(ingest_service.repository, ingest_service.settings, raw_store, filename)
+    if request.then is not None:
+        try:
+            unkept = request.then(not unkept)
+        except Exception as exc:  # noqa: BLE001 - as above
+            logger.warning("Job %s for %r failed after indexing: %s", job_id, filename, exc)
+            if handle is not None:
+                handle.error = exc
+            ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
+            ingest_jobs_total.labels(outcome="failed", error_type="unexpected").inc()
+            ingest_job_failures_total.labels(kind=request.kind).inc()
+            finish(state="failed", error=job_error_message(exc), error_type="unexpected")
+            _report_failure(request, ingest_service.settings, job_error_message(exc))
+            return
     ingest_job_seconds.labels(outcome="done").observe(time.monotonic() - started)
     ingest_jobs_total.labels(outcome="done", error_type=NO_ERROR_TYPE).inc()
     if not outcome.unchanged:  # nothing was indexed
@@ -384,7 +457,7 @@ def run_ingest_job(
             "chunks_reused": outcome.chunks_reused,
             "chunks_removed": outcome.chunks_removed,
             "duplicate_of": outcome.duplicate_of,
-            "warnings": list(outcome.warnings),
+            "warnings": [*outcome.warnings, *unkept],
         },
     )
 
@@ -439,6 +512,9 @@ class IngestQueue:
         absent: Callable[[], bool] | None = None,
         report_failure: bool = True,
         alone: bool = False,
+        then: Callable[[bool], list[str]] | None = None,
+        on_release: Callable[[], None] | None = None,
+        on_end: Callable[[BaseException | None], None] | None = None,
     ) -> DocumentJobAcceptedResponse:
         """``enqueue_ingest`` with this queue's collaborators (``IngestRequest``'s fields
         as keywords)."""
@@ -464,6 +540,9 @@ class IngestQueue:
                 alone=alone,
                 # A re-index puts back what is already stored: never the newest version.
                 ordered=kind != "reindex",
+                then=then,
+                on_release=on_release,
+                on_end=on_end,
             ),
         )
 
@@ -512,6 +591,8 @@ def enqueue_ingest(
         if released.acquire(blocking=False):
             backlog.release(size)
             ingest_sequencer.release(key)
+            if request.on_release is not None:
+                request.on_release()
 
     if request.absent is not None:
         try:
@@ -580,6 +661,11 @@ def enqueue_ingest(
     def finished(done: Future[None]) -> None:
         forget()
         finish_ingest_future(done, release, job_store, job.id, cancelled=handle.cancel_requested)
+        if request.on_end is not None:
+            if done.cancelled():
+                request.on_end(IngestCancelledError(JOB_CANCELLED_ERROR))
+            else:
+                request.on_end(done.exception() or handle.error)
 
     future.add_done_callback(finished)
     return DocumentJobAcceptedResponse(job_id=job.id, filename=filename, state="queued")

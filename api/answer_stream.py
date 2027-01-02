@@ -31,6 +31,7 @@ from api.answer_run import (
     _top_rerank_score,
     filter_from_record,
     replay_cached,
+    status_of,
     timings_dict,
     trace_status,
     usage_dict,
@@ -38,7 +39,6 @@ from api.answer_run import (
 from api.audit import actor_name
 from api.calculation import Calculation
 from api.citations import (
-    answer_status,
     normalize_citation_markers,
 )
 from api.context_expansion import expand_with_neighbors
@@ -336,7 +336,7 @@ class StreamingAnswers(PipelineCore):
                 self._generator,
                 settings,
                 weak_matches=trace.weak_matches,
-                question=trace.question,
+                question=self._prompt_question(trace.question, trace.condensed_question),
             )
             # Read before that: a citation retry is a call of its own, with its own
             # finish, which counts only when its answer is the one kept.
@@ -372,7 +372,7 @@ class StreamingAnswers(PipelineCore):
                     marker=marker,
                     cut_off=not streamed_all or stopped_at_token_limit(),
                 )
-        status = answer_status(outcome.answer, len(cited), len(plan.chunks))
+        status = status_of(outcome.answer, cited, plan.chunks)
         usage = usage_totals()
         cited_numbers = {source.source_number for source in cited}
         timings = StageTimings(
@@ -541,7 +541,14 @@ class StreamingAnswers(PipelineCore):
                 return  # the finally below records the trace as closed early
             run.answer_complete = not stopped_at_token_limit()
             yield from self._stream_finish(
-                run, settings, phase, fitted, condense_ms, generated, should_stop
+                run,
+                settings,
+                phase,
+                prompt_question,
+                fitted,
+                condense_ms,
+                generated,
+                should_stop,
             )
         except QuestionAbandoned:
             return  # the finally below records the trace as closed early
@@ -825,6 +832,7 @@ class StreamingAnswers(PipelineCore):
         run: AnswerRun,
         settings: AppSettings,
         phase: RetrievalPhase,
+        prompt_question: str,
         fitted: FittedPrompt,
         condense_ms: float,
         generated: _Streamed,
@@ -858,7 +866,7 @@ class StreamingAnswers(PipelineCore):
             run.generator or self._generator,
             settings,
             weak_matches=phase.below_min_score,
-            question=run.question,
+            question=prompt_question,
         )
         answer = outcome.answer
         # The last call made the answer: the citation retry's when it fired.
@@ -872,7 +880,7 @@ class StreamingAnswers(PipelineCore):
             citation_retry_ms=outcome.retry_ms,
             first_token_ms=generated.first_token_ms,
         )
-        status = answer_status(answer, len(cited), len(selected))
+        status = status_of(answer, cited, selected)
         self._store_finished_trace(
             run,
             settings,

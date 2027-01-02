@@ -462,7 +462,7 @@ describe('what each store keeps of a long history', () => {
   });
 });
 
-describe('pass 7 turn fields', () => {
+describe('fields of a stored turn', () => {
   it('keeps valid source marks, scores and usage, and drops anything else', () => {
     const base = {
       id: 't',

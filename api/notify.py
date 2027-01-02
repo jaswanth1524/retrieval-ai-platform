@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from api import otel
 from api.settings import AppSettings
 from api.url_fetch import UrlFetchError, is_public_address, resolve_host, resolve_within
 
@@ -46,12 +47,18 @@ EVENTS = (
     # One document's indexing job failed (an upload, URL fetch, restore or import; the
     # watcher and scheduled re-index have their own events above).
     "ingest_failed",
+    # Files are gone from a watched folder, and their documents are kept until allowed.
+    "watch_deletions_held",
+    # A document was indexed, but its original couldn't be kept (a full disk).
+    "original_not_kept",
     # A background batch of questions ended (done, cancelled or failed), with how many
     # questions it couldn't answer.
     "batch_finished",
     # A scheduled question got another answer (api/scheduled_questions.py): how many, and
     # in which workspace.
     "answer_changed",
+    # A damaged trace or query-log file was set aside and a new one started.
+    "store_damaged",
 )
 TEST_EVENT = "test"
 _TIMEOUT_SECONDS = 10.0
@@ -229,7 +236,10 @@ class Notifier:
             body = {"json": {"text": f"{title}\n{text}", "event": event, "source": "docrag"}}
         for index, post in enumerate(posts):
             try:
-                response = post(self._url, **body, timeout=_TIMEOUT_SECONDS, follow_redirects=False)
+                with otel.untraced():
+                    response = post(
+                        self._url, **body, timeout=_TIMEOUT_SECONDS, follow_redirects=False
+                    )
                 break
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 # An address that can't be reached (often the IPv6 one): the next.

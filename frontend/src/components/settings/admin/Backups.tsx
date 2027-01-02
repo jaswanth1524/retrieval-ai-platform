@@ -219,6 +219,7 @@ export default function Backups({
                       .catch((err) => setMessage(apiErrorMessage(err, 'Could not delete it.')));
                   }}
                   returnTo="backup-delete"
+                  leaves="row"
                   confirmTestId="backup-delete-confirm"
                 />
               ) : (

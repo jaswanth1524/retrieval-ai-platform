@@ -12,7 +12,9 @@ supported types only, dotfiles skipped) and:
 - with ``WATCH_DELETE_MISSING``, deletes the document of a file that has disappeared —
   only documents this watcher has itself seen in the folder, never an upload from
   elsewhere that merely shares nothing with it, and never in a pass that could not read
-  the whole folder (a subfolder it may not list, a network mount that dropped).
+  the whole folder (a subfolder it may not list). A deletion that may be a share that
+  dropped, or that takes most of the folder at once, is held until someone allows it
+  (``scan_now``).
 
 Only regular files are read: a symbolic link is skipped (it could point anywhere on the
 server, ``/dev/zero`` included), and so is a FIFO, socket or device.
@@ -30,7 +32,7 @@ import stat
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -49,6 +51,7 @@ from api.documents import (
 from api.metrics import watch_files
 from api.notify import notify
 from api.settings import AppSettings
+from api.watch_places import FolderPlaces
 from api.workspaces import WorkspaceClosingError
 
 logger = logging.getLogger(__name__)
@@ -56,12 +59,18 @@ logger = logging.getLogger(__name__)
 # Distinct folder problems remembered (to be said once each) before they are forgotten.
 _MAX_REPORTED = 1000
 
+# This many documents, and more than half of those seen, gone in one pass is held: more
+# often a share, a sync tool or a slip than something meant.
+MASS_DELETE_DOCUMENTS = 10
+
 
 @dataclass(frozen=True)
 class FileState:
     path: Path
     size: int
     mtime: float
+    # The st_dev of the folder it is in (None: not a file on a disk).
+    device: int | None = None
 
 
 # What the watcher needs from the app, as plain callables, so it is testable without one.
@@ -87,6 +96,9 @@ class WatchedJob(NamedTuple):
     # Failed because of the file itself (it can't be parsed, is empty or unsupported):
     # sending the same bytes again would fail the same way.
     permanent: bool = False
+    # Failed because Qdrant or the embedding model couldn't be reached: nothing to do
+    # with the file, so "scan now" tries it again even after it was given up on.
+    outage: bool = False
 
 
 # job id -> its job, or None once the job store has let it go.
@@ -121,6 +133,10 @@ class WatchStatus:
     deferred: list[str]
     retrying: list[WatchRetryStatus]
     gave_up: list[str]
+    # Documents whose files are gone but which are kept, because they may not have been
+    # deleted, and why; ``scan_now(allow_deletions=True)`` lets the next pass delete them.
+    held_deletions: list[str] = field(default_factory=list)
+    held_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -323,6 +339,14 @@ def scan_folder(
     for directory, subdirectories, filenames in os.walk(root, onerror=unreadable_directory):
         under = Path(directory).relative_to(root).as_posix()
         prefix = "" if under == "." else f"{under}/"
+        try:
+            # Before its files are looked at: a share that drops after this was still
+            # there when they were.
+            device = os.stat(directory).st_dev
+        except OSError as exc:
+            unreadable_directory(exc)
+            subdirectories.clear()
+            continue
         subdirectories[:] = sorted(
             d for d in subdirectories if not d.startswith(".") and keep.keeps_directory(prefix + d)
         )
@@ -367,7 +391,7 @@ def scan_folder(
             if stored in found:
                 problems.append(f"{_shown(path)}: another file is already indexed as '{stored}'")
                 continue
-            found[stored] = FileState(path, info.st_size, info.st_mtime)
+            found[stored] = FileState(path, info.st_size, info.st_mtime, device)
     return FolderScan(found, problems, incomplete)
 
 
@@ -446,6 +470,13 @@ class WatchSource(Protocol):
         filtered out keeps its document."""
         ...
 
+    def doubts(
+        self, files: dict[str, FileState], missing: list[str], *, keep_paths: bool
+    ) -> dict[str, str]:
+        """Which of ``missing`` may be out of the listing without having been deleted, and
+        why. Called on every pass, with what it listed (``files``)."""
+        ...
+
 
 class LocalFolder:
     """WATCH_DIR's folder as a ``WatchSource``."""
@@ -453,6 +484,7 @@ class LocalFolder:
     def __init__(self, root: Path) -> None:
         self._root = root
         self.label = str(root)
+        self._places = FolderPlaces(root)
 
     def available(self) -> str | None:
         if self._root.is_dir():
@@ -468,6 +500,12 @@ class LocalFolder:
 
     def present_names(self, *, keep_paths: bool) -> set[str] | None:
         return names_on_disk(self._root, keep_paths=keep_paths)
+
+    def doubts(
+        self, files: dict[str, FileState], missing: list[str], *, keep_paths: bool
+    ) -> dict[str, str]:
+        found = {name: (state.path.parent, state.device) for name, state in files.items()}
+        return self._places.doubts(found, missing, keep_paths=keep_paths)
 
 
 class FolderWatcher(BackgroundLoop):
@@ -518,6 +556,8 @@ class FolderWatcher(BackgroundLoop):
         self._retry: dict[str, _Retry] = {}
         # Files refused for good (or out of retries), until they change: name -> signature.
         self._gave_up: dict[str, tuple[int, float]] = {}
+        # Those of them the file wasn't to blame for: "scan now" tries them again.
+        self._not_the_file: set[str] = set()
         # Each file's (size, mtime) in the previous pass: a file is read only once it
         # is the same in two passes in a row, one interval apart.
         self._previous: dict[str, tuple[int, float]] = {}
@@ -528,6 +568,13 @@ class FolderWatcher(BackgroundLoop):
         # Why the last pass held deletions back, if it did: said once when it starts,
         # not every interval for as long as a mount stays dropped.
         self._standing_down: str | None = None
+        # Documents kept though their file is gone, and why; those held because too many
+        # went at once stay so until their file is back or someone allows it.
+        self._held: dict[str, str] = {}
+        self._mass_held: set[str] = set()
+        # Asked for by ``scan_now``, for the next pass alone.
+        self._allowed: set[str] = set()
+        self._retry_given_up = False
         self._status_lock = threading.Lock()
         self._status = WatchStatus(str(self._root), None, 0, [], [], [], [])
         super().__init__(
@@ -565,6 +612,13 @@ class FolderWatcher(BackgroundLoop):
             "retrying": [],
             "gave_up": [],
         }
+        with self._status_lock:
+            allowed, self._allowed = self._allowed, set()
+            retry_given_up, self._retry_given_up = self._retry_given_up, False
+        if retry_given_up:
+            for name in self._not_the_file:
+                self._gave_up.pop(name, None)
+            self._not_the_file.clear()
         unavailable = self._source.available()
         if unavailable is not None:
             self._record_status(0, [unavailable], done)
@@ -632,7 +686,9 @@ class FolderWatcher(BackgroundLoop):
                 continue
             except (OSError, DocumentError) as exc:
                 logger.warning("Watched folder: could not read %s: %s", state.path, exc)
-                self._schedule_retry(name, signature, str(exc), done)
+                self._schedule_retry(
+                    name, signature, str(exc), done, file_at_fault=isinstance(exc, DocumentError)
+                )
                 if name in self._retry:
                     done["retrying"].append(name)
                 continue
@@ -642,7 +698,7 @@ class FolderWatcher(BackgroundLoop):
             done["indexed"].append(name)
         if self._delete_missing:
             self._seen |= self._owned()
-            self._delete_removed(files, indexed, scan.incomplete, done)
+            self._delete_removed(files, indexed, scan.incomplete, allowed, done)
         elif files and not scan.incomplete:
             self._forget_gone(files.keys())
         if any(done[kind] for kind in ("indexed", "deleted", "deferred", "gave_up")):
@@ -695,7 +751,9 @@ class FolderWatcher(BackgroundLoop):
                 del self._pending[name]
                 if self._sent.get(name) == signature:
                     del self._sent[name]
-                self._schedule_retry(name, signature, "its job was no longer listed", done)
+                self._schedule_retry(
+                    name, signature, "its job was no longer listed", done, file_at_fault=False
+                )
                 continue
             if job.state == "done":
                 del self._pending[name]
@@ -711,7 +769,13 @@ class FolderWatcher(BackgroundLoop):
                     # Not retried: only a change to the file can make it index.
                     self._give_up(name, signature, done)
                     continue
-                self._schedule_retry(name, signature, job.error or "indexing failed", done)
+                self._schedule_retry(
+                    name,
+                    signature,
+                    job.error or "indexing failed",
+                    done,
+                    file_at_fault=not job.outage,
+                )
 
     def _schedule_retry(
         self,
@@ -719,6 +783,8 @@ class FolderWatcher(BackgroundLoop):
         signature: tuple[int, float],
         error: str,
         done: dict[str, list[str]],
+        *,
+        file_at_fault: bool,
     ) -> None:
         previous = self._retry.get(name)
         attempts = previous.attempts + 1 if previous and previous.signature == signature else 1
@@ -731,12 +797,15 @@ class FolderWatcher(BackgroundLoop):
                 attempts,
             )
             self._give_up(name, signature, done)
+            if not file_at_fault:
+                self._not_the_file.add(name)
             return
         delay = doubled_wait(self._interval, attempts - 1, self._retry_max_seconds)
         self._retry[name] = _Retry(signature, attempts, self._clock() + delay, error)
 
     def _give_up(self, name: str, signature: tuple[int, float], done: dict[str, list[str]]) -> None:
         self._gave_up[name] = signature
+        self._not_the_file.discard(name)
         self._retry.pop(name, None)
         done["gave_up"].append(name)
         notify(
@@ -761,6 +830,8 @@ class FolderWatcher(BackgroundLoop):
             deferred=list(done["deferred"]),
             retrying=retrying,
             gave_up=sorted(self._gave_up),
+            held_deletions=sorted(self._held),
+            held_reason="; ".join(sorted(set(self._held.values()))) or None,
         )
         with self._status_lock:
             self._status = status
@@ -769,6 +840,7 @@ class FolderWatcher(BackgroundLoop):
             ("deferred", len(status.deferred)),
             ("retrying", len(status.retrying)),
             ("gave_up", len(status.gave_up)),
+            ("held", len(status.held_deletions)),
         ):
             watch_files.labels(folder=status.folder, state=state).set(count)
 
@@ -778,9 +850,16 @@ class FolderWatcher(BackgroundLoop):
         with self._status_lock:
             return self._status
 
-    def scan_now(self) -> None:
-        """Run the next pass now rather than at the end of the interval (POST /watch/scan)."""
+    def scan_now(self, *, allow_deletions: bool = False) -> None:
+        """Run the next pass now rather than at the end of the interval (POST /watch/scan),
+        trying again the files given up on for something that wasn't their fault. With
+        ``allow_deletions`` that one pass deletes the documents held now: those the status
+        shows, so nothing nobody has seen named is deleted."""
 
+        with self._status_lock:
+            self._retry_given_up = True
+            if allow_deletions:
+                self._allowed = set(self._status.held_deletions)
         self.wake()
 
     def _delete_removed(
@@ -788,6 +867,7 @@ class FolderWatcher(BackgroundLoop):
         files: dict[str, FileState],
         indexed: dict[str, float | None],
         incomplete: bool,
+        allowed: set[str],
         done: dict[str, list[str]],
     ) -> None:
         """Delete the documents of watched files that are gone — unless this pass can't
@@ -795,8 +875,11 @@ class FolderWatcher(BackgroundLoop):
         so the next complete pass still deletes what really went."""
 
         missing = sorted(self._seen - files.keys())
+        keep_paths = self._keep_paths
+        doubts = self._source.doubts(files, missing, keep_paths=keep_paths)
         if not missing:
             self._standing_down = None
+            self._held, self._mass_held = {}, set()
             return
         if incomplete:
             self._stand_down(
@@ -805,25 +888,10 @@ class FolderWatcher(BackgroundLoop):
                 self._root,
             )
             return
-        if not files:
-            # Every watched file gone at once is far more often a network share or bind
-            # mount that dropped (leaving an empty mount point) than a real deletion, and
-            # acting on it would empty the index. Stays this way while the folder is
-            # empty, not just for one pass: a dropped mount stays dropped.
-            self._stand_down(
-                "empty",
-                "Watched folder: %s lists no files at all; not deleting the %d documents "
-                "seen there (until it lists files again). Delete them through the API if "
-                "that was intended.",
-                self._root,
-                len(missing),
-            )
-            return
-        self._standing_down = None
         # Out of the scan isn't off the disk: a file now filtered out (a tightened
         # WATCH_EXCLUDE), over a lowered MAX_UPLOAD_BYTES or swapped for a link is
         # still there, and its document stays.
-        present = self._source.present_names(keep_paths=self._keep_paths)
+        present = self._source.present_names(keep_paths=keep_paths)
         if present is None:
             self._stand_down(
                 "incomplete",
@@ -831,6 +899,18 @@ class FolderWatcher(BackgroundLoop):
                 self._root,
             )
             return
+        self._standing_down = None
+        gone = [name for name in missing if name in indexed and name not in present]
+        if not files:
+            # Every watched file gone at once is far more often a network share or bind
+            # mount that dropped (leaving an empty mount point) than a real deletion, and
+            # acting on it would empty the index. Stays this way while the folder is
+            # empty, not just for one pass: a dropped mount stays dropped.
+            doubts = dict.fromkeys(gone, "the folder lists no files at all")
+        else:
+            # Asked again: a share that dropped while the folder was being listed.
+            doubts |= self._source.doubts(files, gone, keep_paths=keep_paths)
+        self._hold(gone, doubts, allowed)
         for name in missing:
             if name in present:
                 if name not in self._kept_present:
@@ -843,6 +923,8 @@ class FolderWatcher(BackgroundLoop):
                     )
                 continue
             self._kept_present.discard(name)
+            if name in self._held:
+                continue
             if name in indexed:
                 try:
                     self._delete(name)
@@ -857,12 +939,49 @@ class FolderWatcher(BackgroundLoop):
                         name,
                         exc_info=True,
                     )
+                    if name in allowed:  # that was the one pass it was allowed in
+                        self._held[name] = "deleting them failed"
+                        self._mass_held.add(name)
                     continue
             self._seen.discard(name)
             self._sent.pop(name, None)
             self._pending.pop(name, None)
             self._retry.pop(name, None)
             self._gave_up.pop(name, None)
+
+    def _hold(self, gone: list[str], doubts: dict[str, str], allowed: set[str]) -> None:
+        """Which documents this pass keeps although their files are gone (``_held``):
+        those in ``doubts``, and all of them when most of the folder went at once. Said
+        once, when one is held that wasn't."""
+
+        self._mass_held = (self._mass_held & set(gone)) - allowed
+        fresh = [n for n in gone if not (n in doubts or n in allowed or n in self._mass_held)]
+        if len(fresh) >= MASS_DELETE_DOCUMENTS and 2 * len(fresh) > len(self._seen):
+            self._mass_held.update(fresh)
+        before = self._held
+        self._held = {
+            name: doubts.get(name, "more than half of the documents went at once")
+            for name in gone
+            if name not in allowed and (name in doubts or name in self._mass_held)
+        }
+        new = sorted(self._held.keys() - before.keys())
+        if not new:
+            return
+        reasons = "; ".join(sorted({self._held[name] for name in new}))
+        named = ", ".join(new[:5]) + (", …" if len(new) > 5 else "")
+        logger.warning(
+            "Watched folder: %d document(s) whose files are gone from %s are kept (%s): %s",
+            len(new),
+            self._root,
+            reasons,
+            named,
+        )
+        notify(
+            "watch_deletions_held",
+            f"The files of {len(new)} document(s) are gone from {self._root}, and the "
+            f"documents are kept: {reasons}. If they were deleted on purpose, run "
+            f"`docrag watch --allow-deletions`. {named}",
+        )
 
     def _stand_down(self, reason: str, message: str, *args: object) -> None:
         if self._standing_down != reason:

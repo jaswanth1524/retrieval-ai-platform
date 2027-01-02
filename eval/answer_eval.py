@@ -140,12 +140,23 @@ class _LastTrace:
 
 def states_fact(answer: str, facts: Sequence[str]) -> bool | None:
     """Whether ``answer`` states one of ``facts`` (case/space-insensitive, citation
-    markers ignored); None when there are no facts to check."""
+    markers ignored, figures whole); None when there are no facts to check."""
 
     if not facts:
         return None
     text = _normalized(strip_citation_markers(answer))
-    return any(_normalized(fact) in text for fact in facts)
+    return any(_holds(text, _normalized(fact)) for fact in facts)
+
+
+def _holds(text: str, fact: str) -> bool:
+    """``fact`` in ``text``, a figure it starts or ends with whole: "60 euros" isn't in
+    "160 euros" or "1.60 euros", nor "12" in "120" or "12.5"."""
+
+    if not fact:
+        return False
+    before = r"(?<!\d)(?<!\d[.,])" if fact[0].isdigit() else ""
+    after = r"(?!\d|[.,]\d)" if fact[-1].isdigit() else ""
+    return re.search(f"{before}{re.escape(fact)}{after}", text) is not None
 
 
 def states_excluded(answer: str, excludes: Sequence[str]) -> bool | None:
@@ -406,6 +417,8 @@ def answer_metrics(
     - ``uncited_rate``: the share of all answers that cite nothing while answering;
     - ``fact_hit_rate``: of the questions labeled with ``answer_contains``, the share
       whose answer states one of the facts;
+    - ``fact_in_context_rate``: of the same questions (summaries aside), the share whose
+      prompt held one of the facts, whatever the answer says;
     - ``error_rate``: the share of questions the pipeline failed on (a provider
       timeout, say);
     - ``unsupported_claims_mean``: citing sentences per answer that no passage of
@@ -441,6 +454,12 @@ def answer_metrics(
     facts = [r for e, r in zip(examples, rows, strict=True) if e.fact_groups]
     if facts:
         metrics["fact_hit_rate"] = sum(bool(r.fact_hit) for r in facts) / len(facts)
+    # A summary's row has no passages (``_summary_row``).
+    read = [(e, r) for e, r in zip(examples, rows, strict=True) if e.fact_groups and not e.task]
+    if read:
+        metrics["fact_in_context_rate"] = sum(
+            bool(states_facts("\n".join(r.contexts), e.fact_groups)) for e, r in read
+        ) / len(read)
     excluded = [r for e, r in zip(examples, rows, strict=True) if e.answer_excludes]
     if excluded:
         metrics["excluded_rate"] = sum(bool(r.excluded_hit) for r in excluded) / len(excluded)

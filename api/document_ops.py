@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from api.audit import audit
 from api.corpus import bump_corpus_generation
+from api.dependencies import get_register_store
 from api.document_names import (
     indexing_now,
 )
@@ -32,6 +33,7 @@ from api.ingestion import (
     ingest_sequencer,
 )
 from api.jobs import IngestJob
+from api.original_details import record_details
 from api.raw_documents import RawDocumentStore
 from api.repository import DocumentMetadata, VectorRepository
 from api.schemas import (
@@ -39,7 +41,7 @@ from api.schemas import (
 )
 from api.settings import AppSettings
 from api.sitemap import without_fragment
-from api.url_fetch import FetchedDocument
+from api.url_fetch import FetchedDocument, final_address, loggable_url, redirected_elsewhere
 from api.workspaces import document_key, workspace_of
 
 logger = logging.getLogger(__name__)
@@ -75,13 +77,40 @@ def original_still_stored(
     return check
 
 
+def original_is_outdated(
+    repository: VectorRepository,
+    settings: AppSettings,
+    store: RawDocumentStore,
+    name: str,
+    meta: DocumentMetadata,
+) -> bool:
+    """Whether ``name``'s stored original isn't the version that is indexed: kept before
+    originals were off for a while, say. Re-indexing from it brings the old text back
+    over the current one. Only known for a complete document that recorded its bytes'
+    hash; an incomplete one is repaired from its original whatever it holds."""
+
+    if meta.incomplete or meta.content_sha256 is None:
+        return False
+    size = store.size(name)
+    if size is None:
+        return False
+    if meta.byte_size in (None, size) and store.content_sha256(name) == meta.content_sha256:
+        return False
+    # Read again: an upload that finished since ``meta`` was read replaced both.
+    now = repository.content_sha256_of(settings, name)
+    return now is not None and store.content_sha256(name) not in (None, now)
+
+
 def staleness(
     settings: AppSettings, token_counter: object
 ) -> Callable[[str, DocumentMetadata], bool]:
     """The one staleness rule the listing, bulk re-index and AUTO_REINDEX_STALE share:
     of a document's name (its type has a revision of its own) and metadata."""
 
-    counter_mode = str(getattr(token_counter, "mode", "unknown"))
+    return _staleness(settings, str(getattr(token_counter, "mode", "unknown")))
+
+
+def _staleness(settings: AppSettings, counter_mode: str) -> Callable[[str, DocumentMetadata], bool]:
     # One hash per type, not one per document: a listing asks for every one of them.
     by_type: dict[str, str] = {}
 
@@ -92,6 +121,75 @@ def staleness(
         return meta.is_stale(by_type[suffix], counter_mode)
 
     return is_stale
+
+
+def refresh_validators(
+    settings: AppSettings, counter_mode: str, raw_store: RawDocumentStore | None
+) -> Callable[[str, DocumentMetadata], tuple[str | None, str | None] | None]:
+    """What a refresh of a fetched document (its name, its metadata) sends its site: the
+    ETag and Last-Modified stored, or None to fetch it whole. A "not modified" is no use
+    for a document this server has to index again (chunked under other settings,
+    ``IngestService.counter_mode``) or keep the original of: it stayed that way for as
+    long as the page didn't change."""
+
+    is_stale = _staleness(settings, counter_mode)
+
+    def validators(name: str, meta: DocumentMetadata) -> tuple[str | None, str | None] | None:
+        if is_stale(name, meta) or (raw_store is not None and raw_store.size(name) is None):
+            return None
+        return meta.source_etag, meta.source_last_modified
+
+    return validators
+
+
+class PageRedirectedError(HTTPException):
+    """A 409: a known document's URL now ends at another page, which didn't replace it.
+    The answer's ``redirected_to`` (error_handlers) says where."""
+
+    def __init__(self, name: str, final_url: str) -> None:
+        # Shown and logged: without its query, which can carry a token.
+        self.redirected_to = loggable_url(final_url)
+        super().__init__(
+            status_code=409,
+            detail=f"The address of '{name}' now leads to another page: "
+            f"{self.redirected_to}. The document was kept as it is. If the page has moved "
+            "there, refresh the document and accept the new address (`accept_redirect` in "
+            "the API, --accept-redirect on the CLI).",
+        )
+
+
+def refuse_redirected(name: str, meta: DocumentMetadata, fetched: FetchedDocument) -> None:
+    """Raise when a fetch of ``name``'s URL ended at another page than its last one: a
+    site that has begun to ask for a sign-in answers every page with its own."""
+
+    if meta.source_url and redirected_elsewhere(
+        meta.source_url, meta.source_final_url, fetched.final_url
+    ):
+        raise PageRedirectedError(name, fetched.final_url)
+
+
+def record_final_url(
+    repository: VectorRepository,
+    settings: AppSettings,
+    raw_store: RawDocumentStore | None,
+    name: str,
+    source_url: str,
+    final_url: str,
+) -> None:
+    """Keep where an unchanged page's fetch ended, for a document that has no such
+    address yet (indexed before it was kept): with only a "not modified" at every check,
+    it would have none on the day its URL begins to lead elsewhere. Best effort."""
+
+    try:
+        with filename_write_lock(document_key(settings, name)):
+            meta = repository.document_metadata(settings, name)
+            if meta is None or meta.source_url != source_url or meta.source_final_url:
+                return
+            repository.set_source_final_url(settings, name, final_address(final_url))
+            repository.refresh_listed(settings, [name])
+            record_details(repository, settings, raw_store, name)
+    except Exception:  # noqa: BLE001 - the next check records it
+        logger.warning("Could not keep the final address of %r.", name, exc_info=True)
 
 
 def unchanged_since_fetch(
@@ -154,6 +252,7 @@ def enqueue_refreshed(
             fetched.last_modified,
             expected.source_refresh_minutes if expected is not None else refresh_minutes,
             carry_refresh=expected is not None,
+            final_url=final_address(fetched.final_url),
         ),
         tags=tags,
         dedupe=True,
@@ -176,6 +275,7 @@ _NOT_RETRYABLE = {
     "import": "Its bytes weren't kept; import the backup again.",
     "watch": "The folder watcher sends the file again when it changes.",
     "restore": "Restore that version again.",
+    "rename": "Rename the document again.",
 }
 
 
@@ -224,6 +324,8 @@ def enqueue_refetched(
 
     assert job.source_url is not None
     refuse_if_replaced(job, meta)
+    if meta is not None:
+        refuse_redirected(job.filename, meta, fetched)
     return enqueue_refreshed(
         job.filename,
         job.source_url,
@@ -296,7 +398,10 @@ def source_of(meta: DocumentMetadata, *, validators: bool = True) -> DocumentSou
         return None
     if not validators:
         return DocumentSource(
-            meta.source_url, refresh_minutes=meta.source_refresh_minutes, carry_refresh=True
+            meta.source_url,
+            refresh_minutes=meta.source_refresh_minutes,
+            carry_refresh=True,
+            final_url=meta.source_final_url,
         )
     return DocumentSource(
         meta.source_url,
@@ -304,6 +409,7 @@ def source_of(meta: DocumentMetadata, *, validators: bool = True) -> DocumentSou
         meta.source_last_modified,
         meta.source_refresh_minutes,
         carry_refresh=True,
+        final_url=meta.source_final_url,
     )
 
 
@@ -322,6 +428,9 @@ class StaleReindex:
     skipped: list[str] = field(default_factory=list)
     # Stale, but with no stored original to re-index from: only a re-upload helps.
     no_original: list[str] = field(default_factory=list)
+    # Stale, but the stored original is older than what is indexed: re-indexing it would
+    # bring the old text back, so these too need the current file uploaded again.
+    originals_outdated: list[str] = field(default_factory=list)
 
 
 def reindex_stale(
@@ -350,6 +459,7 @@ def reindex_stale(
     failed: list[str] = []
     skipped: list[str] = []
     no_original: list[str] = []
+    outdated: list[str] = []
     for name, meta in sorted(metadata.items()):
         # Incomplete documents too: re-indexing from the original is their repair.
         if not (is_stale(name, meta) or meta.incomplete):
@@ -366,10 +476,17 @@ def reindex_stale(
             deferred.append(name)
             continue
         identity = store.identity(name)  # before the read: what the bytes are
+        size = store.size(name)
         try:
-            content = read_within_backlog(
-                queue, store.size(name), functools.partial(store.read, name)
-            )
+            if (
+                size is not None
+                and not meta.incomplete
+                and queue.backlog.has_room(size)
+                and original_is_outdated(repository, settings, store, name, meta)
+            ):
+                outdated.append(name)
+                continue
+            content = read_within_backlog(queue, size, functools.partial(store.read, name))
         except HTTPException:  # the backlog is full: the rest wait for the next pass
             deferred.append(name)
             continue
@@ -406,7 +523,7 @@ def reindex_stale(
             # the client without their ids.
             logger.exception("Could not queue the re-index of %s.", name)
             failed.append(name)
-    return StaleReindex(jobs, deferred, in_progress, failed, skipped, no_original)
+    return StaleReindex(jobs, deferred, in_progress, failed, skipped, no_original, outdated)
 
 
 def admit_from_store(
@@ -476,6 +593,13 @@ def reindex_from_original(
         f"No stored original for '{name}' to re-index.",
     )
     meta = repository.document_metadata(settings, name)
+    if meta is not None and original_is_outdated(repository, settings, store, name, meta):
+        raise HTTPException(
+            status_code=409,
+            detail=f"The stored original of '{name}' is not the version that is indexed: "
+            "it is an older one, from before originals were off or couldn't be kept. "
+            "Re-indexing it would bring the old text back. Upload the current file again.",
+        )
     accepted = queue.enqueue(
         filename=name,
         content=content,
@@ -555,6 +679,7 @@ def delete_indexed_document(
                 # Right away, not after the original below: if removing that
                 # raises, cached answers must still stop citing the deleted points.
                 bump_corpus_generation([filename], collection=settings.qdrant_collection)
+                _forget_in_registers(settings, filename)
             # Also when no points remain: an original orphaned by an earlier failed
             # ingest was otherwise undeletable, since the 404 came first.
             removed_original = _delete_original(
@@ -574,6 +699,18 @@ def delete_indexed_document(
         original_removed=removed_original,
     )
     return points_deleted
+
+
+def _forget_in_registers(settings: AppSettings, filename: str) -> None:
+    """Remove the document's rows from its workspace's registers. The document is gone
+    already: a failure is logged, and a register never shows a document not indexed."""
+
+    try:
+        registers = get_register_store(settings)
+        if registers is not None:
+            registers.forget_document(workspace_of(settings), filename)
+    except Exception:  # noqa: BLE001 - the delete itself has happened
+        logger.exception("Could not remove '%s' from the registers.", filename)
 
 
 def _delete_original(

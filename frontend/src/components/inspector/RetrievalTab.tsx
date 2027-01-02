@@ -164,6 +164,9 @@ function RetrievalTab({ trace, onOpenSource }: RetrievalTabProps) {
               </span>
             </div>
             <div className="retrieval-tab__candidate-meta mono">
+              {!candidate.selected_for_context && (
+                <span className="retrieval-tab__dropped-label">Not used · </span>
+              )}
               p.{candidate.page}
               {candidate.source_number ? (
                 <span data-testid="retrieval-candidate-source">

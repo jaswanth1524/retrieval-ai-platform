@@ -47,7 +47,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from email.message import Message
 from pathlib import PurePosixPath
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -89,6 +89,7 @@ _TYPE_EXTENSIONS = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.openxmlformats-officedocument.presentationml.slideshow": ".ppsx",
     "application/vnd.ms-word.document.macroenabled.12": ".docm",
     "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
     "application/vnd.ms-powerpoint.presentation.macroenabled.12": ".pptm",
@@ -121,7 +122,8 @@ _SOURCE_EXTENSIONS = CODE_EXTENSIONS | MARKUP_TEXT_EXTENSIONS | {".md", ".markdo
 # put in front of a re-encoded one. An RTF, an email or a mislabelled .docx isn't one:
 # with the mark in front its own parser refused it.
 _DECODED_AS_TEXT = _SOURCE_EXTENSIONS | {
-    ".html", ".htm", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".ipynb", ".srt", ".vtt",
+    ".html", ".htm", ".xhtml", ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xml", ".ipynb",
+    ".srt", ".vtt",
 }  # fmt: skip
 
 Resolver = Callable[[str, int], list[str]]
@@ -142,6 +144,27 @@ _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 
 class UrlFetchError(DocumentError):
     """The URL can't be fetched as a document (a 400, with the reason)."""
+
+
+class UrlBusyError(UrlFetchError):
+    """The site answered 429 or 503: not now. ``retry_after``: the seconds it asked to
+    wait, when it said (a sitemap import waits; a single URL answers at once)."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _retry_after(value: str | None) -> float | None:
+    """A Retry-After header, seconds or an HTTP date, as seconds from now."""
+
+    text = (value or "").strip()
+    try:
+        if text.isdigit():
+            return float(int(text[:10]))
+        return max(0.0, email.utils.parsedate_to_datetime(text).timestamp() - time.time())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -277,6 +300,16 @@ def _validated(url: str) -> tuple[str, str, int]:
         raise UrlFetchError("The URL's host name is not valid.") from exc
     port = port_value or (443 if parts.scheme == "https" else 80)
     return parts.scheme, host, port
+
+
+def can_be_fetched(url: str) -> bool:
+    """Whether the fetcher would try ``url`` at all (its form, not its host's address)."""
+
+    try:
+        _validated(url)
+    except UrlFetchError:
+        return False
+    return True
 
 
 class _Watchdog:
@@ -455,6 +488,62 @@ def loggable_url(url: str) -> str:
         return urlsplit(url)._replace(query="", fragment="").geturl()
     except ValueError:
         return "<unparseable URL>"
+
+
+# A redirect to a file store signed for this one request (a release file, a cloud drive):
+# another query every time, for the same file.
+# Known by the parameters S3, Google, Azure and CloudFront sign with.
+_SIGNATURE_PARAMS = (
+    {"x-amz-signature", "x-amz-date"},
+    {"x-goog-signature", "x-goog-date"},
+    {"sig", "sv", "sr"},
+    {"signature", "awsaccesskeyid"},
+    {"signature", "googleaccessid"},
+    {"signature", "key-pair-id"},
+)
+
+
+def _is_signed(query: str) -> bool:
+    given = {key.lower() for key, _ in parse_qsl(query)}
+    return any(signed <= given for signed in _SIGNATURE_PARAMS)
+
+
+def final_address(url: str) -> str:
+    """Where a fetch ended, as it is kept with the document: without a fragment, and
+    without the query of a signed address (a secret, and different every time)."""
+
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return url
+    return parts._replace(
+        query="" if _is_signed(parts.query) else parts.query, fragment=""
+    ).geturl()
+
+
+def _page_of(url: str) -> tuple[str, int | None, str, str] | str:
+    """What tells one page's address from another's: not http or https, the letter case
+    of the host, a trailing slash, a fragment or a signature."""
+
+    try:
+        parts = urlsplit(final_address(url))
+        host, port = (parts.hostname or "").rstrip("."), parts.port
+    except ValueError:
+        return url
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
+    default = 443 if parts.scheme == "https" else 80
+    return host, None if port == default else port, parts.path.rstrip("/"), parts.query
+
+
+def redirected_elsewhere(source_url: str, known: str | None, final_url: str) -> bool:
+    """A fetch of ``source_url`` that used to end at ``known`` ended at another page: a
+    sign-in page, a page that moved. Ending at ``source_url`` itself is no redirect, and
+    without ``known`` (documents from before it was kept) nothing can be said."""
+
+    return known is not None and _page_of(final_url) not in (_page_of(known), _page_of(source_url))
 
 
 def _requested_name(url: str, content_type: str) -> str | None:
@@ -686,9 +775,10 @@ def _fetch(
                         )
                     continue
                 if response.status_code == 304 or response.status_code >= 400:
-                    raise UrlFetchError(
-                        f"The URL answered {response.status_code}; nothing was fetched."
-                    )
+                    said = f"The URL answered {response.status_code}; nothing was fetched."
+                    if response.status_code in (429, 503):
+                        raise UrlBusyError(said, _retry_after(response.headers.get("retry-after")))
+                    raise UrlFetchError(said)
                 declared = response.headers.get("content-length")
                 size = int(declared) if declared and declared.isdigit() else None
                 if size is not None and size > limit:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from threading import Lock
@@ -72,7 +72,7 @@ class VectorLookup(Protocol):
 
     def stored_vectors(
         self, settings: AppSettings, point_ids: Sequence[str]
-    ) -> dict[str, tuple[list[float], models.SparseVector, str | None]]: ...
+    ) -> Iterable[tuple[str, list[float], models.SparseVector, str | None]]: ...
 
 
 @dataclass(frozen=True)
@@ -493,18 +493,21 @@ def _reusable_vectors(
     }
     if not wanted:
         return {}
-    stored = cast(VectorLookup, repository).stored_vectors(settings, list(set(wanted.values())))
+    expected = {
+        point_id: chunks[position].chunking_fingerprint for position, point_id in wanted.items()
+    }
     dimension = int(settings.qdrant_dense_vector_size)
-    reused: dict[int, _StoredEmbedding] = {}
-    for position, point_id in wanted.items():
-        found = stored.get(point_id)
-        if found is None:
-            continue
-        dense, sparse, fingerprint = found
-        if fingerprint != chunks[position].chunking_fingerprint or len(dense) != dimension:
-            continue
-        reused[position] = _StoredEmbedding.of(EmbeddedText(dense=dense, sparse=sparse))
-    return reused
+    # Made compact (or let go) one by one as they arrive: see ``stored_vectors``.
+    stored = {
+        point_id: _StoredEmbedding.of(EmbeddedText(dense=dense, sparse=sparse))
+        for point_id, dense, sparse, fingerprint in cast(VectorLookup, repository).stored_vectors(
+            settings, list(expected)
+        )
+        if fingerprint == expected[point_id] and len(dense) == dimension
+    }
+    return {
+        position: stored[point_id] for position, point_id in wanted.items() if point_id in stored
+    }
 
 
 def _embed_all(

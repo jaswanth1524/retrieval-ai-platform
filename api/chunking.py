@@ -180,17 +180,61 @@ _SENTENCE_SPLIT_RE = re.compile(
 # carried the boilerplate before the heading with it. A line break ends a sentence too:
 # chunk text only keeps one between table rows (join_units), so a quote is one row, and
 # a bulleted answer is backfilled bullet by bullet.
-_SPAN_SPLIT_RE = re.compile(_SENTENCE_SPLIT_RE.pattern + r"|\s+(?=#{1,6}\s)|\n+")
+# The chunker's rule knows a sentence only by the A to Z it starts with, so three Russian
+# ones were one quote: here any other letter that isn't a small one starts one too
+# (``maybe``: ``_ends_no_sentence`` has the last word), and Hindi's danda, Urdu's full
+# stop and Arabic's question mark end one.
+_SPAN_SPLIT_RE = re.compile(
+    _SENTENCE_SPLIT_RE.pattern
+    + r"|\s+(?=#{1,6}\s)|\n+"
+    + r"|(?<=[\u0964\u0965\u06d4\u061f])(?:\s+|(?=[^\W\d_]))"
+    + r"|(?P<maybe>(?<=[.!?])[^\S\n]+)"
+    + r"(?=(?P<opening>[\"'(\[\u00ab\u201e\u201c\u00bf\u00a1][^\S\n]?)?(?P<next>[^\W\d_]))"
+)
+# Before these an A to Z starts a sentence too, which the chunker's rule doesn't see.
+_FOREIGN_OPENINGS = "¿¡«„"
+
+# Words cut short before a name or a number, in the languages whose names may start with
+# a letter outside A to Z ("Dr. Öztürk", "ул. Ленина"). Initials ("И. И.") need no list.
+_SHORT_WORDS = frozenset(
+    "dr dra prof hr fr sr sra sn mr mrs ms mme mgr ing lic st ste sv św nr no art abs al av "
+    "avda cad sok str tel ul im os pl np např tzv tzw ca bzw inkl exkl evtl ggf vgl zzgl "
+    "pkt in "
+    "ул им пр пл см гл ст стр рис табл проф акад доц тов обл оз пос дер бул пер "
+    "тел вул див δρ καθ αρ τηλ βλ".split()
+)
+_LAST_WORD_RE = re.compile(r"(\w+)\.$")
+
+
+_SHORT_WORD_CHARS = 12
+
+
+def _ends_no_sentence(boundary: re.Match[str]) -> bool:
+    """Whether a possible sentence end (``maybe``) is none: a small letter follows, or the
+    stop is an abbreviation's, an initial's or an ordinal's ("2. Änderung")."""
+
+    following = boundary["next"]
+    opened = (boundary["opening"] or " ")[0] in _FOREIGN_OPENINGS
+    if following.islower() or (following.isascii() and not opened):
+        return True
+    start = boundary.start()
+    last = _LAST_WORD_RE.search(boundary.string[max(start - _SHORT_WORD_CHARS, 0) : start])
+    if last is None:
+        return False
+    word = last[1].casefold()
+    return len(word) == 1 or word in _SHORT_WORDS or (word.isdecimal() and len(word) < 3)
 
 
 def sentence_spans(text: str) -> list[tuple[int, int]]:
     """``(start, end)`` of each sentence in ``text``, surrounding whitespace excluded —
     positions in ``text`` itself, which the sentence units above (whitespace collapsed)
-    don't keep. The chunker's boundaries, plus one before a Markdown heading marker."""
+    don't keep. The chunker's boundaries, plus ``_SPAN_SPLIT_RE``'s own."""
 
     spans: list[tuple[int, int]] = []
     position = 0
     for boundary in _SPAN_SPLIT_RE.finditer(text):
+        if boundary["maybe"] and _ends_no_sentence(boundary):
+            continue
         spans.append((position, boundary.start()))
         position = boundary.end()
     spans.append((position, len(text)))
@@ -216,7 +260,8 @@ class _Unit:
     # The spreadsheet row this unit is (part of), for table sections; else None.
     row: int | None = None
     row_label_prefix: str = ""
-    # A line of its own in the chunk text (DocumentSection.line_units).
+    # A line of its own in the chunk text (DocumentSection.line_units, and what follows a
+    # table row under DocumentSection.whole_rows).
     own_line: bool = False
 
 
@@ -232,6 +277,30 @@ def join_units(window: list[_Unit]) -> str:
             parts.append("\n" if own_line else " ")
         parts.append(unit.text)
     return "".join(parts)
+
+
+# A list's number standing alone before its item ("1.", "4.2.", "b.", "Article IV.").
+_ITEM_NUMBER_RE = re.compile(
+    r"(?:[^\W\d_]{2,12} )?(?:\d{1,3}(?:\.\d{1,3})*|[a-z]|[ivxlc]{1,6})\.", re.IGNORECASE
+)
+_ROW_START = "| "
+
+
+def _whole_row_sentences(text: str, budget: int, token_counter: TokenCounter) -> list[str]:
+    """The sentences of a ``whole_rows`` section: a table row is one, unless it alone is
+    more than a passage holds, and a list's number belongs to the item after it."""
+
+    sentences: list[str] = []
+    for block in re.split(r"\n{2,}|\n(?=\|)", text):
+        parts = _SENTENCE_SPLIT_RE.split(block)
+        if block.startswith(_ROW_START):
+            row = " ".join(block.split())
+            sentences.extend([row] if token_counter.count(row) <= budget else parts)
+            continue
+        if len(parts) > 1 and _ITEM_NUMBER_RE.fullmatch(parts[0].strip()):
+            parts[:2] = [f"{parts[0]} {parts[1]}"]
+        sentences.extend(parts)
+    return sentences
 
 
 def _sentence_units(
@@ -262,8 +331,13 @@ def _sentence_units(
             sentences = section.text.split("\n")
             rows = [None] * len(sentences)
         else:
-            sentences = _SENTENCE_SPLIT_RE.split(section.text)
+            sentences = (
+                _whole_row_sentences(section.text, budget, token_counter)
+                if section.whole_rows
+                else _SENTENCE_SPLIT_RE.split(section.text)
+            )
             rows = [None] * len(sentences)
+        after_row = False
         for raw_sentence, row in zip(sentences, rows, strict=True):
             # Collapse intra-sentence whitespace (newlines, runs of spaces) to single
             # spaces so chunk text is clean and stable regardless of source formatting.
@@ -279,9 +353,11 @@ def _sentence_units(
                         section=section.section,
                         row=row,
                         row_label_prefix=section.row_label_prefix,
-                        own_line=section.line_units,
+                        own_line=section.line_units or after_row,
                     )
                 )
+                after_row = False
+            after_row = section.whole_rows and sentence.startswith(_ROW_START)
     return units
 
 

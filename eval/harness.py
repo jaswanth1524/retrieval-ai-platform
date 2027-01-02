@@ -36,11 +36,13 @@ import os
 import platform
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from api import passage_selection
 from api.documents import CHUNKER_VERSION, SUPPORTED_EXTENSIONS
 from api.generation import ChatGenerator, ChatMessage
 from api.llm import GenerationError
@@ -716,6 +718,16 @@ def run_retrieval_eval(
         "fingerprint": fingerprint,
         "k_values": list(ks),
         "question_count": len(examples),
+        # How many questions each level's scores are over.
+        "labelled": {
+            level: len(rows)
+            for level, rows in (
+                ("filename", filename_rows),
+                ("chunk", chunk_rows),
+                ("unanswerable", no_context_rows),
+            )
+            if rows
+        },
         "aggregate": levels,
         # Informational, never compared with a baseline: it depends on the machine.
         "latency_ms": latency_summary(latencies),
@@ -1087,6 +1099,22 @@ def dataset_from_feedback(args: argparse.Namespace) -> int:
     return 0
 
 
+# The day local runs are made on, whatever the calendar says: which year a question is
+# about the past of (``passage_selection.today``) must not move a score on 1 January.
+EVAL_DAY = datetime.date(2026, 12, 31)
+
+
+@contextmanager
+def _on_eval_day() -> Iterator[None]:
+    real = passage_selection.today
+    passage_selection.today = lambda: EVAL_DAY
+    try:
+        yield
+    finally:
+        passage_selection.today = real
+
+
+@_on_eval_day()
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint. Returns non-zero on data errors or baseline regressions."""
 

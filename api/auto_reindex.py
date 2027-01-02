@@ -7,7 +7,9 @@ every ``interval`` seconds queues the stale documents of the default workspace a
 other one through the same path as ``POST /documents/reindex``
 (``document_ops.reindex_stale``), keeping at most ``AUTO_REINDEX_BATCH`` of its own jobs
 queued or running so uploads still get through. It needs the stored originals
-(RAW_DOCUMENT_DIR).
+(RAW_DOCUMENT_DIR). While documents remain, the next are queued as the ones before
+finish (four a minute was a day for 5,000 documents), unless something else waits to be
+indexed: then no more than one batch per interval.
 
 A workspace whose index was built for another embedding setup is skipped (re-indexing
 can't write to it); one being deleted refuses the jobs, which the next pass retries.
@@ -31,7 +33,7 @@ from api.audit import audit
 from api.background import BackgroundLoop, OwnedJobs
 from api.backoff import doubled_wait
 from api.document_ops import reindex_stale
-from api.jobs import JobStore
+from api.jobs import IngestBacklog, JobStore
 from api.metrics import stale_documents
 from api.notify import notify
 from api.qdrant_schema import CollectionSchemaError
@@ -46,6 +48,8 @@ logger = logging.getLogger(__name__)
 AUTO_REINDEX_INTERVAL_SECONDS = 60.0
 FAILURE_BACKOFF_SECONDS = 3600.0
 MAX_FAILURE_BACKOFF_SECONDS = 86400.0
+# How soon a stop, or a job ending just before its result is stored, is noticed.
+_CHECK_SECONDS = 0.5
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,12 @@ class StaleReindexer(BackgroundLoop):
         self._jobs: OwnedJobs[_QueuedJob] = OwnedJobs()
         self._failures: dict[tuple[str, str], _Failure] = {}
         self._skipped: set[str] = set()
+        # Set by ``run_once`` while documents remain: the queue they wait for.
+        self._waiting_for: IngestBacklog | None = None
+        # What this go (``run_pass``) has had its turn with, whatever came of it: a
+        # cancelled job, or a document still stale once done, would be asked for again
+        # as fast as it ended. None outside one.
+        self._had_turn: set[tuple[str, str]] | None = None
 
     def before_first_pass(self) -> None:
         # Staleness compares each point's token counter with the one in use now; asked
@@ -102,7 +112,35 @@ class StaleReindexer(BackgroundLoop):
                 logger.debug("Token counter warmup failed.", exc_info=True)
 
     def run_pass(self) -> int:
-        return self.run_once()
+        self._had_turn = set()
+        try:
+            queued = last = self.run_once()
+            # Nothing queued and nothing running: whatever refuses the documents, asking
+            # again at once won't change it.
+            while (last or self._running()) and self._waiting_for is not None:
+                if not self._room_again(self._waiting_for):
+                    break
+                last = self.run_once()
+                queued += last
+            return queued
+        finally:
+            self._had_turn = None
+
+    def _room_again(self, backlog: IngestBacklog) -> bool:
+        """Wait until one of its own jobs has ended with nothing else in the queue
+        (uploads go first), or for one interval; False when the loop is to stop."""
+
+        deadline = time.monotonic() + self._interval
+        while not self._stop.is_set():
+            since = backlog.releases
+            running = self._running()
+            if running < self._batch and backlog.jobs <= running:
+                return True
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return True
+            backlog.wait_for_release(since, min(left, _CHECK_SECONDS))
+        return False
 
     def _running(self) -> int:
         """How many of its own jobs are still queued or running, noting how the
@@ -149,6 +187,8 @@ class StaleReindexer(BackgroundLoop):
 
     def _held_back(self, workspace: str, raw_store: RawDocumentStore) -> Callable[[str], bool]:
         def skip(filename: str) -> bool:
+            if self._had_turn is not None and (workspace, filename) in self._had_turn:
+                return True
             failure = self._failures.get((workspace, filename))
             if failure is None:
                 return False
@@ -163,6 +203,7 @@ class StaleReindexer(BackgroundLoop):
     def run_once(self) -> int:
         """Queue what fits of every workspace's stale documents; the jobs queued."""
 
+        self._waiting_for = None
         if getattr(self._token_counter, "mode", "hf") == "unknown":
             return 0
         queued = 0
@@ -196,7 +237,16 @@ class StaleReindexer(BackgroundLoop):
                 + len(outcome.failed)
                 + len(outcome.skipped)
                 + len(outcome.no_original)
+                + len(outcome.originals_outdated)
             )
+            if outcome.deferred:
+                self._waiting_for = queue.backlog
+            if self._had_turn is not None:
+                turns = [job.filename for job in outcome.jobs]
+                self._had_turn.update(
+                    (workspace_of(target.settings), turn)
+                    for turn in (*turns, *outcome.failed, *outcome.no_original)
+                )
             for job in outcome.jobs:
                 self._jobs.add(
                     self._job_store,

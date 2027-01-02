@@ -4,11 +4,11 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 53 review passes; version
-0.2.0. **What each pass built, measured and decided lives in
+DocRAG is feature-complete for its core and has been through 54 review passes; version
+0.3.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
-`CHANGELOG.md` is the user-facing record. `README.md` is the short introduction (keep it
+`CHANGELOG.md` is the user-facing record (0.3.0's detail is in `docs/history/CHANGES-0.3.0.md`). `README.md` is the short introduction (keep it
 under about 900 words); the detail lives in `docs/`: `features.md`, `architecture.md`,
 `cli.md`, `documents.md`, `operations.md`, `troubleshooting.md`, `evaluation.md`,
 `development.md` and the generated `settings.md`. Document a new feature there, not in
@@ -32,12 +32,13 @@ What exists, by area (details in the history):
   `expanded_text or text`, or the checks miss the figure.
 - **Summaries** (`api/summarize.py`, `/questions/summary*`): summarize, compare, brief.
   Structured extraction (`api/extraction.py`, `/extractions`, `EXTRACTION_ENABLED`):
-  fields read out of each document as a cited table, run on `batch_jobs`.
+  fields read out of each document as a cited table, run on `batch_jobs`. Registers
+  (`api/registers.py`, `/registers`, `REGISTER_STORE_PATH`) keep such a table up to date.
 - **Documents**: upload, URL, sitemap, archive, folder watch, background imports;
   parsers under `api/parsers/` behind `documents.PARSERS`; parsing in a forkserver child
   (`api/parse_isolation.py`); chunking (`api/chunking.py`, `CHUNKER_VERSION`); vector reuse;
   dedupe; tags; originals and versions (`api/raw_documents.py`, with
-  `/versions/{v}/text` for comparing); re-index (manual and `AUTO_REINDEX_STALE`); URL
+  `/versions/{v}/text` for comparing); rename (`/documents/{name}/rename`); re-index (manual and `AUTO_REINDEX_STALE`); URL
   refresh; watched folders and an S3-compatible bucket (`api/watch.py`'s `FolderWatcher`
   over a `WatchSource`: `LocalFolder` or `api/s3_source.py`'s SigV4 client).
 - **Workspaces** (`api/workspaces.py`, `X-Workspace`): a collection, originals folder and
@@ -45,7 +46,7 @@ What exists, by area (details in the history):
   `dependencies.get_request_settings`.
 - **Operations**: optional shared `API_KEY` + `API_READ_KEY` (`api/request_guard.py`,
   `api/dependencies.py`), sign-in through a proxy (`TRUSTED_HEADER_USER`, with its
-  secret), scheduled questions (`api/scheduled_questions.py`, `/schedules`; what counts as
+  secret; each person's access in `API_KEYS_FILE`'s `[[user]]`), what runs at startup (`api/startup/`), scheduled questions (`api/scheduled_questions.py`, `/schedules`; what counts as
   another answer is in `api/answer_compare.py`), chat history (`api/chat_history.py`, `/chats`; in the UI
   `hooks/useServerHistory.ts` and `hooks/chat/serverMerge.ts`), OpenTelemetry (`api/otel.py`, the `otel` extra), rate limit, audit log, traces and archive, query log, feedback,
   metrics (`docs/observability/`), readiness and doctor, export/import, scheduled backups,
@@ -94,7 +95,7 @@ holds each one.
   to `repository.SEARCH_PAYLOAD_FIELDS` / `NEIGHBOR_PAYLOAD_FIELDS`.
 - **Frontend ↔ backend ties.** `tests/test_schemas_limits.py` (limits, accepted
   extensions, workspace names), `tests/test_frontend_contract.py` (`frontend/src/api/types.ts`
-  against the OpenAPI schemas, stage names in `useChat.STAGE_LABELS` and the CLI's
+  against the OpenAPI schemas, stage names in `STAGE_LABELS` (`hooks/chat/stageLabels.ts`) and the CLI's
   `STAGE_NAMES`, history limits). New routes the UI calls need a mock in
   `frontend/e2e/fixtures.ts`; any console error fails an e2e test.
 - **Versions.** `pyproject.toml`, `cli/pyproject.toml`, `frontend/package.json` and the
@@ -215,7 +216,7 @@ Optional eval extra: `uv sync --extra eval` then `uv run python -m eval.ragas_ru
 3. `expand_with_neighbors` (`api/context_expansion.py`) widens each surviving chunk's *generation* context using `chunk_ordinal`-adjacent chunks (`context_neighbor_radius`), while citations still point at the original chunk — small-to-big retrieval.
 4. `api/generation.py` (with `api/prompting.py`, `api/llm.py`, `api/citations.py`) builds a context-only grounded prompt and calls the configured LiteLLM provider (Ollama, OpenAI, Anthropic or an OpenAI-compatible server), either as one call (`/questions`) or token-streamed as SSE frames (`/questions/stream`, event types `stage`* → `sources` → `delta`* → `done`).
 
-`stage` frames (`condensing`, `searching`, `reading`, `verifying_citations` and others; `useChat.STAGE_LABELS` lists them all) are advisory progress, emitted *before* the stage they name so the UI can show what the server is doing during the seconds before any token exists. Clients must treat an unrecognized `stage` value as "show your generic label" (`useChat.ts`'s `stageLabel`), so new stages can be added without breaking an older frontend, and anything asserting on stream event positions must filter them out.
+`stage` frames (`condensing`, `searching`, `reading`, `verifying_citations` and others; `STAGE_LABELS` (`hooks/chat/stageLabels.ts`) lists them all) are advisory progress, emitted *before* the stage they name so the UI can show what the server is doing during the seconds before any token exists. Clients must treat an unrecognized `stage` value as "show your generic label" (`useChat.ts`'s `stageLabel`), so new stages can be added without breaking an older frontend, and anything asserting on stream event positions must filter them out.
 
 Per-request overrides (`answer_run.AnswerOverrides`: `llm_provider`, `rerank_top_k`, `max_context_chunks`, `llm_temperature`, `answer_format`, `answer_language`, `passages_only`, `strong_matches_only`) are folded into an immutable `settings.model_copy(...)` per call in `RagPipeline._effective_settings` — the shared `AppSettings` singleton is never mutated, so concurrent requests with different overrides can't interfere. The `filenames` scope and passage narrowing (`narrow`) travel beside the settings. `rrf_k`, `fused_top_n`, and the dense/sparse retrieval limits are deliberately *not* overridable per-request (see Non-Negotiable RAG Behavior above).
 
@@ -225,7 +226,7 @@ Per-request overrides (`answer_run.AnswerOverrides`: `llm_provider`, `rerank_top
 
 **Settings.** `api/settings.py`'s `AppSettings` (pydantic-settings, reads `.env`) is the single source of runtime config — env var names are the field names upper-cased (see `.env.example`). Changing `dense_embedding_model` requires bumping `embedding_model_tag`; `api/qdrant_schema.py` checks this tag against the stored collection's tag and refuses queries on mismatch (see Non-Negotiable RAG Behavior).
 
-**Frontend.** React + Vite + TS, single-origin with the API in production (`frontend/dist/` is served by `api/static_files.FrontendFiles`; in dev, Vite proxies to `localhost:8000`). `frontend/src/hooks/useChat.ts` owns chat/session state (its storage format in `chatPersistence.ts`), `useCorpus.ts` the corpus, uploads and jobs; both talk to the API through `frontend/src/api/client.ts`; components under `frontend/src/components/` are presentational: `ChatThread`/`ChatMessage`/`CitationCard` for the conversation, `CorpusPanel` for upload and ingestion progress, `Composer`'s scope popover for per-query document scoping, `SettingsModal` for provider/retrieval overrides, `Inspector` (with `inspector/SourcesTab`/`RetrievalTab`/`TraceTab`) for per-answer debugging, plus `ConversationList`, `TracesPanel`, `FeedbackPanel`, `DocumentViewer`, `CommandPalette`, `ChatHeader`, `IconRail`, `ContextPanel` and `ToastRow`. `useDialog` supplies the shared modal behaviour (focus in, Tab trap, focus restore, innermost-only key handling) for every dialog (`CommandPalette`, `SettingsModal`, `DocumentViewer`, `ExtractionDialog` and the rest) and the narrow-screen drawers (`ContextPanel`, `Inspector` with `overlay`).
+**Frontend.** React + Vite + TS, single-origin with the API in production (`frontend/dist/` is served by `api/static_files.FrontendFiles`; in dev, Vite proxies to `localhost:8000`). `frontend/src/hooks/useChat.ts` owns chat/session state (its storage format in `chatPersistence.ts`, one question's run in `chat/useAskRun.ts`), `useCorpus.ts` the corpus, uploads and jobs; both talk to the API through `frontend/src/api/client.ts` (a module per area beside it, `api` put together there); components under `frontend/src/components/` are presentational: `ChatThread`/`ChatMessage`/`CitationCard` for the conversation, `CorpusPanel` for upload and ingestion progress, `Composer`'s scope popover for per-query document scoping, `SettingsModal` for provider/retrieval overrides, `Inspector` (with `inspector/SourcesTab`/`RetrievalTab`/`TraceTab`) for per-answer debugging, plus `ConversationList`, `TracesPanel`, `FeedbackPanel`, `DocumentViewer`, `CommandPalette`, `ChatHeader`, `IconRail`, `ContextPanel` and `ToastRow`. `useDialog` supplies the shared modal behaviour (focus in, Tab trap, focus restore, innermost-only key handling) for every dialog (`CommandPalette`, `SettingsModal`, `DocumentViewer`, `ExtractionDialog` and the rest) and the narrow-screen drawers (`ContextPanel`, `Inspector` with `overlay`).
 
 ## Validation Rules
 

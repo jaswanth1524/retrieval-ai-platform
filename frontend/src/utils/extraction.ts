@@ -14,6 +14,7 @@ function foldName(name: string): string {
 /** What a row's table can't show, in words: '' when it was read whole. */
 export function rowNote(row: ExtractionRowResponse): string {
   return [
+    row.incomplete ?? '',
     row.truncated ? 'reply cut off: fields after the cut may be missing' : '',
     row.prompt_cut ? 'the model read only part of the prompt: fields may be missing' : '',
   ]
@@ -42,10 +43,15 @@ export function parseFields(text: string): { name: string; description: string }
   return fields.slice(0, MAX_EXTRACTION_FIELDS);
 }
 
+/** Whether a value with this status has something to show. */
+export function hasValue(status: string): boolean {
+  return status !== 'not_found' && status !== 'not_read';
+}
+
 function cell(row: ExtractionRowResponse, field: string): string {
   const value = row.values?.find((item) => item.field === field);
   if (row.error) return '';
-  if (!value || value.status === 'not_found') return '';
+  if (!value || !hasValue(value.status)) return '';
   return value.value ?? '';
 }
 
@@ -58,7 +64,8 @@ export function extractionCsv(job: ExtractionResponse): string {
     ...job.fields.map((field) => {
       const value = row.values?.find((item) => item.field === field);
       if (value?.status === 'unsupported') return 'no source cited';
-      return (value?.sources ?? []).map((source) => `p. ${source.page}`).join('; ');
+      const pages = (value?.sources ?? []).map((source) => `p. ${source.page}`).join('; ');
+      return value?.status === 'not_in_source' ? `${pages} doesn’t state it` : pages;
     }),
     row.error ?? rowNote(row),
   ]);

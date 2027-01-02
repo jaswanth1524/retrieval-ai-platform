@@ -1,7 +1,5 @@
 /** Two copies of the same history (another tab, IndexedDB vs localStorage) merged. */
 import {
-  CHAT_STORAGE_FALLBACK_TURNS,
-  CHAT_STORAGE_MAX_TURNS,
   type ChatStorageV2,
   type Conversation,
   type DeletedConversation,
@@ -9,64 +7,11 @@ import {
   capConversations,
   lastEdit,
 } from './model';
+import { filledFrom, keepOlderTurns } from './copies';
 import { sameChat } from './details';
 import { emptyStorage } from './persist';
+import { type TabRun, changedElsewhere, joinTabs, mustJoin } from './tabMerge';
 
-/** ``incoming`` with passage text (and quoted spans) put back from ``mine`` where it
- *  was stripped.
- *
- * Another tab's localStorage copy drops old passage text; merged over this tab's full
- * copy as-is, the next IndexedDB save would have stored the stripped version. */
-export function keepPassageText(incoming: Conversation, mine: Conversation): Conversation {
-  const mineById = new Map(mine.turns.map((turn) => [turn.id, turn]));
-  let restored = false;
-  const turns = incoming.turns.map((turn) => {
-    const own = mineById.get(turn.id);
-    if (!own || turn.sources.length !== own.sources.length) return turn;
-    if (!turn.sources.some((source, index) => !source.text && own.sources[index].text)) return turn;
-    restored = true;
-    return {
-      ...turn,
-      sources: turn.sources.map((source, index) =>
-        source.text
-          ? source
-          : // The quoted passages were stripped with the text (compactForStorage).
-            { ...source, text: own.sources[index].text, spans: own.sources[index].spans },
-      ),
-    };
-  });
-  return restored ? { ...incoming, turns } : incoming;
-}
-/** ``incoming`` with this tab's older turns put back where a storage cap cut them.
- *
- * localStorage keeps the last CHAT_STORAGE_MAX_TURNS turns (fewer on a quota fallback).
- * Merged over this tab's longer copy as-is, the next IndexedDB save stored the cut copy
- * and the older turns were gone for good. A cut copy is a cap's last turns, after any
- * saved answers (with their questions) kept from further back; anything else is whole. */
-export function keepOlderTurns(incoming: Conversation, mine: Conversation): Conversation {
-  for (const cap of [CHAT_STORAGE_MAX_TURNS, CHAT_STORAGE_FALLBACK_TURNS]) {
-    const extra = incoming.turns.length - cap;
-    if (extra < 0) continue;
-    const early = incoming.turns.slice(0, extra);
-    const onlySaved = early.every(
-      (turn, index) => turn.saved || (turn.role === 'user' && incoming.turns[index + 1]?.saved),
-    );
-    if (!onlySaved) continue;
-    const start = mine.turns.findIndex((turn) => turn.id === incoming.turns[extra]?.id);
-    // No turns between them that this tab has and the copy lacks: nothing was cut.
-    if (start <= extra) continue;
-    const kept = new Map(early.map((turn) => [turn.id, turn]));
-    const older = mine.turns.slice(0, start).map((turn) => {
-      const theirs = kept.get(turn.id);
-      if (theirs || !turn.saved) return theirs ?? turn;
-      // A cut copy keeps every saved answer: one missing from it was unsaved there.
-      const { saved: _saved, ...unsaved } = turn;
-      return unsaved;
-    });
-    return { ...incoming, turns: [...older, ...incoming.turns.slice(extra)] };
-  }
-  return incoming;
-}
 /** Both tabs' deletes, newest per id, without the ones old enough to forget. */
 function mergeTombstones(
   mine: DeletedConversation[] | undefined,
@@ -92,7 +37,11 @@ function mergeTombstones(
  * other tab's copy of it lacks the question and the partial answer, so it is never
  * dropped or replaced here: a rename or scope change from the other tab is taken, its
  * turns are not. A delete recorded meanwhile is kept in ``deleted`` and applied when the
- * stream ends (``applyDeleteHeldDuringStream``). */
+ * stream ends (``chatPersistence.settleRun``), and so are the turns asked there meanwhile.
+ *
+ * ``runs`` are the questions asked in this tab: a copy from another tab that finished its
+ * own answer at the same moment lacks them, and is joined with this one's rather than
+ * taken in its place. */
 export function mergeConversations(
   local: ChatStorageV2,
   incoming: Conversation[],
@@ -102,6 +51,7 @@ export function mergeConversations(
   incomingDeleted?: DeletedConversation[],
   now = Date.now(),
   streamingId: string | null = null,
+  runs?: ReadonlyMap<string, TabRun>,
 ): ChatStorageV2 {
   const deleted = mergeTombstones(local.deleted, incomingDeleted, now);
   const deletedAt = new Map(deleted.map(({ id, at }) => [id, at]));
@@ -119,29 +69,32 @@ export function mergeConversations(
   for (const conversation of incoming) {
     if (isDeleted(conversation)) continue;
     const mine = byId.get(conversation.id);
+    const run = runs?.get(conversation.id);
+    if (mine && run && conversation.id !== streamingId && mustJoin(mine, conversation, run)) {
+      const joined = joinTabs(mine, conversation, run);
+      if (joined !== mine) {
+        byId.set(conversation.id, joined);
+        changed = true;
+      }
+      continue;
+    }
     if (
       !mine ||
       lastEdit(conversation) > lastEdit(mine) ||
       (preferIncomingOnTie && lastEdit(conversation) === lastEdit(mine))
     ) {
       if (mine && conversation.id === streamingId) {
-        const scope = conversation.scope ?? mine.scope;
-        if (
-          conversation.title === mine.title &&
-          Boolean(conversation.pinned) === Boolean(mine.pinned) &&
-          JSON.stringify(scope) === JSON.stringify(mine.scope) &&
-          JSON.stringify(conversation.labels ?? []) === JSON.stringify(mine.labels ?? [])
-        ) {
-          continue;
-        }
+        // The title, star, labels and scope as that tab changed them, not one it had from
+        // before a change made here.
+        const theirs = changedElsewhere(mine, conversation, run?.start);
+        if (theirs === null) continue;
         const { labels: _labels, ...withoutLabels } = mine;
         byId.set(conversation.id, {
           ...withoutLabels,
-          title: conversation.title,
-          scope,
-          pinned: conversation.pinned,
-          // Labels set in another tab meanwhile: kept, as the title and pin are.
-          ...(conversation.labels?.length ? { labels: conversation.labels } : {}),
+          title: theirs.title,
+          scope: theirs.scope,
+          pinned: theirs.pinned,
+          ...(theirs.labels?.length ? { labels: theirs.labels } : {}),
           editedAt: Math.max(lastEdit(mine), conversation.editedAt ?? 0),
         });
         changed = true;
@@ -149,13 +102,13 @@ export function mergeConversations(
       }
       byId.set(
         conversation.id,
-        mine ? keepOlderTurns(keepPassageText(conversation, mine), mine) : conversation,
+        mine ? filledFrom(conversation, mine) : conversation,
       );
       changed = true;
     } else if (conversation.id !== streamingId) {
       // The newer copy wins (a rename just before the tab closed), but it may be the
       // compact one: the turns and passage text it dropped are in the other.
-      let filled = keepOlderTurns(keepPassageText(mine, conversation), conversation);
+      let filled = filledFrom(mine, conversation);
       // The same edit, sent to the server by the other tab: not to be sent again. Not one
       // made in both at once, which can have the same time: this tab's is still to be sent.
       if (

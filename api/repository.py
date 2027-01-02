@@ -24,6 +24,7 @@ from qdrant_client.http.models.models import QueryResponse
 from api.corpus import changed_since, corpus_generation
 from api.documents import CHUNKER_VERSION, CarriedDetails, DocumentChunk
 from api.embeddings import EmbeddedText
+from api.provider_health import check_qdrant_reachable
 from api.qdrant_schema import (
     VectorStoreUnavailableError,
     ensure_collection,
@@ -163,6 +164,8 @@ class DocumentMetadata:
     source_last_modified: str | None = None
     # A fetched document's own refresh interval (None: the server's; 0: never).
     source_refresh_minutes: int | None = None
+    # Where its last fetch ended, after redirects (None: not recorded yet).
+    source_final_url: str | None = None
     # The watched folder that indexed it (DocumentChunk.watched_from), any point's.
     watched_from: str | None = None
     # Points from more than one ingest, or fewer than the ingest that wrote them meant
@@ -209,7 +212,7 @@ class _MetadataFold:
         # None stands for a point without one.
         self.hashes: set[str | None] = set()
         self.totals: set[int | None] = set()
-        self.source: tuple[str, str | None, str | None, int | None] | None = None
+        self.source: tuple[str, str | None, str | None, int | None, str | None] | None = None
         self.watched_from: str | None = None
 
     def add(self, payload: dict[str, Any]) -> None:
@@ -250,16 +253,18 @@ class _MetadataFold:
             etag = payload.get("source_etag")
             modified = payload.get("source_last_modified")
             minutes = payload.get("source_refresh_minutes")
+            final = payload.get("source_final_url")
             self.source = (
                 url,
                 etag if isinstance(etag, str) else None,
                 modified if isinstance(modified, str) else None,
                 minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None,
+                final if isinstance(final, str) else None,
             )
 
     def result(self) -> DocumentMetadata:
-        url, etag, modified, minutes = (
-            self.source if self.source is not None else (None, None, None, None)
+        url, etag, modified, minutes, final = (
+            self.source if self.source is not None else (None, None, None, None, None)
         )
         incomplete = self._incomplete()
         if incomplete:
@@ -281,6 +286,7 @@ class _MetadataFold:
             source_etag=etag,
             source_last_modified=modified,
             source_refresh_minutes=minutes,
+            source_final_url=final,
             watched_from=self.watched_from,
             incomplete=incomplete,
         )
@@ -385,6 +391,15 @@ class VectorRepository:
 
         recreate_if_empty_and_mismatched(self._client, settings, create_workspace=create_workspace)
         ensure_collection(self._client, settings, create_workspace=create_workspace)
+
+    def bring_back(self, settings: AppSettings) -> None:
+        """``ensure_writable`` for a rebuild somebody asked for: the one write that makes
+        a workspace's lost collection again. Asked of Qdrant, not of what this process
+        remembers from before the loss."""
+
+        forget_collection(self._client, settings)
+        self.ensure_writable(settings, create_workspace=True)
+        self.forget_listing(settings)
 
     def hybrid_search(
         self,
@@ -565,12 +580,13 @@ class VectorRepository:
 
     def stored_vectors(
         self, settings: AppSettings, point_ids: Sequence[str]
-    ) -> dict[str, tuple[list[float], models.SparseVector, str | None]]:
-        """The dense and sparse vectors and the chunking fingerprint of each of
-        ``point_ids`` that is stored, read in batches (ingestion reuses them)."""
+    ) -> Iterator[tuple[str, list[float], models.SparseVector, str | None]]:
+        """The id, dense and sparse vectors and chunking fingerprint of each of
+        ``point_ids`` that is stored (ingestion reuses them). Yielded as each page is
+        read, so the caller can keep them in a smaller form: as Python floats they take
+        ~26 KB a passage, for every passage of the document at once."""
 
         self.ensure_ready(settings)
-        found: dict[str, tuple[list[float], models.SparseVector, str | None]] = {}
         dense_name = settings.qdrant_dense_vector_name
         sparse_name = settings.qdrant_sparse_vector_name
         ids = list(point_ids)
@@ -590,12 +606,13 @@ class VectorRepository:
                 if not isinstance(dense, list) or not isinstance(sparse, models.SparseVector):
                     continue
                 fingerprint = (point.payload or {}).get(DocumentChunk.PAYLOAD_FINGERPRINT_KEY)
-                found[str(point.id)] = (
-                    [float(value) for value in dense],
+                yield (
+                    str(point.id),
+                    dense,
                     sparse,
                     fingerprint if isinstance(fingerprint, str) else None,
                 )
-        return found
+            del points  # before the next page is read, or two are held at once
 
     def chunks_for_filename(
         self,
@@ -898,6 +915,7 @@ class VectorRepository:
                 "source_etag",
                 "source_last_modified",
                 "source_refresh_minutes",
+                "source_final_url",
                 "watched_from",
             ],
         ):
@@ -949,6 +967,11 @@ class VectorRepository:
             digest if isinstance(digest, str) else None,
             url if isinstance(url, str) else None,
         )
+
+    def answers(self) -> bool:
+        """Whether Qdrant answers at all."""
+
+        return check_qdrant_reachable(self._client)
 
     def index_size(self, settings: AppSettings) -> IndexSize | None:
         """How large ``settings``' collection is, as Qdrant reports it; None when it
@@ -1037,6 +1060,20 @@ class VectorRepository:
                 points=_single_filename_filter(filename),
                 wait=True,
             )
+
+    def set_source_final_url(self, settings: AppSettings, filename: str, final_url: str) -> None:
+        """Record on every point of ``filename`` where its last fetch ended (payload
+        only). Caller holds its filename lock."""
+
+        self.ensure_ready(settings)
+        self._call(
+            settings,
+            "set_payload",
+            collection_name=settings.qdrant_collection,
+            payload={DocumentChunk.PAYLOAD_SOURCE_FINAL_URL_KEY: final_url},
+            points=_single_filename_filter(filename),
+            wait=True,
+        )
 
     def stored_tags(self, settings: AppSettings) -> set[str]:
         """Every distinct tag in the collection, as stored.

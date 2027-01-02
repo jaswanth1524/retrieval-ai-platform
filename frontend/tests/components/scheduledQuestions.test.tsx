@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiClientError } from '../../src/api/client';
 import type { ScheduleResponse } from '../../src/api/types';
+import ChatMessage, { type ChatTurn } from '../../src/components/ChatMessage';
 import ScheduledQuestions from '../../src/components/settings/ScheduledQuestions';
 
 const now = () => Date.now() / 1000;
@@ -127,5 +128,90 @@ describe('ScheduledQuestions', () => {
     await userEvent.click(screen.getByTestId('schedule-delete-confirm'));
     await waitFor(() => expect(screen.queryByTestId('scheduled-question')).not.toBeInTheDocument());
     expect(remove).toHaveBeenCalledWith('s1');
+  });
+});
+
+describe('a question brought from an answer', () => {
+  const from = { question: 'What is the notice period?', filenames: ['a.pdf', 'b.pdf'], tags: ['legal'] };
+
+  it('is in the form with the documents and tags it was asked of, and is added with them', async () => {
+    const create = vi.spyOn(api, 'createSchedule').mockResolvedValue(schedule());
+    render(<ScheduledQuestions from={from} />);
+    const box = await screen.findByTestId('schedule-question');
+    expect(box).toHaveValue(from.question);
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(screen.getByTestId('schedule-within')).toHaveTextContent('Only from: a.pdf, b.pdf, #legal');
+
+    await userEvent.click(screen.getByTestId('schedule-add'));
+    expect(create).toHaveBeenCalledWith({
+      question: from.question,
+      every_hours: 24,
+      filenames: ['a.pdf', 'b.pdf'],
+      tags: ['legal'],
+    });
+    // The next one typed is of all documents again.
+    await waitFor(() => expect(box).toHaveValue(''));
+    expect(screen.queryByTestId('schedule-within')).toBeNull();
+    await userEvent.type(box, 'Another?{Enter}');
+    expect(create).toHaveBeenLastCalledWith({ question: 'Another?', every_hours: 24 });
+  });
+
+  it('can be asked of all documents instead, and says what a schedule leaves out', async () => {
+    const create = vi.spyOn(api, 'createSchedule').mockResolvedValue(schedule());
+    const many = Array.from({ length: 8 }, (_, index) => `${index}.pdf`);
+    render(<ScheduledQuestions from={{ ...from, filenames: many, tags: [], alsoNarrowed: true }} />);
+    expect(screen.getByTestId('schedule-within')).toHaveTextContent('4.pdf, 3 more');
+    expect(screen.getByText(/page range and dates aren’t part/)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('schedule-everywhere'));
+    await userEvent.click(screen.getByTestId('schedule-add'));
+    expect(create).toHaveBeenCalledWith({ question: from.question, every_hours: 24 });
+  });
+});
+
+describe('“Ask this on a schedule” under an answer', () => {
+  const answer = (over: Partial<ChatTurn> = {}): ChatTurn => ({
+    id: 'a',
+    role: 'assistant',
+    content: 'Sixty days.',
+    sources: [],
+    timestamp: 1,
+    timings: null,
+    traceId: null,
+    ...over,
+  });
+  const show = (props: Partial<Parameters<typeof ChatMessage>[0]>, over: Partial<ChatTurn> = {}) =>
+    render(
+      <ChatMessage
+        turn={answer(over)}
+        engineerMode={false}
+        regenerateQuestion="And for contractors?"
+        onRetry={vi.fn()}
+        {...(props as object)}
+      />,
+    );
+  const button = () => screen.queryByTestId('chat-message-schedule');
+
+  it('carries the question, a follow-up as it was searched', async () => {
+    const onSchedule = vi.fn();
+    const { unmount } = show({ onSchedule });
+    await userEvent.click(button()!);
+    expect(onSchedule).toHaveBeenLastCalledWith('And for contractors?');
+    unmount();
+    show({ onSchedule }, { searchedAs: 'What is the notice period for contractors?' });
+    await userEvent.click(button()!);
+    expect(onSchedule).toHaveBeenLastCalledWith('What is the notice period for contractors?');
+  });
+
+  it('is only there where a schedule could ask the same', () => {
+    for (const props of [
+      {},
+      { onSchedule: vi.fn(), regenerateTask: { mode: 'summarize' as const, filenames: ['a.pdf'] } },
+      { onSchedule: vi.fn(), regenerateNarrowing: { chunk_ids: ['c1'] } },
+      { onSchedule: vi.fn(), regenerateQuestion: undefined },
+    ]) {
+      const { unmount } = show(props);
+      expect(button()).toBeNull();
+      unmount();
+    }
   });
 });

@@ -81,6 +81,8 @@ def cmd_status(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             "models: " + ", ".join(f"{name} {state}" for name, state in sorted(models.items())),
             file=out,
         )
+    if missing := ready.get("llm_model_missing"):
+        print(f"Ollama has no {missing}: run `ollama pull {missing}`", file=out)
     if ready.get("index_detail"):
         print(f"index: {ready['index_detail']}", file=out)
     print(f"documents: {len(listing.get('filenames', []))}", file=out)
@@ -162,6 +164,8 @@ _INIT_SETTINGS = (
     ("JOB_STORE_BACKEND", "sqlite", "Indexing jobs survive a restart."),
     ("JOB_STORE_PATH", "./data/jobs.db", None),
     ("REQUEUE_INTERRUPTED_JOBS", "true", "A re-index or URL fetch a restart cut off runs again."),
+    ("WORKSPACE_SETTINGS_PATH", "./data/workspace-settings.db", "Settings per workspace."),
+    ("GLOSSARY_PATH", "./data/glossary.db", "Each workspace's word list."),
     ("BACKUP_DIR", "./data/backups", "A backup a day (BACKUP_INTERVAL_HOURS), the last 7 kept."),
     ("AUDIT_LOG_PATH", "./data/audit.db", "Who changed what (GET /admin/audit, `docrag audit`)."),
     (
@@ -388,6 +392,8 @@ def cmd_traces(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             return 2
         written = client.export_traces(Path(args.target))
         print(f"wrote {written} bytes to {args.target}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"output": args.target, "bytes": written}), file=out)
         return 0
     if args.action == "show":
         if not args.target:
@@ -554,6 +560,8 @@ def cmd_backup(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
         destination = Path(args.output or args.target)
         written = client.download(f"/backups/{quote(args.target, safe='')}", destination)
         print(f"wrote {written} bytes to {destination}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"output": str(destination), "bytes": written}), file=out)
         return 0
     if args.action == "delete":
         deleted = client.delete_stored_backup(args.target)
@@ -669,6 +677,7 @@ def cmd_check(client: DocragClient, args: argparse.Namespace, out: TextIO) -> in
     sections = [
         ("originals_without_document", "original, no document"),
         ("documents_without_original", "document, no original"),
+        ("originals_outdated", "original older than what is indexed (upload it again)"),
         ("versions_without_document", "earlier versions, no document"),
         ("incomplete", "incomplete (re-index repairs it)"),
         ("stale", "stale (re-index recommended)"),
@@ -891,7 +900,8 @@ def cmd_imports(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
     for item in imports:
         print(
             f"{item.get('id')}  {item.get('kind'):8} {item.get('state'):10} "
-            f"queued {item.get('queued', 0)}, skipped {item.get('skipped', 0)}, "
+            f"queued {item.get('queued', 0)}, indexed {item.get('indexed', 0)}, "
+            f"skipped {item.get('skipped', 0)}, "
             f"failed {item.get('failed', 0)}  {item.get('name')}"
             + ("  (resumed)" if item.get("resumed") else ""),
             file=out,
@@ -1182,7 +1192,15 @@ def cmd_notify_test(client: DocragClient, args: argparse.Namespace, out: TextIO)
 def cmd_rebuild(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     """Index every stored original that has no document (after a lost index)."""
 
-    started = client.rebuild()
+    lost = getattr(args, "lost", None)
+    if lost:
+        # Not X-Workspace, which is refused (404) while its collection is gone; it
+        # exists again once the rebuild has started, and the progress is asked there.
+        client.use_workspace("")
+        started = client.rebuild(lost)
+        client.use_workspace(lost)
+    else:
+        started = client.rebuild()
     import_id = started.get("import_id")
     if not import_id:
         if args.json:
@@ -1211,7 +1229,8 @@ def cmd_import(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             f"{len(jobs)} documents queued, {len(report.get('skipped', []))} already "
             f"indexed, {len(rejected)} rejected, {len(deferred)} deferred (indexing queue "
             f"full; import again later), {len(report.get('missing_originals', []))} without "
-            f"an original, {report.get('feedback_imported', 0)} feedback rows",
+            f"an original, {report.get('feedback_imported', 0)} feedback rows, "
+            f"{report.get('originals_added', 0)} missing originals put back",
             file=out,
         )
         for name in rejected:

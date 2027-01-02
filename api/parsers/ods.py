@@ -87,6 +87,8 @@ def parse_ods_document(
         unseen = _hidden_columns(table) if styles is not None else set()
         left_out: set[int] = set()
         records: list[tuple[int, list[str]]] = []
+        after_blank: set[int] = set()
+        blank = False
         number = 0
         above = merges_of(table)
         # The first rows' merges across columns, as XLSX's (``headed``).
@@ -114,6 +116,7 @@ def parse_ods_document(
             filled = any(value.strip() for value in values)
             repeat = _count(row, f"{_TABLE}number-rows-repeated", 1 << 30)
             if not filled:
+                blank = True
                 number += repeat
                 continue
             for _ in range(min(repeat, _MAX_REPEATED_ROWS)):
@@ -124,6 +127,9 @@ def parse_ods_document(
                         f"ODS '{filename}' has more than {max_cells} cells "
                         "(MAX_SPREADSHEET_CELLS). Split it into smaller files."
                     )
+                if blank:
+                    after_blank.add(number)
+                    blank = False
                 records.append((number, list(values)))
                 if len(heads) <= MAX_TITLE_ROWS:
                     heads.append((number, [v for i, v in enumerate(wide) if i not in unseen]))
@@ -137,7 +143,16 @@ def parse_ods_document(
         if records:
             hidden_numbers = frozenset(i + 1 for i in unseen)
             records = headed([heads[0], *records[1:]], heads, across, hidden_numbers)
-        sections.extend(_sheet_sections(filename, page, title, records, rows_per_section))
+        sections.extend(
+            _sheet_sections(
+                filename,
+                page,
+                title,
+                records,
+                rows_per_section,
+                after_blank=frozenset(after_blank),
+            )
+        )
     warn_hidden(filename, hidden_sheets, "sheet(s)")
     warn_hidden(filename, hidden_rows, "row(s)")
     warn_hidden(filename, hidden_cells, "column(s)")

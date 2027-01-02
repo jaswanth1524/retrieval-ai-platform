@@ -28,22 +28,20 @@ from api.errors import public_error_message
 from api.extraction import (
     ExtractionField,
     ExtractionRow,
-    fields_size,
     fold_name,
-    read_row,
+    read_document,
 )
 from api.keys import KeyGrant
 from api.llm import LiteLLMGenerator
 from api.notify import notify
-from api.reranking import RerankedChunk
 from api.routes.deps import (
     QuestionSlotsDep,
     RagPipelineDep,
     SettingsDep,
     TraceOwnerDep,
     VectorRepositoryDep,
+    charge_runs,
 )
-from api.routes.questions import charge_runs
 from api.schemas import (
     CitationResponse,
     ExtractedValueResponse,
@@ -53,7 +51,6 @@ from api.schemas import (
     ExtractionStartedResponse,
 )
 from api.settings import AppSettings
-from api.summarize import SUMMARY_MAX_DOCUMENT_CHUNKS, batch_char_budget, payload_chunk
 
 router = APIRouter()
 
@@ -77,6 +74,7 @@ def _row_response(row: ExtractionRow) -> ExtractionRowResponse:
         error=row.error,
         truncated=row.truncated,
         prompt_cut=row.prompt_cut,
+        incomplete=row.incomplete,
         values=[
             ExtractedValueResponse(
                 field=value.field,
@@ -133,23 +131,11 @@ def start_extraction(
     _fields[job.id] = fields
     while len(_fields) > 4 * MAX_BATCH_JOBS:
         del _fields[next(iter(_fields))]
-    budget = batch_char_budget(settings, fields_size(fields))
 
     def read(filename: str, should_stop: Callable[[], bool]) -> ExtractionRow:
-        payloads = repository.chunks_for_filename(
-            settings, filename, None, limit=SUMMARY_MAX_DOCUMENT_CHUNKS
+        return read_document(
+            filename, fields, repository, pipeline, generator, settings, should_stop
         )
-        whole = [chunk for chunk in map(payload_chunk, payloads) if chunk is not None]
-        if not whole:
-            return ExtractionRow(filename, error="No indexed document by that name.")
-
-        def search(query: str) -> list[RerankedChunk]:
-            # Not for_generation: that adds neighbours' text (the budget counts passages)
-            # and, with decomposition, expansion or a hop on, model calls per field.
-            phase = pipeline.retrieve(query, filenames=[filename], for_generation=False)
-            return list(phase.context_chunks)
-
-        return read_row(filename, whole, budget, fields, search, generator, settings, should_stop)
 
     def failed(filename: str, exc: Exception) -> ExtractionRow:
         return ExtractionRow(filename, error=public_error_message(exc))
@@ -194,6 +180,25 @@ def _job(extraction_id: str, settings: AppSettings, owner: str | None) -> BatchJ
             status_code=404, detail="No such extraction here (or it was forgotten)."
         )
     return job
+
+
+def finished_extraction(
+    extraction_id: str, settings: AppSettings, owner: str | None
+) -> tuple[list[ExtractionField], list[str], list[ExtractionRow]]:
+    """The fields, documents and rows of an extraction that finished, to keep as a
+    register."""
+
+    job = _job(extraction_id, settings, owner)
+    if not job.finished:
+        raise HTTPException(
+            status_code=409, detail="The extraction is still running: keep it once it has ended."
+        )
+    if job.state != "done":
+        # A register reads what its extraction didn't: documents the user had stopped.
+        raise HTTPException(
+            status_code=409, detail="The extraction didn't finish: run it again to keep it."
+        )
+    return _fields[job.id], job.questions, list(job.answers)
 
 
 def _response(job: BatchJob) -> ExtractionResponse:

@@ -43,13 +43,13 @@ from api.answer_run import (
     filter_from_record,
     narrowing_record,
     served_query,
+    status_of,
     trace_status,
 )
 from api.answer_traces import TraceRecording
 from api.calculation import Calculation, TableQuery
 from api.citations import (
     SourceCitation,
-    answer_status,
     opens_with_a_refusal,
     strip_citation_markers,
 )
@@ -97,7 +97,6 @@ from api.llm import (
     was_prompt_cut,
 )
 from api.multi_hop import entity_bridge_query, model_bridge_query
-from api.parse_isolation import read_with_limit
 from api.passage_selection import (
     _select_passages,
     recency_ordered,
@@ -152,10 +151,11 @@ from api.settings import AppSettings
 from api.table_query import (
     MAX_GROUPS_ASKED,
     as_calculation,
-    calculate,
-    describe_tables,
+    calculate_over,
+    describe_over,
     is_spreadsheet,
 )
+from api.tables_kept import over_tables
 from api.tracing import (
     QueryTrace,
     TraceMode,
@@ -485,13 +485,28 @@ class PipelineCore(TraceRecording):
         )
         return condensed.text, condense_ms, condensed.text, condensed.note
 
-    def retrieval_query(self, question: str, history: Sequence[ChatMessage] | None = None) -> str:
+    def retrieval_query(
+        self,
+        question: str,
+        history: Sequence[ChatMessage] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> str:
         """The query a question is retrieved with: a follow-up rewritten into a
-        standalone one, as ``answer`` does (the eval harness scores this)."""
+        standalone one, as ``answer`` does (the eval harness scores this).
+        ``QuestionAbandoned`` once ``should_stop`` says the client has left."""
 
         settings = self._effective_settings(AnswerOverrides())
         truncated = self._truncate_history(history, settings)
-        query, _, _, _ = self._condense_query(question.strip(), truncated, settings)
+        slot: GenerationSlot | None = None
+        try:
+            if self._will_condense(question.strip(), truncated, settings):
+                slot = drain(wait_for_model(settings, should_stop))
+            query, _, _, _ = self._condense_query(question.strip(), truncated, settings)
+        finally:
+            if slot is not None:
+                slot.release()
+        if should_stop is not None and should_stop():
+            raise QuestionAbandoned
         return query
 
     def _scoped_status(self, status: str, run: AnswerRun, settings: AppSettings) -> str:
@@ -1223,7 +1238,7 @@ class PipelineCore(TraceRecording):
             phases.append(in_workspace(phase, name, prefixed=name != first))
         merged, strong = best_across_workspaces(phases, int(effective_settings.rerank_top_k))
         narrow = options.get("narrow")
-        if strong and not (narrow is not None and narrow.chunk_ids):
+        if not (narrow is not None and narrow.chunk_ids):
             # Merged by score alone, an archived document came back ahead of the one that
             # replaced it: each workspace's own order, applied again to the whole.
             ordering = without_recency_for_the_past(
@@ -1733,8 +1748,7 @@ class PipelineCore(TraceRecording):
                 if effective_settings.insufficient_context_second_hop
                 and selected
                 and not (run.narrow is not None and run.narrow.chunk_ids)
-                and answer_status(grounded.answer, len(grounded.sources), len(selected))
-                == "insufficient_context"
+                and status_of(grounded.answer, grounded.sources, selected) == "insufficient_context"
                 else None
             )
             if hop_query is not None:
@@ -1765,9 +1779,7 @@ class PipelineCore(TraceRecording):
                             history=hop_fitted.history or None,
                             weak_matches=hop_phase.below_min_score,
                         )
-                        hop_status = answer_status(
-                            hop.answer, len(hop.sources), len(hop_fitted.context_chunks)
-                        )
+                        hop_status = status_of(hop.answer, hop.sources, hop_fitted.context_chunks)
                         logger.info("Second hop for an uncovered question: %s", hop_status)
                         if hop_status == "answered":
                             phase, fitted, selected, grounded = (
@@ -1781,9 +1793,12 @@ class PipelineCore(TraceRecording):
                                 time.monotonic() - hop_start
                             ) * 1000 - hop.citation_retry_ms
                             truncated = stopped_at_token_limit()
-                except GenerationError as exc:
-                    # Best effort: the first answer is finished, and stands.
-                    logger.warning("Second hop failed; the first answer is kept: %s", exc)
+                except QuestionAbandoned:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    # Best effort: the first answer is finished, and stands, whether the
+                    # model failed or the search did.
+                    logger.warning("Second hop failed; the first answer is kept: %r", exc)
                     note_degraded()
                 # _fit_prompt recorded the hop's passages on the run: the trace (and an
                 # error's) describes the answer returned.
@@ -1810,7 +1825,7 @@ class PipelineCore(TraceRecording):
         cost_usd = answer_cost_usd(effective_settings, usage)
         try:
             status = self._scoped_status(
-                answer_status(grounded.answer, len(grounded.sources), len(selected)),
+                status_of(grounded.answer, grounded.sources, selected),
                 run,
                 effective_settings,
             )
@@ -1991,7 +2006,7 @@ class PipelineCore(TraceRecording):
             if content is None:
                 return
             yield {"type": "stage", "stage": "calculating"}
-            sheets = read_with_limit(describe_tables, chunk.filename, content, settings)
+            sheets = over_tables(describe_over, chunk.filename, content, settings)
             slot = yield from wait_for_model(settings, should_stop)
             try:
                 query = plan_calculation(
@@ -2001,15 +2016,20 @@ class PipelineCore(TraceRecording):
                 slot.release()
             if query is None:
                 return
-            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
-            result = read_with_limit(work_out, chunk.filename, content, settings)
+            work_out = partial(calculate_over, query, max_groups=MAX_GROUPS_ASKED)
+            result = over_tables(work_out, chunk.filename, content, settings)
         except QuestionAbandoned:
             raise
-        except GenerationError:
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, (DocumentError, OSError)) and not isinstance(
+                exc, (ConnectionError, TimeoutError)
+            ):
+                # The file itself: the same the next time.
+                logger.info("No calculation for this question: %s", exc)
+                return
+            # The model or the vector store: it may be back for the next question.
+            logger.warning("The calculation failed; the question is answered without: %r", exc)
             note_degraded()
-            return
-        except (DocumentError, OSError) as exc:
-            logger.info("No calculation for this question: %s", exc)
             return
         # Nothing matched: a condition the sheet doesn't have, not a total of zero.
         if result.rows_used == 0:
@@ -2042,12 +2062,21 @@ class PipelineCore(TraceRecording):
             content = self._original_now(None, filename)
             if content is None:
                 return None
-            work_out = partial(calculate, query, max_groups=MAX_GROUPS_ASKED)
-            result = read_with_limit(work_out, filename, content, self._settings)
+            work_out = partial(calculate_over, query, max_groups=MAX_GROUPS_ASKED)
+            result = over_tables(work_out, filename, content, self._settings)
         except (DocumentError, OSError) as exc:
             logger.info("The calculation can't be repeated: %s", exc)
             return None
         return as_calculation(result)
+
+    def _prompt_question(self, question: str, condensed: str | None) -> str:
+        """The question as the answering prompt puts it: with a follow-up's rewrite and
+        the word list's note."""
+
+        prompt_question = _with_interpretation(question.strip(), condensed)
+        if note := self._word_list_note(question, condensed):
+            prompt_question = f"{prompt_question}\n{note}"
+        return prompt_question
 
     def _fit_prompt(
         self, run: AnswerRun, settings: AppSettings, phase: RetrievalPhase
@@ -2055,9 +2084,7 @@ class PipelineCore(TraceRecording):
         """The question as the answering prompt puts it, and what of the passages and
         history fits the window."""
 
-        prompt_question = _with_interpretation(run.question.strip(), run.condensed_question)
-        if note := self._word_list_note(run.question, run.condensed_question):
-            prompt_question = f"{prompt_question}\n{note}"
+        prompt_question = self._prompt_question(run.question, run.condensed_question)
         fitted = fit_prompt_to_context_window(
             prompt_question,
             _calculated(phase.context_chunks[: int(settings.max_context_chunks)], run.calculation),

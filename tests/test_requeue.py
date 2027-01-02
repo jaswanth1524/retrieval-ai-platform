@@ -11,13 +11,13 @@ from qdrant_client import QdrantClient
 from api.chunking import HeuristicTokenCounter
 from api.jobs import SqliteIngestJobStore
 from api.schemas import DocumentJobAcceptedResponse
+from api.startup import recovery, targets
 from tests.routes_http.support import FakeEmbeddingProvider, make_settings
 
 
 def test_an_interrupted_reindex_is_started_again_and_an_upload_is_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import api.main as main
 
     path = str(tmp_path / "jobs.db")
     before = SqliteIngestJobStore(path, max_retained=10)
@@ -37,14 +37,17 @@ def test_an_interrupted_reindex_is_started_again_and_an_upload_is_not(
         asked.append(filename)
         return DocumentJobAcceptedResponse(job_id="new-job", filename=filename, state="queued")
 
-    monkeypatch.setattr(main, "get_ingest_job_store", lambda: restarted)
-    monkeypatch.setattr(main, "reindex_from_original", reindex_from_original)
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(recovery, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(targets, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(recovery, "reindex_from_original", reindex_from_original)
+    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(recovery, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
     caplog.set_level("INFO", logger="api.audit")
 
-    started = main.requeue_interrupted_jobs(make_settings(job_store_backend="sqlite"))
+    started = recovery.requeue_interrupted_jobs(make_settings(job_store_backend="sqlite"))
 
     assert started == ["new-job"]
     assert asked == ["guide.txt"]
@@ -58,8 +61,6 @@ def test_an_interrupted_fetch_asks_for_the_name_without_its_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A fetched name can't carry folders: with them, a long one was refused (pass 46)."""
-
-    import api.main as main
 
     path = str(tmp_path / "jobs.db")
     before = SqliteIngestJobStore(path, max_retained=10)
@@ -75,13 +76,16 @@ def test_an_interrupted_fetch_asks_for_the_name_without_its_folders(
     def enqueue_refetched(job: Any, *args: Any) -> DocumentJobAcceptedResponse:
         return DocumentJobAcceptedResponse(job_id="new", filename=job.filename, state="queued")
 
-    monkeypatch.setattr(main, "get_ingest_job_store", lambda: restarted)
-    monkeypatch.setattr(main, "fetch_document", fetch_document)
-    monkeypatch.setattr(main, "enqueue_refetched", enqueue_refetched)
-    monkeypatch.setattr(main, "get_qdrant_client", lambda: QdrantClient(":memory:"))
-    monkeypatch.setattr(main, "get_token_counter", lambda: HeuristicTokenCounter())
-    monkeypatch.setattr(main, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(recovery, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(targets, "get_ingest_job_store", lambda: restarted)
+    monkeypatch.setattr(recovery, "fetch_document", fetch_document)
+    monkeypatch.setattr(recovery, "enqueue_refetched", enqueue_refetched)
+    monkeypatch.setattr(recovery, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(targets, "get_qdrant_client", lambda: QdrantClient(":memory:"))
+    monkeypatch.setattr(recovery, "get_token_counter", lambda: HeuristicTokenCounter())
+    monkeypatch.setattr(recovery, "get_embedding_provider", lambda: FakeEmbeddingProvider())
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: FakeEmbeddingProvider())
 
     settings = make_settings(job_store_backend="sqlite", url_ingest_enabled=True)
-    assert main.requeue_interrupted_jobs(settings) == ["new"]
+    assert recovery.requeue_interrupted_jobs(settings) == ["new"]
     assert asked == ["page.html"]

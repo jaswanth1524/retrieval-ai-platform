@@ -26,7 +26,7 @@ from api.feedback import FeedbackStore
 from api.generation import LiteLLMGenerator
 from api.glossary import GlossaryStore, forget_glossary_stores, glossary_store
 from api.jobs import IngestBacklog, IngestJobStore, JobStore, SqliteIngestJobStore
-from api.keys import KeyGrant, clear_key_file_cache, key_ring, shared_key_hashes
+from api.keys import KeyGrant, KeyRing, clear_key_file_cache, key_ring, shared_key_hashes
 from api.metrics import auth_failures_total
 from api.pipeline import IngestService, RagPipeline
 from api.provider_health import (
@@ -37,6 +37,7 @@ from api.provider_health import (
 from api.qdrant_schema import clear_readiness_cache, make_qdrant_client
 from api.query_log import CompositeTraceSink, QueryLogSink, QueryLogStore
 from api.raw_documents import RawDocumentStore
+from api.registers import RegisterStore
 from api.repository import (
     VectorRepository,
     clear_hybrid_fallback_cache,
@@ -46,7 +47,9 @@ from api.reranking import LocalCrossEncoderReranker, RerankingError
 from api.scheduled_questions import ScheduleStore
 from api.settings import AppSettings
 from api.shares import ShareStore
+from api.sqlite_store import open_or_set_aside
 from api.summarize import DocumentSummarizer
+from api.tables_kept import forget_tables
 from api.trace_archive import TraceArchive
 from api.tracing import TraceSink, TraceStore
 from api.url_refresh_state import (
@@ -277,17 +280,29 @@ def key_grant(settings: AppSettings, supplied: bytes | None) -> KeyGrant | None:
         return known[2]
     full = api_key_matches(settings, supplied)
     read = _same_key(supplied, settings.api_read_key.get_secret_value())
-    named = key_ring(
-        settings.api_keys_file,
-        shared_key_hashes(
-            settings.api_key.get_secret_value(), settings.api_read_key.get_secret_value()
-        ),
-    ).match(supplied)
+    named = _key_ring(settings).match(supplied)
     if full:
         return FULL_KEY_GRANT
     if read:
         return READ_KEY_GRANT
     return named
+
+
+def _key_ring(settings: AppSettings) -> KeyRing:
+    return key_ring(
+        settings.api_keys_file,
+        shared_key_hashes(
+            settings.api_key.get_secret_value(), settings.api_read_key.get_secret_value()
+        ),
+    )
+
+
+def person_grant(settings: AppSettings, user: str) -> KeyGrant | None:
+    """What the person the proxy signed in may do: their ``[[user]]`` table of
+    API_KEYS_FILE, or TRUSTED_HEADER_LEVEL everywhere when it lists nobody. None: not let
+    in."""
+
+    return _key_ring(settings).person(user, settings.trusted_header_level)
 
 
 def metrics_key_matches(settings: AppSettings, supplied: bytes | None) -> bool:
@@ -413,11 +428,15 @@ def check_workspace_access(grant: KeyGrant, name: str) -> None:
         auth_failures_total.labels(reason="workspace").inc()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This API key can't use the workspace '{name or 'default'}'.",
+            detail=f"{'You' if grant.name.startswith('user:') else 'This API key'} can't use "
+            f"the workspace '{name or 'default'}'.",
         )
 
 
 ALL_WORKSPACES_ERROR = "This needs an API key that may use every workspace."
+NOT_LISTED_ERROR = (
+    "You are signed in, but not on this server's list of people. Ask whoever runs it to add you."
+)
 READ_ONLY_KEY_ERROR = "This API key is read-only; changing documents needs the full API key."
 
 
@@ -515,7 +534,11 @@ def get_trace_store() -> TraceStore:
 
     settings = get_app_settings()
     archive = (
-        TraceArchive(settings.trace_store_path, int(settings.trace_store_max_rows))
+        open_or_set_aside(
+            "TRACE_STORE_PATH",
+            settings.trace_store_path,
+            lambda: TraceArchive(settings.trace_store_path, int(settings.trace_store_max_rows)),
+        )
         if settings.trace_enabled and settings.trace_store_path
         else None
     )
@@ -774,6 +797,19 @@ def get_schedule_store(
     )
 
 
+@_BuiltOncePerKey
+def _register_store(path: str) -> RegisterStore:
+    return RegisterStore(path)
+
+
+def get_register_store(
+    settings: Annotated[AppSettings, Depends(get_app_settings)],
+) -> RegisterStore | None:
+    """The registers (REGISTER_STORE_PATH), or None when they are off."""
+
+    return _register_store(settings.register_store_path) if settings.register_store_path else None
+
+
 @_BuiltOnce
 def get_audit_log() -> AuditLog | None:
     """The optional audit store (AUDIT_LOG_PATH), or None when it is off."""
@@ -791,10 +827,14 @@ def get_query_log_store() -> QueryLogStore | None:
     settings = get_app_settings()
     if not settings.query_log_enabled:
         return None
-    return QueryLogStore(
+    return open_or_set_aside(
+        "QUERY_LOG_PATH",
         settings.query_log_path,
-        int(settings.query_log_max_rows),
-        max_age_days=int(settings.query_log_retention_days),
+        lambda: QueryLogStore(
+            settings.query_log_path,
+            int(settings.query_log_max_rows),
+            max_age_days=int(settings.query_log_retention_days),
+        ),
     )
 
 
@@ -877,6 +917,7 @@ def clear_dependency_caches() -> None:
     clear_key_file_cache()
     _share_store.cache_clear()
     _schedule_store.cache_clear()
+    _register_store.cache_clear()
     get_audit_log.cache_clear()
     get_app_settings.cache_clear()
     get_qdrant_client.cache_clear()
@@ -897,6 +938,7 @@ def clear_dependency_caches() -> None:
     _question_slots_for.cache_clear()
     get_workspace_settings_store.cache_clear()
     forget_glossary_stores()
+    forget_tables()
     clear_readiness_cache()
     clear_ollama_reachability_cache()
     clear_hybrid_fallback_cache()

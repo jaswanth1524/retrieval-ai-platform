@@ -239,6 +239,13 @@ _RECORDED_LATER = frozenset(
         "citation_retry_mode",
         "llm_max_tokens",
         "query_expansion_count",
+        "multi_hop_retrieval",
+        "query_decomposition_enabled",
+        "query_decomposition_max_parts",
+        "insufficient_context_second_hop",
+        "spreadsheet_calculations",
+        "rerank_max_passage_chars",
+        "rerank_passage_window",
     }
 )
 # A score that moved less than this is the same (int8 scores shift with batching).

@@ -86,6 +86,11 @@ class ImportOutcome:
     feedback_skipped: int = 0
     # Earlier versions of restored documents put back (a backup taken with them).
     versions_restored: int = 0
+    # Originals put back for documents already indexed here without one.
+    originals_added: int = 0
+    # The workspace's own settings and word list as the manifest has them (unchecked).
+    workspace_settings: object = None
+    glossary: object = None
 
 
 # (filename, bytes, uploaded_at, tags, source, watched_from) -> the queued job.
@@ -96,6 +101,9 @@ Enqueue = Callable[
 
 # (filename, version id, bytes) -> whether the version was kept: RawDocumentStore.add_version.
 KeepVersion = Callable[[str, str, bytes], bool]
+# (filename, reads the backup's original) -> whether it was stored: for a document already
+# indexed here whose original isn't kept.
+AddOriginal = Callable[[str, Callable[[], bytes | None]], bool]
 # A manifest listing more versions of one document than this is not one we wrote.
 _VERSIONS_PER_DOCUMENT_MAX = 100
 _VERSION_ID_RE = re.compile(r"\d{1,20}")
@@ -147,6 +155,7 @@ def restore_backup(
     feedback_store: FeedbackStore | None,
     workspace: str = "",
     keep_version: KeepVersion | None = None,
+    add_original: AddOriginal | None = None,
     stored: bool = False,
     stop: Callable[[], bool] | None = None,
     max_members: int | None = None,
@@ -170,6 +179,9 @@ def restore_backup(
         members = {info.filename: info for info in infos}
         manifest = _manifest(archive, members, stored=stored, members_cap=cap)
         outcome = ImportOutcome()
+        if only is None:
+            outcome.workspace_settings = manifest.get("workspace_settings")
+            outcome.glossary = manifest.get("glossary")
         stopped = False
         if only is not None:
             listed = {
@@ -199,6 +211,7 @@ def restore_backup(
                 has_room=has_room,
                 enqueue=enqueue,
                 keep_version=keep_version,
+                add_original=add_original,
             )
         if (
             not stopped
@@ -258,6 +271,7 @@ def _restore_document(
     has_room: Callable[[int], bool],
     enqueue: Enqueue,
     keep_version: KeepVersion | None = None,
+    add_original: AddOriginal | None = None,
 ) -> None:
     if not isinstance(document, dict) or not isinstance(document.get("filename"), str):
         return
@@ -270,12 +284,25 @@ def _restore_document(
     if filename != raw_name:
         outcome.rejected.append(raw_name)
         return
+    info = members.get(f"originals/{filename}")
+    has_original = document.get("original") == f"originals/{filename}"
     if filename in existing_filenames:
         # Never overwrite: restoring into a live instance keeps what's there.
         outcome.skipped.append(filename)
+        if add_original is not None and has_original and info is not None:
+            _add_original(
+                archive,
+                members,
+                info,
+                document,
+                filename,
+                outcome,
+                max_original_bytes,
+                add_original,
+                keep_version,
+            )
         return
-    info = members.get(f"originals/{filename}")
-    if document.get("original") != f"originals/{filename}" or info is None:
+    if not has_original or info is None:
         outcome.missing_originals.append(filename)
         return
     raw_tags = document.get("tags")
@@ -330,6 +357,40 @@ def _restore_document(
         outcome.rejected.append(filename)
 
 
+def _add_original(
+    archive: zipfile.ZipFile,
+    members: dict[str, zipfile.ZipInfo],
+    info: zipfile.ZipInfo,
+    document: dict[str, Any],
+    filename: str,
+    outcome: ImportOutcome,
+    max_bytes: int,
+    add_original: AddOriginal,
+    keep_version: KeepVersion | None,
+) -> None:
+    """The original (and versions) of a document indexed here without one: an earlier
+    restore that couldn't store it (originals off, a full disk) was never made good, since
+    the document counted as restored."""
+
+    def read() -> bytes | None:
+        try:
+            return _read_capped(archive, info, max_bytes)
+        except _UnreadableMemberError:
+            return None
+
+    try:
+        added = add_original(filename, read)
+    except OSError:
+        logger.warning("Could not put back the original of %s.", filename, exc_info=True)
+        outcome.deferred.append(filename)
+        return
+    if not added:
+        return
+    outcome.originals_added += 1
+    if keep_version is not None:
+        _restore_versions(archive, members, document, filename, outcome, max_bytes, keep_version)
+
+
 def _restore_versions(
     archive: zipfile.ZipFile,
     members: dict[str, zipfile.ZipInfo],
@@ -380,6 +441,7 @@ def _source(document: dict[str, Any]) -> DocumentSource | None:
     url = text("source_url")
     if url is None or not url.lower().startswith(("http://", "https://")):
         return None
+    final = text("source_final_url")
     minutes = document.get("source_refresh_minutes")
     return DocumentSource(
         url,
@@ -390,6 +452,7 @@ def _source(document: dict[str, Any]) -> DocumentSource | None:
         and not isinstance(minutes, bool)
         and 0 <= minutes <= MAX_REFRESH_MINUTES
         else None,
+        final_url=final if final and final.lower().startswith(("http://", "https://")) else None,
     )
 
 

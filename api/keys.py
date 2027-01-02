@@ -14,6 +14,14 @@ API_READ_KEY keep working next to it (named "full" and "read", every workspace).
 
 Not user accounts: no passwords, sessions or sign-in — a key is still a shared secret,
 now with a name and a list of workspaces.
+
+With sign-in through a proxy (TRUSTED_HEADER_USER), a ``[[user]]`` table says what one
+person may do; once there is one, only the people listed are let in::
+
+    [[user]]
+    name = "alice@example.com"  # exactly as the proxy sends it; "*": everyone else
+    level = "read"
+    workspaces = ["legal"]
 """
 
 from __future__ import annotations
@@ -26,8 +34,8 @@ import secrets
 import threading
 import time
 import tomllib
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Literal
 
@@ -41,9 +49,15 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _KEY_FIELDS = frozenset(
     {"name", "sha256", "level", "workspaces", "expires", "disabled", "rate_per_minute"}
 )
+_USER_FIELDS = _KEY_FIELDS - {"sha256"}
+# The user table that stands for everyone not listed by name.
+EVERYONE_ELSE = "*"
+MAX_USER_NAME = 200
 _MAX_HASHES = 4
 # Keys one file may name: each request compares against every one of them.
 MAX_KEYS = 500
+# People one file may name (looked up, not compared one by one).
+MAX_USERS = 10_000
 
 
 class KeyFileError(ValueError):
@@ -79,6 +93,21 @@ class KeyGrant:
 @dataclass(frozen=True, slots=True)
 class KeyRing:
     entries: tuple[tuple[bytes, KeyGrant], ...] = ()
+    # The [[user]] tables by name, None for one that is disabled. None instead of a
+    # mapping: the file can't be read, so who may do what isn't known.
+    users: Mapping[str, KeyGrant | None] | None = field(default_factory=dict)
+
+    def person(self, name: str, level: KeyLevel) -> KeyGrant | None:
+        """What the signed-in ``name`` may do, None for nothing: their own table, else
+        the one for everyone else; with no people listed, ``level`` everywhere."""
+
+        actor = f"user:{name}"
+        if self.users is None:
+            return None
+        if not self.users:
+            return KeyGrant(actor, level)
+        grant = self.users.get(name, self.users.get(EVERYONE_ELSE))
+        return None if grant is None or grant.expired else replace(grant, name=actor)
 
     def match(self, supplied: bytes) -> KeyGrant | None:
         """The grant whose key ``supplied`` is. Every entry is compared, in constant
@@ -144,9 +173,11 @@ def parse_key_file(
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise KeyFileError(f"API_KEYS_FILE is not valid TOML: {exc}") from exc
-    unknown = set(data) - {"key"}
+    unknown = set(data) - {"key", "user"}
     if unknown:
-        raise KeyFileError(f"API_KEYS_FILE: unknown table(s) {sorted(unknown)}; use [[key]].")
+        raise KeyFileError(
+            f"API_KEYS_FILE: unknown table(s) {sorted(unknown)}; use [[key]] and [[user]]."
+        )
     tables = data.get("key", [])
     if not isinstance(tables, list):
         raise KeyFileError("API_KEYS_FILE: write each key as a [[key]] table.")
@@ -186,33 +217,74 @@ def parse_key_file(
                 raise KeyFileError(f"{where} ({name}): the same key is listed twice.")
             hashes.add(digest)
             digests.append(digest)
-        level = table.get("level", "full")
-        if level not in ("full", "read"):
-            raise KeyFileError(f'{where} ({name}): level must be "full" or "read".')
-        spaces = table.get("workspaces", [ALL_WORKSPACES])
-        if (
-            not isinstance(spaces, list)
-            or not spaces
-            or not all(isinstance(space, str) and space for space in spaces)
-        ):
-            raise KeyFileError(f'{where} ({name}): workspaces must be a list of names, or ["*"].')
-        workspaces = None if ALL_WORKSPACES in spaces else frozenset(spaces)
-        disabled = table.get("disabled", False)
-        if not isinstance(disabled, bool):
-            raise KeyFileError(f"{where} ({name}): disabled must be true or false.")
-        rate = table.get("rate_per_minute")
-        if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int) or rate < 1):
-            raise KeyFileError(f"{where} ({name}): rate_per_minute must be a whole number >= 1.")
-        grant = KeyGrant(
-            name,
-            level,
-            workspaces,
-            expires_at=_expiry(table.get("expires"), f"{where} ({name})"),
-            rate_per_minute=rate,
-        )
-        if not disabled:
+        grant = _granted(table, name, f"{where} ({name})", level="full")
+        if grant is not None:
             entries.extend((bytes.fromhex(digest), grant) for digest in digests)
-    return KeyRing(tuple(entries))
+    return KeyRing(tuple(entries), _people(data.get("user", [])))
+
+
+def _granted(
+    table: Mapping[str, object], name: str, where: str, *, level: KeyLevel
+) -> KeyGrant | None:
+    """What a table grants ``name`` (``level`` when it names none); None when disabled."""
+
+    given = table.get("level", level)
+    if given != "full" and given != "read":
+        raise KeyFileError(f'{where}: level must be "full" or "read".')
+    spaces = table.get("workspaces", [ALL_WORKSPACES])
+    if (
+        not isinstance(spaces, list)
+        or not spaces
+        or not all(isinstance(space, str) and space for space in spaces)
+    ):
+        raise KeyFileError(f'{where}: workspaces must be a list of names, or ["*"].')
+    disabled = table.get("disabled", False)
+    if not isinstance(disabled, bool):
+        raise KeyFileError(f"{where}: disabled must be true or false.")
+    rate = table.get("rate_per_minute")
+    if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int) or rate < 1):
+        raise KeyFileError(f"{where}: rate_per_minute must be a whole number >= 1.")
+    grant = KeyGrant(
+        name,
+        "full" if given == "full" else "read",
+        None if ALL_WORKSPACES in spaces else frozenset(spaces),
+        expires_at=_expiry(table.get("expires"), where),
+        rate_per_minute=rate,
+    )
+    return None if disabled else grant
+
+
+def _people(tables: object) -> dict[str, KeyGrant | None]:
+    """The ``[[user]]`` tables by name. One without a level may read: a person added in
+    a hurry isn't given the corpus to change."""
+
+    if not isinstance(tables, list):
+        raise KeyFileError("API_KEYS_FILE: write each person as a [[user]] table.")
+    if len(tables) > MAX_USERS:
+        raise KeyFileError(f"API_KEYS_FILE names more than {MAX_USERS} people.")
+    people: dict[str, KeyGrant | None] = {}
+    for index, table in enumerate(tables, start=1):
+        where = f"API_KEYS_FILE user {index}"
+        if not isinstance(table, dict):
+            raise KeyFileError(f"{where}: not a table.")
+        extra = set(table) - _USER_FIELDS
+        if extra:
+            raise KeyFileError(f"{where}: unknown field(s) {sorted(extra)}.")
+        name = table.get("name")
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= MAX_USER_NAME
+            or name != name.strip()
+            or not name.isprintable()
+        ):
+            raise KeyFileError(
+                f"{where}: name must be the name the proxy sends (up to {MAX_USER_NAME} "
+                'characters), or "*" for everyone else.'
+            )
+        if name in people:
+            raise KeyFileError(f"{where}: '{name}' is listed twice.")
+        people[name] = _granted(table, name, f"{where} ({name})", level="read")
+    return people
 
 
 _Stamp = tuple[int, int, int, int, tuple[str, ...]]
@@ -252,16 +324,24 @@ class _KeyFile:
             return self._failed(path, stamp, str(exc))
         with self._lock:
             if self._path == path and self._stamp is not None:
-                logger.info("API_KEYS_FILE changed: %d key(s).", len(ring.entries))
+                logger.info(
+                    "API_KEYS_FILE changed: %d key(s), %d person(s).",
+                    len(ring.entries),
+                    len(ring.users or {}),
+                )
             self._path, self._stamp, self._ring, self._error = path, stamp, ring, None
         return ring
 
     def _failed(self, path: str, stamp: _Stamp | None, error: str) -> KeyRing:
         with self._lock:
             if (path, stamp, error) != (self._path, self._stamp, self._error):
-                logger.error("%s No key from it is accepted until it is fixed.", error)
-            self._path, self._stamp, self._ring, self._error = path, stamp, KeyRing(), error
-        return KeyRing()
+                logger.error(
+                    "%s No key from it, nor anyone signed in, is accepted until it is fixed.",
+                    error,
+                )
+            unknown = KeyRing(users=None)
+            self._path, self._stamp, self._ring, self._error = path, stamp, unknown, error
+        return unknown
 
     def error(self, path: str, shared_hashes: tuple[str, ...] = ()) -> str | None:
         self.ring(path, RESERVED_NAMES, shared_hashes)

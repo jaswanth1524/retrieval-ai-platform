@@ -12,8 +12,9 @@ import pytest
 
 from api.dependencies import get_ollama_reachability_checker
 from api.logging_config import JsonFormatter
-from api.main import warm_models
 from api.model_health import ModelHealth, ModelState
+from api.startup import warmup
+from api.startup.warmup import warm_models
 from tests.routes_http.support import (
     ApiTestContext,
     FakeReranker,
@@ -90,7 +91,7 @@ def test_warm_models_counts_a_model_that_cannot_be_built_as_failed(
     def broken() -> FakeReranker:
         raise ValueError("no such model")
 
-    monkeypatch.setattr("api.main.get_reranker", broken)
+    monkeypatch.setattr(warmup, "get_reranker", broken)
 
     states = warm_models(make_settings(), frozenset({"reranker"}))
 

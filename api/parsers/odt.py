@@ -15,6 +15,7 @@ from api.parsers.common import (
     DocumentSection,
     EmptyDocumentError,
     StoredCell,
+    as_one_item,
     cap_section,
     check_zip_expanded_size,
     infer_section,
@@ -24,6 +25,7 @@ from api.parsers.common import (
     refuse_zip_xml_dtd,
     render_row,
     split_merged_header,
+    table_text,
     tables_wanted,
 )
 
@@ -123,9 +125,9 @@ def read_odf(archive: ZipFile) -> tuple[ElementTree.Element, ElementTree.Element
     """An OpenDocument's content.xml, and its styles.xml when it has one (where the
     named styles a hidden paragraph can use are)."""
 
-    root = ElementTree.fromstring(archive.read("content.xml"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+    root = ElementTree.fromstring(archive.read("content.xml"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
     try:
-        styles = ElementTree.fromstring(archive.read("styles.xml"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+        styles = ElementTree.fromstring(archive.read("styles.xml"))  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
     except KeyError:
         styles = None
     return root, styles
@@ -215,19 +217,20 @@ def parse_odt_document(
     buffer: list[str] = []
 
     def flush() -> None:
-        text = "\n\n".join(buffer).strip()
+        text = "\n\n".join(block for block in buffer if block).strip()
         if text:
             sections.append(
                 DocumentSection(
                     filename=filename,
                     page=1,
-                    section=label if label is not None else infer_section(text),
+                    section=label if label is not None else infer_section(text.removeprefix("| ")),
                     text=text,
                     boundary="semantic",
+                    whole_rows=True,
                 )
             )
 
-    def visit(element: ElementTree.Element, depth: int = 0) -> None:
+    def visit(element: ElementTree.Element, depth: int = 0, listed: bool = False) -> None:
         nonlocal label, buffer, skipped
         if depth > _MAX_DEPTH:
             text = normalize_text(" ".join(element.itertext()))
@@ -250,9 +253,9 @@ def parse_odt_document(
             elif child.tag == f"{_TEXT}p":
                 paragraph = normalize_text(_inline_text(child, styles=styles))
                 if paragraph:
-                    buffer.append(paragraph)
+                    buffer.append(as_one_item(paragraph) if listed else paragraph)
             elif child.tag == f"{_TABLE}table":
-                buffer.extend(_table_rows(child, styles))
+                buffer.append(_table_text(child, styles))
             elif child.tag in _PAGE_ANCHORED:
                 # Its paragraphs only: a picture's title is no text of the document.
                 boxed = "\n".join(
@@ -262,7 +265,7 @@ def parse_odt_document(
                 if boxed:
                     buffer.append(boxed)
             elif child.tag in _BLOCK_CONTAINERS:
-                visit(child, depth + 1)
+                visit(child, depth + 1, listed or child.tag == f"{_TEXT}list")
 
     visit(body)
     flush()
@@ -459,7 +462,7 @@ def merged_across(row: ElementTree.Element) -> list[tuple[int, int]]:
     return spans
 
 
-def _table_rows(table: ElementTree.Element, styles: HiddenStyles | None = None) -> list[str]:
+def _table_text(table: ElementTree.Element, styles: HiddenStyles | None = None) -> str:
     rows: list[list[str]] = []
     spans: list[list[tuple[int, int]]] = []
     above = merges_of(table)
@@ -469,7 +472,7 @@ def _table_rows(table: ElementTree.Element, styles: HiddenStyles | None = None) 
             rows.append(cells)
             spans.append(merged_across(row))
     if len(rows) < 2:
-        return [" | ".join(cell for cell in row if cell) for row in rows]
+        return table_text([], (" | ".join(cell for cell in row if cell) for row in rows))
     # Trailing cells are dropped (``row_cells``), so a merge may end past the text.
     titles, header, body = split_merged_header(rows, spans)
-    return [*titles, *(line for line in (render_row(header, row) for row in body) if line)]
+    return table_text(titles, (render_row(header, row) for row in body))

@@ -1,8 +1,18 @@
 # Prometheus alert rules for DocRAG. Load with `rule_files: [alerts.yml]`; the scrape
-# job must send X-API-Key when API_KEY is set (GET /metrics needs the full key).
+# job must send X-API-Key when API_KEY is set: METRICS_KEY, or a full key.
 groups:
   - name: docrag
     rules:
+      # The other rules read DocRAG's own metrics, so they fall silent when it is down.
+      # `docrag` is the scrape job's name (docs/operations.md): change it here if yours differs.
+      - alert: DocragDown
+        expr: up{job="docrag"} == 0 or absent(up{job="docrag"})
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "DocRAG can't be reached"
+          description: "Prometheus has had no answer from GET /metrics for 5 minutes: the server is down, or refuses the scraper's key."
+
       - alert: DocragBackupFailing
         expr: docrag_backup_last_ok == 0
         for: 2h

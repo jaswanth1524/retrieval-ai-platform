@@ -1,6 +1,8 @@
 import { lazy, Suspense } from 'react';
 import type { ComponentProps } from 'react';
 import type BatchDialogComponent from '../BatchDialog';
+import type ExtractionDialogComponent from '../corpus/ExtractionDialog';
+import type RegistersDialogComponent from '../corpus/RegistersDialog';
 import LazyChunkBoundary from '../LazyChunkBoundary';
 import Presence from '../Presence';
 import type VerifyDialogComponent from '../VerifyDialog';
@@ -25,6 +27,8 @@ const SharedView = lazy(() => import('../SharedView'));
 // Opened from the palette or a selection only: not in the first paint's bundle.
 const BatchDialog = lazy(() => import('../BatchDialog'));
 const VerifyDialog = lazy(() => import('../VerifyDialog'));
+const ExtractionDialog = lazy(() => import('../corpus/ExtractionDialog'));
+const RegistersDialog = lazy(() => import('../corpus/RegistersDialog'));
 
 type PropsOf<T extends (props: never) => unknown> = Parameters<T>[0];
 type Shown<P> = P | null | false | undefined;
@@ -38,6 +42,8 @@ export interface AppDialogsProps {
   palette: Shown<ComponentProps<typeof CommandPaletteComponent>>;
   shortcuts: Shown<ComponentProps<typeof ShortcutsDialogComponent>>;
   batch: Shown<PropsOf<typeof BatchDialogComponent>>;
+  extraction: Shown<PropsOf<typeof ExtractionDialogComponent>>;
+  registers: Shown<PropsOf<typeof RegistersDialogComponent>>;
   verify: Shown<PropsOf<typeof VerifyDialogComponent>>;
   share: Shown<ComponentProps<typeof SharedViewComponent>>;
   summary: Shown<ComponentProps<typeof SummaryDialogComponent>>;
@@ -52,6 +58,8 @@ export default function AppDialogs({
   palette,
   shortcuts,
   batch,
+  extraction,
+  registers,
   verify,
   share,
   summary,
@@ -77,6 +85,8 @@ export default function AppDialogs({
       <Suspense fallback={null}>
         <Presence when={verify}>{(props) => (props ? <VerifyDialog {...props} /> : null)}</Presence>
       </Suspense>
+      <Suspense fallback={null}>{extraction && <ExtractionDialog {...extraction} />}</Suspense>
+      <Suspense fallback={null}>{registers && <RegistersDialog {...registers} />}</Suspense>
       <Suspense fallback={null}>{share && <SharedView key={share.shareId} {...share} />}</Suspense>
       <Suspense fallback={null}>
         <Presence when={summary}>{(props) => (props ? <SummaryDialog {...props} /> : null)}</Presence>

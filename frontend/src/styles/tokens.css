@@ -82,7 +82,7 @@
 }
 
 /* ...but not on what is light in them (--card or --paper): those keep the page's. Every
-   one is listed; tests/styles/pass46Panels.test.ts finds one that isn't. */
+   one is listed; tests/styles/darkPanels.test.ts finds one that isn't. */
 :root[data-theme='light']
   :is(
     .conversation-list__search,

@@ -42,6 +42,11 @@ TERMINAL_STATES: frozenset[JobState] = frozenset({"done", "failed"})
 INTERRUPTED_JOB_ERROR = (
     "The server restarted before this document finished indexing. Upload it again."
 )
+# A rename deletes the old name last, so a cut-off one leaves one of the two or both.
+INTERRUPTED_RENAME_ERROR = (
+    "The server restarted before the rename finished. Rename it again; if the document is "
+    "there under both names, delete the one you don't want."
+)
 
 
 @dataclass
@@ -66,7 +71,7 @@ class IngestJob:
     # change; the rest are the server's state at the time.
     error_type: str | None = None
     # What started it — upload, url (from-url or a refresh), reindex, restore (a
-    # version), import, watch — and what it was given, so a failed one can be retried
+    # version), import, watch, rename — and what it was given, so a failed one can be retried
     # (POST /documents/jobs/{id}/retry) as it was asked for.
     kind: str = "upload"
     source_url: str | None = None
@@ -75,7 +80,7 @@ class IngestJob:
     refresh_minutes: int | None = None
 
 
-JOB_KINDS = ("upload", "url", "reindex", "restore", "import", "watch", "rebuild")
+JOB_KINDS = ("upload", "url", "reindex", "restore", "import", "watch", "rebuild", "rename")
 
 
 # The share of the indexing queue background imports (a zip, a backup, a rebuild) fill.
@@ -172,6 +177,13 @@ class IngestBacklog:
         ingest_backlog_jobs.set(self._jobs)
 
     @property
+    def jobs(self) -> int:
+        """Documents accepted and not yet finished."""
+
+        with self._lock:
+            return self._jobs
+
+    @property
     def pending_bytes(self) -> int:
         with self._lock:
             return self._pending
@@ -203,14 +215,17 @@ class JobStore(Protocol):
 
     def delete_finished(self, workspace: str) -> int: ...
 
+    def discard(self, job_id: str) -> None: ...
+
 
 class IngestJobStore:
     """Thread-safe in-memory store for background ingest job status."""
 
     def __init__(self, max_retained: int) -> None:
-        # Finished jobs beyond this count are pruned oldest-first, so a long-running
-        # process doesn't accumulate unbounded job history in memory — mirrors
-        # TraceStore's max_retained (api.tracing), sized from AppSettings.
+        # Finished jobs beyond this count are pruned oldest-first (failed ones beyond as
+        # many again), so a long-running process doesn't accumulate unbounded job
+        # history in memory — mirrors TraceStore's max_retained (api.tracing), sized
+        # from AppSettings.
         self._max_retained = max_retained
         self._lock = Lock()
         self._jobs: OrderedDict[str, IngestJob] = OrderedDict()
@@ -284,6 +299,12 @@ class IngestJobStore:
             ]
         return jobs[:limit]
 
+    def discard(self, job_id: str) -> None:
+        """Forget one job: its import sent the document again, as another."""
+
+        with self._lock:
+            self._jobs.pop(job_id, None)
+
     def delete_finished(self, workspace: str) -> int:
         """Forget ``workspace``'s finished jobs (it was deleted): a workspace created
         again under its name must not list them as its history."""
@@ -299,35 +320,30 @@ class IngestJobStore:
         return len(gone)
 
     def _prune_finished_locked(self) -> None:
-        """Evict oldest-first to stay within the cap, finished jobs first.
+        """Evict oldest-first to stay within the caps: failed jobs under one of their own,
+        the rest (in flight or done) under theirs, done ones first.
 
-        Finished jobs go first because nobody is polling them any more. Non-terminal
+        Failures are kept apart because they are the ones someone still has to look at:
+        under one cap, 50 later uploads that went well pushed them out unread. In-flight
         jobs are evicted only as a last resort: ``IngestBacklog``'s job cap (sized to
-        this one in ``api.dependencies``) keeps in-flight jobs within it, so this only
-        fires for a store built without that cap. A client polling an evicted job gets
-        a 404 (``JobNotFoundError``).
+        this one in ``api.dependencies``) keeps them within it, so this only fires for a
+        store built without that cap. A client polling an evicted job gets a 404
+        (``JobNotFoundError``).
         """
 
-        overflow = len(self._jobs) - self._max_retained
-        if overflow <= 0:
+        if len(self._jobs) <= self._max_retained:
             return
-        finished_ids = [
-            job_id for job_id, job in self._jobs.items() if job.state in TERMINAL_STATES
-        ]
-        to_evict = finished_ids[:overflow]
-        for job_id in to_evict:
+        # Insertion order is creation order, so each list is oldest first.
+        failed = [job_id for job_id, job in self._jobs.items() if job.state == "failed"]
+        done = [job_id for job_id, job in self._jobs.items() if job.state == "done"]
+        active = [job_id for job_id, job in self._jobs.items() if job.state not in TERMINAL_STATES]
+        others = len(done) + len(active) - self._max_retained
+        evicted = failed[: max(0, len(failed) - self._max_retained)]
+        evicted += (done + active)[: max(0, others)]
+        for job_id in evicted:
             del self._jobs[job_id]
-        if to_evict:
-            ingest_jobs_evicted_total.inc(len(to_evict))
-
-        still_over = len(self._jobs) - self._max_retained
-        if still_over <= 0:
-            return
-        # Insertion order is creation order, so this drops the least recently created.
-        still_evicting = list(self._jobs)[:still_over]
-        for job_id in still_evicting:
-            del self._jobs[job_id]
-        ingest_jobs_evicted_total.inc(len(still_evicting))
+        if evicted:
+            ingest_jobs_evicted_total.inc(len(evicted))
 
 
 _JOB_COLUMNS = (
@@ -438,8 +454,10 @@ class SqliteIngestJobStore:
                 )
             )
             conn.execute(
-                f"UPDATE jobs SET state = 'failed', error = ? WHERE state NOT IN ({terminal})",
-                (INTERRUPTED_JOB_ERROR, *TERMINAL_STATES),
+                "UPDATE jobs SET state = 'failed', "
+                "error = CASE kind WHEN 'rename' THEN ? ELSE ? END "
+                f"WHERE state NOT IN ({terminal})",
+                (INTERRUPTED_RENAME_ERROR, INTERRUPTED_JOB_ERROR, *TERMINAL_STATES),
             )
 
     def _connect(self) -> AbstractContextManager[sqlite3.Connection]:
@@ -525,6 +543,11 @@ class SqliteIngestJobStore:
             ).fetchall()
         return [_row_to_job(row) for row in rows]
 
+    def discard(self, job_id: str) -> None:
+        with self._lock, self._connect() as conn:
+            removed = int(conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,)).rowcount)
+            self._rows = None if self._rows is None else self._rows - removed
+
     def delete_finished(self, workspace: str) -> int:
         terminal = ", ".join("?" for _ in TERMINAL_STATES)
         with self._lock, self._connect() as conn:
@@ -563,42 +586,27 @@ class SqliteIngestJobStore:
             )
 
     def _prune_finished_locked(self, conn: sqlite3.Connection) -> None:
-        """Mirrors ``IngestJobStore._prune_finished_locked``: evict oldest-first (by
-        insertion order, i.e. ``rowid``) to stay within the cap, finished jobs first,
-        then any job regardless of state if the cap is still exceeded."""
+        """Mirrors ``IngestJobStore._prune_finished_locked``: oldest-first (by insertion
+        order, i.e. ``rowid``), failed jobs under a cap of their own, done ones before
+        any in flight."""
 
         if self._rows is None:
             (self._rows,) = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()
-        total = int(self._rows or 0)
-        overflow = total - self._max_retained
-        if overflow <= 0:
+        if int(self._rows or 0) <= self._max_retained:
             return
-        finished_states = ", ".join("?" for _ in TERMINAL_STATES)
-        finished_ids = [
-            row[0]
-            for row in conn.execute(
-                f"SELECT id FROM jobs WHERE state IN ({finished_states}) "
-                "ORDER BY rowid ASC LIMIT ?",
-                (*TERMINAL_STATES, overflow),
-            ).fetchall()
-        ]
-        if finished_ids:
-            placeholders = ", ".join("?" for _ in finished_ids)
-            conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", finished_ids)
-            ingest_jobs_evicted_total.inc(len(finished_ids))
-            total -= len(finished_ids)
-            self._rows = total
-
-        still_over = total - self._max_retained
-        if still_over <= 0:
-            return
-        still_evicting = [
-            row[0]
-            for row in conn.execute(
-                "SELECT id FROM jobs ORDER BY rowid ASC LIMIT ?", (still_over,)
-            ).fetchall()
-        ]
-        placeholders = ", ".join("?" for _ in still_evicting)
-        conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", still_evicting)
-        ingest_jobs_evicted_total.inc(len(still_evicting))
-        self._rows = total - len(still_evicting)
+        ((failed, others),) = conn.execute(
+            "SELECT TOTAL(state = 'failed'), TOTAL(state != 'failed') FROM jobs"
+        ).fetchall()
+        evicted = 0
+        for over, chosen in (
+            (int(failed) - self._max_retained, "state = 'failed' ORDER BY rowid"),
+            (int(others) - self._max_retained, "state != 'failed' ORDER BY state != 'done', rowid"),
+        ):
+            if over > 0:
+                evicted += conn.execute(
+                    f"DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE {chosen} LIMIT ?)",
+                    (over,),
+                ).rowcount
+        if evicted:
+            ingest_jobs_evicted_total.inc(evicted)
+            self._rows = int(self._rows or 0) - evicted

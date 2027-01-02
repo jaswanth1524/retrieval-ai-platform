@@ -226,6 +226,9 @@ class ReplayGenerator:
 # Answer metrics a replayed run is held to: higher is better for these...
 HIGHER_IS_BETTER = (
     "fact_hit_rate",
+    # A recorded reply states the fact whatever was retrieved: this one says whether the
+    # passages held it.
+    "fact_in_context_rate",
     "answered_rate",
     "cited_relevant_rate",
     "refused_unanswerable_rate",

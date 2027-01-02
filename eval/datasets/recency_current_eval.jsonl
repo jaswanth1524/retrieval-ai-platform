@@ -1,0 +1,8 @@
+{"question": "What is the mileage rate in 2026?", "relevant_filenames": ["travel_allowances.md"], "relevant_passages": ["0.30 euros per kilometre"]}
+{"question": "How many days a week can employees work remotely in 2026?", "relevant_filenames": ["remote_work_guidelines.md"], "relevant_passages": ["up to three days a week"]}
+{"question": "What is the daily meal allowance abroad for 2026?", "relevant_filenames": ["travel_allowances.md"], "relevant_passages": ["The daily meal allowance for business travel abroad is forty euros"]}
+{"question": "What minimum password length applies in 2026?", "relevant_filenames": ["account_security_standard.md"], "relevant_passages": ["at least fourteen characters long"]}
+{"question": "Do passwords have to be changed regularly in 2026?", "relevant_filenames": ["account_security_standard.md"], "relevant_passages": ["Passwords are not changed on a schedule"]}
+{"question": "Which equipment does the company provide for remote work in 2026?", "relevant_filenames": ["remote_work_guidelines.md"], "relevant_passages": ["a headset and a monitor for remote work"]}
+{"question": "Which mileage rate goes on form 2040?", "relevant_filenames": ["travel_allowances.md"], "relevant_passages": ["0.30 euros per kilometre"]}
+{"question": "How many days a week can the team of project 2085 work remotely?", "relevant_filenames": ["remote_work_guidelines.md"], "relevant_passages": ["up to three days a week"]}

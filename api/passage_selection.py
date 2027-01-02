@@ -5,8 +5,9 @@ these names.
 
 from __future__ import annotations
 
+import datetime
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from api.diversity import select_diverse
@@ -86,10 +87,13 @@ def _select_passages(
             outcome.scored,
             float(settings.rerank_relative_floor),
         )
+        diverse_outcome = RerankOutcome(scored=diverse_outcome.scored, kept=trimmed)
+    if for_generation:
+        # Weak matches too: close scores are where an archived document gets ahead.
         diverse_outcome = RerankOutcome(
             scored=diverse_outcome.scored,
             kept=recency_ordered(
-                trimmed,
+                diverse_outcome.kept,
                 float(settings.recency_boost_weight),
                 float(settings.archived_document_penalty),
             ),
@@ -117,18 +121,23 @@ def select_passages(
     return list(selection.outcome.kept), selection.below_min_score
 
 
-# A question about an earlier state of things: a year, or words naming an older version.
+# A question about an earlier state of things: an earlier year (_YEAR_RE), or words naming
+# an older version.
 # The recency boost would put the newest document first — the one it isn't asking about.
 # Measured (eval/corpus_recency, jina int8, 48-token chunks, RECENCY_BOOST_WEIGHT 1.0):
 # questions about the past, file hit@1 0.33 boosted, 1.00 with the boost left out for
 # them; the current-state set kept its gain (0.50 unboosted, 1.00 either way). Boosting
 # only questions that say "current" or "latest" lost that gain (0.50): people rarely do.
 _ABOUT_THE_PAST_RE = re.compile(
-    r"\b(?:19|20)\d\d\b|\b(?:old|older|previous|previously|earlier|former|formerly|"
+    r"\b(?:old|older|previous|previously|earlier|former|formerly|"
     r"original|originally|used to|prior|past|outdated|archived|superseded|historic|"
     r"historical)\b",
     re.IGNORECASE,
 )
+
+_YEAR_RE = re.compile(r"\b(?:19|20)\d\d\b")
+# Replaced by tests and the eval harness: what is past must not change on them.
+today: Callable[[], datetime.date] = datetime.date.today
 
 
 # The same words about something else: an age, a receipt, a permission, the clock.
@@ -142,9 +151,13 @@ _NOT_THE_PAST_RE = re.compile(
 
 
 def asks_about_the_past(text: str) -> bool:
-    """Whether a question asks about an earlier version or year (no recency boost)."""
+    """Whether a question asks about an earlier version or year (no recency boost). This
+    year and later ones are not the past: "the rate in 2026", "form 2040"."""
 
-    return bool(_ABOUT_THE_PAST_RE.search(_NOT_THE_PAST_RE.sub(" ", text)))
+    if _ABOUT_THE_PAST_RE.search(_NOT_THE_PAST_RE.sub(" ", text)):
+        return True
+    this_year = today().year
+    return any(int(year) < this_year for year in _YEAR_RE.findall(text))
 
 
 def without_recency_for_the_past(settings: AppSettings, *questions: str | None) -> AppSettings:

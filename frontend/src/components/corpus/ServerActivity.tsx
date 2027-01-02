@@ -218,6 +218,13 @@ function ServerActivity({
               not indexed until changed: {watch.gave_up.join(', ')}
             </p>
           )}
+          {(watch.held_deletions ?? []).length > 0 && (
+            <p className="corpus-panel__watch-note" data-testid="watch-held">
+              kept, though their files are gone ({watch.held_reason}):{' '}
+              {watch.held_deletions!.join(', ')}. If they were deleted on purpose, run{' '}
+              <code>docrag watch --allow-deletions</code>.
+            </p>
+          )}
           {watch.deferred.length > 0 && (
             <p className="corpus-panel__watch-note" data-testid="watch-deferred">
               waiting for room in the indexing queue: {watch.deferred.join(', ')}

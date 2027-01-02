@@ -17,10 +17,9 @@ from api.dependencies import (
     get_qdrant_reachability_checker,
 )
 from api.embeddings import EmbeddedText, EmbeddingError
-from api.main import (
-    create_app,
-    run_model_warmup,
-)
+from api.main import create_app
+from api.startup import targets, warmup
+from api.startup.warmup import run_model_warmup
 from tests.routes_http.support import (
     ApiTestContext,
     FakeEmbeddingProvider,
@@ -65,6 +64,7 @@ def test_health_ready_returns_ok_when_qdrant_and_provider_are_reachable(
         "status": "ok",
         "qdrant": True,
         "generation_provider": True,
+        "llm_model_missing": None,
         "llm_provider": "ollama",
         "index_compatible": True,
         "index_detail": None,
@@ -72,6 +72,7 @@ def test_health_ready_returns_ok_when_qdrant_and_provider_are_reachable(
         "models": {},
         "last_backup": None,
         "backups_failing": [],
+        "lost_indexes": [],
     }
 
 
@@ -274,8 +275,9 @@ def test_lifespan_runs_warmup_when_enabled(monkeypatch: pytest.MonkeyPatch) -> N
     embeddings = FakeEmbeddingProvider()
     reranker = FakeReranker()
     monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.main.get_embedding_provider", lambda: embeddings)
-    monkeypatch.setattr("api.main.get_reranker", lambda: reranker)
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: embeddings)
+    monkeypatch.setattr(warmup, "get_embedding_provider", lambda: embeddings)
+    monkeypatch.setattr(warmup, "get_reranker", lambda: reranker)
     counted: list[str] = []
 
     class RecordingTokenCounter:
@@ -283,7 +285,7 @@ def test_lifespan_runs_warmup_when_enabled(monkeypatch: pytest.MonkeyPatch) -> N
             counted.append(text)
             return 1
 
-    monkeypatch.setattr("api.main.get_token_counter", lambda: RecordingTokenCounter())
+    monkeypatch.setattr(warmup, "get_token_counter", lambda: RecordingTokenCounter())
 
     app = create_app()
     with TestClient(app):
@@ -304,9 +306,10 @@ def test_a_warmed_test_app_never_reaches_the_developers_ollama(
     posts: list[str] = []
     monkeypatch.setattr("api.llm.httpx.post", lambda url, **_: posts.append(url))
     monkeypatch.setattr("api.main.get_app_settings", lambda: make_settings(warmup_models=True))
-    monkeypatch.setattr("api.main.get_embedding_provider", FakeEmbeddingProvider)
-    monkeypatch.setattr("api.main.get_reranker", FakeReranker)
-    monkeypatch.setattr("api.main.get_token_counter", lambda: None)
+    monkeypatch.setattr(targets, "get_embedding_provider", FakeEmbeddingProvider)
+    monkeypatch.setattr(warmup, "get_embedding_provider", FakeEmbeddingProvider)
+    monkeypatch.setattr(warmup, "get_reranker", FakeReranker)
+    monkeypatch.setattr(warmup, "get_token_counter", lambda: None)
     with TestClient(create_app()):
         for thread in threading.enumerate():
             if thread.name == "docrag-llm-preload":
@@ -329,9 +332,10 @@ def test_a_misspelled_model_name_logs_at_warmup_instead_of_stopping_the_boot(
         raise EmbeddingError("Embedding models 'nope' could not be loaded.")
 
     monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.main.get_embedding_provider", bad_embedding_model)
-    monkeypatch.setattr("api.main.get_reranker", lambda: reranker)
-    monkeypatch.setattr("api.main.get_token_counter", lambda: None)
+    monkeypatch.setattr(targets, "get_embedding_provider", bad_embedding_model)
+    monkeypatch.setattr(warmup, "get_embedding_provider", bad_embedding_model)
+    monkeypatch.setattr(warmup, "get_reranker", lambda: reranker)
+    monkeypatch.setattr(warmup, "get_token_counter", lambda: None)
 
     with TestClient(create_app()) as client:
         assert client.get("/health").status_code == 200
@@ -361,8 +365,9 @@ def test_lifespan_skips_warmup_when_disabled(monkeypatch: pytest.MonkeyPatch) ->
     settings = make_settings(warmup_models=False)
     embeddings = FakeEmbeddingProvider()
     monkeypatch.setattr("api.main.get_app_settings", lambda: settings)
-    monkeypatch.setattr("api.main.get_embedding_provider", lambda: embeddings)
-    monkeypatch.setattr("api.main.get_reranker", lambda: FakeReranker())
+    monkeypatch.setattr(targets, "get_embedding_provider", lambda: embeddings)
+    monkeypatch.setattr(warmup, "get_embedding_provider", lambda: embeddings)
+    monkeypatch.setattr(warmup, "get_reranker", lambda: FakeReranker())
 
     app = create_app()
     with TestClient(app):

@@ -84,6 +84,7 @@ const CONFIG = {
   query_log_enabled: false,
   document_versions_enabled: false,
   extraction_enabled: false,
+  registers_enabled: false,
   watch_enabled: false,
   workspaces_enabled: false,
   shares_enabled: false,
@@ -200,6 +201,11 @@ export class MockApi {
   /** POST /extractions bodies, and the rows GET /extractions/{id} answers with. */
   readonly extractionBodies: object[] = [];
   extractionRows: object[] = [];
+  /** The registers kept, their rows, and the query each reading of one was sent with. */
+  registers: { id: string; name: string; [key: string]: unknown }[] = [];
+  registerRows: object[] = [];
+  registerBodies: object[] = [];
+  readonly registerQueries: string[] = [];
   /** GET /documents/{f}/versions/{v}/text sections, by "filename@version" ("current" too). */
   versionTexts: Record<string, object[]> = {};
   /** Every POST /documents/{f}/versions/{v}/restore, as "filename@version". */
@@ -266,7 +272,7 @@ export class MockApi {
   async install(page: Page): Promise<void> {
     await page.route(
       (url) =>
-        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|schedules|chats|workspaces|extractions)(\/|$)/.test(
+        /^\/(health|config|access|documents|questions|traces|feedback|import|export|search|watch|query-log|backups|admin|answer-cache|shares|schedules|chats|workspaces|extractions|registers)(\/|$)/.test(
           url.pathname,
         ),
       (route) => this.handle(route),
@@ -505,7 +511,12 @@ export class MockApi {
 
     if (path === '/documents' && method === 'POST') {
       this.uploadBodies.push(request.postData() ?? '');
-      const filename = /filename="([^"]+)"/.exec(request.postData() ?? '')?.[1] ?? 'upload.txt';
+      const body = request.postData() ?? '';
+      const filename =
+        /name="name"\r\n\r\n([^\r]+)/.exec(body)?.[1] ?? /filename="([^"]+)"/.exec(body)?.[1] ?? 'upload.txt';
+      if (body.includes('name="if_absent"') && this.documents.includes(filename)) {
+        return this.configured(route, 409, { detail: `'${filename}' is already indexed; nothing was changed.` });
+      }
       if (this.uploadResponse) {
         const { status, body } = this.uploadResponse;
         return this.configured(route, status, body ?? {});
@@ -630,7 +641,7 @@ export class MockApi {
     }
 
     // A name may have folders ("reports/q1.pdf", sent a segment at a time).
-    const documentRoute = /^\/documents\/(.+?)(?:\/(content|outline|reindex|tags|original|refresh-settings))?$/.exec(
+    const documentRoute = /^\/documents\/(.+?)(?:\/(content|outline|reindex|rename|tags|original|refresh-settings))?$/.exec(
       path,
     );
     if (documentRoute) {
@@ -704,6 +715,16 @@ export class MockApi {
       if (action === 'reindex' && method === 'POST') {
         return this.json(route, 202, this.startJob(filename));
       }
+      if (action === 'rename' && method === 'POST') {
+        const { new_name: newName } = JSON.parse(request.postData() ?? '{}') as { new_name: string };
+        if (this.documents.includes(newName)) {
+          return this.configured(route, 409, {
+            detail: `There is already a document named '${newName}'; nothing changed.`,
+          });
+        }
+        this.documents = this.documents.filter((name) => name !== filename);
+        return this.json(route, 202, this.startJob(newName));
+      }
       if (action === 'original' && method === 'GET') {
         const original = this.originals[filename];
         if (original) return route.fulfill({ status: 200, contentType: 'application/pdf', body: original });
@@ -732,6 +753,52 @@ export class MockApi {
         rows: this.extractionRows,
         created_at: Date.now() / 1000,
         finished_at: Date.now() / 1000,
+      });
+    }
+
+    if (path === '/registers' && method === 'GET') {
+      return this.json(route, 200, { registers: this.registers });
+    }
+    if (path === '/registers' && method === 'POST') {
+      const body = JSON.parse(request.postData() ?? '{}') as { name: string };
+      this.registerBodies.push(body);
+      const made = {
+        id: `g${this.registerBodies.length}`,
+        name: body.name,
+        fields: [{ name: 'value' }],
+        filenames: this.documents,
+        created_at: Date.now() / 1000,
+        created_by: 'open',
+        documents: this.registerRows.length,
+        waiting: 0,
+        failed: 0,
+        updating: true,
+      };
+      this.registers.unshift(made);
+      return this.json(route, 201, made);
+    }
+    const register = /^\/registers\/([^/]+)(\/csv|\/run)?$/.exec(path);
+    if (register) {
+      const kept = this.registers.find((each) => each.id === register[1]);
+      if (!kept) return this.json(route, 404, { detail: 'No such register here.' });
+      if (register[2] === '/csv') {
+        return route.fulfill({ status: 200, contentType: 'text/csv', body: 'document,value\r\n' });
+      }
+      if (register[2] === '/run' && method === 'POST') return this.json(route, 202, kept);
+      if (method === 'PATCH') {
+        Object.assign(kept, JSON.parse(request.postData() ?? '{}'));
+        return this.json(route, 200, kept);
+      }
+      if (method === 'DELETE') {
+        this.registers = this.registers.filter((each) => each !== kept);
+        return route.fulfill({ status: 204 });
+      }
+      this.registerQueries.push(new URL(request.url()).search);
+      return this.json(route, 200, {
+        register_info: kept,
+        rows: this.registerRows,
+        total: this.registerRows.length,
+        uncertain: this.registerRows.filter((row) => 'uncertain' in row).length,
       });
     }
 

@@ -28,6 +28,7 @@ def details_of(meta: DocumentMetadata) -> dict[str, object]:
         "source_etag",
         "source_last_modified",
         "source_refresh_minutes",
+        "source_final_url",
         "watched_from",
     ):
         value = getattr(meta, key)

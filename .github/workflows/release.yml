@@ -100,15 +100,23 @@ jobs:
           fi
 
       - name: CHANGELOG has this version
-        # The release notes are that section; without it the release went out with none.
+        # The release notes are that section, up to the next "## " heading; without it the
+        # release went out with none.
         run: |
           version="${GITHUB_REF_NAME#v}"
-          notes=$(awk -v v="$version" '
+          awk -v v="$version" '
             $0 ~ "^## " { if (found) exit; if ($0 == "## " v || index($0, "## " v " ") == 1) { found = 1; next } }
-            found && NF { print }
-          ' CHANGELOG.md)
-          if [ -z "$notes" ]; then
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
             echo "::error::CHANGELOG.md has no non-empty '## $version' section"
+            exit 1
+          fi
+          # GitHub refuses notes over 125000 characters, which showed only after the images
+          # were public. 1000 are left for the line about the image.
+          size=$(wc -c < notes.md)
+          if [ "$size" -gt $((125000 - 1000)) ]; then
+            echo "::error::The '## $version' section is $size bytes; GitHub takes 125000 characters"
             exit 1
           fi
 
@@ -190,32 +198,6 @@ jobs:
           docker run --rm --platform linux/arm64 --entrypoint /app/.venv/bin/python docrag:scan-arm64 \
             -c 'import api.main, onnxruntime, numpy; print("arm64 imports ok")'
 
-      - id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          # A new value each release: the apt upgrade layer is never reused from a cache.
-          build-args: APT_REFRESH=${{ github.run_id }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # Build provenance and an SBOM, attached to the image as attestations.
-          provenance: mode=max
-          sbom: true
-          # Its own scope, apart from CI's.
-          cache-from: type=gha,scope=release
-          cache-to: type=gha,scope=release,mode=max
-
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4
-
-      - name: Sign the image (keyless)
-        # Signed by digest, so the signature covers exactly what was pushed. Verify with:
-        # cosign verify ghcr.io/<owner>/<repo>@<digest> \
-        #   --certificate-identity-regexp 'https://github.com/<owner>/<repo>/' \
-        #   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
-
       # The same release with the OCR extra (scanned PDFs, pictures), tagged
       # <version>-ocr / <major>.<minor>-ocr / latest-ocr: UV_EXTRAS=ocr is a build argument,
       # and a pulled image used to ignore it, with no published image that had OCR.
@@ -274,6 +256,33 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+      # Everything above can still stop the release; from here on it is public.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          # A new value each release: the apt upgrade layer is never reused from a cache.
+          build-args: APT_REFRESH=${{ github.run_id }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Build provenance and an SBOM, attached to the image as attestations.
+          provenance: mode=max
+          sbom: true
+          # Its own scope, apart from CI's.
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,scope=release,mode=max
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4
+
+      - name: Sign the image (keyless)
+        # Signed by digest, so the signature covers exactly what was pushed. Verify with:
+        # cosign verify ghcr.io/<owner>/<repo>@<digest> \
+        #   --certificate-identity-regexp 'https://github.com/<owner>/<repo>/' \
+        #   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
+
       - id: build-ocr
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -316,14 +325,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          # The "## <version>" section, up to the next "## " heading.
-          awk -v v="$version" '
-            $0 ~ "^## " { if (found) exit; if ($0 == "## " v || index($0, "## " v " ") == 1) { found = 1; next } }
-            found { print }
-          ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
-            echo "See CHANGELOG.md." > notes.md
-          fi
+          # notes.md is from "CHANGELOG has this version", checked before anything was built.
           {
             echo
             echo "Image: \`${IMAGE}:${version}\` (\`${{ steps.build.outputs.digest }}\`), signed with cosign."

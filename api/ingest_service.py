@@ -24,6 +24,7 @@ from api.documents import (
     normalize_document_name,
     normalize_tags,
 )
+from api.embeddings import EmbeddingError
 from api.ingestion import EmbeddingProvider as IngestEmbeddingProvider
 from api.ingestion import IngestResult, filename_write_lock, ingest_chunks
 from api.language_check import language_warning
@@ -59,6 +60,17 @@ class DocumentIngestOutcome:
 
 class IngestService:
     """Composes parsing, chunking, embedding, and indexing behind a single call."""
+
+    def for_settings(self, settings: AppSettings) -> IngestService:
+        """The same service, indexing into ``settings``' workspace."""
+
+        return IngestService(
+            self._repository,
+            self._embedding_provider,
+            settings,
+            self._token_counter,
+            watched_from=self._watched_from,
+        )
 
     def __init__(
         self,
@@ -99,6 +111,18 @@ class IngestService:
     @property
     def repository(self) -> VectorRepository:
         return self._repository
+
+    def unavailable(self) -> str | None:
+        """What keeps every document from being indexed now (Qdrant, or the embedding
+        model), or None when both answer."""
+
+        if not self._repository.answers():
+            return "Qdrant can't be reached"
+        try:
+            self._embedding_provider.embed_texts(["ready"])
+        except EmbeddingError:
+            return "the embedding model can't be used"
+        return None
 
     @property
     def counter_mode(self) -> str:
@@ -201,6 +225,7 @@ class IngestService:
                 source_etag=source.etag if source else None,
                 source_last_modified=source.last_modified if source else None,
                 source_refresh_minutes=source.refresh_minutes if source else None,
+                source_final_url=source.final_url if source else None,
             )
             for chunk in chunks
         ]
@@ -338,6 +363,10 @@ class IngestService:
                 self._repository.set_source_details(
                     settings, name, source.etag, source.last_modified, minutes
                 )
+                self._repository.refresh_listed(settings, [name])
+            final = source.final_url if source is not None else None
+            if final is not None and final != meta.source_final_url:
+                self._repository.set_source_final_url(settings, name, final)
                 self._repository.refresh_listed(settings, [name])
             # The upload time is read by answers (RECENCY_BOOST_WEIGHT, uploaded_after).
             if uploaded_at is not None and meta.uploaded_at != uploaded_at:

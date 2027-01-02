@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
+from itertools import takewhile
 
 from api.chunking import sentence_spans
 from api.citation_markers import (
@@ -159,7 +161,9 @@ def needs_citation_retry(answer: str, source_count: int) -> bool:
 ANSWER_STATUSES = ("answered", "insufficient_context", "no_context", "uncited", "empty_scope")
 
 
-def answer_status(answer: str, cited_count: int, source_count: int) -> str:
+def answer_status(
+    answer: str, cited_count: int, source_count: int, passages: Sequence[str] = ()
+) -> str:
     """``no_context`` when nothing cleared the rerank bar, ``insufficient_context`` when
     the model said the sources don't cover it — citing none of them, or citing them
     only for that (``declines_to_answer``) — ``uncited`` when it answered without citing
@@ -169,6 +173,9 @@ def answer_status(answer: str, cited_count: int, source_count: int) -> str:
     A hint word alone doesn't decide it, as for the citation retry: "the documents
     don't cover X, but Y [1]" is a partial answer. An uncited answer used to read as
     ``answered``, so nothing told the reader it had no sources.
+
+    ``passages``: what the prompt gave of each source, in order. "The policy does not
+    provide parking [1]" is an answer when source 1 says so itself.
     """
 
     if source_count <= 0:
@@ -177,7 +184,90 @@ def answer_status(answer: str, cited_count: int, source_count: int) -> str:
         if states_insufficiency(answer) or only_declines(answer):
             return "insufficient_context"
         return "uncited"
-    return "insufficient_context" if declines_to_answer(answer) else "answered"
+    if not declines_to_answer(answer) or _says_no_as_its_source(answer, passages):
+        return "answered"
+    return "insufficient_context"
+
+
+# "Does not provide parking", "none of the documents require a permit": what a source
+# rules out, unless it goes on about what the source tells ("… information on parking").
+_RULES_OUT_RE = re.compile(
+    r"\b(?:(?:do|does) not (?:provide|include)|none of (?:the|these)\b(?:\s+[\w-]+){0,3}?\s+"
+    r"(?:documents?|sources?|passages?|polic(?:y|ies)|texts?|files?|excerpts?))\b(?P<what>.*)"
+)
+_WHAT_IS_TOLD_RE = re.compile(
+    r"\b(?:mention|specif|stat(?:e|es|ed|ing)\b|sa(?:y|id)|discuss|address|contain|cover|describ|"
+    r"indicat|explain|refer|talk|list|give|about|inform|detail|guid|instruct|answer|explicit|"
+    r"specific|enough|sufficient|anything|whether|how\b|what\b|which\b|why\b)"
+)
+# What a passage's "not" has to deny: another one ("not limited to weekdays") is about
+# something else.
+_WORD_RE = re.compile(r"[^\W_]+(?:-[^\W_]+)*")
+_GIVES = frozenset(
+    "provide provides offer offers include includes cover covers get receive".split()
+)
+_IS_GIVEN = frozenset("provided offered included covered available".split())
+_REQUIRES = frozenset("require requires need needs".split())
+_IS_REQUIRED = frozenset("required needed".split())
+_ARTICLES = frozenset("a an any the".split())
+_CLAUSE_RE = re.compile(r"[;:|]|\b(?:but|except|however|although|though|while|whereas)\b")
+_ENDING_RE = re.compile(r"(?:ments?|ings?|ed|es|s|d|e)$")
+
+
+def _stems(text: str) -> set[str]:
+    # Imported here: citation_checks imports this module.
+    from api.citation_checks import claim_words
+
+    return {_ENDING_RE.sub("", word) if len(word) > 4 else word for word in claim_words(text)}
+
+
+def _says_no_as_its_source(answer: str, passages: Sequence[str]) -> bool:
+    """A sentence of ``answer`` rules something out, and so does a clause of a passage it
+    cites, naming every part of it. Nothing less: "does not provide parking rates" beside
+    "no parking for contractors" is a refusal."""
+
+    if not passages:
+        return False
+    everywhere = cited_numbers(answer, len(passages))
+    for sentence in _statements(answer):
+        found = _RULES_OUT_RE.search(strip_citation_markers(_judged(sentence)))
+        if found is None or _WHAT_IS_TOLD_RE.search(found["what"]):
+            continue
+        ruled_out = _stems(_SOURCES_SUBJECT_RE.sub(" ", found["what"])) - {"provid", "includ"}
+        for number in cited_numbers(sentence, len(passages)) or everywhere:
+            if ruled_out and _rules_out(passages[number - 1], ruled_out):
+                return True
+    return False
+
+
+def _rules_out(passage: str, wanted: set[str]) -> bool:
+    for start, end in sentence_spans(passage):
+        for clause in _CLAUSE_RE.split(_normalize_negation(_fold(passage[start:end]))):
+            if wanted <= _stems(clause) and _denies(_WORD_RE.findall(clause), wanted):
+                return True
+    return False
+
+
+def _denies(words: list[str], wanted: set[str]) -> bool:
+    """A "no" or a "not" among ``words`` is about what is ``wanted``: "no parking", "does
+    not provide parking", "parking is not available", not "parking at no extra cost"."""
+
+    required = bool(wanted & {"requir", "need"})
+    gives, given = (_REQUIRES, _IS_REQUIRED) if required else (_GIVES, _IS_GIVEN)
+    for at, word in enumerate(words):
+        after = [each for each in words[at + 1 :] if each not in _ARTICLES]
+        if word == "no":
+            # The whole noun phrase: "no parking fee" and "no free parking" say less.
+            phrase = list(takewhile(_stems, after))
+        elif word in ("not", "never") and after and after[0] in gives:
+            phrase = after[1:2]
+        elif word in ("not", "never") and after and after[0] in given:
+            phrase = [each for each in words[:at] if _stems(each)]
+        else:
+            continue
+        if phrase and all(_stems(each) and _stems(each) <= wanted for each in phrase):
+            return True
+    return False
 
 
 # How a model says the sources don't answer it, beyond _INSUFFICIENCY_HINTS (which
@@ -377,6 +467,11 @@ _ATTRIBUTED_RE = re.compile(
 )
 
 
+# "[1] and [2] don't mention parking": the markers stand for the sources.
+_MARKERS_SAY_NOTHING_RE = re.compile(
+    r"^\s*\[\d[^\]]*\](?:[\s,]*(?:and\s*)?\[\d[^\]]*\])*\s+(?:do|does) not "
+    r"(?:mention|specify|say|state|address|discuss)\b"
+)
 # An aside: "The document gives sixteen weeks of leave — it does not specify days".
 _ASIDE_RE = re.compile(r"\s[-–—]\s|\s*[–—]\s*|;")
 
@@ -390,7 +485,11 @@ def opens_with_a_refusal(sentence: str) -> bool:
     are answers with a caveat)."""
 
     if not (
-        _declines(sentence) and _SOURCES_SUBJECT_RE.search(_fold(strip_citation_markers(sentence)))
+        _declines(sentence)
+        and (
+            _SOURCES_SUBJECT_RE.search(_fold(strip_citation_markers(sentence)))
+            or _MARKERS_SAY_NOTHING_RE.search(_judged(sentence))
+        )
     ):
         return False
     # Where the sentence first turns: an aside, or a contrast ("…, but the document does

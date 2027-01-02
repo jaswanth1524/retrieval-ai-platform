@@ -36,13 +36,16 @@ from api.calculation import (
     TableQuery,
 )
 from api.documents import DocumentError, parse_document_bytes
+from api.figure_dates import MONTH_NAME, month_number
 from api.named_rows import HYPHENS
+from api.number_scales import SCALES
 from api.parsers.common import (
     StoredCell,
     Table,
     collect_parse_warnings,
     collecting_tables,
 )
+from api.parsers.sheet_tables import names_under
 from api.settings import AppSettings
 
 SPREADSHEET_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".ods", ".csv", ".tsv"})
@@ -67,7 +70,10 @@ _OPERATION_WORDS: dict[str, str] = {
     "min": "lowest value",
     "max": "highest value",
     "count": "number of rows",
+    "count_distinct": "number of different values",
 }
+# What takes any cell, not only numbers and dates.
+_COUNTS = frozenset({"count", "count_distinct"})
 
 
 class TableQueryError(DocumentError):
@@ -131,10 +137,11 @@ class SheetColumns:
 
 # --- Reading ---------------------------------------------------------------------------
 
+# A file's tables, and what the parser said it left out.
+ParsedTables = tuple[list[Table], list[str]]
 
-def read_tables(
-    filename: str, content: bytes, settings: AppSettings
-) -> tuple[list[Table], list[str]]:
+
+def read_tables(filename: str, content: bytes, settings: AppSettings) -> ParsedTables:
     """The file's tables as the parser reads them, and what it said it left out."""
 
     if not is_spreadsheet(filename):
@@ -176,9 +183,15 @@ _SAMPLE_CHARS = 40
 def describe_tables(
     filename: str, content: bytes, settings: AppSettings
 ) -> tuple[SheetColumns, ...]:
-    """What each sheet's columns are called and hold (runs in the parse process)."""
+    """What each sheet's columns are called and hold."""
 
-    tables, _ = read_tables(filename, content, settings)
+    return describe_over(filename, read_tables(filename, content, settings))
+
+
+def describe_over(filename: str, parsed: ParsedTables) -> tuple[SheetColumns, ...]:
+    """The same of tables read before (runs in the parse process, see ``tables_kept``)."""
+
+    tables, _ = parsed
     described = []
     for table in tables:
         columns = []
@@ -308,11 +321,7 @@ _ANY_CASE = {
 }
 # "£1.2m", "1.5k": thousands, millions and billions. A bare "5 m" is five metres, and a
 # bare "5M" or "5b" could be anything.
-_THOUSANDS = dict.fromkeys(("k", "thousand", "tsd"), 3)
-_MILLIONS = dict.fromkeys(("mn", "mln", "mio", "million", "millions"), 6)
-_BILLIONS = dict.fromkeys(("bn", "mrd", "billion", "billions"), 9)
-_SCALES = {**_THOUSANDS, **_MILLIONS, **_BILLIONS}
-_MONEY_SCALES = {**_SCALES, "m": 6, "b": 9}
+_MONEY_SCALES = {**SCALES, "m": 6, "b": 9}
 # The word a number ends with.
 _LAST_WORD_RE = re.compile(r"(?<=[\d)\s])(°?[^\W\d_]+(?:[²³]|[23](?!\d))?(?:/[^\W\d_]+)?)\.?$")
 
@@ -351,7 +360,7 @@ def parse_amount(text: str) -> Amount | None:
     if word and not _EXPONENT_RE.fullmatch(unitless):
         said = word.group(1)
         money = bool(unit) and unit != "%" and _measure(unit) is None
-        if found := (_MONEY_SCALES if money else {} if unit else _SCALES).get(said.casefold()):
+        if found := (_MONEY_SCALES if money else {} if unit else SCALES).get(said.casefold()):
             scale = found
         elif not unit and _measure(said):
             unit = said
@@ -863,17 +872,33 @@ def calculate(
     *,
     max_groups: int = MAX_GROUPS,
 ) -> TableResult:
-    """Work ``query`` out over ``filename`` (runs in the parse process)."""
+    """Work ``query`` out over ``filename``."""
 
+    _check(query)
+    parsed = read_tables(filename, content, settings)
+    return calculate_over(query, filename, parsed, max_groups=max_groups)
+
+
+def _check(query: TableQuery) -> None:
     if len(query.filters) > MAX_FILTERS:
         raise TableQueryError(f"At most {MAX_FILTERS} filters.")
     if query.column is None and query.operation != "count":
         raise TableQueryError(f"Name the column to take the {query.operation} of.")
     if query.group_by_period is not None and query.group_by is None:
         raise TableQueryError(f"Name the column of dates to group by {query.group_by_period}.")
-    tables, notes = read_tables(filename, content, settings)
+
+
+def calculate_over(
+    query: TableQuery, filename: str, parsed: ParsedTables, *, max_groups: int = MAX_GROUPS
+) -> TableResult:
+    """``calculate`` over tables read before (runs in the parse process, see
+    ``tables_kept``)."""
+
+    _check(query)
+    tables, notes = parsed
     table = _table_for(query, tables, filename)
     names = _column_names(table)
+    _refuse_two_tables(table)
     column = None if query.column is None else _position(query.column, names, table)
     group = None if query.group_by is None else _position(query.group_by, names, table)
     tests = [(_position(each.column, names, table), each) for each in query.filters]
@@ -915,7 +940,7 @@ def calculate(
         rows, left_out = left_out, []  # "Region is Grand Total": the total row itself
 
     read_moment: DateReader | None = None
-    if column is not None and query.operation != "count":
+    if column is not None and query.operation not in _COUNTS:
         held = [_cell(row, column) for row in own_rows]
         if query.operation in ("min", "max") and _holds_dates(held):
             read_moment = _date_reader(held, names[column])
@@ -929,7 +954,7 @@ def calculate(
         counted = _values(query, rows, column, names, table)
     used = [(number, row, value) for (number, row), value in counted if value is not None]
     unit = "" if read_moment is None else _DATE_UNIT
-    if query.operation != "count" and column is not None and read_moment is None:
+    if query.operation not in _COUNTS and column is not None and read_moment is None:
         amounts = [a for _, row in rows if (a := parse_amount(_cell(row, column))) is not None]
         unit = _unit_of(amounts, names[column])
     groups: tuple[GroupResult, ...] = ()
@@ -988,14 +1013,22 @@ def _values(
     names: Sequence[str],
     table: Table,
 ) -> Counted:
-    """Each row with what it adds: its number, or for a count 1 (0 rows with the cell
-    empty). None: it is skipped."""
+    """Each row with what it adds: its number, for a count 1, and for a count of different
+    values one number per value (as groups are told apart). None, as for an empty cell of
+    those two: it is skipped."""
 
     if query.operation == "count":
         return [
             (row, Decimal(1) if column is None or _cell(row[1], column) else None) for row in rows
         ]
     assert column is not None
+    if query.operation == "count_distinct":
+        met: dict[str, Decimal] = {}
+        cells = [_cell(row, column).casefold() for _, row in rows]
+        return [
+            (row, met.setdefault(cell, Decimal(len(met))) if cell else None)
+            for row, cell in zip(rows, cells, strict=True)
+        ]
     amounts = [parse_amount(_cell(row, column)) for _, row in rows]
     comma = _decimal_comma([amount for amount in amounts if amount], names[column], table)
     return [
@@ -1034,6 +1067,8 @@ _YEARS = range(1900, 2101)
 def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str | None:
     if operation == "count":
         return f"{len(values):,}"
+    if operation == "count_distinct":
+        return f"{len(set(values)):,}"
     if not values:
         return None
     with localcontext() as context:
@@ -1063,7 +1098,7 @@ def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
 
 
 NO_DATE = "(no date)"
-_NO_DATES = "no dates written YYYY-MM-DD, 31/12/2026 or 31.12.2026"
+_NO_DATES = "no dates written YYYY-MM-DD, 31/12/2026, 31.12.2026 or 3 March 2026"
 
 
 def in_period(at: datetime.date, period: Period) -> str:
@@ -1116,7 +1151,9 @@ def _ranking(operation: Operation, values: Sequence[Decimal]) -> tuple[bool, Dec
     """Where a group comes among the others; one without numbers comes last."""
 
     if not values:
-        return operation == "count", Decimal(0)
+        return operation in _COUNTS, Decimal(0)
+    if operation == "count_distinct":
+        return True, Decimal(len(set(values)))
     if operation in ("min", "max"):
         return True, min(values) if operation == "min" else max(values)
     if operation in ("average", "median"):
@@ -1149,13 +1186,31 @@ def _table_for(query: TableQuery, tables: Sequence[Table], filename: str) -> Tab
     if query.sheet is not None:
         wanted = _plain(query.sheet)[:_NAME_CHARS].casefold()
         found = [table for table in tables if _plain(table.name).casefold() == wanted]
+        # The sheet of that name, when its tables have names of their own.
+        found = found or [table for table in tables if _plain(table.sheet).casefold() == wanted]
         if not found:
             raise TableQueryError(f"'{filename}' has no sheet '{query.sheet}': {_listed(tables)}.")
-        return found[0]
+        if len(found) == 1:
+            return found[0]
+        fitting = _fitting(query, found)
+        if len(fitting) != 1:
+            raise TableQueryError(
+                f"'{query.sheet}' holds {len(found)} tables: name one ({_listed(found)})."
+            )
+        return fitting[0]
     if len(tables) == 1:
         return tables[0]
+    fitting = _fitting(query, tables)
+    if len(fitting) != 1:
+        raise TableQueryError(f"Name the sheet of '{filename}': {_listed(tables)}.")
+    return fitting[0]
+
+
+def _fitting(query: TableQuery, tables: Sequence[Table]) -> list[Table]:
+    """The tables with every column the request names."""
+
     needed = [query.column, query.group_by, *(each.column for each in query.filters)]
-    fitting = [
+    return [
         table
         for table in tables
         if all(
@@ -1165,9 +1220,50 @@ def _table_for(query: TableQuery, tables: Sequence[Table], filename: str) -> Tab
             if name is not None
         )
     ]
-    if len(fitting) != 1:
-        raise TableQueryError(f"Name the sheet of '{filename}': {_listed(tables)}.")
-    return fitting[0]
+
+
+def _refuse_two_tables(table: Table) -> None:
+    """No figure over a sheet that seems to hold a second table under a blank row:
+    ("Region | Q1" over 10 and 12, "Product | Price" over 5) summed to 27, "exact". Notes, a
+    source or a total there are no table."""
+
+    apart = "Put each table on a sheet of its own."
+    if table.unsure:
+        raise TableQueryError(
+            f"'{table.name}' was told from another table on its sheet only by a blank row, "
+            f"so a figure may leave rows out. {apart}"
+        )
+    if table.is_list:
+        return
+    rows = [(0, table.header), *table.rows]
+
+    def after_blank(at: int) -> bool:
+        if table.after_blank is None:
+            return rows[at][0] > rows[at - 1][0] + 1
+        return rows[at][0] in table.after_blank
+
+    for at in range(2, len(rows)):
+        if not after_blank(at):
+            continue
+        below = rows[at : at + _LOOKED_AT]
+        # Up to the next blank row.
+        end = next((i for i in range(1, len(below)) if after_blank(at + i)), None)
+        found = names_under(rows[: min(at, _LOOKED_AT)], below[:end], _is_value)
+        if found is not None:
+            number, names = below[found[0]]
+            shown = ", ".join(f"'{cell[:_SAMPLE_CHARS]}'" for cell in names if cell.strip())
+            raise TableQueryError(
+                f"'{table.name}' seems to hold a second table from row {number} ({shown}), whose "
+                f"numbers can't be told from the first one's. {apart}"
+            )
+
+
+_LOOKED_AT = 200
+
+
+def _is_value(cell: str) -> bool:
+    plain = _plain(cell)
+    return parse_amount(plain) is not None or looks_like_a_date(plain)
 
 
 def _listed(tables: Sequence[Table]) -> str:
@@ -1302,17 +1398,65 @@ _TIME = r"(?:(?:,\s*|[T\s]\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap])\.?m\.?)
 _YEAR_FIRST_RE = re.compile(rf"(\d{{4}})([-/.])(\d{{1,2}})\2(\d{{1,2}}){_TIME}", re.IGNORECASE)
 _YEAR_LAST_RE = re.compile(rf"(\d{{1,2}})([-/.])(\d{{1,2}})\2(\d{{4}}){_TIME}", re.IGNORECASE)
 
+# "3 March 2026", "3. März 2026", "03-Mar-26"; "March 3rd, 2026"; "2026-Mar-03".
+_NAMED_DATE_RES = tuple(
+    re.compile(pattern + _TIME, re.IGNORECASE)
+    for pattern in (
+        rf"(?P<d>\d{{1,2}})(?:st|nd|rd|th|er|º)?[\s./-]+(?:(?:of|de|di)\s+)?(?P<m>{MONTH_NAME})"
+        r"[\s.,/-]+(?:(?:of|de|del|di)\s+)?(?P<y>\d{4}|\d{2})",
+        rf"(?P<m>{MONTH_NAME})[\s./-]+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s,/-]+(?P<y>\d{{4}})",
+        rf"(?P<y>\d{{4}})[\s./-]+(?P<m>{MONTH_NAME})[\s./-]+(?P<d>\d{{1,2}})",
+    )
+)
+
 _MIDNIGHT = (None, None, None, None)
 DateReader = Callable[[str], "datetime.datetime | None"]
 
 
 def looks_like_a_date(text: str) -> bool:
-    return _date(text) is not None or _YEAR_LAST_RE.fullmatch(text) is not None
+    return (
+        _date(text) is not None
+        or _YEAR_LAST_RE.fullmatch(text) is not None
+        or _has_short_year(text)
+    )
 
 
 def _date(text: str) -> datetime.datetime | None:
-    """A date written with its year first, the one way that needs no guess."""
+    """A date that needs no guess: with its year first, or its month's name."""
 
+    return _year_first(text) or _named_date(text)
+
+
+def _named_parts(text: str) -> re.Match[str] | None:
+    return next((f for pattern in _NAMED_DATE_RES if (f := pattern.fullmatch(text))), None)
+
+
+def _named_date(text: str, years: Sequence[int] = ()) -> datetime.datetime | None:
+    """A date with its month's name. One of two digits for a year ("03-Mar-26") is of the
+    century that puts it within fifty years of every one of ``years``, if just one does."""
+
+    found = _named_parts(text)
+    if found is None:
+        return None
+    year = found["y"]
+    if len(year) == 2:
+        near = [
+            each
+            for each in (1900 + int(year), 2000 + int(year))
+            if years and all(abs(each - other) < 50 for other in years)
+        ]
+        if len(near) != 1:
+            return None
+        year = str(near[0])
+    return _moment(year, str(month_number(found["m"])), found["d"], found.groups()[-4:])
+
+
+def _has_short_year(text: str) -> bool:
+    found = _named_parts(text)
+    return found is not None and len(found["y"]) == 2 and 1 <= int(found["d"]) <= 31
+
+
+def _year_first(text: str) -> datetime.datetime | None:
     if re.match(r"\d{4}-\d{2}-\d{2}", text):
         try:
             return datetime.datetime.fromisoformat(text).replace(tzinfo=None)
@@ -1339,11 +1483,20 @@ def _moment(
 
 def _date_reader(cells: Sequence[str], column: str) -> DateReader:
     """How a column writes its dates: 31/12/2026 says the day comes first, 12/31/2026 the
-    month. Refused when no date says, or they are written in two ways."""
+    month. Refused when no date says, or they are written in two ways; and when a year has
+    two digits and no other date says of which century."""
 
     split = [found for cell in cells if (found := _YEAR_LAST_RE.fullmatch(cell))]
+    years = {at.year for cell in cells if (at := _date(cell))} | {int(each[4]) for each in split}
+    # The first and the last say what they all do.
+    span = (min(years), max(years)) if years else ()
+    for cell in cells:
+        if _has_short_year(cell) and _named_date(cell, span) is None:
+            raise TableQueryError(
+                f"'{column}' has dates like {cell}, and nothing says of which century."
+            )
     if not split:
-        return _date
+        return lambda cell: _year_first(cell) or _named_date(cell, span)
     # 31/02/2026 is no day, and says nothing about the others.
     pairs = {
         (int(found[1]), int(found[3]))
@@ -1356,7 +1509,7 @@ def _date_reader(cells: Sequence[str], column: str) -> DateReader:
     if (
         (day_first and month_first)
         or len({found[2] for found in split}) > 1
-        or any(_date(cell) for cell in cells)
+        or any(_year_first(cell) for cell in cells)
     ):
         raise TableQueryError(f"The dates in '{column}' are written in two ways.")
     if not day_first and not month_first and any(one != two for one, two in pairs):
@@ -1368,7 +1521,7 @@ def _date_reader(cells: Sequence[str], column: str) -> DateReader:
     def read(cell: str) -> datetime.datetime | None:
         found = _YEAR_LAST_RE.fullmatch(cell)
         if found is None:
-            return None
+            return _named_date(cell, span)
         day, month = (found[3], found[1]) if month_first else (found[1], found[3])
         return _moment(found[4], month, day, found.groups()[4:])
 
@@ -1396,7 +1549,7 @@ def describe_query(query: TableQuery) -> str:
 
     said = _OPERATION_WORDS[query.operation]
     if query.column is not None:
-        joined = "with a value in" if query.operation == "count" else "of"
+        joined = {"count": "with a value in", "count_distinct": "in"}.get(query.operation, "of")
         said += f' {joined} "{query.column}"'
     if query.filters:
         said += " where " + " and ".join(
@@ -1438,12 +1591,15 @@ def describe_result(result: TableResult) -> str:
         # No average of all rows beside each product's: as "All together: 54.17",
         # llama3.1:8b, and once gpt-4o-mini, gave it for "the average price per product".
         said.append(f"The grand total is {value}.")
+    if result.groups and result.query.operation == "count_distinct":
+        # No total: a customer of two regions is counted in both.
+        said.append(f"There are {value} different values over all rows.")
     if result.held_by:
         rows = " and the row ".join(f"({row})" for row in result.held_by)
         said.append(f"It is in the row {rows}.")
     counted = f"{result.rows_used} row{'' if result.rows_used == 1 else 's'} used"
     if result.rows_skipped:
-        what_for = "value" if result.query.operation == "count" else "number"
+        what_for = "value" if result.query.operation in _COUNTS else "number"
         counted += f", {result.rows_skipped} without a {what_for} skipped"
     if result.total_rows:
         counted += f"; {result.total_rows} total row{'s' * (result.total_rows > 1)} left out"

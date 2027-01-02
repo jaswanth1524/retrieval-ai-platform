@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from api.citations import normalize_citation_markers
+from api.claude_models import prefill_refused
 from api.generation import (
     ChatMessage,
 )
@@ -43,7 +44,8 @@ class ContinuePlan:
 
 
 # Providers whose chat API continues a trailing assistant message (prefill) — measured
-# on Ollama (qwen2.5); Anthropic documents it. Asked in words instead ("continue where
+# on Ollama (qwen2.5); Anthropic documents it for Claude before 4.6 (later ones answer
+# 400, see ``claude_models``). Asked in words instead ("continue where
 # you stopped"), qwen2.5 started its answer over every time. Hosted OpenAI ignores a
 # trailing assistant message, so it is asked in words.
 _PREFILL_PROVIDERS = frozenset({"ollama", "anthropic", "openai_compatible"})
@@ -56,7 +58,12 @@ def continuation_messages(
     assistant message to continue, or, where the provider can't, followed by a request
     to go on."""
 
-    if settings.llm_provider.lower().strip() in _PREFILL_PROVIDERS:
+    provider = settings.llm_provider.lower().strip()
+    model = {
+        "anthropic": settings.anthropic_model,
+        "openai_compatible": settings.openai_compatible_model,
+    }.get(provider)
+    if provider in _PREFILL_PROVIDERS and not prefill_refused(model or ""):
         # Anthropic refuses a prefill ending in whitespace; the join puts it back.
         return [*base, {"role": "assistant", "content": answer_so_far.rstrip()}]
     return [

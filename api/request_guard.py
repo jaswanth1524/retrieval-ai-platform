@@ -28,11 +28,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api.audit import set_actor
 from api.dependencies import (
+    NOT_LISTED_ERROR,
     READ_ONLY_KEY_ERROR,
     _same_key,
     get_app_settings,
     key_grant,
     metrics_key_matches,
+    person_grant,
     remember_grant,
 )
 from api.keys import RESERVED_NAMES, KeyGrant, note_used
@@ -60,6 +62,7 @@ GUARDED_PREFIXES = (
     "/chats",
     "/schedules",
     "/extractions",
+    "/registers",
     "/v1",
     "/docs",
     "/redoc",
@@ -133,7 +136,7 @@ def is_guarded_path(path: str) -> bool:
 
 
 _REINDEX_OR_TAGS = re.compile(
-    r"^/documents/.+/(?:reindex|tags|refresh|refresh-settings|versions/[^/]+/restore)$"
+    r"^/documents/.+/(?:reindex|rename|tags|refresh|refresh-settings|versions/[^/]+/restore)$"
 )
 
 _JOB_RETRY = re.compile(r"^/documents/jobs/[^/]+/retry$")
@@ -158,6 +161,10 @@ def needs_full_key(method: str, path: str) -> bool:
         return True
     # What the server asks on its own, and is billed for.
     if method in ("POST", "DELETE") and (path == "/schedules" or path.startswith("/schedules/")):
+        return True
+    if method in ("POST", "PATCH", "DELETE") and (
+        path == "/registers" or path.startswith("/registers/")
+    ):
         return True
     if method == "DELETE" and path.startswith("/documents/"):
         return True
@@ -579,10 +586,16 @@ class RequestGuardMiddleware:
             else:
                 user = signed_in_user(settings, headers)
                 grant = (
-                    KeyGrant(f"user:{user}", settings.trusted_header_level)
+                    person_grant(settings, user)
                     if user is not None
                     else key_grant(settings, headers.get(b"x-api-key"))
                 )
+                if grant is None and user is not None:
+                    # Known to the proxy, not to this server's list: no key to guess, so
+                    # nothing to lock out, and a 401 would ask them for one.
+                    self._refused(scope, "unlisted")
+                    await _reject(send, 403, NOT_LISTED_ERROR)
+                    return
                 if grant is None:
                     reason = "invalid" if headers.get(b"x-api-key") else "missing"
                     if (

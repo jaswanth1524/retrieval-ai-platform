@@ -23,12 +23,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from api.keys import KeyGrant
-from api.llm import is_ollama_model, loaded_ollama_model
+from api.llm import loaded_ollama_model
 from api.parse_isolation import OCR_PARSE_MEMORY_MB
 from api.parsers.image import ocr_available
 from api.parsers.ocr_text import ocr_install_hint
+from api.provider_health import is_pulled
 from api.repository import IndexSize
 from api.settings import AppSettings
+from api.settings_unused import unused_settings
 from api.storage import enabled_store_directories
 
 # What the models hold resident, measured (docs/history/PASSES.md: the int8 reranker peaks around
@@ -137,10 +139,6 @@ def _capped_finding(context: int, asked: int) -> Finding | None:
     )
 
 
-def _is_pulled(wanted: str, pulled: list[str]) -> bool:
-    return any(is_ollama_model(wanted, name) for name in pulled)
-
-
 def _device(path: Path) -> int | None:
     for candidate in (path, *path.parents):
         try:
@@ -163,9 +161,10 @@ def diagnose(
     index: IndexSize | None = None,
     ocr_installed: Callable[[], bool] | None = None,
     check_bucket: Callable[[AppSettings], str | None] | None = None,
+    lost: Mapping[str, int] | None = None,
 ) -> list[Finding]:
     """Every finding for ``settings`` on this machine; ``chunk_counts`` (document ->
-    passages) adds the index's."""
+    passages) adds the index's, ``lost`` (workspace -> originals) the lost ones'."""
 
     env = os.environ if environ is None else environ
     found: list[Finding] = []
@@ -210,6 +209,7 @@ def diagnose(
             )
         )
 
+    found += [Finding("note", each.setting, each.message) for each in unused_settings(settings)]
     if settings.backup_dir and not settings.raw_document_dir:
         found.append(
             Finding(
@@ -391,7 +391,7 @@ def diagnose(
     if settings.llm_provider == "ollama":
         pulled = (ollama_models or _ollama_models)(settings)
         wanted = settings.llm_model.strip()
-        if pulled is not None and wanted and not _is_pulled(wanted, pulled):
+        if pulled is not None and wanted and not is_pulled(wanted, pulled):
             found.append(
                 Finding(
                     "warning",
@@ -420,6 +420,18 @@ def diagnose(
                     "Nothing in it is indexed until it can (GET /watch says the same).",
                 )
             )
+
+    for label, originals in (lost or {}).items():
+        named = "" if label == "default" else f" {label}"
+        found.append(
+            Finding(
+                "warning",
+                "Index",
+                f"Workspace '{label}' has {originals} stored originals and no indexed "
+                f"document: its index looks lost. `docrag rebuild{named}` or POST "
+                "/admin/rebuild indexes them again.",
+            )
+        )
 
     if index is not None:
         found.extend(_index_findings(index, memory_limit()))
@@ -661,11 +673,22 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
                 "keys, but says who may use what): chmod 600 it.",
             )
         )
-    found.extend(_key_use_findings(key_ring(path, shared).entries))
+    ring = key_ring(path, shared)
+    found.extend(_key_use_findings(ring.entries))
+    people = [grant for grant in (ring.users or {}).values() if grant is not None]
+    if ring.users and not settings.trusted_header_user:
+        found.append(
+            Finding(
+                "warning",
+                "API_KEYS_FILE",
+                "Its [[user]] tables do nothing: people are signed in by a proxy, which "
+                "needs TRUSTED_HEADER_USER.",
+            )
+        )
     if not settings.workspaces_enabled:
         limited = [
             grant.name
-            for _, grant in key_ring(path, shared).entries
+            for grant in [*(grant for _, grant in ring.entries), *people]
             if grant.workspaces is not None and grant.workspaces != frozenset({"default"})
         ]
         if limited:
@@ -673,7 +696,7 @@ def _key_file_findings(settings: AppSettings) -> list[Finding]:
                 Finding(
                     "note",
                     "API_KEYS_FILE",
-                    "Key(s) limited to named workspaces while WORKSPACES_ENABLED is off: "
+                    "Limited to named workspaces while WORKSPACES_ENABLED is off: "
                     + ", ".join(limited[:10]),
                 )
             )

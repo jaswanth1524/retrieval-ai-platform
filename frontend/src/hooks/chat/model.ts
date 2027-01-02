@@ -47,6 +47,9 @@ export interface Conversation {
   // deliberately ignores so the list order doesn't jump. Merging two tabs' copies
   // compares this, or a rename in one tab was overwritten by the other's next save.
   editedAt?: number;
+  // When it was last cleared: what it held before is gone on purpose, not missing from a
+  // copy that never saw it (chat/tabMerge.ts).
+  clearedAt?: number;
   // Kept past MAX_CONVERSATIONS and listed first. A pin is an edit (editedAt).
   pinned?: boolean;
   // The reader's own labels ("hr", "audit 2026"), to filter the list by. An edit.

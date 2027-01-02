@@ -7,14 +7,14 @@ Containers, proxies, monitoring, backups and moving a server.
 Needs Docker Compose v2.24+ (Docker Engine 25+): the file uses an optional `env_file` entry and `start_interval` healthchecks. Once a release is tagged, `DOCRAG_VERSION=<version> DOCRAG_PULL_POLICY=always docker compose up` runs it instead of building (`ghcr.io/jaswanth1524/retrieval-ai-platform:<version>`, linux/amd64 and linux/arm64; `latest` follows the newest release, and `<version>-ocr` / `latest-ocr` are the same image with OCR for scanned PDFs and pictures). A version is required when pulling: the default `local` tag is only ever built, never published. Until a release exists, `docker compose up --build` builds the image from the checkout.
 
 **A durable setup in one step:** `docrag init` (the [CLI](cli.md)) writes a `.env` with
-a generated `API_KEY`, originals kept (`RAW_DOCUMENT_DIR`), the sqlite job store with
+a generated `API_KEY`, originals, word lists and workspace settings kept, the sqlite job store with
 interrupted jobs re-queued, daily backups and the audit log; `docrag init
 --ollama-in-compose` also points the API at Compose's own Ollama, which `docker compose
 --profile ollama up` starts (the `ollama-pull` service fetches `LLM_MODEL` once).
 
 The UI and API are published on `127.0.0.1:8000` only. To open DocRAG from another device, set `API_BIND=0.0.0.0` in `.env`, and set `API_KEY` too: with no key, anyone who can reach the port can upload, delete and download the whole corpus.
 
-The Compose file runs two services: Qdrant, and the API. The API's Docker image builds the `frontend/` React app and serves the built static files itself, so the browser UI and the JSON API share a single origin/port — there is no separate UI container. It loads non-secret defaults from `.env.example`; copy it to `.env` (`cp .env.example .env`) to set real secrets such as `OPENAI_API_KEY` — values in `.env` override `.env.example` and the file is git-ignored. The hosts in `.env.example` are the compose-network ones (`QDRANT_URL=http://qdrant:6333`, Ollama at `host.docker.internal`); when running the API on the host with `uv run uvicorn`, set them to `localhost` in your `.env`.
+The Compose file runs two services: Qdrant, and the API. The API's Docker image builds the `frontend/` React app and serves the built static files itself, so the browser UI and the JSON API share a single origin/port — there is no separate UI container. It loads non-secret defaults from `.env.example`; put the lines you change, and secrets such as `OPENAI_API_KEY`, in a `.env` of your own — values there override `.env.example` and the file is git-ignored. Only those lines: a full copy also freezes today's defaults. The hosts in `.env.example` are the compose-network ones (`QDRANT_URL=http://qdrant:6333`, Ollama at `host.docker.internal`); when running the API on the host with `uv run uvicorn`, set them to `localhost` in your `.env`.
 
 The default `OLLAMA_BASE_URL` targets `host.docker.internal`, which Docker Desktop (macOS/Windows) resolves automatically. On native Linux, Compose maps this via `extra_hosts: host-gateway` — but Ollama there listens on `127.0.0.1` only by default, which the container can't reach ("Cannot reach Ollama"). Either make it listen on the Docker bridge too (`sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, restart it, and let the bridge through any host firewall — keep port 11434 closed to the outside), or run Ollama inside Compose (`docker compose --profile ollama up` with `OLLAMA_BASE_URL=http://ollama:11434`). Ollama itself must be running with the configured model pulled (default `llama3.1:8b`); with the profile, the API starts once `ollama-pull` has fetched it.
 
@@ -45,7 +45,14 @@ parse process: Compose sets `PARSE_MEMORY_LIMIT_MB=4096`; don't lower it with OC
 The API container runs with a read-only root filesystem, no Linux capabilities and
 `no-new-privileges`. It writes only to the model cache volume, a tmpfs `/tmp` and the
 `/app/data` volume (`docrag_data`), where `JOB_STORE_BACKEND=sqlite`,
-`RAW_DOCUMENT_DIR=./data/originals` and `FEEDBACK_ENABLED` keep their files. A store
+`FEEDBACK_ENABLED` and the like keep their files.
+
+**Kept without being asked for:** Compose stores the uploaded files (in `data/originals`:
+re-indexing, backups and a rebuild need them), each workspace's settings and its word
+list. They take about as much disk as the files themselves. To keep one off, give it an
+empty line in `.env` (`RAW_DOCUMENT_DIR=`), which is also what a full copy of
+`.env.example` does: put only the lines you change in `.env`. Documents uploaded before
+originals were kept have none; upload them again to have them stored. A store
 that is turned on but can't write its directory stops the API at startup with a
 message naming the setting.
 
@@ -106,7 +113,31 @@ header carrying the name (`Remote-User`, `X-Forwarded-User`, ...) and have the p
 send `X-DocRAG-Proxy-Secret` with `TRUSTED_HEADER_SECRET` (32+ characters, e.g.
 `openssl rand -hex 32`) on every request, and strip both headers from what clients send.
 Signed-in users get `TRUSTED_HEADER_LEVEL` (`read`, or `full`) to every workspace, and
-audit rows name them as `user:<name>`. Without the secret the header is ignored: it is
+audit rows name them as `user:<name>`.
+
+To give each person their own access, list them in `API_KEYS_FILE` (beside any
+`[[key]]` tables; the file is read again when it changes):
+
+```toml
+[[user]]
+name = "alice@example.com"    # exactly as the proxy sends it
+level = "full"                # or "read" (the default)
+workspaces = ["*"]            # every workspace, or names: ["default", "legal"]
+
+[[user]]
+name = "bob@example.com"
+workspaces = ["legal"]
+
+[[user]]
+name = "*"                    # everyone else the proxy signs in; leave it out to refuse them
+workspaces = ["default"]
+```
+
+Once one person is listed, `TRUSTED_HEADER_LEVEL` no longer counts and people who aren't
+listed are refused (403). `disabled = true`, `expires` and `rate_per_minute` work as for a
+key. While the file can't be read, nobody signed in is let in; `API_KEY` still works.
+
+Without the secret the header is ignored: it is
 the secret, not the header, that proves the request came through the proxy. It needs a
 key to be configured (`API_KEY` or `API_KEYS_FILE`, still usable alongside) and
 `CROSS_SITE_GUARD` on.
@@ -147,7 +178,7 @@ is kept at any `LOG_LEVEL`. With named keys (`API_KEYS_FILE`) each event also ca
 
 **Being told when unattended work fails:** `NOTIFY_URL` (a Slack-compatible webhook, or
 an ntfy topic with `NOTIFY_FORMAT=text`) gets a message for a failed backup, a file the
-watcher gave up on, a scheduled re-index that failed, a URL that keeps failing to refresh,
+watcher gave up on, documents a watched folder keeps although their files are gone, a scheduled re-index that failed, a URL that keeps failing to refresh,
 and a settings warning at startup. `docrag notify-test` sends one now. A scheduled question
 whose answer changed is reported there too (event `answer_changed`; see
 [features.md](features.md)). With one notice an hour by default
@@ -156,23 +187,53 @@ the next one; the list has it at once.
 
 ## Backup
 
-The simplest backup is the app's own: `GET /export` (or "Download a backup" in the ⌘K
-palette, or `docrag export backup.zip`) and, to restore, `POST /import` with that zip ("Restore documents from a
-backup", or `docrag import backup.zip`). It re-indexes from the stored originals, so it needs `RAW_DOCUMENT_DIR` on
-when the backup was made. A restore skips
-documents already indexed, and one deferred because the indexing queue was full is
-finished by importing the same file again. For a byte-level backup, everything DocRAG
-knows lives in two places:
+Pick by what you would need back:
 
-- **Qdrant** (the `qdrant_storage` volume): the chunks, vectors and tags. Take a snapshot
-  with `curl -X POST http://127.0.0.1:6333/collections/docrag_documents/snapshots` (add
-  `-H "api-key: $QDRANT_API_KEY"` when set); it is written under `/qdrant/snapshots` in
-  the container — copy it out with `docker compose cp qdrant:/qdrant/snapshots ./backup`.
-  Restore by uploading it to `/collections/docrag_documents/snapshots/upload`.
-- **`/app/data`** (the `docrag_data` volume): the sqlite job store, the feedback
-  database, and stored originals (`RAW_DOCUMENT_DIR`). Back it up with the volume, e.g.
-  `docker run --rm -v <project>_docrag_data:/data -v "$PWD":/backup busybox tar czf
-  /backup/docrag-data.tgz -C /data .`.
+| | Covers | Needs |
+|---|---|---|
+| `docrag export backup.zip` | one workspace's documents, tags, word list and settings | originals kept |
+| Scheduled backups (`BACKUP_DIR`) | the same for every workspace, one zip each | originals kept |
+| `docrag migrate pack server.zip` | every workspace with its index, history and ratings; on request shares, audit log and chats | a full key for every workspace |
+| A copy of both volumes | everything, the `.env` file apart | a short stop |
+
+Originals are kept by default in Docker (`RAW_DOCUMENT_DIR`). Documents uploaded before that have
+none, and the first two leave them out. Your `.env` and `API_KEYS_FILE` are in none of these:
+copy them yourself, somewhere private.
+
+**One workspace.** `docrag export backup.zip` ("Download a backup" in the ⌘K palette, `GET
+/export`) writes the workspace in use; add `--workspace legal` for another. `docrag import
+backup.zip` ("Restore documents from a backup", `POST /import`) indexes its originals again. A restore skips
+documents already indexed, and one deferred because the indexing queue was full is
+finished by importing the same file again. So is one whose original wasn't kept the first
+time (`RAW_DOCUMENT_DIR` was off, the disk was full): its original is put back when it is
+the file that is indexed. The word list and settings are put back where the workspace has none.
+
+**Every workspace, every day.** Set `BACKUP_DIR=./data/backups`. Each workspace gets a zip every
+`BACKUP_INTERVAL_HOURS` (24), and the newest `BACKUP_KEEP` stay. They are on the same disk as the
+documents: have `BACKUP_COPY_COMMAND` copy each one elsewhere.
+
+**The whole server.** Stop it, copy both volumes, start it again (`<project>` is the folder's
+name unless you changed it; `docker volume ls` shows both):
+
+```bash
+docker compose stop
+for v in qdrant_storage docrag_data; do
+  docker run --rm -v <project>_$v:/from:ro -v "$PWD":/to busybox tar czf /to/$v.tgz -C /from .
+done
+docker compose start
+```
+
+To put them back, with the stack stopped, empty each volume and unpack its copy:
+
+```bash
+for v in qdrant_storage docrag_data; do
+  docker run --rm -v <project>_$v:/to -v "$PWD":/from:ro busybox \
+    sh -c 'find /to -mindepth 1 -delete && tar xzf /from/'$v'.tgz -C /to'
+done
+```
+
+Registers (`REGISTER_STORE_PATH`) and scheduled questions are only in the copy of the volumes. A
+register can be made again from a new extraction, at the cost of its model calls.
 
 **Rehearsing a restore:** `docrag backup drill NAME` reads, parses and chunks a sample of
 a stored backup's originals (`--sample 0`: all) without indexing anything — proof the
@@ -183,9 +244,20 @@ documents named; `--dry-run` lists what a restore would bring back and changes n
 and `--background` restores on the server's import thread and follows it.
 
 **Background imports that survive a restart:** with `IMPORT_SPOOL_DIR` set (e.g.
-`./data/imports`), a zip or backup imported in the background keeps its file there, and
-one a restart or crash cut off runs again at the next start. `MIN_FREE_BYTES` refuses
-uploads, imports and backups (507) before they fill the disk.
+`./data/imports`), a zip, a backup or a server bundle imported in the background keeps its
+file there, and one a restart or crash cut off goes on at the next start. It leaves alone
+what was uploaded or deleted since it began. A rebuild from the originals goes on too, with
+or without that setting. While Qdrant or the embedding model is away, a background import
+waits (it says so in its problems) and then sends again what failed; after an hour it
+stops, and goes on at the next start. It ends once the indexing jobs it queued have.
+`MIN_FREE_BYTES` refuses uploads, imports and backups (507) before they fill the disk.
+
+**When an original can't be kept** (a full disk, `RAW_DOCUMENT_DIR` on): the document is
+indexed, its job carries a warning and `NOTIFY_URL` gets `original_not_kept`. The same
+file uploaded again changes nothing. When the bytes are new, the older original becomes
+an earlier version (`RAW_DOCUMENT_VERSIONS`), or is removed if versions aren't kept. On
+a disk without a single free block it stays in place until the next upload that fits, and
+isn't offered as the document's original meanwhile (404: it is older than what is indexed).
 
 ## Losing the index
 
@@ -194,14 +266,27 @@ hand) with originals kept: Settings → Administration → Rebuild, `docrag rebu
 /admin/rebuild` indexes every stored original again, with its tags, upload time and
 source (kept beside it in `RAW_DOCUMENT_DIR/.meta/`). The consistency check refuses to
 delete "orphaned" originals while most of them have no document — that is a lost index,
-and they are the only copies.
+and they are the only copies. Nor does it delete anything while an import runs in the
+workspace, or while a rebuild that stopped half way hasn't been run again.
 
 **A lost index:** at startup, and every 15 minutes after, a workspace whose index holds
 no document while its originals are kept (a wiped Qdrant volume) is logged and reported
 once (`NOTIFY_URL`, event `index_lost`); `AUTO_REBUILD_LOST_INDEX=true` also rebuilds it
-from them. Scheduled backups include originals with no indexed document, a backup
+from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too.
+
+**Other workspaces** (`WORKSPACES_ENABLED`): a wiped Qdrant also takes them off the list
+of workspaces, while their originals stay under `RAW_DOCUMENT_DIR/workspaces/`. They are
+reported the same way, and come back only when you name them: `docrag rebuild legal`, or
+`POST /admin/rebuild` with `{"workspace": "legal"}`, by a key for every workspace
+(`AUTO_REBUILD_LOST_INDEX` rebuilds them too). Its settings and word list apply
+again when `WORKSPACE_SETTINGS_PATH` and `GLOSSARY_PATH` are set.
+
+Scheduled backups include originals with no indexed document, a backup
 holding far fewer documents than the one before is reported as failed, and the newest
-backup that held documents is never pruned. `BACKUP_COPY_COMMAND` runs on each new
+backup that held documents is never pruned. Nor is the last one before the number of
+documents fell to under half, until they are back (delete it in Settings → Administration,
+or with `docrag backup delete`, when the documents were meant to go). A backup that can't
+fit on the disk is refused before anything is written, and reported. `BACKUP_COPY_COMMAND` runs on each new
 backup (its path as the last argument) to copy it off the disk, and a failed copy is
 tried again on later passes. The Docker image has no `curl` or `rclone`: mount a script
 (or use `cp` to a mounted folder) for the copy.
@@ -239,10 +324,46 @@ files again.
 
 ## Upgrading
 
-To upgrade: back up both, then pull the new source and build it (`git pull && docker compose up -d --build`)
-— or, running a published image, set `DOCRAG_VERSION` to the new release and
-`docker compose pull && docker compose up -d`. Bump `QDRANT_IMAGE`
-on its own, after a snapshot — Qdrant reads older storage but not newer. Check
-`CHANGELOG.md` for releases that need a re-index (with originals kept: `docrag reindex --stale`, or ↻ in the
-corpus panel on documents chunked by an older chunker). The IDF modifier is applied to an
-existing collection automatically, with no re-ingest.
+1. Back up [the whole server](#backup), and note the commit you run (`git rev-parse HEAD`). Both
+   are the way back.
+2. Get the new version: `git pull && docker compose up -d --build`, or with a published image
+   set `DOCRAG_VERSION` to the new release, then `docker compose pull && docker compose up -d`.
+3. Read that version's section of [CHANGELOG.md](../CHANGELOG.md). If it asks for a re-index,
+   run `docrag reindex --stale` (originals kept), or upload the files again.
+4. `docrag doctor` names risky settings and ones that do nothing.
+
+### Upgrading from 0.2.0
+
+Before step 2, look at your `.env`:
+
+- **Keep only the lines you changed.** A copy of 0.2.0's `.env.example` holds
+  `PARSE_MEMORY_LIMIT_MB=0`, `QDRANT_IMAGE=qdrant/qdrant:v1.19.1`, `OLLAMA_NUM_CTX=0`,
+  `SUMMARY_MAX_TOKENS=1024`, `RERANK_CANDIDATES=50` and an empty `RAW_DOCUMENT_DIR=`. Left in,
+  they keep the old behaviour, and nothing is stored to re-index from.
+- **`ALLOWED_HOSTS`**: add the names people type to reach the server, e.g.
+  `ALLOWED_HOSTS=["docs.example.com"]`. Behind a proxy it is the public name.
+- **`ALLOWED_REQUEST_PROVIDERS`**: list `openai` or `anthropic` if people choose them per
+  question while another is the default.
+- **Rate limits** count a question across several workspaces once for each, and a batch once per
+  question.
+
+Then, once it runs:
+
+- Every document is listed as out of date and goes on answering. `docrag reindex --stale` reads
+  them again from their originals. **Were originals off** (the default in 0.2.0)? Then there is nothing to read from:
+  upload the files again, a whole folder with `docrag ingest FOLDER` (not `docrag sync`, which
+  skips files that haven't changed). This time they are kept.
+- `docker compose` gives Qdrant's volume to an unprivileged user, once, by itself.
+- Upgrade the `docrag` command after the server: `uv tool install --force ./cli`.
+
+**Going back.** Stop the stack, put both copies back, check out the commit you noted (or set the
+earlier `DOCRAG_VERSION`), put your old `.env` back and start it. What was uploaded since the copy
+is lost that way. In a test with 12 documents and two workspaces, 0.2.0 also read everything 0.3.0
+had written, without the copies: documents, uploads, ratings and workspace settings. But Qdrant
+doesn't promise that an older version reads a newer one's files, so don't rely on it. Browser chats
+look empty in 0.2.0 and are back after upgrading again.
+
+### Later Qdrant versions
+
+Compose names the Qdrant version it was tested with. To use another (`QDRANT_IMAGE`), change it
+on its own, after a backup: Qdrant reads files of the version before, not of a later one.

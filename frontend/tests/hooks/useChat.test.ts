@@ -1629,13 +1629,14 @@ describe('useChat cross-tab changes mid-answer', () => {
     await finish();
 
     const { result } = hook;
-    // The stream finished into its own conversation, never into 'other' ...
-    expect(result.current.conversations.map((c) => c.id)).toEqual(['other']);
-    expect(result.current.activeConversationId).toBe('other');
-    expect(result.current.turns.map((turn) => turn.content)).toEqual(['other q']);
-    // ... and the delete then won: what this tab saves keeps it deleted for the other tab.
+    // The delete won: what this tab saves keeps it deleted for the other tab. What was
+    // asked here meanwhile is kept, in a conversation of its own, never in 'other'.
+    const kept = result.current.activeConversationId;
+    expect([conversationId, 'other']).not.toContain(kept);
+    expect(result.current.conversations.map((c) => c.id).sort()).toEqual([kept, 'other'].sort());
+    expect(result.current.turns.map((turn) => turn.content)).toEqual(['Q', 'Full answer']);
     const saved = JSON.parse(window.localStorage.getItem('docrag-chat-history') ?? '{}');
-    expect(saved.conversations.map((c: { id: string }) => c.id)).toEqual(['other']);
+    expect(saved.conversations.map((c: { id: string }) => c.id)).not.toContain(conversationId);
     expect(saved.deleted.map((d: { id: string }) => d.id)).toContain(conversationId);
   });
 
@@ -1945,7 +1946,7 @@ describe('useChat follow-up flag (feedback kind)', () => {
   });
 });
 
-describe('pass 7', () => {
+describe('useChat with a busy server and with marked sources', () => {
   it('waits out a busy server and asks again on its own', async () => {
     vi.useFakeTimers();
     try {

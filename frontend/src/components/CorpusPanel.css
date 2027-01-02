@@ -932,6 +932,11 @@
   margin: 6px 0;
 }
 
+.extraction-dialog__doubt {
+  color: var(--warn);
+  font-size: 12px;
+}
+
 .extraction-dialog__source {
   background: none;
   border: 0;

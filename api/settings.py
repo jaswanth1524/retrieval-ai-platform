@@ -15,7 +15,9 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# The schema's cap on documents per summary request (api/schemas.py imports it).
+from api.settings_unused import unused_settings
+
+# The schema's cap on documents per summary request (api/schemas imports it).
 SUMMARY_DOCUMENTS_LIMIT = 10
 
 _VALID_LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})
@@ -161,7 +163,7 @@ class AppSettings(BaseSettings):
     # Desktop the first time anyone asked a whole-corpus question. Latency was flat across
     # the whole range (~45-49s), so a larger batch buys no speed and no answer quality —
     # it only changes how the same work is chunked, and what it peaks at while doing so.
-    # Raise it only against known memory headroom; api/main.py logs a warning at startup
+    # Raise it only against known memory headroom; the server logs a warning at startup
     # past the measured-safe point.
     #
     # Keeping it <= rerank_candidates is a SEPARATE and weaker rule: above that, batching
@@ -383,11 +385,12 @@ class AppSettings(BaseSettings):
     # Reasoning models (gpt-5 family) spend hidden reasoning tokens out of the same
     # max_completion_tokens budget as the visible answer. "low" keeps that spend modest
     # while still reasoning; "minimal" nearly eliminates it. "" leaves the provider
-    # default. Only applied to models LiteLLM reports as reasoning-capable.
+    # default. Only sent to OpenAI models LiteLLM reports as reasoning-capable.
     openai_reasoning_effort: str = "low"
     # Extra output-token budget added ON TOP of llm_max_tokens for reasoning models, so
     # hidden reasoning tokens don't starve the visible answer (a 512 budget is entirely
-    # consumed by reasoning on non-trivial questions, yielding an empty answer). Ignored
+    # consumed by reasoning on non-trivial questions, yielding an empty answer). Claude 5
+    # and later think too, unasked (untested against the live API). Ignored
     # for non-reasoning models, which keep the plain llm_max_tokens budget.
     reasoning_token_headroom: PositiveInt = 3072
 
@@ -496,7 +499,7 @@ class AppSettings(BaseSettings):
     # upgrade that changes chunking, or a chunk-setting change, every document with a
     # stored original (RAW_DOCUMENT_DIR) is brought up to date without anyone clicking
     # "re-index all". At most AUTO_REINDEX_BATCH of its jobs run at once, so uploads
-    # still get through. Off by default.
+    # still get through; the next are queued as those finish. Off by default.
     auto_reindex_stale: bool = False
     # Most of the background re-index's jobs running at once.
     auto_reindex_batch: PositiveInt = 4
@@ -529,7 +532,7 @@ class AppSettings(BaseSettings):
     # How long BACKUP_COPY_COMMAND may run before the copy (and the backup) fails.
     backup_copy_timeout_seconds: PositiveInt = 1800
     # Where background imports keep their uploaded zip while they run; with it set, an
-    # import a restart cut off runs again at startup. Empty: the system temp directory,
+    # import a restart cut off goes on at startup. Empty: the system temp directory,
     # and a restart forgets them.
     import_spool_dir: str = ""
     # Background imports (zips, backups, bundles) waiting for the import thread past
@@ -540,7 +543,8 @@ class AppSettings(BaseSettings):
     notify_url: str = ""
     # Which events (comma-separated; empty = all): backup_failed, watch_gave_up,
     # reindex_failed, url_refresh_failed, config_warning, import_failed,
-    # import_finished, index_lost, ingest_failed, batch_finished, answer_changed.
+    # import_finished, index_lost, ingest_failed, original_not_kept,
+    # watch_deletions_held, batch_finished, answer_changed, store_damaged.
     notify_events: str = ""
     # "json": {"text": ...} (Slack-compatible); "text": plain text + a Title header (ntfy).
     notify_format: Literal["json", "text"] = "json"
@@ -556,7 +560,8 @@ class AppSettings(BaseSettings):
 
     # Finished background ingest jobs beyond this count are pruned oldest-first, so
     # a long-running process doesn't accumulate unbounded job history in memory —
-    # same tradeoff/pattern as trace_max_retained below. It also caps the jobs queued
+    # same tradeoff/pattern as trace_max_retained below. Failed ones are kept apart, as
+    # many again, so later uploads don't push them out. It also caps the jobs queued
     # or running at once (IngestBacklog): past it an upload gets 503 + Retry-After
     # even with byte budget left, so the store never evicts a job still in flight.
     ingest_jobs_max_retained: PositiveInt = 50
@@ -868,6 +873,14 @@ class AppSettings(BaseSettings):
     # of each of up to 50 documents, every value cited: one LLM call per document, or a
     # few for a long document with many fields. Off.
     extraction_enabled: bool = False
+    # Registers: an extraction kept as a table of the workspace (POST /registers, full
+    # key), in this sqlite file, its rows read again as documents are added or change.
+    # That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED
+    # to make or update one; not in backups. Empty = off.
+    register_store_path: str = ""
+    # New and changed documents read for the registers in one pass (one a minute), over
+    # all of them: each is one model call, or a few for a long document.
+    register_documents_per_pass: int = Field(default=10, ge=1, le=1000)
 
     # /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat
     # clients that know that format (its base URL is http://<this server>/v1, its key
@@ -1053,7 +1066,9 @@ class AppSettings(BaseSettings):
     # Named keys (api/keys.py): a TOML file of [[key]] tables, each a name, the key's
     # SHA-256, a level ("full" or "read") and the workspaces it may use (["*"]: all).
     # Read again when it changes. Set alone or with API_KEY: either turns the key check
-    # on. Audit lines then say which key acted. `docrag new-key` writes an entry.
+    # on. Audit lines then say which key acted. `docrag new-key` writes an entry. Its
+    # [[user]] tables (name, level, workspaces) say what each person signed in through
+    # TRUSTED_HEADER_USER may do; once there is one, nobody else is let in.
     api_keys_file: str = ""
     # Sign-in through a reverse proxy (oauth2-proxy, Authelia, ...): a request carrying
     # this header (e.g. Remote-User) and X-DocRAG-Proxy-Secret equal to
@@ -1152,22 +1167,14 @@ class AppSettings(BaseSettings):
                 limit,
                 self.dense_embedding_model,
             )
-        if self.raw_document_versions and not self.raw_document_dir:
-            log.warning(
-                "RAW_DOCUMENT_VERSIONS=%d has no effect without RAW_DOCUMENT_DIR.",
-                self.raw_document_versions,
-            )
+        for unused in unused_settings(self):
+            log.warning("%s", unused.message)
         if self.backup_dir and not self.raw_document_dir:
             # A backup carries the originals; without them it holds only the manifest
             # and feedback, and a restore has nothing to index.
             log.warning(
                 "BACKUP_DIR without RAW_DOCUMENT_DIR: backups hold no documents to restore."
             )
-        if self.auto_reindex_stale and not self.raw_document_dir:
-            # Re-indexing reads each document's stored original.
-            log.warning("AUTO_REINDEX_STALE has no effect without RAW_DOCUMENT_DIR.")
-        if self.url_refresh_interval_minutes and not self.url_ingest_enabled:
-            log.warning("URL_REFRESH_INTERVAL_MINUTES has no effect without URL_INGEST_ENABLED.")
         return self
 
     @property

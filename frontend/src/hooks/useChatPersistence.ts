@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { chatStoreAvailable, readChatStore, saveChatStore } from './chatStore';
+import { withoutRegenerateAttempt } from '../utils/answerVersions';
 import { announceHistorySaved, onHistorySaved } from '../utils/chatChannel';
 import {
   CHAT_STORAGE_KEY,
@@ -8,11 +9,13 @@ import {
   capConversations,
   forChatStore,
   isOnlyEmpty,
+  lastEdit,
   mergeConversations,
   parseConversations,
   parseDeleted,
   persistStorage,
 } from './chatPersistence';
+import { type TabRun, holdCopies, withHeld } from './chat/tabMerge';
 import type { ChatStorageV2, Conversation } from './chatPersistence';
 
 // How long IndexedDB writes are held back so a burst of changes is written once.
@@ -25,6 +28,10 @@ export interface StreamingRefs {
   streamingTurnIdRef: MutableRefObject<string | null>;
   streamingConversationIdRef: MutableRefObject<string | null>;
   bufferedDeltaRef: MutableRefObject<string>;
+  /** The question a Regenerate in flight asked again; null for any other answer. */
+  regeneratingRef: MutableRefObject<string | null>;
+  /** What this tab asked, by conversation (tabMerge.ts). */
+  runsRef: MutableRefObject<Map<string, TabRun>>;
 }
 
 /** Whether a stored history holds any conversation with turns. */
@@ -39,13 +46,37 @@ export function withStoredConversations(
   mine: ChatStorageV2,
   stored: unknown,
   streamingId: string | null,
+  runs?: ReadonlyMap<string, TabRun>,
 ): unknown {
   const incoming = parseConversations(stored)?.filter((c) => c.turns.length > 0);
   const deleted = parseDeleted(stored);
   if (!incoming?.length && !deleted?.length) return forChatStore(mine);
-  const merged = mergeConversations(mine, incoming ?? [], false, deleted, Date.now(), streamingId);
+  // The conversation answered here now, with what another tab stored in it: written as it
+  // is here, that tab's question was gone from the store until the answer ended.
+  const run = streamingId === null ? undefined : runs?.get(streamingId);
+  const copies = run ? (incoming ?? []).filter((each) => each.id === streamingId) : [];
+  const local =
+    run && copies.length > 0
+      ? {
+          ...mine,
+          conversations: mine.conversations.map((each) =>
+            each.id === streamingId ? withHeld(each, copies, run) : each,
+          ),
+        }
+      : mine;
+  const merged = mergeConversations(local, incoming ?? [], false, deleted, Date.now(), streamingId, runs);
   if (merged === mine) return forChatStore(mine);
   return forChatStore({ ...merged, conversations: capConversations(merged.conversations) });
+}
+
+/** Whether merging ``incoming`` into ``before`` made something neither had: a
+ *  conversation asked in here and there, joined. That is this tab's to save. */
+function joinedAny(before: ChatStorageV2, after: ChatStorageV2, incoming: Conversation[]): boolean {
+  const known = new Map<string, number>();
+  for (const each of [...before.conversations, ...incoming]) {
+    known.set(each.id, Math.max(known.get(each.id) ?? 0, lastEdit(each)));
+  }
+  return after.conversations.some((each) => lastEdit(each) > (known.get(each.id) ?? 0));
 }
 
 /** Saving and restoring the chat history (``useChat``'s storage): localStorage's
@@ -56,7 +87,14 @@ export function useChatPersistence(
   storage: ChatStorageV2,
   setStorage: Dispatch<SetStateAction<ChatStorageV2>>,
   pending: boolean,
-  { storageRef, streamingTurnIdRef, streamingConversationIdRef, bufferedDeltaRef }: StreamingRefs,
+  {
+    storageRef,
+    streamingTurnIdRef,
+    streamingConversationIdRef,
+    bufferedDeltaRef,
+    regeneratingRef,
+    runsRef,
+  }: StreamingRefs,
 ): {
   persistError: boolean;
   persistPartial: boolean;
@@ -97,7 +135,12 @@ export function useChatPersistence(
     void saveChatStore(forChatStore(pendingStorage), (stored) =>
       isOnlyEmpty(pendingStorage) && !holdsConversations(stored)
         ? undefined
-        : withStoredConversations(pendingStorage, stored, streamingConversationIdRef.current),
+        : withStoredConversations(
+              pendingStorage,
+              stored,
+              streamingConversationIdRef.current,
+              runsRef.current,
+            ),
     ).then(
       (saved) => {
         if (!mountedRef.current) return;
@@ -150,6 +193,7 @@ export function useChatPersistence(
             deleted,
             Date.now(),
             streamingConversationIdRef.current,
+            runsRef.current,
           ),
         );
       }
@@ -165,24 +209,40 @@ export function useChatPersistence(
 
   // What a reload or a discarded tab would find: the answer being streamed is cut off
   // there, so it is saved as stopped — saved as-is it read as finished after the
-  // reload, and went back as history.
+  // reload, and went back as history. One with no text yet, and a Regenerate's second
+  // copy of its question, are left out, as Stop leaves them out.
   const persistStreamSnapshot = () => {
     const turnId = streamingTurnIdRef.current;
+    const streamingId = streamingConversationIdRef.current;
     const current = storageRef.current;
     const pendingText = bufferedDeltaRef.current;
-    const snapshot =
-      turnId === null
-        ? current
-        : {
-            ...current,
-            conversations: current.conversations.map((conversation) => ({
-              ...conversation,
-              turns: conversation.turns.map((turn) =>
+    const again = regeneratingRef.current;
+    const cutOff = (conversation: Conversation): Conversation => {
+      if (turnId === null) return conversation;
+      const turns =
+        again !== null
+          ? withoutRegenerateAttempt(conversation.turns, turnId, again)
+          : conversation.turns
+              .map((turn) =>
                 turn.id === turnId
                   ? { ...turn, content: turn.content + pendingText, stopped: true }
                   : turn,
-              ),
-            })),
+              )
+              .filter((turn) => turn.id !== turnId || turn.content !== '');
+      return { ...conversation, turns };
+    };
+    const run = streamingId === null ? undefined : runsRef.current.get(streamingId);
+    const snapshot =
+      streamingId === null
+        ? current
+        : {
+            ...current,
+            conversations: current.conversations.map((conversation) => {
+              if (conversation.id !== streamingId) return conversation;
+              // With what another tab asked in it meanwhile: this is written over that.
+              const cut = cutOff(conversation);
+              return run ? withHeld(cut, run.held, run) : cut;
+            }),
           };
     persistStorage(snapshot);
     // Best effort: the page may be gone before this commits; localStorage has it.
@@ -193,7 +253,12 @@ export function useChatPersistence(
     if (chatStoreAvailable() && chatStoreWritableRef.current) {
       // Merged like any other save: a plain put overwrote what other tabs had stored.
       void saveChatStore(forChatStore(snapshot), (stored) =>
-        withStoredConversations(snapshot, stored, streamingConversationIdRef.current),
+        withStoredConversations(
+          snapshot,
+          stored,
+          streamingConversationIdRef.current,
+          runsRef.current,
+        ),
       );
     }
   };
@@ -315,6 +380,7 @@ export function useChatPersistence(
             const incoming = parseConversations(result.value)?.filter((c) => c.turns.length > 0);
             const deleted = parseDeleted(result.value);
             if (incoming?.length || deleted?.length) {
+              holdCopies(runsRef.current, streamingConversationIdRef.current, incoming ?? []);
               setStorage((prev) => {
                 const next = mergeConversations(
                   prev,
@@ -323,11 +389,16 @@ export function useChatPersistence(
                   deleted,
                   Date.now(),
                   streamingConversationIdRef.current,
+                  runsRef.current,
                 );
                 // Only the other tab's changes: an edit made here in the same moment
-                // (in ``prev``, not yet saved) must still be written.
+                // (in ``prev``, not yet saved) must still be written, and so must a
+                // conversation both tabs asked in, joined here.
                 if (next !== prev) {
-                  mergedFromOtherTabRef.current = prev === lastWrittenRef.current ? next : null;
+                  mergedFromOtherTabRef.current =
+                    prev === lastWrittenRef.current && !joinedAny(prev, next, incoming ?? [])
+                      ? next
+                      : null;
                 }
                 return next;
               });
@@ -351,7 +422,7 @@ export function useChatPersistence(
       closed = true;
       unsubscribe();
     };
-  }, [chatStoreReady, chatStoreUnreadable, setStorage, streamingConversationIdRef]);
+  }, [chatStoreReady, chatStoreUnreadable, setStorage, streamingConversationIdRef, runsRef]);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -360,6 +431,7 @@ export function useChatPersistence(
         const payload: unknown = JSON.parse(event.newValue);
         const incoming = parseConversations(payload);
         if (!incoming) return;
+        holdCopies(runsRef.current, streamingConversationIdRef.current, incoming);
         setStorage((prev) =>
           mergeConversations(
             prev,
@@ -368,6 +440,7 @@ export function useChatPersistence(
             parseDeleted(payload),
             Date.now(),
             streamingConversationIdRef.current,
+            runsRef.current,
           ),
         );
       } catch {
@@ -376,8 +449,8 @@ export function useChatPersistence(
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-    // Both stable (a state setter and a ref): registered once, as before.
-  }, [setStorage, streamingConversationIdRef]);
+    // All stable (a state setter and refs): registered once, as before.
+  }, [setStorage, streamingConversationIdRef, runsRef]);
 
   return {
     persistError,

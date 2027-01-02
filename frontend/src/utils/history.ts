@@ -2,13 +2,13 @@ import type { HistoryMessage } from '../api/types';
 import type { ChatTurn } from '../components/ChatMessage';
 import { sliceWhole } from './text';
 
-// Mirrors the server's own REQUEST_HISTORY_MAX_MESSAGES cap (api/schemas.py) — kept
+// Mirrors the server's own REQUEST_HISTORY_MAX_MESSAGES cap (api/schemas) — kept
 // in sync so a client-side trim never silently disagrees with what the server would
 // accept anyway. The char budget is a client-only practical guard against crowding
 // a small local model's context window; the server has its own count-based backstop.
 const HISTORY_MAX_MESSAGES = 12;
 const HISTORY_CHAR_BUDGET = 8000;
-// Mirrors the server's REQUEST_HISTORY_MESSAGE_MAX_CHARS (api/schemas.py) per-message
+// Mirrors the server's REQUEST_HISTORY_MESSAGE_MAX_CHARS (api/schemas) per-message
 // cap. Without this, one assistant answer over 4000 chars survives the total-budget
 // trim below (it's the only message so far) and the server 422s the whole request.
 const HISTORY_MESSAGE_MAX_CHARS = 4000;

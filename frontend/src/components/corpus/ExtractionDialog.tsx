@@ -4,9 +4,11 @@ import { api, apiErrorMessage } from '../../api/client';
 import type { ExtractedValueResponse, ExtractionResponse } from '../../api/types';
 import { useDialog } from '../../hooks/useDialog';
 import { useFollowedJob } from '../../hooks/useFollowedJob';
+import { useKeptDraft } from '../../hooks/useKeptDraft';
 import {
   deleteFieldList,
   extractionCsv,
+  hasValue,
   loadFieldLists,
   MAX_EXTRACTION_FIELDS,
   parseFields,
@@ -16,6 +18,7 @@ import {
 } from '../../utils/extraction';
 import { downloadFile } from '../../utils/exportChat';
 import { batchStateLabel } from '../../utils/stateLabels';
+import KeepAsRegister from './KeepAsRegister';
 import '../SummaryDialog.css';
 import '../VerifyDialog.css';
 
@@ -30,11 +33,15 @@ export interface ExtractionDialogProps {
   resumeId?: string | null;
   /** An extraction was started (its id, for ``resumeId`` next time), or the one kept
    *  is done with (null: New extraction, or the server no longer has it). */
-  onStarted?: (extractionId: string | null) => void;
+  onStarted?: (extractionId: string | null, workspace?: string) => void;
+  /** Its end has been shown here. */
+  onEnded?: (extractionId: string) => void;
   /** Opens the document viewer at a cited passage (a value's page). */
   onOpenSource?: (filename: string, chunkId: string, highlights?: string[], workspace?: string) => void;
   /** Hidden, not closed, while the viewer it opened shows: the table is kept. */
   hidden?: boolean;
+  /** The finished extraction was kept as this register; absent when it can't be. */
+  onKept?: (registerId: string) => void;
 }
 
 /** Named fields read out of each selected document in the background (one model call
@@ -48,19 +55,22 @@ export default function ExtractionDialog({
   onClose,
   resumeId,
   onStarted,
+  onEnded,
   onOpenSource,
   hidden = false,
+  onKept,
 }: ExtractionDialogProps) {
   // Fixed when the dialog opens: a switch meanwhile mustn't send its reads elsewhere.
   const [workspace] = useState(openedIn);
   const dialogRef = useDialog(!hidden, onClose);
-  const [text, setText] = useState('');
+  const [text, setText] = useKeptDraft(`extraction\n${workspace ?? ''}`);
   const { job, setJob, running, error, setError, lost, clearErrors, follow, resume, reset, alive } =
     useFollowedJob<ExtractionResponse>({
       read: (id) => api.extraction(id, undefined, workspace),
       pollMs: POLL_MS,
       resumeId,
       onGone: () => onStarted?.(null),
+      onEnded,
       lostMessage: 'Lost track of the extraction.',
     });
   const [starting, setStarting] = useState(false);
@@ -75,7 +85,7 @@ export default function ExtractionDialog({
       .startExtraction({ fields, filenames }, workspace)
       .then(({ extraction_id, total }) => {
         // Noted even when the dialog was closed meanwhile: it runs, and reopening shows it.
-        onStarted?.(extraction_id);
+        onStarted?.(extraction_id, workspace);
         if (!alive.current) return;
         setJob({
           extraction_id,
@@ -123,13 +133,17 @@ export default function ExtractionDialog({
         data-testid="extraction-dialog"
       >
         <h2 className="summary-dialog__title">
-          {job === null ? `Extract fields from ${filenames.length} document(s)` : 'Extract fields'}
+          {job === null && filenames.length > 0
+            ? `Extract fields from ${filenames.length} document(s)`
+            : 'Extract fields'}
         </h2>
         {job === null ? (
           <>
             <p className="verify-dialog__hint">
               One field per line, as <code>name: what to look for</code>, up to {MAX_EXTRACTION_FIELDS}. Each
               document is read once, in the background.
+              {/* Opened for the last one's results, which are gone or done with. */}
+              {filenames.length === 0 && ' Select documents in the corpus panel to read them from.'}
             </p>
             {lists.length > 0 && (
               <div className="extraction-dialog__lists">
@@ -237,8 +251,10 @@ export default function ExtractionDialog({
                           const pages = [...new Set((value?.sources ?? []).map((source) => source.page))];
                           return (
                             <td key={field} dir="auto">
-                              {!value || value.status === 'not_found' ? (
-                                <span className="verify-dialog__note">—</span>
+                              {!value || !hasValue(value.status) ? (
+                                <span className="verify-dialog__note">
+                                  {value?.status === 'not_read' ? 'not read' : '—'}
+                                </span>
                               ) : (
                                 <>
                                   {value.value}{' '}
@@ -257,6 +273,15 @@ export default function ExtractionDialog({
                                   ) : (
                                     <span className="verify-dialog__note">(p. {pages.join(', ')})</span>
                                   )}
+                                  {value.status === 'not_in_source' && (
+                                    <span
+                                      className="extraction-dialog__doubt"
+                                      data-testid="extraction-not-in-source"
+                                    >
+                                      {' '}
+                                      not stated there, check it
+                                    </span>
+                                  )}
                                 </>
                               )}
                             </td>
@@ -269,6 +294,9 @@ export default function ExtractionDialog({
               </table>
             </div>
           </div>
+        )}
+        {onKept && job?.state === 'done' && job.rows.length > 0 && (
+          <KeepAsRegister extractionId={job.extraction_id} workspace={workspace} onKept={onKept} />
         )}
         {error && (
           <p className="verify-dialog__error" role="alert">

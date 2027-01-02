@@ -70,4 +70,12 @@ def test_the_gates_pass_when_every_set_does(tmp_path: Path) -> None:
     code, said, _ = _make(tmp_path, "eval-gates", 3, "nothing fails")
 
     assert code == 0, said
-    assert said.count("ok      eval-") == 9 and "FAILED" not in said
+    assert said.count("ok      eval-") == 12 and "FAILED" not in said
+
+
+def test_every_push_to_main_gets_a_run_of_its_own() -> None:
+    """Four merges within 40 seconds: the runs of all but the last were cancelled."""
+
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    group = next(line for line in workflow.splitlines() if line.strip().startswith("group:"))
+    assert "github.event.pull_request.number || github.run_id" in group

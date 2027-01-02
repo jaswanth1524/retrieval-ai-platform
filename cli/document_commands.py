@@ -295,8 +295,8 @@ def _follow_archive_import(
     queued_in_background: list[dict[str, Any]],
     text: TextIO | None,
 ) -> None:
-    """``ingest --background``: wait until the server has queued every document of a
-    zip (as room frees in its indexing queue; nothing is deferred)."""
+    """``ingest --background``: wait until the server is through with a zip (its documents
+    queued as room frees, nothing deferred, and their jobs ended)."""
 
     import_id = started.get("import_id")
     if not import_id:
@@ -316,6 +316,7 @@ def _follow_archive_import(
             "path": str(archive),
             "import_id": import_id,
             "queued": int(status.get("queued", 0)),
+            "indexed": int(status.get("indexed", 0)),
             "skipped": int(status.get("skipped", 0)),
         }
     )
@@ -775,6 +776,8 @@ def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                 print(json.dumps(added), file=out)
                 return 0
             pages = added.get("pages") or []
+            for note in added.get("notes") or []:
+                print(f"  {note}", file=out)
             for page in pages:
                 print(f"{page.get('state'):9} {page.get('url')}", file=out)
             counts = {
@@ -812,6 +815,8 @@ def cmd_add_url(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
             return 0
         for url in added.get("urls", []):
             print(f"queue {url}", file=out)
+        for note in added.get("notes") or []:
+            print(f"  {note}", file=out)
         print(
             f"{len(added.get('urls', []))} page(s) being added in the background "
             f"({added.get('left_out', 0)} left out); `docrag jobs` shows them",
@@ -940,6 +945,7 @@ def cmd_reindex(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         jobs, deferred = report.get("jobs", []), report.get("deferred", [])
         busy, failed = report.get("in_progress", []), report.get("failed", [])
         no_original = report.get("no_original", [])
+        outdated = report.get("originals_outdated", [])
         # Beside --json's one value on stdout, not lost.
         notes = sys.stderr if args.json else out
         print(f"{len(jobs)} queued, {len(deferred)} deferred (queue full)", file=notes)
@@ -952,8 +958,19 @@ def cmd_reindex(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
                 f"no original kept, upload again to re-index: {', '.join(no_original)}",
                 file=notes,
             )
-        return _follow(client, jobs, args, out) or (1 if deferred or failed or no_original else 0)
+        if outdated:
+            print(
+                "the original kept is an older version, upload the current file again: "
+                f"{', '.join(outdated)}",
+                file=notes,
+            )
+        left = deferred or failed or no_original or outdated
+        return _follow(client, jobs, args, out) or (1 if left else 0)
     return _follow(client, [client.reindex(args.file)], args, out)
+
+
+def cmd_rename(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    return _follow(client, [client.rename(args.file, args.new_name)], args, out)
 
 
 def cmd_refresh(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -972,7 +989,7 @@ def cmd_refresh(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
             )
             print(f"{args.file}: checked {said}", file=out)
         return 0
-    result = client.refresh(args.file)
+    result = client.refresh(args.file, accept_redirect=args.accept_redirect)
     if result.get("unchanged") and "job_id" not in result:
         if args.json:
             print(json.dumps(result), file=out)
@@ -1061,6 +1078,8 @@ def cmd_original(client: DocragClient, args: argparse.Namespace, out: TextIO) ->
     destination = Path(args.output or Path(args.file).name)
     written = client.original(args.file, destination)
     print(f"wrote {written} bytes to {destination}", file=sys.stderr)
+    if args.json:
+        print(json.dumps({"output": str(destination), "bytes": written}), file=out)
     return 0
 
 
@@ -1090,13 +1109,23 @@ def cmd_workspaces(client: DocragClient, args: argparse.Namespace, out: TextIO) 
 
 
 def cmd_watch(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
-    if args.scan:
+    allow = args.allow_deletions
+    # Read first: the pass may be over before it could be asked what it had held.
+    held = _held_deletions(client.watch_status()) if allow is not None else []
+    if allow is not None:
+        client.watch_scan(allow_deletions=True, workspace=allow or None)
+    elif args.scan:
         client.watch_scan()
     status = client.watch_status()
     if args.json:
         print(json.dumps(status), file=out)
         return 0
     print(f"watching {status.get('folder')}: {status.get('files', 0)} files", file=out)
+    if allow is not None:
+        names = [name for folder, name in held if allow in ("", folder)]
+        said = f"deleting: {', '.join(names)}" if names else "no deletions were held"
+        print(f"(a pass was started; {said})", file=out)
+        return 0
     if args.scan:
         print("(a pass was started; run again to see its result)", file=out)
     for retry in status.get("retrying", []):
@@ -1109,7 +1138,29 @@ def cmd_watch(client: DocragClient, args: argparse.Namespace, out: TextIO) -> in
         print(f"gave up {name} (tried again when it changes)", file=out)
     for problem in status.get("problems", []):
         print(f"skip    {problem}", file=out)
+    folders = status.get("folders") or [status]
+    for folder in folders:
+        names = folder.get("held_deletions", [])
+        for name in names:
+            print(f"held    {name} (its file is gone; the document is kept)", file=out)
+        if names:
+            option = f" {folder['workspace']}" if len(folders) > 1 else ""
+            print(
+                f"        {folder.get('held_reason')}. If they were deleted on purpose: "
+                f"docrag watch --allow-deletions{option}",
+                file=out,
+            )
     return 0
+
+
+def _held_deletions(status: dict[str, Any]) -> list[tuple[str, str]]:
+    """(workspace, name) of each document a watched folder keeps though its file is gone."""
+
+    return [
+        (str(folder.get("workspace", "default")), str(name))
+        for folder in status.get("folders") or [status]
+        for name in folder.get("held_deletions", [])
+    ]
 
 
 def cmd_outline(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -1137,18 +1188,25 @@ _WHERE_TESTS = {
 _WHERE_RE = re.compile(r"(?P<column>.+?)\s*(?P<test>>=|<=|!=|>|<|=|~)\s*(?P<value>.+)", re.DOTALL)
 
 
-def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+def calculation_filters(conditions: Sequence[str]) -> list[dict[str, str]]:
+    """``Region=North`` and the like as a calculation's filters; ValueError on another."""
+
     filters = []
-    for condition in args.where or []:
+    for condition in conditions:
         read = _WHERE_RE.fullmatch(condition.strip())
         if read is None:
-            print(
-                f"error: expected COLUMN=VALUE (or !=, <, <=, >, >=, ~), got {condition!r}",
-                file=sys.stderr,
-            )
-            return 2
+            raise ValueError(f"expected COLUMN=VALUE (or !=, <, <=, >, >=, ~), got {condition!r}")
         test = _WHERE_TESTS[read["test"]]
         filters.append({"column": read["column"], "test": test, "value": read["value"]})
+    return filters
+
+
+def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        filters = calculation_filters(args.where or [])
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.column is None and args.operation != "count":
         print(f"error: name the column to take the {args.operation} of", file=sys.stderr)
         return 2
@@ -1167,28 +1225,34 @@ def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -
     if args.json:
         print(json.dumps(result), file=out)
         return 0
+    for line in calculation_lines(result, args.per):
+        print(line, file=out)
+    return 0
+
+
+def calculation_lines(result: dict[str, Any], per: str | None = None) -> list[str]:
+    """A calculation's answer as lines: each group, the figure, the rows it came from."""
+
     groups = result.get("groups", [])
-    if args.per is not None:
+    if per is not None:
         # "2026-03", "2026-Q1": in the order of time, not the largest first.
         groups = sorted(groups, key=lambda group: str(group.get("group")).replace("(", "~"))
-    for group in groups:
-        print(f"{group.get('group')}: {group.get('value') or 'no numbers'}", file=out)
+    lines = [f"{group.get('group')}: {group.get('value') or 'no numbers'}" for group in groups]
     value = result.get("value") or "no numbers"
-    print(f"All together: {value}" if result.get("groups") else value, file=out)
+    lines.append(f"All together: {value}" if result.get("groups") else value)
     used, skipped = result.get("rows_used", 0), result.get("rows_skipped", 0)
     said = f"from {used} row(s)"
     if result.get("rows"):
         said += f" ({result['rows']})"
     if skipped:
-        said += f"; {skipped} without a number skipped"
+        counted = str((result.get("query") or {}).get("operation")).startswith("count")
+        said += f"; {skipped} without a {'value' if counted else 'number'} skipped"
     if result.get("total_rows"):
         said += f"; {result['total_rows']} total row(s) left out"
-    print(said, file=out)
-    for row in result.get("held_by", []):
-        print(f"  {row}", file=out)
-    for note in result.get("notes", []):
-        print(f"note: {note}", file=out)
-    return 0
+    lines.append(said)
+    lines.extend(f"  {row}" for row in result.get("held_by", []))
+    lines.extend(f"note: {note}" for note in result.get("notes", []))
+    return lines
 
 
 def cmd_shares(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -1375,7 +1439,8 @@ _EXTRACT_RETRY_STATUSES = (None, 429, 502, 503, 504)
 
 
 def _row_notes(row: dict[str, Any]) -> list[str]:
-    return [
+    notes = [str(row["incomplete"])] if row.get("incomplete") else []
+    return notes + [
         note for key, note in (("truncated", _CUT_OFF), ("prompt_cut", _PROMPT_CUT)) if row.get(key)
     ]
 
@@ -1394,7 +1459,7 @@ def _harmless(text: str) -> str:
 
 
 def _extracted_value(value: dict[str, Any]) -> str:
-    if value.get("status") in (None, "not_found"):
+    if value.get("status") in (None, "not_found", "not_read"):
         return ""
     return _harmless(str(value.get("value") or ""))
 
@@ -1402,7 +1467,8 @@ def _extracted_value(value: dict[str, Any]) -> str:
 def _extracted_pages(value: dict[str, Any]) -> str:
     if value.get("status") == "unsupported":
         return "no source cited"
-    return "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
+    pages = "; ".join(f"p. {source['page']}" for source in value.get("sources") or [])
+    return f"{pages} doesn't state it" if value.get("status") == "not_in_source" else pages
 
 
 def follow_extraction(
@@ -1410,9 +1476,12 @@ def follow_extraction(
 ) -> dict[str, Any]:
     """An extraction read until it ends; the job. A passing error is retried. Left
     early (Ctrl-C, an error that stays), the job is cancelled: it would go on spending
-    model calls on the documents left, with nobody reading them."""
+    model calls on the documents left, with nobody reading them. The rows read by then
+    come back as a job in the state "stopped", its ``error`` saying why; with none, the
+    error is raised."""
 
     failures = 0
+    job: dict[str, Any] = {}
     try:
         while True:
             try:
@@ -1430,11 +1499,19 @@ def follow_extraction(
             if job.get("state") in ("done", "cancelled", "failed"):
                 return job
             sleep(poll)
-    except BaseException:
+    except BaseException as exc:
         # Best effort: the first error is the one to report.
         with contextlib.suppress(Exception):
-            client.cancel_extraction(extraction_id)
-        raise
+            job = client.cancel_extraction(extraction_id)
+        if not job.get("rows") or not isinstance(exc, DocragError | KeyboardInterrupt):
+            raise
+        interrupted = isinstance(exc, KeyboardInterrupt)
+        return {
+            **job,
+            "state": "stopped",
+            "error": "interrupted" if interrupted else str(exc),
+            "interrupted": interrupted,
+        }
 
 
 def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
@@ -1444,6 +1521,9 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
 
     import csv
 
+    keep_as = getattr(args, "keep_as", None)
+    if keep_as:
+        client.registers()  # off, or not there: said before a model call is spent
     started = client.start_extraction(_extraction_fields(args.field), list(args.doc))
     job = follow_extraction(client, str(started["extraction_id"]), args.poll)
     if getattr(args, "json", False) or args.format == "json":
@@ -1467,10 +1547,24 @@ def cmd_extract(client: DocragClient, args: argparse.Namespace, out: TextIO) -> 
         cut = [str(row["filename"]) for row in job.get("rows", []) if note in _row_notes(row)]
         if cut:
             print(f"{note}: {', '.join(cut)}", file=sys.stderr)
+    if keep_as and job.get("state") != "done":
+        print(f"not kept as {keep_as}: the extraction didn't finish", file=sys.stderr)
+    if job.get("state") == "stopped":
+        print(
+            f"Stopped with {job.get('done', 0)} of {job.get('total', 0)} documents read: "
+            f"{job.get('error')}",
+            file=sys.stderr,
+        )
+        return 130 if job.get("interrupted") else 1  # the shell's code for Ctrl-C
     if job.get("state") == "failed":
         print(f"The extraction failed: {job.get('error')}", file=sys.stderr)
         return 1
     if job.get("state") == "cancelled":
         print("The extraction was cancelled; its rows are not complete.", file=sys.stderr)
         return 1
+    if keep_as:
+        kept = client.create_register(
+            keep_as, str(started["extraction_id"]), args.keep_tag, args.keep_all
+        )
+        print(f"kept as the register {kept['id']} ({kept['name']})", file=sys.stderr)
     return 1 if any(row.get("error") for row in job.get("rows", [])) else 0

@@ -108,6 +108,7 @@ from cli.document_commands import cmd_preview as cmd_preview
 from cli.document_commands import cmd_read as cmd_read
 from cli.document_commands import cmd_refresh as cmd_refresh
 from cli.document_commands import cmd_reindex as cmd_reindex
+from cli.document_commands import cmd_rename as cmd_rename
 from cli.document_commands import cmd_shares as cmd_shares
 from cli.document_commands import cmd_sync as cmd_sync
 from cli.document_commands import cmd_tags as cmd_tags
@@ -119,6 +120,7 @@ from cli.document_commands import ingestible as ingestible
 from cli.document_commands import legacy_sync_tag as legacy_sync_tag
 from cli.document_commands import stored_name_key as stored_name_key
 from cli.document_commands import sync_tag as sync_tag
+from cli.flag_rules import unused_flag
 from cli.question_commands import _MARKER_RE as _MARKER_RE
 from cli.question_commands import CHAT_HISTORY_LINES as CHAT_HISTORY_LINES
 from cli.question_commands import STAGE_NAMES as STAGE_NAMES
@@ -138,6 +140,7 @@ from cli.question_commands import cmd_summarize as cmd_summarize
 from cli.question_commands import cmd_verify as cmd_verify
 from cli.question_commands import narrowing_options as narrowing_options
 from cli.question_commands import question_options as question_options
+from cli.register_commands import cmd_registers as cmd_registers
 
 ANSWER_FORMATS = ("default", "bullets", "table", "brief")
 
@@ -523,9 +526,22 @@ def build_parser() -> argparse.ArgumentParser:
     reindex.add_argument("--stale", action="store_true", help="Every out-of-date document.")
     wait_flag(reindex)
 
+    rename = command(
+        "rename", "Give a document another name (RAW_DOCUMENT_DIR; its tags and history stay)."
+    )
+    rename.add_argument("file")
+    rename.add_argument("new_name", help="The whole new name, with its folders and file type.")
+    wait_flag(rename)
+
     refresh = command("refresh", "Fetch a URL-ingested document again.")
     refresh.add_argument("file")
-    refresh.add_argument(
+    either = refresh.add_mutually_exclusive_group()
+    either.add_argument(
+        "--accept-redirect",
+        action="store_true",
+        help="Its address now leads to another page: take what is there.",
+    )
+    either.add_argument(
         "--every",
         type=refresh_every,
         default=_NOT_GIVEN,
@@ -631,6 +647,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     watch = command("watch", "The watched folder's status (WATCH_DIR).")
     watch.add_argument("--scan", action="store_true", help="Start a pass now (full key).")
+    watch.add_argument(
+        "--allow-deletions",
+        nargs="?",
+        const="",
+        metavar="WORKSPACE",
+        help="Start a pass that deletes the documents listed as held, whose files are gone "
+        "(name the folder's workspace when several folders hold some).",
+    )
 
     backup = command("backup", "Scheduled backups in BACKUP_DIR (full key).")
     backup.add_argument(
@@ -679,6 +703,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     extract.add_argument("--format", choices=("csv", "json"), default="csv")
     extract.add_argument("--poll", type=float, default=2.0, help="Seconds between checks.")
+    extract.add_argument(
+        "--keep-as",
+        metavar="NAME",
+        help="Keep the table on the server as a register, read again as its documents change "
+        "(REGISTER_STORE_PATH, full key).",
+    )
+    extract.add_argument(
+        "--keep-tag",
+        action="append",
+        metavar="TAG",
+        help="With --keep-as: cover every document with this tag (repeatable).",
+    )
+    extract.add_argument(
+        "--keep-all", action="store_true", help="With --keep-as: cover every document."
+    )
     dedupe = command("dedupe", "Documents holding exactly the same bytes under different names.")
     dedupe.add_argument(
         "--delete",
@@ -746,6 +785,13 @@ def build_parser() -> argparse.ArgumentParser:
         "rebuild",
         "Index every stored original that has no document: after a lost index (full key).",
     )
+    rebuild.add_argument(
+        "lost",
+        nargs="?",
+        metavar="WORKSPACE",
+        help="The workspace to rebuild, also one whose index is gone altogether "
+        "(--workspace can't name it).",
+    )
     wait_flag(rebuild)
 
     export = command("export", "Download a backup zip (full key).")
@@ -799,6 +845,26 @@ def build_parser() -> argparse.ArgumentParser:
     schedules.add_argument(
         "--tag", action="append", help="add: only documents with this tag (repeatable)."
     )
+    registers = command(
+        "registers",
+        "Extractions the server keeps as tables and reads again as documents change "
+        "(REGISTER_STORE_PATH): list, show, rename, run, delete. `extract --keep-as` makes one.",
+    )
+    registers.add_argument(
+        "action", nargs="?", choices=("list", "show", "rename", "run", "delete"), default="list"
+    )
+    registers.add_argument("register", nargs="?", metavar="ID or NAME")
+    registers.add_argument("name", nargs="?", metavar="NEW NAME", help="rename: what to call it.")
+    registers.add_argument(
+        "--filter",
+        action="append",
+        metavar="TEST",
+        help="show: 'value >= 40,000 EUR', 'start < 2026-04-01', 'party ~ Acme' (repeat; all "
+        "must fit). Documents that can't be compared stay listed.",
+    )
+    registers.add_argument("--sort", metavar="FIELD", help="show: by this field.")
+    registers.add_argument("--desc", action="store_true", help="With --sort: largest first.")
+    registers.add_argument("--csv", action="store_true", help="show: as CSV.")
     cache = command("cache", "This workspace's cached answers (full key).")
     cache.add_argument("--clear", action="store_true", help="Empty them.")
     shares = command(
@@ -827,10 +893,13 @@ def build_parser() -> argparse.ArgumentParser:
     outline.add_argument("filename")
     calculate = command(
         "calculate",
-        "A figure over every row of a spreadsheet: sum, average, median, min, max or count.",
+        "A figure over every row of a spreadsheet: sum, average, median, min, max, "
+        "count, or count_distinct (how many different values).",
     )
     calculate.add_argument("filename")
-    calculate.add_argument("operation", choices=("sum", "average", "median", "min", "max", "count"))
+    calculate.add_argument(
+        "operation", choices=("sum", "average", "median", "min", "max", "count", "count_distinct")
+    )
     calculate.add_argument("column", nargs="?", help="The column (count works without one).")
     calculate.add_argument(
         "--where",
@@ -870,6 +939,7 @@ COMMANDS = {
     "settings": cmd_settings,
     "glossary": cmd_glossary,
     "schedules": cmd_schedules,
+    "registers": cmd_registers,
     "cache": cmd_cache,
     "outline": cmd_outline,
     "calculate": cmd_calculate,
@@ -895,6 +965,7 @@ COMMANDS = {
     "delete": cmd_delete,
     "tags": cmd_tags,
     "reindex": cmd_reindex,
+    "rename": cmd_rename,
     "refresh": cmd_refresh,
     "versions": cmd_versions,
     "queries": cmd_queries,
@@ -936,7 +1007,11 @@ def main(
     out: TextIO | None = None,
 ) -> int:
     _tolerate_unencodable_output()  # first: argparse's own errors echo the arguments
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if ignored := unused_flag(parser, args):
+        print(f"error: {ignored}; nothing was sent", file=sys.stderr)
+        return 2
     if out is None:
         # Document text reaches the terminal: its control characters are shown, not run.
         sys.stdout, sys.stderr = terminal_safe(sys.stdout), terminal_safe(sys.stderr)

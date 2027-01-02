@@ -42,7 +42,7 @@ from collections.abc import Generator  # noqa: E402
 import fastapi.dependencies.models  # noqa: E402
 import pytest  # noqa: E402
 
-from api.dependencies import get_app_settings  # noqa: E402
+from api.dependencies import clear_dependency_caches, get_app_settings  # noqa: E402
 from api.ingestion import ingest_sequencer  # noqa: E402
 from api.settings import AppSettings  # noqa: E402
 from tests.factories import let_indexing_finish  # noqa: E402
@@ -89,10 +89,10 @@ def _isolate_app_settings_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None
     # the cache turn it on themselves.
     monkeypatch.setenv("PROMPT_CACHE_SIZE", "0")
     # No process lock in ./data: tests open several apps at once, and the developer's
-    # own server may be running. tests/test_pass25_lock.py turns it on.
+    # own server may be running. tests/test_process_lock.py turns it on.
     monkeypatch.setenv("PROCESS_LOCK_PATH", "")
     # The test clients' made-up host names (Starlette's "testserver", httpx base URLs):
-    # the cross-site guard refuses a name it doesn't know. tests/test_pass35_security.py
+    # the cross-site guard refuses a name it doesn't know. tests/test_cross_site_guard.py
     # covers the guard with its own settings.
     monkeypatch.setenv("ALLOWED_HOSTS", '["testserver", "test", "docrag", "docrag.test", "x"]')
     yield
@@ -115,6 +115,16 @@ def _settings_without_dotenv(monkeypatch: pytest.MonkeyPatch) -> Generator[None]
     get_app_settings.cache_clear()
     yield
     get_app_settings.cache_clear()
+
+
+@pytest.fixture
+def fresh_caches() -> Generator[None]:
+    """The process-wide collaborators (api.dependencies) made anew for this test, and
+    dropped after it."""
+
+    clear_dependency_caches()
+    yield
+    clear_dependency_caches()
 
 
 @pytest.fixture(autouse=True)
@@ -165,8 +175,8 @@ def _no_ollama_preload(monkeypatch: pytest.MonkeyPatch) -> None:
     of it, for OLLAMA_KEEP_ALIVE on every run. ``api.llm``'s own function is untouched,
     and a test of the preload patches this name itself."""
 
-    monkeypatch.setattr("api.main.preload_ollama_model", lambda settings: None)
-    monkeypatch.setattr("api.main.remember_ollama_window", lambda settings: None)
+    monkeypatch.setattr("api.startup.warmup.preload_ollama_model", lambda settings: None)
+    monkeypatch.setattr("api.startup.warmup.remember_ollama_window", lambda settings: None)
 
 
 @pytest.fixture(autouse=True)

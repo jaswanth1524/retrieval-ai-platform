@@ -3,7 +3,9 @@ import { defineConfig, devices } from '@playwright/test';
 // The specs drive the production build against a mocked API (see e2e/fixtures.ts), so
 // they need neither Qdrant, the models, nor an LLM — and every response is
 // deterministic. Checking the live stack end to end stays with the verify skills.
-const PORT = 4173;
+// E2E_PORT: another checkout on this machine may be running its own at the same moment, and a
+// server found on the port is reused, whichever build it serves.
+const PORT = Number(process.env.E2E_PORT ?? 4173);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 // Where the build under test goes. `make check-fast` names a folder of its own: the
 // backend tests it runs beside these serve frontend/dist.

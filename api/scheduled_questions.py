@@ -43,7 +43,7 @@ from api.llm import ChatGenerator, begin_usage, was_degraded
 from api.notify import notify
 from api.pipeline import AnswerOverrides, QuestionAbandoned, RagPipeline
 from api.repository import DocumentMetadata
-from api.run_coordination import drain, wait_for_model
+from api.run_coordination import drain, wait_for_model, wait_for_slot
 from api.settings import AppSettings
 from api.sqlite_store import enable_wal, sqlite_transaction
 from api.whole_text import whole_text
@@ -52,8 +52,6 @@ logger = logging.getLogger(__name__)
 
 # How often the loop looks for questions that are due.
 CHECK_INTERVAL_SECONDS = 60.0
-# Between two looks for a free question slot, as background batches wait.
-SLOT_POLL_SECONDS = 0.5
 RETRY_SECONDS = 900.0
 MAX_RETRY_SECONDS = 86400.0
 # Changes kept for each question, the newest first.
@@ -126,7 +124,8 @@ class Schedule:
     # kept answer was given from.
     documents_at: float | None = None
     baseline_at: float | None = None
-    # The settings the last run's answer depended on.
+    # The settings the last answer depended on; and, after a "+", all settings of a later
+    # run whose answer was no use (``NothingToCompare``).
     fingerprint: str = ""
     kept: KeptAnswer | None = None
     changes: tuple[AnswerChange, ...] = field(default=())
@@ -264,6 +263,39 @@ class ScheduleStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
 
+    def rename_document(self, workspace: str, old: str, new: str) -> None:
+        """Questions asked of ``old`` alone are asked of ``new``, and kept answers read
+        from it are held against it: the same document, not one gone and one added."""
+
+        def renamed(name: Any) -> Any:
+            return new if name == old else name
+
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, filenames_json, kept_json FROM schedules WHERE workspace = ?",
+                (workspace,),
+            ).fetchall()
+            for schedule_id, filenames, kept_json in rows:
+                kept = json.loads(kept_json) if kept_json else None
+                if kept is not None:
+                    for source in kept.get("sources") or []:
+                        source["filename"] = renamed(source.get("filename"))
+                    passages = kept.get("passages") or {}
+                    kept["passages"] = {renamed(name): text for name, text in passages.items()}
+                conn.execute(
+                    "UPDATE schedules SET filenames_json = ?, kept_json = ? WHERE id = ?",
+                    (
+                        _json([renamed(name) for name in json.loads(filenames)]),
+                        _json(kept) if kept is not None else None,
+                        schedule_id,
+                    ),
+                )
+            conn.execute(
+                "UPDATE OR REPLACE schedule_documents SET filename = ? "
+                "WHERE workspace = ? AND filename = ?",
+                (whole_text(new), workspace, whole_text(old)),
+            )
+
     def delete_workspace(self, workspace: str) -> int:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM schedule_documents WHERE workspace = ?", (workspace,))
@@ -367,6 +399,14 @@ class RunFailed(Exception):
     """This run gave no answer to compare; the message is for the question's reader."""
 
 
+class NothingToCompare(RunFailed):
+    """An answer came, but no use: the same documents and settings would give it again,
+    so it isn't asked for again until one changes (or someone asks)."""
+
+
+_NEXT = "It is asked again when a document or a setting changes, or when you ask for it."
+
+
 class ScheduledQuestions(BackgroundLoop):
     """Asks what is due; ``run_once`` is one pass (tests call it directly).
 
@@ -446,15 +486,37 @@ class ScheduledQuestions(BackgroundLoop):
             )
         moment = moments[schedule.workspace]
         fingerprint = settings_fingerprint(schedule, settings)
-        same_settings = fingerprint == schedule.fingerprint
-        if schedule.documents_at is not None and same_settings:
+        answered_under, _, useless_under = schedule.fingerprint.partition("+")
+        same_settings = fingerprint == answered_under
+        # Any setting may be what cures an answer that was no use (a longer limit, say).
+        everything = f"{fingerprint} {settings.model_dump_json()}"
+        tried = hashlib.sha256(everything.encode("utf-8", "replace")).hexdigest()
+        as_before = tried == useless_under if useless_under else same_settings
+        if schedule.documents_at is not None and as_before:
             changed = self._store.changed_since(schedule.workspace, schedule.documents_at)
             if schedule.filenames:
                 changed &= set(schedule.filenames)
             if not changed:
-                self._done(schedule, documents_at=moment)
+                # What was wrong with the last answer still is.
+                still_wrong = schedule.error
+                if schedule.failures:  # that of a run that never got to ask
+                    still_wrong = f"The last answer can't be compared. {_NEXT}"
+                self._done(
+                    schedule, documents_at=moment, error=still_wrong if useless_under else None
+                )
                 return None
-        now = self._ask(schedule, pipeline, settings)
+        try:
+            now = self._ask(schedule, pipeline, settings)
+        except NothingToCompare as exc:
+            self._done(
+                schedule,
+                asked_at=self._store.now(),
+                documents_at=moment,
+                fingerprint=f"{answered_under}+{tried}",
+                error=str(exc),
+            )
+            logger.warning("Scheduled question %s got no usable answer: %s", schedule.id, exc)
+            return None
         values: dict[str, Any] = {
             "asked_at": self._store.now(),
             "documents_at": moment,
@@ -490,24 +552,19 @@ class ScheduledQuestions(BackgroundLoop):
         self._done(schedule, **values)
         return why
 
-    def _done(self, schedule: Schedule, **values: Any) -> None:
+    def _done(self, schedule: Schedule, *, error: str | None = None, **values: Any) -> None:
         now = self._store.now()
         self._store.save(
             schedule,
             checked_at=now,
             due_at=now + schedule.every_hours * 3600.0,
-            error=None,
+            error=error,
             failures=0,
             **values,
         )
 
     def _slot(self) -> Release:
-        while not self._stop.is_set():
-            release = self._take_slot()
-            if release is not None:
-                return release
-            self._stop.wait(SLOT_POLL_SECONDS)
-        raise QuestionAbandoned
+        return wait_for_slot(self._take_slot, self._stop)
 
     def _ask(self, schedule: Schedule, pipeline: RagPipeline, settings: AppSettings) -> KeptAnswer:
         release = self._slot()
@@ -525,9 +582,11 @@ class ScheduledQuestions(BackgroundLoop):
             if was_degraded():
                 raise RunFailed("The model answered only in part; it is asked again later.")
             if grounded.truncated or grounded.prompt_cut:
-                raise RunFailed("The answer was cut off, so it can't be compared.")
+                raise NothingToCompare(f"The answer was cut off, so it can't be compared. {_NEXT}")
             if grounded.answer_status == "uncited":
-                raise RunFailed("The model cited no source, so the answer can't be compared.")
+                raise NothingToCompare(
+                    f"The model cited no source, so the answer can't be compared. {_NEXT}"
+                )
             return _kept(grounded, pipeline)
         finally:
             release()

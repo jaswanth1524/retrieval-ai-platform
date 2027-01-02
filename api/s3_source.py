@@ -17,9 +17,10 @@ import datetime as dt
 import hashlib
 import hmac
 import logging
+import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, unquote_plus, urlsplit
 from xml.etree import ElementTree
 
 import httpx
@@ -41,6 +42,7 @@ _NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 # listing marked incomplete, so nothing is deleted on it.
 MAX_LIST_PAGES = 100
 MAX_LISTING_BYTES = 8 * 1024 * 1024
+MAX_ERROR_BYTES = 64 * 1024
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
 
@@ -129,6 +131,27 @@ def sign_v4(
     return result
 
 
+def _shown(key: str) -> str:
+    """``key`` for a message: control characters replaced."""
+
+    return "".join(char if char.isprintable() else "\ufffd" for char in key)
+
+
+def _error_code(body: bytes) -> str:
+    """The ``<Code>`` of an S3 error reply ("AccessDenied"), or "" when it has none."""
+
+    try:
+        root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
+    except ElementTree.ParseError:
+        return ""
+    code = root.findtext("Code") or root.findtext(f"{_NS}Code") or ""
+    return code if re.fullmatch(r"[A-Za-z0-9]{1,64}", code) else ""
+
+
+def _http_error(status: int, code: str) -> str:
+    return f"HTTP {status} ({code})" if code else f"HTTP {status}"
+
+
 class S3Error(OSError):
     """A request to the bucket failed (said without the credentials). An OSError, as
     an unreadable file is: the watcher retries an object it couldn't read, and a
@@ -201,7 +224,9 @@ class S3Source:
         self._present = None
         token = ""
         for _ in range(MAX_LIST_PAGES):
-            query = "list-type=2"
+            # Keys come percent-encoded: one with a character XML can't hold made the
+            # whole page unreadable, and nothing in the bucket was indexed.
+            query = "list-type=2&encoding-type=url"
             if self._prefix:
                 query += f"&prefix={quote(self._prefix, safe='')}"
             if token:
@@ -226,10 +251,13 @@ class S3Source:
                 problems.append(f"{self.label}: listing page too large")
                 return FolderScan(files, problems, True)
             if response.status_code != 200:
-                problems.append(f"{self.label}: listing refused (HTTP {response.status_code})")
+                code = _error_code(body)
+                advice = f": {_ERROR_ADVICE[code]}" if code in _ERROR_ADVICE else ""
+                said = _http_error(response.status_code, code)
+                problems.append(f"{self.label}: listing refused ({said}){advice}")
                 return FolderScan(files, problems, True)
             try:
-                root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_pass26_ops.py)
+                root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat refuses entity bombs and external entities (tests/test_parser_faults.py)
             except ElementTree.ParseError:
                 problems.append(f"{self.label}: listing unreadable")
                 return FolderScan(files, problems, True)
@@ -238,8 +266,13 @@ class S3Source:
                 # from a proxy) used to read as a complete, empty bucket.
                 problems.append(f"{self.label}: the reply is not an S3 bucket listing")
                 return FolderScan(files, problems, True)
+            # Only a reply that says so is encoded. A space is "+" or "%20" and a plus
+            # always "%2B" (AWS, MinIO; SeaweedFS sends both forms of a space).
+            encoded = (root.findtext(f"{_NS}EncodingType") or "").lower() == "url"
             for item in root.iter(f"{_NS}Contents"):
                 key = item.findtext(f"{_NS}Key") or ""
+                if encoded:
+                    key = unquote_plus(key)
                 relative = key[len(self._prefix) :].lstrip("/")
                 if not key.startswith(self._prefix) or not relative or relative.endswith("/"):
                     continue
@@ -252,7 +285,7 @@ class S3Source:
                 except DocumentError as exc:
                     # Kept present under its raw name: nothing indexed is deleted for it.
                     present.add(raw_name)
-                    problems.append(f"{key}: {exc}")
+                    problems.append(f"{_shown(key)}: {exc}")
                     continue
                 if stored is None:
                     continue
@@ -265,7 +298,7 @@ class S3Source:
                 except ValueError:
                     size = 0  # not the service's to say: reading it stops at the limit
                 if size > max_bytes:
-                    problems.append(f"{key}: larger than MAX_UPLOAD_BYTES")
+                    problems.append(f"{_shown(key)}: larger than MAX_UPLOAD_BYTES")
                     continue
                 stamp = item.findtext(f"{_NS}LastModified") or ""
                 try:
@@ -273,7 +306,7 @@ class S3Source:
                 except ValueError:
                     mtime = 0.0
                 if name in files:
-                    problems.append(f"{key}: another object has the name {name}")
+                    problems.append(f"{_shown(key)}: another object has the name {name}")
                     continue
                 files[name] = FileState(Path(key), size, mtime)
                 keys[str(Path(key))] = key
@@ -291,6 +324,13 @@ class S3Source:
 
         return self._present
 
+    def doubts(
+        self, files: dict[str, FileState], missing: list[str], *, keep_paths: bool
+    ) -> dict[str, str]:
+        """None: a complete listing says what the bucket holds."""
+
+        return {}
+
     def read(self, state: FileState, max_bytes: int) -> bytes:
         """One object's bytes, refused past ``max_bytes`` (read no further than that)."""
 
@@ -298,7 +338,12 @@ class S3Source:
         response = self._get(self._url(key))
         try:
             if response.status_code != 200:
-                raise OSError(f"s3://{self._bucket}/{key}: HTTP {response.status_code}")
+                # An error is under 1 KB; only its first piece is read.
+                said = next(response.iter_bytes(MAX_ERROR_BYTES), b"")
+                raise OSError(
+                    f"s3://{self._bucket}/{key}: "
+                    f"{_http_error(response.status_code, _error_code(said))}"
+                )
             chunks: list[bytes] = []
             total = 0
             for chunk in response.iter_bytes():
@@ -313,7 +358,7 @@ class S3Source:
             response.close()
 
 
-# What an S3 error code says about the settings, in plain words (``check_bucket``).
+# What an S3 error code says about the settings, in plain words (``check_bucket``, GET /watch).
 _ERROR_ADVICE = {
     "SignatureDoesNotMatch": "the secret key doesn't match the access key (S3_SECRET_ACCESS_KEY)",
     "InvalidAccessKeyId": "the access key isn't known to the service (S3_ACCESS_KEY_ID)",
@@ -325,6 +370,8 @@ _ERROR_ADVICE = {
     "(S3_REGION, S3_ENDPOINT)",
     "AccessDenied": "the key may not list the bucket (it needs s3:ListBucket and s3:GetObject)",
     "AllAccessDisabled": "access to the bucket is disabled",
+    "RequestTimeTooSkewed": "this server's clock is wrong by more than a few minutes (set it, "
+    "e.g. with NTP)",
 }
 
 
@@ -349,17 +396,15 @@ def check_bucket(settings: AppSettings, client: httpx.Client | None = None) -> s
         body = b""
     finally:
         response.close()
-    code = ""
     try:
         root = ElementTree.fromstring(body)  # noqa: S314 - stdlib expat, as above
         if response.status_code == 200 and root.tag == f"{_NS}ListBucketResult":
             return None
-        code = root.findtext("Code") or root.findtext(f"{_NS}Code") or ""
     except ElementTree.ParseError:
         pass
     if response.status_code == 200:
         return "the endpoint answered with something that isn't an S3 bucket listing (S3_ENDPOINT)"
+    code = _error_code(body)
     advice = _ERROR_ADVICE.get(code)
-    named = f" ({code})" if code else ""
-    said = f"listing refused, HTTP {response.status_code}{named}"
+    said = f"listing refused, {_http_error(response.status_code, code)}"
     return f"{said}: {advice}" if advice else said

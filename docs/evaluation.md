@@ -114,7 +114,7 @@ uv run python -m eval.ragas_runner answers.json
 make eval-answer EVAL_DATASET=eval/datasets/followup_eval.jsonl EVAL_ARGS=--resume
 make eval-retrieval      # handbook corpus vs its baseline, as CI runs it
 make eval-retrieval-prod # default chunk size, ~675 passages with distractors, 3 sets; then multi-hop, multilingual
-make eval-gates EVAL_JOBS=3 # the nine sets a pull request has to pass, three at a time
+make eval-gates EVAL_JOBS=3 # the twelve sets a pull request has to pass, three at a time
 make eval-ragas LLM=ollama_chat/qwen2.5
 ```
 
@@ -179,7 +179,9 @@ several formats breaks its scores down by format (`by_format`, in `report` and `
 CI runs it too. A corpus can say when its documents were uploaded with a
 `.uploaded_at.json` (`{"policy.md": "2021-03-01"}`): `eval/corpus_recency` and
 `recency_eval.jsonl` (superseded policy versions) and `recency_history_eval.jsonl`
-(questions about the older versions) measure `RECENCY_BOOST_WEIGHT`.
+(questions about the older versions) measure `RECENCY_BOOST_WEIGHT`, and
+`recency_current_eval.jsonl` those that name this year or a later one. The harness always
+runs as on `EVAL_DAY`, so what counts as an earlier year doesn't change with the calendar.
 
 Structured extraction has a set of its own: `make eval-extraction` uploads three invented
 documents longer than one prompt (`eval/corpus_extraction`) to a running server
