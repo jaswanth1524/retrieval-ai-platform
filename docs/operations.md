@@ -272,7 +272,8 @@ workspace, or while a rebuild that stopped half way hasn't been run again.
 **A lost index:** at startup, and every 15 minutes after, a workspace whose index holds
 no document while its originals are kept (a wiped Qdrant volume) is logged and reported
 once (`NOTIFY_URL`, event `index_lost`); `AUTO_REBUILD_LOST_INDEX=true` also rebuilds it
-from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too.
+from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too, and the browser
+shows it with a "Rebuild from originals" button to a full key (`GET /admin/lost-indexes`).
 
 **Other workspaces** (`WORKSPACES_ENABLED`): a wiped Qdrant also takes them off the list
 of workspaces, while their originals stay under `RAW_DOCUMENT_DIR/workspaces/`. They are

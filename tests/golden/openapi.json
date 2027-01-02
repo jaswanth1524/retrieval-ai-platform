@@ -4116,6 +4116,42 @@
     "title": "LocalDocument",
     "type": "object"
    },
+   "LostIndexResponse": {
+    "description": "A workspace whose index holds no document while its originals are kept.",
+    "properties": {
+     "originals": {
+      "title": "Originals",
+      "type": "integer"
+     },
+     "workspace": {
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace",
+     "originals"
+    ],
+    "title": "LostIndexResponse",
+    "type": "object"
+   },
+   "LostIndexesResponse": {
+    "description": "GET /admin/lost-indexes: what /health/ready's ``lost_indexes`` counts, by name.",
+    "properties": {
+     "lost": {
+      "items": {
+       "$ref": "#/components/schemas/LostIndexResponse"
+      },
+      "title": "Lost",
+      "type": "array"
+     }
+    },
+    "required": [
+     "lost"
+    ],
+    "title": "LostIndexesResponse",
+    "type": "object"
+   },
    "MigrateExportStartedResponse": {
     "description": "A migration bundle being written in the background: follow it with GET\n/documents/imports/{import_id}, then download it from GET\n/admin/migrate/export/{import_id}.",
     "properties": {
@@ -9532,6 +9568,20 @@
       "title": "Allow Deletions",
       "type": "boolean"
      },
+     "names": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Names"
+     },
      "workspace": {
       "anyOf": [
        {
@@ -10275,6 +10325,52 @@
      }
     },
     "summary": "Run Doctor"
+   }
+  },
+  "/admin/lost-indexes": {
+   "get": {
+    "operationId": "list_lost_indexes_admin_lost_indexes_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LostIndexesResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Lost Indexes"
    }
   },
   "/admin/migrate/export": {

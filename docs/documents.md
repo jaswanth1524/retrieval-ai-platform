@@ -17,8 +17,9 @@ the folder lists no files; those of a subfolder that is on another device now, b
 symbolic link or (for files last seen before a restart) is empty; and 10 or more
 documents, if they are more than half of those seen, gone in one pass. `GET /watch`, the
 corpus panel and `docrag watch` name them, `NOTIFY_URL` gets `watch_deletions_held`, and
-`docrag watch --allow-deletions` (`POST /watch/scan` with `{"allow_deletions": true}`) lets
-the next pass delete the ones listed. A file the server
+"Show and delete…" in the documents panel, which names them and asks once more, or
+`docrag watch --allow-deletions` lets the next pass delete the ones listed
+(`POST /watch/scan` with `{"allow_deletions": true}`, and `names` for only some). A file the server
 refuses (a bad name, a conflict) waits until it changes; one whose read or indexing job
 fails is tried again after `WATCH_INTERVAL_SECONDS` × 2ⁿ, up to `WATCH_MAX_RETRIES` times
 (`WATCH_RETRY_MAX_SECONDS` at most between tries). `GET /watch` reports the last pass

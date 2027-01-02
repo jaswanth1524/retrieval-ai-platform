@@ -160,6 +160,9 @@ export class MockApi {
   ];
   /** POST /admin/rebuild calls, and what GET /admin/audit lists. */
   rebuilds = 0;
+  readonly rebuildBodies: unknown[] = [];
+  /** GET /admin/lost-indexes (the notice needs readiness.lost_indexes too). */
+  lostIndexes: object[] = [];
   auditEntries: object[] = [];
   /** Bodies of every POST /search, for a spec to inspect. */
   readonly searches: object[] = [];
@@ -194,6 +197,9 @@ export class MockApi {
   readonly cancelledOutsideJobs: string[] = [];
   /** GET /watch (needs config.watch_enabled); null answers 404. */
   watchStatus: object | null = null;
+  /** Bodies of every POST /watch/scan; what a pass with them leaves is watchStatusAfter. */
+  readonly watchScans: unknown[] = [];
+  watchStatusAfter: object | null = null;
   /** GET /query-log rows (needs config.query_log_enabled). */
   unanswered: object[] = [];
   /** GET /documents/{f}/versions, by filename (needs config.document_versions_enabled). */
@@ -294,6 +300,13 @@ export class MockApi {
     const path = new URL(request.url()).pathname;
     const method = request.method();
 
+    // As the server does: a JSON body that doesn't say so is no JSON to it. A call that
+    // forgot the header passed here and was refused for real.
+    const type = request.headers()['content-type'] ?? '';
+    if (request.postData() && !/application\/json|multipart\/form-data/.test(type)) {
+      return this.json(route, 422, { detail: 'The body has no content type the API reads.' });
+    }
+
     if (path === '/health') return this.json(route, 200, { status: 'ok', version: this.version });
     if (path === '/health/ready') {
       return this.json(route, 200, {
@@ -354,7 +367,9 @@ export class MockApi {
       this.backupRuns += 1;
       return this.json(route, 202, { workspace: 'default' });
     }
+    if (path === '/admin/lost-indexes') return this.json(route, 200, { lost: this.lostIndexes });
     if (path === '/admin/rebuild' && method === 'POST') {
+      this.rebuildBodies.push(request.postDataJSON());
       this.rebuilds += 1;
       return this.json(route, 202, { import_id: 'rebuild-1', originals: 2 });
     }
@@ -563,7 +578,11 @@ export class MockApi {
     }
     if (path === '/watch' || path === '/watch/scan') {
       if (this.watchStatus === null) return this.configured(route, 404, { detail: 'No folder is watched.' });
-      return this.json(route, path === '/watch' ? 200 : 202, this.watchStatus);
+      if (path === '/watch') return this.json(route, 200, this.watchStatus);
+      const before = this.watchStatus;
+      this.watchScans.push(request.postDataJSON());
+      this.watchStatus = this.watchStatusAfter ?? before;
+      return this.json(route, 202, before);
     }
     const retryRoute = /^\/documents\/jobs\/([^/]+)\/retry$/.exec(path);
     if (retryRoute && method === 'POST') {

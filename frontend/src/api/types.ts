@@ -125,7 +125,30 @@ export interface WatchRetry {
   error: string;
 }
 
-/** GET /watch: the watched folder as of the watcher's last pass. */
+/** One watched folder (or bucket) as of its last pass. */
+export interface WatchFolderStatusResponse {
+  folder: string;
+  /** "default" for the default one. */
+  workspace: string;
+  last_scan_at: number | null;
+  files: number;
+  problems: string[];
+  deferred: string[];
+  retrying: WatchRetry[];
+  gave_up: string[];
+  held_deletions?: string[];
+  held_reason?: string | null;
+}
+
+/** POST /watch/scan: what the pass it starts may do. */
+export interface WatchScanRequest {
+  allow_deletions?: boolean;
+  workspace?: string | null;
+  /** Only these of the held documents: the ones that were shown. */
+  names?: string[] | null;
+}
+
+/** GET /watch: the first watched folder as of the watcher's last pass, and every one. */
 export interface WatchStatusResponse {
   folder: string;
   last_scan_at: number | null;
@@ -137,6 +160,8 @@ export interface WatchStatusResponse {
   /** Kept although their files are gone, which may not have been deleted. */
   held_deletions?: string[];
   held_reason?: string | null;
+  /** Absent from older servers. */
+  folders?: WatchFolderStatusResponse[];
 }
 
 /** What the caller's API key unlocks (GET /access). */
@@ -1110,6 +1135,17 @@ export interface AuditEntryResponse {
 
 export interface AuditResponse {
   entries: AuditEntryResponse[];
+}
+
+/** A workspace whose index holds no document while its originals are kept. */
+export interface LostIndexResponse {
+  workspace: string;
+  originals: number;
+}
+
+/** GET /admin/lost-indexes. */
+export interface LostIndexesResponse {
+  lost: LostIndexResponse[];
 }
 
 /** POST /admin/rebuild: stored originals with no document, indexed again. */

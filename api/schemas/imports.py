@@ -227,6 +227,9 @@ class WatchScanRequest(BaseModel):
     # Only the folder that indexes into this workspace ("default" for the default one);
     # needed with ``allow_deletions`` when several folders hold deletions.
     workspace: str | None = None
+    # With ``allow_deletions``: only these of the held documents (null: every one), so
+    # one held since they were listed to someone is not deleted unseen.
+    names: list[str] | None = None
 
 
 class WatchFolderStatusResponse(BaseModel):

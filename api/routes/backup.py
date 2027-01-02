@@ -112,6 +112,8 @@ from api.schemas import (
     DocumentJobAcceptedResponse,
     DrillDocumentResponse,
     ImportResponse,
+    LostIndexesResponse,
+    LostIndexResponse,
     NotifyTestResponse,
     RebuildRequest,
     RebuildResponse,
@@ -1082,6 +1084,29 @@ def repair_consistency(
         reindexed=[job.filename for job in outcome.reindex_jobs],
     )
     return ConsistencyRepairResponse(**dataclasses.asdict(outcome))
+
+
+# The workspaces /health/ready says look lost: it has no key to check, so where one is
+# needed it only says that there are some. Those this key may use.
+@router.get(
+    "/admin/lost-indexes",
+    response_model=LostIndexesResponse,
+    dependencies=[Depends(require_full_key)],
+)
+def list_lost_indexes(
+    base: BaseSettingsDep, client: QdrantClientDep, grant: GrantDep
+) -> LostIndexesResponse:
+    names = ["" if label == "default" else label for label in lost_index.still_lost(client, base)]
+    return LostIndexesResponse(
+        lost=[
+            LostIndexResponse(
+                workspace=name or "default",
+                originals=len(lost_index.missing_originals(base, name)),
+            )
+            for name in names
+            if grant.can_use(name)
+        ]
+    )
 
 
 # The way back from a lost index (api/rebuild.py): every stored original with no

@@ -172,6 +172,15 @@ def test_a_key_of_other_workspaces_cannot_bring_one_back(
         # Open to anyone who can reach the port: that something is lost, not what.
         assert client.get("/health/ready").json()["lost_indexes"] == ["(hidden)"]
         ops = {"X-API-Key": "ops-key-3"}
+
+        # By name for a full key, and only what it may use.
+        def named(key: str) -> list[tuple[str, int]]:
+            answer = client.get("/admin/lost-indexes", headers={"X-API-Key": key}).json()
+            return sorted((each["workspace"], each["originals"]) for each in answer["lost"])
+
+        assert named("ops-key-3") == named("legal-key-2")
+        assert ("legal", 3) in named("ops-key-3") and "legal" not in dict(named("hr-key-1"))
+        assert client.get("/admin/lost-indexes").status_code == 401
         started = client.post("/admin/rebuild", json=body, headers=ops)
         assert (started.status_code, started.json()["originals"]) == (202, 3)
         assert _wait_for(client, started.json()["import_id"], LEGAL | ops)["indexed"] == 3

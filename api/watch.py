@@ -31,7 +31,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -850,16 +850,20 @@ class FolderWatcher(BackgroundLoop):
         with self._status_lock:
             return self._status
 
-    def scan_now(self, *, allow_deletions: bool = False) -> None:
+    def scan_now(
+        self, *, allow_deletions: bool = False, names: Collection[str] | None = None
+    ) -> None:
         """Run the next pass now rather than at the end of the interval (POST /watch/scan),
         trying again the files given up on for something that wasn't their fault. With
         ``allow_deletions`` that one pass deletes the documents held now: those the status
-        shows, so nothing nobody has seen named is deleted."""
+        shows, so nothing nobody has seen named is deleted; of those only ``names``, when
+        given."""
 
         with self._status_lock:
             self._retry_given_up = True
             if allow_deletions:
-                self._allowed = set(self._status.held_deletions)
+                held = set(self._status.held_deletions)
+                self._allowed = held if names is None else held & set(names)
         self.wake()
 
     def _delete_removed(

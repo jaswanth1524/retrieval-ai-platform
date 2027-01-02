@@ -135,6 +135,19 @@ class RebuildResponse(BaseModel):
     originals: int
 
 
+class LostIndexResponse(BaseModel):
+    """A workspace whose index holds no document while its originals are kept."""
+
+    workspace: str
+    originals: int
+
+
+class LostIndexesResponse(BaseModel):
+    """GET /admin/lost-indexes: what /health/ready's ``lost_indexes`` counts, by name."""
+
+    lost: list[LostIndexResponse]
+
+
 class ConsistencyResponse(BaseModel):
     """GET /admin/consistency: how the index and the stored originals agree. A report
     only: nothing is changed."""

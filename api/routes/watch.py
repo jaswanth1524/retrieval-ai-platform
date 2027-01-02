@@ -102,7 +102,7 @@ def register(app: FastAPI) -> None:
             )
         for watcher in watchers:
             if watcher in allowing:
-                watcher.scan_now(allow_deletions=True)
+                watcher.scan_now(allow_deletions=True, names=options.names)
             else:
                 watcher.scan_now()
         # Each folder's workspace (WATCH_DIRS feeds several), not WATCH_WORKSPACE alone.
