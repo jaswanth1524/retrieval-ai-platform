@@ -26,6 +26,7 @@ from api.calculation_asks import asks_for_more
 from api.figure_dates import MONTH_NAME, month_number
 from api.llm import ChatGenerator, ChatMessage
 from api.passage_reads import stored_chunk
+from api.question_conditions import part_of_year
 from api.question_ranks import asked_place, asks_for_difference, asks_for_share
 from api.register_use import RegisterAnswer, RegisterUse
 from api.register_values import (
@@ -470,6 +471,25 @@ _NOW_RE = re.compile(
 )
 
 
+def _within_its_part(
+    each: RegisterFilter,
+    bounded: bool,
+    part: tuple[datetime.date, datetime.date],
+) -> tuple[RegisterFilter, ...] | None:
+    """ "In Q2 2027": from its first day to its last, whatever part of that the model gave.
+    "Before Q2 2027" keeps the model's day when it is the quarter's own edge."""
+
+    first, last = part
+    if not bounded:
+        return (
+            RegisterFilter(each.field, ">=", first.isoformat()),
+            RegisterFilter(each.field, "<=", last.isoformat()),
+        )
+    one = datetime.timedelta(days=1)
+    edges = {day.isoformat() for day in (first - one, first, last, last + one)}
+    return (each,) if each.value in edges and each.operator != "=" else None
+
+
 def _dates_as_asked(
     question: str, filters: Sequence[RegisterFilter | TextFilter], today: datetime.date
 ) -> list[RegisterFilter | TextFilter] | None:
@@ -478,9 +498,16 @@ def _dates_as_asked(
     and a contract ending in 2028 was counted."""
 
     found: list[RegisterFilter | TextFilter] = []
+    part = part_of_year(question)
     for each in filters:
         if isinstance(each, TextFilter) or not date_readings(each.value):
             found.append(each)
+            continue
+        if part is not None:
+            within = _within_its_part(each, _BOUND_RE.search(question) is not None, part)
+            if within is None:
+                return None
+            found += [new for new in within if new not in found]
             continue
         if each.operator == "=":
             # "In February 2027" given as its last day.
