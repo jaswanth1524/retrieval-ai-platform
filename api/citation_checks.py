@@ -22,7 +22,14 @@ from api.citation_refusals import (
     opens_with_a_refusal,
 )
 from api.figure_dates import MONTHS, another_date, dates_claimed, dates_stated
-from api.number_scales import SCALE_NAMES, SCALES
+from api.figure_units import (
+    figures_said_otherwise,
+    parts_of_year,
+    unit_differs,
+    units_claimed,
+    units_stated,
+)
+from api.number_scales import SCALE_NAMES, SCALES, digits_of, plain_decimal, shifted
 from api.reranking import RerankedChunk
 from api.text_language import in_another_language
 
@@ -377,7 +384,7 @@ def _claim_numbers(claim: str) -> set[str]:
         percent = "%" if match[4] else ""
         # "1.500" keeps its zeros: it may be a thousand and a half, never spelled out.
         written = f"{match[1]}.{match[2]}" if _GROUPED_RE.fullmatch(match[0]) else None
-        figures.add(written or _plain_decimal(match[1], match[2] or match[3]) + percent)
+        figures.add(written or plain_decimal(match[1], match[2] or match[3]) + percent)
         return "; "
 
     claim = _ONE_WORD_RE.sub(" ", _SOURCE_COUNT_RE.sub(" ", claim))
@@ -385,12 +392,6 @@ def _claim_numbers(claim: str) -> set[str]:
     rest = _CLAIMED_DECIMAL_RE.sub(decimal, _THOUSANDS_RE.sub("", _without_amounts(claim)))
     figures.update(f"{int(number)}%" for number in _PERCENT_RE.findall(rest))
     return figures | _numbers(rest)
-
-
-def _plain_decimal(whole: str, decimals: str) -> str:
-    """ "3.50" and "3.5" as one, and "3.0" as "3"."""
-
-    return f"{whole.lstrip('0') or '0'}.{decimals}".rstrip("0").rstrip(".")
 
 
 def _percentages(text: str, found: set[str]) -> set[str]:
@@ -414,8 +415,9 @@ _THOUSANDS_BEFORE_UNIT_RE = re.compile(r"(?<=\d)[,\u202f\u00a0'](?=\d{3}[^\W\d_]
 
 
 # "2.5 million", "10k", "1,5 Mio.", "twenty-five million". "m" may be metres: an amount
-# only with money beside it, otherwise one more way to read the figure.
-_SCALE_POWERS = {**SCALES, "m": 6}
+# only with money beside it, otherwise one more way to read the figure. "b" is a billion
+# there ("$2.5B") and nothing elsewhere ("room 5 b").
+_SCALE_POWERS = {**SCALES, "m": 6, "b": 9}
 _NUMBER_WORD = "|".join([*_NUMBER_UNITS, *_NUMBER_TENS, "hundred"])
 # At most so many digits: Python refuses to write out a number of 4,300.
 _SCALED_RE = re.compile(
@@ -452,38 +454,20 @@ class _Scaled:
 
     @property
     def digits(self) -> str:
-        return _shifted(self.number, self.power)
-
-
-def _shifted(number: str, power: int) -> str:
-    """``number`` with its decimal point moved: no arithmetic, which rounds a long one."""
-
-    whole, _, decimals = number.partition(".")
-    if power < 0:
-        padded = whole.rjust(1 - power, "0")
-        return _plain_decimal(padded[:power], padded[power:] + decimals)
-    decimals = decimals.ljust(power, "0")
-    return _plain_decimal(whole + decimals[:power], decimals[power:])
-
-
-def _digits(written: str) -> str:
-    """ "1,200.50" and "1,5" as digits with a point."""
-
-    if re.fullmatch(r"\d+,\d{1,2}", written):
-        written = written.replace(",", ".")
-    whole, _, decimals = written.replace(",", "").partition(".")
-    return _plain_decimal(whole, decimals)
+        return shifted(self.number, self.power)
 
 
 def _scaled(text: str) -> Iterator[_Scaled]:
     text = text.translate(_HYPHENS)
     for found in _SCALED_RE.finditer(text):
         said, scale = found[1], found[2].lower()
-        number = _digits(said) if said[0].isdecimal() else _words(said)[-1]
-        sure = scale != "m" or bool(
+        number = digits_of(said) if said[0].isdecimal() else _words(said)[-1]
+        sure = scale not in ("m", "b") or bool(
             _MONEY_BEFORE_RE.search(text[max(0, found.start() - 10) : found.start()])
             or _MONEY_AFTER_RE.match(text, found.end())
         )
+        if scale == "b" and not sure:
+            continue
         yield _Scaled(found.start(), found.end(), number, _SCALE_POWERS[scale], sure)
 
 
@@ -534,12 +518,47 @@ _FIGURES_IN_WORDS = tuple(
 )
 
 
+# "thirty (30) days", as contracts write.
+_TWICE_RE = re.compile(r"\b(\d+) ?\(\1\)")
+_NUMBER_RUN_RE = re.compile(
+    rf"\b(?:{_NUMBER_WORD})(?:(?:\s+and\s+|[\s-]+)(?:{_NUMBER_WORD}|thousand))*\b", re.IGNORECASE
+)
+# A source's words for an amount of time an answer may give in digits.
+_TIMES_IN_WORDS = tuple(
+    (re.compile(pattern, re.IGNORECASE), said)
+    for pattern, said in (
+        (r"\b(?:an|one) hour and a half\b", "90 minutes"),
+        (r"\bhalf (?:an|the) hour\b|\bhalf-hour\b", "30 minutes"),
+        (r"(?<=\bwithin )an?(?= (?:hour|day|week|month|year)\b)", "1"),
+        (r"(?<=\bfor )an?(?= (?:hour|day|week|month|year)\b)", "1"),
+        (r"(?<=\bafter )an?(?= (?:hour|day|week|month|year)\b)", "1"),
+    )
+)
+
+
+def _for_units(text: str) -> str:
+    """``text`` with its numbers as plain digits, as ``figure_units`` reads them."""
+
+    def in_digits(found: re.Match[str]) -> str:
+        return " ".join(_words(found[0]))
+
+    plain = _with_halves(_THOUSANDS_RE.sub("", text).translate(_HYPHENS))
+    return _TWICE_RE.sub(r"\1", _NUMBER_RUN_RE.sub(in_digits, plain))
+
+
 @functools.lru_cache(maxsize=128)
 def _source_numbers(text: str) -> frozenset[str]:
-    """Every figure ``text`` may be cited for, in every way of reading it. Kept: each
-    sentence of an answer is held against the same few passages."""
+    """Every figure ``text`` may be cited for, in every way of reading it, with its unit
+    and without. Kept: each sentence of an answer is held against the same few passages."""
 
     text = _in_plain_digits(text)
+    with_units = text
+    for words, said in _TIMES_IN_WORDS:
+        with_units = words.sub(said, with_units)
+    return _figures_stated(text) | units_stated(_for_units(with_units), _figures_stated)
+
+
+def _figures_stated(text: str) -> frozenset[str]:
     found = _numbers(text)
     on_24_hours = _on_24_hours(text)
     if on_24_hours != text:
@@ -608,20 +627,19 @@ def _whole_decimals(text: str) -> set[str]:
     plain = _THOUSANDS_RE.sub("", text)
     found: set[str] = set()
     for match in _DECIMAL_RE.finditer(plain):
-        number = _plain_decimal(match[1], match[2] or match[3])
+        number = plain_decimal(match[1], match[2] or match[3])
         found |= {number, f"{number}%", f"{match[1]}.{match[2]}"}
         if match[1] == "0" and not match[4]:
-            found.add(f"{_shifted(number, 2)}%")
-    found.update(_plain_decimal(*match.groups()) for match in _DOTTED_RE.finditer(plain))
-    found.update(_plain_decimal(*match.groups()) for match in _CLOCK_TIME_RE.finditer(plain))
+            found.add(f"{shifted(number, 2)}%")
+    found.update(plain_decimal(*match.groups()) for match in _DOTTED_RE.finditer(plain))
+    found.update(plain_decimal(*match.groups()) for match in _CLOCK_TIME_RE.finditer(plain))
     found.update(
-        _shifted(_plain_decimal(match[1], match[2] or ""), -2)
-        for match in _SHARE_RE.finditer(plain)
+        shifted(plain_decimal(match[1], match[2] or ""), -2) for match in _SHARE_RE.finditer(plain)
     )
     if _SUBUNIT_RE.search(text):
         for match in _CENTS_RE.finditer(" ".join(_words(plain.translate(_HYPHENS)))):
             cents = match[2].zfill(2)
-            found |= {_plain_decimal("0", cents), _plain_decimal(match[1] or "0", cents)}
+            found |= {plain_decimal("0", cents), plain_decimal(match[1] or "0", cents)}
     return found
 
 
@@ -642,9 +660,9 @@ def _amounts(text: str) -> set[str]:
         numbers = [scaled.number]
         before = _RANGE_BEFORE_RE.search(text[max(0, scaled.start - 40) : scaled.start])
         if before is not None:
-            numbers.append(_digits(before[1]))
+            numbers.append(digits_of(before[1]))
         for number in numbers:
-            found.add(_shifted(number, scaled.power))
+            found.add(shifted(number, scaled.power))
             if scaled.sure:
                 found.add(f"{number} {scaled.name}")
     return found
@@ -663,6 +681,7 @@ def claim_figures(claim: str) -> tuple[set[str], ...]:
     """The numbers a claim states, once for each way of reading them."""
 
     claim = _in_plain_digits(claim)
+    units = units_claimed(_for_units(claim))
     texts = [claim]
     ungrouped = _ungrouped(claim)
     if ungrouped != claim:
@@ -682,13 +701,20 @@ def claim_figures(claim: str) -> tuple[set[str], ...]:
     months = {f"month {int(found[2] or found[3])}" for found in _ISO_DATE_RE.finditer(claim)}
     if months:
         readings += [_claim_numbers(_ISO_DATE_RE.sub(r"\1 \4", text)) | months for text in texts]
-    return tuple(readings)
+    return tuple(reading | units for reading in readings)
 
 
 def figures_missing(figures: Sequence[Set[str]], available: Set[str]) -> set[str]:
     """What the claim's likeliest reading states and ``available`` doesn't."""
 
-    readings = ({each for each in reading if not _backed(each, available)} for reading in figures)
+    readings = (
+        {
+            each
+            for each in reading - figures_said_otherwise(reading, available)
+            if not _backed(each, available)
+        }
+        for reading in figures
+    )
     missing = min(readings, key=len, default=set())
     # "7" says it for "7%" too.
     return {each for each in missing if each.removesuffix("%") not in missing - {each}}
@@ -697,12 +723,15 @@ def figures_missing(figures: Sequence[Set[str]], available: Set[str]) -> set[str
 def _backed(figure: str, available: Set[str]) -> bool:
     if figure in available:
         return True
+    differs = unit_differs(figure, available)
+    if differs is not None:
+        return not differs
     number, _, name = figure.partition(" ")
     if name in SCALE_NAMES.values():
         power = next(power for power, scale in SCALE_NAMES.items() if scale == name)
         # A bare "5" may stand under "in millions", or beside another language's word for
         # it: only one written with another scale is another amount.
-        return _shifted(number, power) in available or (
+        return shifted(number, power) in available or (
             number in available
             and not any(f"{number} {scale}" in available for scale in SCALE_NAMES.values())
         )
@@ -726,7 +755,12 @@ def figures_missing_across_languages(missing: set[str]) -> set[str]:
         return any(len(each) > 2 or int(each) > _SPELLED_OUT_MAX for each in numbers)
 
     # A month named in the other language may be one that isn't known here.
-    return {each for each in missing if not set(each.split()) & set(MONTHS) and in_digits(each)}
+    # Nor are its words for a minus.
+    return {
+        each
+        for each in missing
+        if not set(each.split()) & set(MONTHS) and in_digits(each) and not each.startswith("-")
+    }
 
 
 def _header_numbers(chunk: RerankedChunk) -> set[str]:
@@ -739,7 +773,10 @@ def _header_numbers(chunk: RerankedChunk) -> set[str]:
     # Underscores and dots join words: "policy_2019_archived" has no number on its own.
     found = _numbers(re.sub(r"[_\W]+", " ", header))
     named = header.replace("_", " ")
-    return found | _percentages(header, found) | _whole_decimals(named) | dates_stated(named)
+    found |= _percentages(header, found) | _whole_decimals(named) | dates_stated(named)
+    # Its figures have no unit that counts against a claim: "30_day_policy.pdf".
+    without_unit = {f"{kind} {figure}" for kind in ("bare", "flat") for figure in found}
+    return found | without_unit | parts_of_year(named)
 
 
 # A year: "Under the 2021 remote work policy, …" names which document, as the question did.
@@ -756,7 +793,11 @@ def _question_years(question: str) -> set[str]:
     asked = _in_plain_digits(apart(question))
     # With its month: "in March 2026" of a rule that has held since January.
     months = {date for date in dates_claimed(asked) if date.split()[0] in MONTHS}
-    return {number for number in _numbers(asked) if _YEAR_RE.fullmatch(number)} | months
+    return (
+        {number for number in _numbers(asked) if _YEAR_RE.fullmatch(number)}
+        | months
+        | parts_of_year(asked)
+    )
 
 
 def unsupported_numbers(answer: str, chunks: Sequence[RerankedChunk], question: str = "") -> int:
