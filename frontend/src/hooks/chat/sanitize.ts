@@ -75,6 +75,10 @@ function withValidSpans(source: CitationResponse): CitationResponse {
     const { calculation: _calculation, ...rest } = source;
     return withValidSpans(rest);
   }
+  if (source.register_row != null && typeof source.register_row !== 'string') {
+    const { register_row: _row, ...rest } = source;
+    return withValidSpans(rest);
+  }
   // A page range is shown as text: anything but a whole number is dropped.
   if (source.page_end != null && !Number.isInteger(source.page_end)) {
     const { page_end: _pageEnd, ...rest } = source;
@@ -326,6 +330,9 @@ export function sanitizeTurn(value: unknown): ChatTurn | null {
     turn.passagesLeftOut <= 1000
   ) {
     sanitized.passagesLeftOut = turn.passagesLeftOut;
+  }
+  if (typeof turn.registerNote === 'string' && turn.registerNote && turn.registerNote.length <= 12000) {
+    sanitized.registerNote = turn.registerNote;
   }
   for (const field of ['unsupportedClaims', 'unsupportedNumbers'] as const) {
     const count = turn[field];

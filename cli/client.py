@@ -237,6 +237,13 @@ def calculated_text(source: dict[str, Any]) -> str:
     return f" · Calculated: {text}" if text else ""
 
 
+def register_text(done: Mapping[str, Any]) -> str:
+    """What a register said on the question (an answer's ``register_use``), or nothing."""
+
+    register = done.get("register_use")
+    return str(register.get("text") or "") if isinstance(register, dict) else ""
+
+
 def is_half_character(exc: UnicodeEncodeError) -> bool:
     """Whether ``exc`` is about a lone surrogate (an emoji cut in two, a name that isn't
     UTF-8), rather than an ASCII-only place given an ordinary letter (a key in a header)."""
@@ -1911,6 +1918,8 @@ def grounding_notes(
         )
     if done.get("truncated"):
         notes.append("the answer was cut off at the model's output limit")
+    if said := register_text(done):
+        notes.append(said)
     searched = done.get("retrieval_query")
     if isinstance(searched, str) and searched.strip():
         # A follow-up is searched as its rewrite: what was looked for, to check.

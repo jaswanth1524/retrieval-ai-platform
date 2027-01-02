@@ -65,6 +65,7 @@ export default function AnswerSources({
             <CitationCard
               key={`${turn.id}-${source.source_number}`}
               calculation={source.calculation}
+              registerRow={source.register_row}
               sourceNumber={source.source_number}
               filename={source.filename}
               page={source.page}

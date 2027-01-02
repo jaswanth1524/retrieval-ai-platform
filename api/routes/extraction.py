@@ -25,12 +25,8 @@ from api.batch_jobs import (
 from api.dependencies import get_generator, request_grant, require_api_key
 from api.document_names import stored_filename
 from api.errors import public_error_message
-from api.extraction import (
-    ExtractionField,
-    ExtractionRow,
-    fold_name,
-    read_document,
-)
+from api.extraction import read_document
+from api.extraction_types import ExtractionField, ExtractionRow, fold_name
 from api.keys import KeyGrant
 from api.llm import LiteLLMGenerator
 from api.notify import notify

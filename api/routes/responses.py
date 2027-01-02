@@ -15,6 +15,7 @@ from api.schemas import (
     DocumentChunkResponse,
     HistoryMessageRequest,
     PromptMessageResponse,
+    RegisterUseResponse,
     TimingsResponse,
     TraceCandidateResponse,
     TraceConfigResponse,
@@ -120,6 +121,9 @@ def trace_detail_response(trace: QueryTrace) -> TraceDetailResponse:
         answer_status=trace.answer_status,
         truncated=trace.truncated,
         dropped_history_messages=trace.dropped_history_messages,
+        register_use=(
+            RegisterUseResponse(**trace.register_use) if trace.register_use is not None else None
+        ),
         fallback_model=trace.fallback_model,
         kind=trace.kind,
         spans=list(trace.spans),

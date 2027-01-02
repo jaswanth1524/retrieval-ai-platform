@@ -244,6 +244,7 @@ _RECORDED_LATER = frozenset(
         "query_decomposition_max_parts",
         "insufficient_context_second_hop",
         "spreadsheet_calculations",
+        "register_answers",
         "rerank_max_passage_chars",
         "rerank_passage_window",
     }

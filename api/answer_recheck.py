@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from api.calculation import TableQuery
@@ -56,6 +56,8 @@ class CitedSource:
     filename: str
     chunk_id: str
     calculation: TableQuery | None = None
+    # Its row of a register, as the answer had it: good while the passage is what it was.
+    register_row: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,7 +118,9 @@ def recheck_answer_now(
         if source.source_number in cited:
             continue
         if passage is not None:
-            cited[source.source_number] = [passage]
+            row = source.register_row
+            said = [] if row is None else [replace(passage, text=row, expanded_text=None)]
+            cited[source.source_number] = [passage, *said]
         elif indexed:
             cited[source.source_number] = within(source.filename)
         else:

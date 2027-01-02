@@ -75,7 +75,7 @@ _NEEDS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("llm_fallback_provider",), ("llm_fallback_model",)),
     (("feedback_enabled",), ("feedback_retention_days",)),
     (("query_log_enabled",), ("query_log_retention_days",)),
-    (("register_store_path",), ("register_documents_per_pass",)),
+    (("register_store_path",), ("register_documents_per_pass", "register_answers")),
     (("trace_enabled",), ("trace_leg_ranks",)),
     (("trusted_header_user",), ("trusted_header_level", "trusted_header_secret")),
 )

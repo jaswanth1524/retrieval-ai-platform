@@ -1,4 +1,11 @@
-import type { AnswerCheckResponse, AnswerStatus, CitationResponse, TimingsResponse, UsageResponse } from './types';
+import type {
+  AnswerCheckResponse,
+  AnswerStatus,
+  CitationResponse,
+  RegisterUseResponse,
+  TimingsResponse,
+  UsageResponse,
+} from './types';
 import { ApiClientError } from './errors';
 
 /** One frame of a streamed answer or summary (``/questions/stream``,
@@ -39,6 +46,8 @@ export type QuestionStreamEvent =
       unsupported_numbers?: number;
       /** Picked passages the prompt had no room for (absent from older servers). */
       passages_left_out?: number;
+      /** What a register said on the question (REGISTER_ANSWERS). */
+      register_use?: RegisterUseResponse;
       retrieval_query?: string;
       /** Each sentence against the passages it cites (absent when off). */
       verification?: AnswerCheckResponse[];

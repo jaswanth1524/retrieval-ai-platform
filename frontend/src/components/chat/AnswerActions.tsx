@@ -101,7 +101,7 @@ export default function AnswerActions({
   const handleCopy = () => {
     // The answer's [n] markers would dangle without their sources, so the copy carries
     // them as footnotes — the same lines the Markdown export writes.
-    void copyText(withCitationFootnotes(turn.content, turn.sources)).then(settle);
+    void copyText(withCitationFootnotes(turn.content, turn.sources, turn.registerNote)).then(settle);
   };
 
   return (
@@ -122,7 +122,7 @@ export default function AnswerActions({
           className="chat-message__copy"
           onClick={() =>
             void navigator
-              .share({ text: withCitationFootnotes(turn.content, turn.sources) })
+              .share({ text: withCitationFootnotes(turn.content, turn.sources, turn.registerNote) })
               .catch(() => undefined)
           }
           title="Share this answer with its sources (the system share sheet)"

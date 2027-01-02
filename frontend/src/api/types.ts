@@ -538,6 +538,26 @@ export interface CitationResponse {
   workspace?: string | null;
   /** The figure was worked out over the passage's whole sheet, not read in it. */
   calculation?: CitedCalculation | null;
+  /** Its row of a register (REGISTER_ANSWERS): the values, and how many rows fit. */
+  register_row?: string | null;
+}
+
+/** What a register said on a question, written by the server and not by the model. */
+export interface RegisterUseResponse {
+  register_id: string;
+  name: string;
+  filters: string[];
+  documents: number;
+  matched: number;
+  /** The first of those, by name. */
+  fitting?: string[];
+  left_out?: number;
+  uncompared?: number;
+  uncompared_documents?: string[];
+  changed?: number;
+  unread?: number;
+  /** All of it in words. */
+  text: string;
 }
 
 export interface CalculationFilter {
@@ -738,6 +758,7 @@ export interface TraceConfigResponse {
   query_decomposition_max_parts?: number | null;
   insufficient_context_second_hop?: boolean | null;
   spreadsheet_calculations?: boolean | null;
+  register_answers?: boolean | null;
   rerank_max_passage_chars?: number | null;
   rerank_passage_window?: string | null;
 }
@@ -857,6 +878,7 @@ export interface TraceDetailResponse {
    *  sources (CITATION_RETRY_MODE). Absent from older servers. */
   citation_backfilled?: boolean;
   /** The LLM_FALLBACK_PROVIDER model, when it answered one of the LLM calls. */
+  register_use?: RegisterUseResponse | null;
   fallback_model?: string | null;
   /** An answer across workspaces: each one it searched ("" the default). */
   spans?: string[];
@@ -1314,6 +1336,8 @@ export interface RecheckRequest {
     chunk_id: string;
     /** The source's calculation, done again. */
     calculation?: CalculationQuery;
+    /** Its row of a register, as the answer had it. */
+    register_row?: string;
   }[];
 }
 

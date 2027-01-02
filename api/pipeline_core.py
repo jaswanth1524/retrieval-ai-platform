@@ -45,6 +45,7 @@ from api.answer_run import (
     served_query,
     status_of,
     trace_status,
+    with_rows,
 )
 from api.answer_traces import TraceRecording
 from api.calculation import Calculation, TableQuery
@@ -113,7 +114,15 @@ from api.prompting import (
 from api.qdrant_schema import check_dense_dimension
 from api.query_log import log_served
 from api.question_calculations import asks_for_calculation, plan_calculation
+from api.question_registers import (
+    answer_from,
+    asks_about_several,
+    find_passages,
+    plan_register,
+    tables_in_scope,
+)
 from api.raw_documents import RawDocumentStore
+from api.registers import register_store
 from api.repository import LegRanks, PassageFilter, VectorRepository, reciprocal_rank_fusion
 from api.request_id import submit_in_context
 from api.reranking import (
@@ -122,6 +131,7 @@ from api.reranking import (
     _sigmoid,
     blended_when_unsure,
     rerank_candidates_detailed,
+    within_limit,
 )
 from api.retrieval import (
     QueryEmbeddingProvider,
@@ -1700,6 +1710,8 @@ class PipelineCore(TraceRecording):
                 parts=decomposition,
             )
             drain(self._with_calculation(run, effective_settings, phase, should_stop))
+            drain(self._with_register(run, effective_settings, should_stop))
+            phase = with_rows(phase, run.register, effective_settings)
             prompt_question, fitted = self._fit_prompt(run, effective_settings, phase)
             selected = fitted.context_chunks
             self._remember_prompt_passages(selected)
@@ -1712,7 +1724,7 @@ class PipelineCore(TraceRecording):
                 generator,
                 answer_messages(
                     prompt_question.strip(),
-                    list(selected[: int(effective_settings.max_context_chunks)]),
+                    within_limit(selected, int(effective_settings.max_context_chunks)),
                     fitted.history or None,
                     effective_settings,
                     weak_matches=phase.below_min_score,
@@ -1764,6 +1776,7 @@ class PipelineCore(TraceRecording):
                         expansion=([], 0.0),
                         parts=([retrieval_query, hop_query], 0.0),
                     )
+                    hop_phase = with_rows(hop_phase, run.register, effective_settings)
                     hop_question, hop_fitted = self._fit_prompt(run, effective_settings, hop_phase)
                     seen = {chunk.point_id for chunk in selected}
                     if any(chunk.point_id not in seen for chunk in hop_fitted.context_chunks):
@@ -1887,6 +1900,7 @@ class PipelineCore(TraceRecording):
             weak_matches=phase.below_min_score,
             truncated=truncated,
             passages_left_out=_picked_left_out(run.narrow, selected),
+            register=run.register_use,
             followups=followups,
             usage=usage,
             cost_usd=cost_usd,
@@ -2039,6 +2053,59 @@ class PipelineCore(TraceRecording):
             as_calculation(result),
         )
 
+    def _with_register(
+        self,
+        run: AnswerRun,
+        settings: AppSettings,
+        should_stop: Callable[[], bool] | None,
+    ) -> Generator[StreamEvent, None, None]:
+        """REGISTER_ANSWERS: what a register of the workspace says on a question about
+        several documents, left on ``run`` for ``with_rows``. Whatever goes wrong, the
+        question gets its normal answer."""
+
+        question = run.condensed_question or run.question
+        if (
+            not settings.register_answers
+            # Pages or passages picked, or several workspaces: not one table's documents.
+            or run.narrow is not None
+            or self._spanned
+            or run.calculation is not None
+            or not asks_about_several(question)
+        ):
+            return
+        store = register_store(settings.register_store_path)
+        if store is None:
+            return
+        try:
+            tables = tables_in_scope(
+                store,
+                workspace_of(settings),
+                self._repository.filename_metadata(settings),
+                run.filenames,
+                run.tags,
+            )
+            if not tables:
+                return
+            yield {"type": "stage", "stage": "reading_register"}
+            slot = yield from wait_for_model(settings, should_stop)
+            try:
+                plan = plan_register(
+                    question, tables, self._generator, settings, datetime.now().date()
+                )
+            finally:
+                slot.release()
+            if plan is None:
+                return
+            rows = next(rows for register, rows in tables if register is plan.register)
+            run.register = answer_from(
+                plan, rows, partial(find_passages, self._repository, settings)
+            )
+        except QuestionAbandoned:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("The register couldn't be asked; answered without: %r", exc)
+            note_degraded()
+
     def _original_now(self, workspace: str | None, filename: str) -> bytes | None:
         """The stored original of a document, when it is the one indexed now."""
 
@@ -2087,7 +2154,10 @@ class PipelineCore(TraceRecording):
         prompt_question = self._prompt_question(run.question, run.condensed_question)
         fitted = fit_prompt_to_context_window(
             prompt_question,
-            _calculated(phase.context_chunks[: int(settings.max_context_chunks)], run.calculation),
+            _calculated(
+                within_limit(phase.context_chunks, int(settings.max_context_chunks)),
+                run.calculation,
+            ),
             _clip_earlier_answers(run.history, settings),
             settings,
             weak_matches=phase.below_min_score,

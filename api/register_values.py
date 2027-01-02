@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-from api.extraction import fold_name
+from api.extraction_types import fold_name
 from api.figure_dates import _NAME, _NAMES
 from api.named_rows import HYPHENS
 from api.table_query import (

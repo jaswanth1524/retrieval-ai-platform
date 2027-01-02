@@ -82,6 +82,7 @@ from api.schemas import (
     PassageNarrowing,
     QuestionRequest,
     QuestionResponse,
+    RegisterUseResponse,
     RequestProvider,
     SummaryRequest,
     SummaryResponse,
@@ -818,6 +819,11 @@ def answered_response(
         prompt_cut=grounded.prompt_cut,
         retrieval_query=grounded.retrieval_query,
         passages_left_out=grounded.passages_left_out,
+        register_use=(
+            None
+            if grounded.register is None
+            else RegisterUseResponse(**grounded.register.as_dict())
+        ),
         followups=grounded.followups,
         usage=usage_response(grounded.usage, grounded.cost_usd),
         verification=[AnswerCheckResponse(**check) for check in checks or []] or None,

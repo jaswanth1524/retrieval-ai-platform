@@ -497,6 +497,13 @@
 }
 
 /* How the answer was grounded, in words, with the next steps for a "not found". */
+.chat-message__register {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
 .chat-message__notes {
   margin-top: 8px;
   font-size: 12px;

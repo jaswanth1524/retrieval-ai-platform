@@ -110,6 +110,9 @@ export interface ChatTurn {
   // Picked passages ("Ask about these") the answer went without: more than the
   // prompt had room for.
   passagesLeftOut?: number;
+  /** What a register said on the question (the server's words): how many documents fit,
+   *  and which it couldn't tell. */
+  registerNote?: string;
   /** Citing sentences no cited passage supports (no matching sentence in them). */
   unsupportedClaims?: number;
   /** Citing sentences stating a number none of their cited passages contains. */

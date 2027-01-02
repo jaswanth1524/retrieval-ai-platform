@@ -109,6 +109,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "extraction_enabled",
             "register_store_path",
             "register_documents_per_pass",
+            "register_answers",
             "chat_completions_enabled",
             "query_expansion_count",
             "query_expansion_max_tokens",

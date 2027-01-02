@@ -8,9 +8,15 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 
 from api.citations import ANSWER_STATUSES
 from api.documents import MAX_TAGS_PER_DOCUMENT
-from api.schemas.answers import AnswerCheckResponse, CalculationQuery, CitationResponse
+from api.schemas.answers import (
+    AnswerCheckResponse,
+    CalculationQuery,
+    CitationResponse,
+    RegisterUseResponse,
+)
 from api.schemas.limits import (
     MAX_QUESTION_CHARS,
+    REGISTER_ROW_MAX_CHARS,
     REQUEST_CHUNK_IDS_MAX,
     REQUEST_FILENAMES_MAX,
     REQUEST_HISTORY_MAX_MESSAGES,
@@ -257,6 +263,8 @@ class QuestionResponse(BaseModel):
     # Picked passages (chunk_ids) the prompt had no room for: past max_context_chunks,
     # past the reranker's candidates, or cut to fit the context window.
     passages_left_out: int = 0
+    # What a register said on the question (REGISTER_ANSWERS).
+    register_use: RegisterUseResponse | None = None
     followups: list[str] = []
     # None when the provider reported no usage, and on a cache hit.
     usage: UsageResponse | None = None
@@ -388,6 +396,8 @@ class RecheckSource(BaseModel):
     chunk_id: str = Field(min_length=1, max_length=128)
     # The source's calculation (its `query`), done again over the document as it is now.
     calculation: CalculationQuery | None = None
+    # Its row of a register, as the answer had it.
+    register_row: str | None = Field(default=None, max_length=REGISTER_ROW_MAX_CHARS)
 
 
 class RecheckRequest(BaseModel):

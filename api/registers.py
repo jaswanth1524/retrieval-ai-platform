@@ -4,7 +4,8 @@ per document, each value with its status and the passage it was read from.
 A row belongs to what its document held when it was read (``extraction.content_key``).
 One whose document has changed since still shows its values, marked as out of date, and a
 document not read yet has a row of its own: a register never leaves a document out without
-saying so. Answers don't use registers. One sqlite file; a backup carries a workspace's own
+saying so. Answers use them with REGISTER_ANSWERS (api/question_registers.py). One sqlite
+file; a backup carries a workspace's own
 (api/register_backup.py).
 """
 
@@ -16,15 +17,15 @@ import json
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal
 
 from api.backoff import doubled_wait
-from api.extraction import ExtractedValue, ExtractionField, ExtractionRow, content_key
+from api.extraction_types import ExtractedValue, ExtractionField, ExtractionRow, content_key
 from api.register_values import RegisterFilter, matches, notation_of, sort_keys
 from api.repository import DocumentMetadata
 from api.sqlite_store import enable_wal, sqlite_transaction
@@ -305,9 +306,24 @@ class RegisterStore:
         with self._connect() as conn:
             for statement in _CREATE.split(";"):
                 conn.execute(statement)
+            (changes,) = conn.execute("PRAGMA user_version").fetchone()
+        self._changes = int(changes)
 
-    def _connect(self) -> AbstractContextManager[sqlite3.Connection]:
-        return sqlite_transaction(self._path)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with sqlite_transaction(self._path) as conn:
+            yield conn
+            if conn.total_changes:
+                # Kept in the file, so a restart doesn't make old rows look new.
+                (before,) = conn.execute("PRAGMA user_version").fetchone()
+                self._changes = (before + 1) % 2**31
+                conn.execute(f"PRAGMA user_version = {self._changes}")
+
+    @property
+    def changes(self) -> int:
+        """Goes up with every write: an answer drawn from the rows is as old as this."""
+
+        return self._changes
 
     def now(self) -> float:
         return self._clock()

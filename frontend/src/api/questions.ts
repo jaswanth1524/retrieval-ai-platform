@@ -146,6 +146,8 @@ export interface QuestionStreamHandlers {
       autoCited?: boolean;
       /** Picked passages the answer went without (no room in the prompt). */
       passagesLeftOut?: number;
+      /** What a register said on the question, in words. */
+      registerNote?: string;
       /** Citing sentences no cited passage supports; stating a number none contains. */
       unsupportedClaims?: number;
       unsupportedNumbers?: number;
@@ -323,6 +325,7 @@ export const questionsApi = {
               ...(typeof event.passages_left_out === 'number' && event.passages_left_out > 0
                 ? { passagesLeftOut: event.passages_left_out }
                 : {}),
+              ...(event.register_use?.text ? { registerNote: event.register_use.text } : {}),
               ...(typeof event.unsupported_claims === 'number' && event.unsupported_claims > 0
                 ? { unsupportedClaims: event.unsupported_claims }
                 : {}),

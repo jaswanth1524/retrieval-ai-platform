@@ -889,6 +889,11 @@ class AppSettings(BaseSettings):
     # New and changed documents read for the registers in one pass (one a minute), over
     # all of them: each is one model call, or a few for a long document.
     register_documents_per_pass: int = Field(default=10, ge=1, le=1000)
+    # A question about several documents ("Which contracts end in 2026?") answered from a
+    # register's rows as well: one short LLM call fills in the filter, code applies it, and
+    # the rows that fit join the answer's sources. The answer says what the register can't:
+    # values that couldn't be compared, documents changed or not read yet.
+    register_answers: bool = False
 
     # /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat
     # clients that know that format (its base URL is http://<this server>/v1, its key

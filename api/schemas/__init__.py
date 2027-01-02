@@ -11,6 +11,7 @@ from api.schemas.answers import (
     CitationResponse,
     CitationSpanResponse,
     CitedCalculation,
+    RegisterUseResponse,
 )
 from api.schemas.backups import (
     BackupCheckResponse,
@@ -296,6 +297,7 @@ __all__ = [
     "ChatSaveRequest",
     "ChatStreamOptions",
     "CitationResponse",
+    "RegisterUseResponse",
     "CitationSpanResponse",
     "CitedCalculation",
     "ConsistencyRepairRequest",

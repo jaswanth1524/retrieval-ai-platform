@@ -240,6 +240,7 @@ def register(app: FastAPI) -> None:
                 source.filename,
                 source.chunk_id,
                 None if source.calculation is None else table_query(source.calculation),
+                source.register_row,
             )
             for source in request.sources
         ]

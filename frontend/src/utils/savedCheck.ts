@@ -62,12 +62,13 @@ export function spansWorkspaces(sources: readonly { workspace?: string | null }[
 export function recheckRequest(item: SavedAnswer): RecheckRequest {
   return {
     answer: sliceWhole(item.turn.content, 8000),
-    sources: item.turn.sources.slice(0, 50).map(({ source_number, filename, chunk_id, calculation }) => ({
+    sources: item.turn.sources.slice(0, 50).map(({ source_number, filename, chunk_id, calculation, register_row }) => ({
       source_number,
       filename,
       chunk_id,
       // A figure worked out over the sheet is in no passage: the server works it out again.
       ...(calculation ? { calculation: calculation.query } : {}),
+      ...(register_row && register_row.length <= 4000 ? { register_row } : {}),
     })),
   };
 }

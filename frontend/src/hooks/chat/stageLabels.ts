@@ -7,6 +7,7 @@ const STAGE_LABELS: Record<string, string> = {
   waiting_for_model: 'waiting for the model — another question is using it…',
   joining_identical_question: 'the same question is being answered — waiting for it…',
   calculating: 'calculating over the spreadsheet…',
+  reading_register: 'looking it up in the registers…',
   reading: 'reading the passages…',
   verifying_citations: 'checking citations…',
   continuing: 'continuing the answer…',

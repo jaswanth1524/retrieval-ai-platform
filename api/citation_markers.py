@@ -108,6 +108,8 @@ class SourceCitation:
     workspace: str | None = None
     # A figure worked out over its whole sheet (SPREADSHEET_CALCULATIONS).
     calculation: Calculation | None = None
+    # Its row of a register (REGISTER_ANSWERS), as the prompt said it.
+    register_row: str | None = None
 
 
 def citation_from_dict(data: dict[str, Any]) -> SourceCitation:
@@ -138,9 +140,10 @@ def source_citations(
             chunk_id=chunk.chunk_id,
             text=_truncate_excerpt(chunk.text),
             page_end=chunk.page_end,
-            rerank_score=chunk.rerank_score if scored else None,
+            rerank_score=chunk.rerank_score if scored and chunk.searched else None,
             workspace=chunk.workspace,
             calculation=chunk.calculation,
+            register_row=None if chunk.register_row is None else chunk.register_row.text,
         )
         for index, chunk in enumerate(chunks, start=1)
     ]

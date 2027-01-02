@@ -956,7 +956,7 @@ function App() {
       );
     // As the answer's own Copy button does: with its sources as footnotes (the [n]
     // markers dangled), and on plain HTTP too.
-    void copyText(withCitationFootnotes(answer.content, answer.sources)).then(done);
+    void copyText(withCitationFootnotes(answer.content, answer.sources, answer.registerNote)).then(done);
   });
   const { noteListedOrder, cycleConversation, openAnswerSource, moveBetweenAnswers, pressAnswerAction } =
     useConversationNavigation({

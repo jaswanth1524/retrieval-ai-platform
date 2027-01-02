@@ -9,6 +9,7 @@ from api.answer_cache import CachedAnswer
 from api.citations import SourceCitation
 from api.generation import StageTimings
 from api.pipeline import AnswerOverrides, RagPipeline, replay_cached
+from api.register_use import RegisterUse
 from api.repository import PassageFilter
 from tests.factories import make_test_settings
 
@@ -35,6 +36,19 @@ NOT_DEFAULT: dict[str, Any] = {
     "unsupported_claims": 2,
     "unsupported_numbers": 1,
     "passages_left_out": 2,
+    "register": RegisterUse(
+        "r1",
+        "Contracts",
+        ("end date = 2026",),
+        documents=9,
+        matched=3,
+        fitting=("c.md",),
+        left_out=1,
+        uncompared=2,
+        uncompared_documents=("a.md", "b.md"),
+        changed=1,
+        unread=1,
+    ),
     "coverage": (3, 9),
     "followups": ("Why?",),
 }

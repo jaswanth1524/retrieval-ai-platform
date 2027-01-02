@@ -18,7 +18,7 @@ from typing import IO, Annotated
 
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from api.extraction import ExtractionField
+from api.extraction_types import ExtractionField
 from api.registers import (
     MAX_REGISTERS_PER_WORKSPACE,
     Register,

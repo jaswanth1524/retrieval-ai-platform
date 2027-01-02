@@ -7,7 +7,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from api.calculation import MAX_FILTERS, PLACES_MAX, FilterTest, Operation, Period
-from api.schemas.limits import CALCULATION_NAME_MAX_CHARS
+from api.schemas.limits import CALCULATION_NAME_MAX_CHARS, REGISTER_ROW_MAX_CHARS
 
 
 class CitationSpanResponse(BaseModel):
@@ -136,6 +136,32 @@ class CitationResponse(BaseModel):
     workspace: str | None = None
     # The figure was worked out over the passage's whole sheet, not read in it.
     calculation: CitedCalculation | None = None
+    # Its row of a register (REGISTER_ANSWERS): the values, and how many rows fit.
+    register_row: str | None = Field(default=None, max_length=REGISTER_ROW_MAX_CHARS)
+
+
+class RegisterUseResponse(BaseModel):
+    """What a register said on a question (REGISTER_ANSWERS), written by the server and
+    not by the model; ``text`` says it in words."""
+
+    register_id: str
+    name: str
+    # The question's conditions, as they were applied.
+    filters: list[str]
+    # Its documents within the question's scope, and how many fit.
+    documents: int
+    matched: int
+    # The first of those, by name.
+    fitting: list[str] = []
+    # Of those, the ones the answer's prompt had no room for.
+    left_out: int = 0
+    # No value, or one that can't be compared; the first of them by name.
+    uncompared: int = 0
+    uncompared_documents: list[str] = []
+    # Changed since they were read, and not read yet.
+    changed: int = 0
+    unread: int = 0
+    text: str
 
 
 class AnswerCheckResponse(BaseModel):

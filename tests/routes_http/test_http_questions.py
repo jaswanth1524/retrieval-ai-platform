@@ -96,8 +96,10 @@ def test_question_endpoint_runs_grounded_pipeline(api_context: ApiTestContext) -
             "rerank_score": pytest.approx(0.7310585786300049),
             "workspace": None,
             "calculation": None,
+            "register_row": None,
         }
     ]
+    assert payload["register_use"] is None
     assert api_context.reranker.seen_documents == ["guide.txt › Intro\nIntro alpha beta"]
     assert "Intro alpha beta" in api_context.generator.messages[1]["content"]
 

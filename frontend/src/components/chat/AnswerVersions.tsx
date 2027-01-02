@@ -183,6 +183,7 @@ export default function AnswerVersions({
               pageEnd={source.page_end}
               section={source.section}
               calculation={source.calculation}
+              registerRow={source.register_row}
               onOpen={onOpenSource ? () => onOpenSource(source.filename, source.chunk_id, source.workspace) : undefined}
             />
           ))}

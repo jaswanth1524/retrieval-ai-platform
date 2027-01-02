@@ -2162,6 +2162,18 @@
       ],
       "title": "Page End"
      },
+     "register_row": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Register Row"
+     },
      "rerank_score": {
       "anyOf": [
        {
@@ -5167,6 +5179,16 @@
       "title": "Prompt Cut",
       "type": "boolean"
      },
+     "register_use": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegisterUseResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rerank_min_score": {
       "anyOf": [
        {
@@ -5514,6 +5536,18 @@
       "maxLength": 1024,
       "title": "Filename",
       "type": "string"
+     },
+     "register_row": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Register Row"
      },
      "source_number": {
       "minimum": 1.0,
@@ -5894,6 +5928,84 @@
      "chunk_id"
     ],
     "title": "RegisterSourceResponse",
+    "type": "object"
+   },
+   "RegisterUseResponse": {
+    "description": "What a register said on a question (REGISTER_ANSWERS), written by the server and\nnot by the model; ``text`` says it in words.",
+    "properties": {
+     "changed": {
+      "default": 0,
+      "title": "Changed",
+      "type": "integer"
+     },
+     "documents": {
+      "title": "Documents",
+      "type": "integer"
+     },
+     "filters": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Filters",
+      "type": "array"
+     },
+     "fitting": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Fitting",
+      "type": "array"
+     },
+     "left_out": {
+      "default": 0,
+      "title": "Left Out",
+      "type": "integer"
+     },
+     "matched": {
+      "title": "Matched",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "register_id": {
+      "title": "Register Id",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "uncompared": {
+      "default": 0,
+      "title": "Uncompared",
+      "type": "integer"
+     },
+     "uncompared_documents": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Uncompared Documents",
+      "type": "array"
+     },
+     "unread": {
+      "default": 0,
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "register_id",
+     "name",
+     "filters",
+     "documents",
+     "matched",
+     "text"
+    ],
+    "title": "RegisterUseResponse",
     "type": "object"
    },
    "RegisterValueResponse": {
@@ -7528,6 +7640,16 @@
       "title": "Prompt Cut",
       "type": "boolean"
      },
+     "register_use": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegisterUseResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rerank_min_score": {
       "anyOf": [
        {
@@ -7892,6 +8014,16 @@
       "title": "Point Id",
       "type": "string"
      },
+     "register_row": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TraceRegisterRow"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rerank_score": {
       "anyOf": [
        {
@@ -8184,6 +8316,17 @@
        }
       ],
       "title": "Recency Boost Weight"
+     },
+     "register_answers": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Register Answers"
      },
      "rerank_candidates": {
       "anyOf": [
@@ -8502,6 +8645,16 @@
       "title": "Question",
       "type": "string"
      },
+     "register_use": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegisterUseResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "request_id": {
       "anyOf": [
        {
@@ -8647,6 +8800,41 @@
      "traces"
     ],
     "title": "TraceListResponse",
+    "type": "object"
+   },
+   "TraceRegisterRow": {
+    "description": "A register's row that fit the question, as the prompt said it.",
+    "properties": {
+     "excerpt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Excerpt"
+     },
+     "fits": {
+      "title": "Fits",
+      "type": "string"
+     },
+     "name": {
+      "default": "",
+      "title": "Name",
+      "type": "string"
+     },
+     "values": {
+      "title": "Values",
+      "type": "string"
+     }
+    },
+    "required": [
+     "values",
+     "fits"
+    ],
+    "title": "TraceRegisterRow",
     "type": "object"
    },
    "TraceRerunRequest": {

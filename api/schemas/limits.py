@@ -114,6 +114,10 @@ RequestChunkId = Annotated[
 CALCULATION_NAME_MAX_CHARS = NAME_MAX_CHARS
 
 
+# A source's row of a register, as a saved answer sends it back.
+REGISTER_ROW_MAX_CHARS = 4000
+
+
 FEEDBACK_LIST_MAX_LIMIT = 500
 
 

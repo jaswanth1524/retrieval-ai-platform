@@ -261,12 +261,12 @@ def _claims_by_source(answer: str, max_number: int) -> dict[int, list[set[str]]]
 
 
 def _claim_texts(chunk: RerankedChunk) -> tuple[str, ...]:
-    """What a claim citing ``chunk`` may rest on: its text, and the calculation over its
-    sheet, which stands in none of its rows."""
+    """What a claim citing ``chunk`` may rest on: its text, the calculation over its
+    sheet, which stands in none of its rows, and its row of a register, which says how many
+    documents fit."""
 
-    if chunk.calculation is None:
-        return (chunk.text,)
-    return (chunk.text, chunk.calculation.text)
+    further = (chunk.calculation, chunk.register_row)
+    return (chunk.text, *(each.text for each in further if each is not None))
 
 
 def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
@@ -283,10 +283,14 @@ def unsupported_claims(answer: str, chunks: Sequence[RerankedChunk]) -> int:
         words = claim_words(_CITATION_RE.sub(" ", sentence))
         if not numbers or len(words) < SPAN_MIN_SHARED_WORDS:
             continue
+        cited = [chunks[number - 1] for number in numbers]
+        texts = [text for chunk in cited for text in _claim_texts(chunk)]
+        # "A [1], B [2] and C [3] renew" is said by no one row of a register.
+        rows = [chunk.register_row.values for chunk in cited if chunk.register_row is not None]
+        if len(rows) > 1:
+            texts.append("; ".join(rows))
         if not any(
-            _best_span(words, _span_index(text)) is not None
-            for number in numbers
-            for text in _claim_texts(chunks[number - 1])
+            _best_span(words, _span_index(text)) is not None for text in texts
         ) and not in_another_language(prose, [chunks[number - 1].text for number in numbers]):
             unsupported += 1
     return unsupported

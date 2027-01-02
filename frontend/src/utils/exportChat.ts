@@ -39,9 +39,10 @@ function citationLines(sources: CitationResponse[]): string {
 }
 
 /** `content` followed by its sources as footnotes — what Copy puts on the clipboard,
- * so the answer's [n] markers don't dangle. Same lines the Markdown export writes. */
-export function withCitationFootnotes(content: string, sources: CitationResponse[]): string {
-  return [content, citationLines(sources)].filter(Boolean).join('\n\n');
+ * so the answer's [n] markers don't dangle — after what a register said on the question
+ * (`note`). Same lines the Markdown export writes. */
+export function withCitationFootnotes(content: string, sources: CitationResponse[], note = ''): string {
+  return [content, note, citationLines(sources)].filter(Boolean).join('\n\n');
 }
 
 /** A link back to a cited passage (it opens the viewer there), or none. */
@@ -86,7 +87,7 @@ export function chatToMarkdown(turns: ChatTurn[], title?: string, linkOf?: Passa
   const blocks = turns.map((turn) => {
     // Always dated: an export is read later, away from the conversation.
     const heading = `## ${speakerLabel(turn.role)} (${DATE_TIME_FORMATTER.format(turn.timestamp)})`;
-    return [heading, turn.content, citationLinesWithQuotes(turn.sources, linkOf)]
+    return [heading, turn.content, turn.registerNote, citationLinesWithQuotes(turn.sources, linkOf)]
       .filter(Boolean)
       .join('\n\n');
   });
@@ -114,6 +115,7 @@ export function savedAnswersToMarkdown(
       // The reader's own note on it, first.
       turn.note ? `**Note:** ${turn.note}` : '',
       turn.content,
+      turn.registerNote,
       citationLinesWithQuotes(turn.sources, withLinks ? passageLinksIn(workspace ?? '') : undefined),
     ]
       .filter(Boolean)

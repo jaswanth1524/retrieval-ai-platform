@@ -36,6 +36,7 @@ from api.answer_run import (
     timings_dict,
     trace_status,
     usage_dict,
+    with_rows,
 )
 from api.audit import actor_name
 from api.calculation import Calculation
@@ -88,6 +89,7 @@ from api.prompting import (
 from api.repository import VectorRepository
 from api.request_id import current_request_id
 from api.reranking import (
+    RegisterRowText,
     RerankedChunk,
 )
 from api.run_coordination import QuestionAbandoned, cached_run, follow_only, wait_for_model
@@ -246,6 +248,11 @@ class StreamingAnswers(PipelineCore):
                     calculation=(
                         Calculation.from_dict(candidate.calculation)
                         if candidate.calculation
+                        else None
+                    ),
+                    register_row=(
+                        RegisterRowText(**candidate.register_row)
+                        if candidate.register_row
                         else None
                     ),
                 )
@@ -417,7 +424,7 @@ class StreamingAnswers(PipelineCore):
                     error=None,
                 )
             )
-        yield {
+        done: DoneEvent = {
             "type": "done",
             "answer": outcome.answer,
             "sources": [_citation_dict(source) for source in cited],
@@ -438,6 +445,9 @@ class StreamingAnswers(PipelineCore):
             "prompt_cut": was_prompt_cut(),
             "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
+        if trace.register_use is not None:
+            done["register_use"] = trace.register_use
+        yield done
 
     def _store_continue_error(
         self,
@@ -646,6 +656,8 @@ class StreamingAnswers(PipelineCore):
             parts=decomposition,
         )
         yield from self._with_calculation(run, effective_settings, phase, should_stop)
+        yield from self._with_register(run, effective_settings, should_stop)
+        phase = with_rows(phase, run.register, effective_settings)
         prompt_question, fitted = self._fit_prompt(run, effective_settings, phase)
         return effective_settings, phase, condense_ms, prompt_question, fitted
 
@@ -688,6 +700,8 @@ class StreamingAnswers(PipelineCore):
         }
         # As on an answered question (and the sync route): what the follow-up was
         # searched as, so "nothing found" can be checked against the rewrite.
+        if (said := run.register_use) is not None:
+            done["register_use"] = said.as_dict()
         if run.condensed_question:
             done["retrieval_query"] = run.condensed_question
         yield done
@@ -929,6 +943,8 @@ class StreamingAnswers(PipelineCore):
             "passages_left_out": _picked_left_out(run.narrow, selected),
             "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
+        if (said := run.register_use) is not None:
+            done["register_use"] = said.as_dict()
         if run.condensed_question:
             done["retrieval_query"] = run.condensed_question
         yield done

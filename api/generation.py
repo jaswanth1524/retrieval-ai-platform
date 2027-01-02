@@ -63,7 +63,8 @@ from api.prompting import (
     needs_condense,
     with_answer_language,
 )
-from api.reranking import RerankedChunk
+from api.register_use import RegisterUse
+from api.reranking import RerankedChunk, within_limit
 from api.retrieval import RetrievalError
 from api.settings import AppSettings
 
@@ -203,6 +204,8 @@ class GroundedAnswer:
     # Passages the question picked (chunk_ids) that the prompt had no room for: past
     # max_context_chunks (or the reranker's candidates), or cut to fit the window.
     passages_left_out: int = 0
+    # What a register said on the question (REGISTER_ANSWERS).
+    register: RegisterUse | None = None
     # Wall-clock of that retry's LLM call, 0.0 when it didn't fire. Carried out so the
     # pipeline can subtract it from the block it measures as generate_ms — the retry
     # happens inside generate_grounded_answer, but it is not generation.
@@ -294,7 +297,7 @@ def generate_grounded_answer(
     if not normalized_query:
         raise RetrievalError("Query text is required.")
 
-    selected_chunks = list(context_chunks[: int(settings.max_context_chunks)])
+    selected_chunks = within_limit(context_chunks, int(settings.max_context_chunks))
     if not selected_chunks:
         return GroundedAnswer(answer=insufficient_context_answer(settings), sources=[])
 
