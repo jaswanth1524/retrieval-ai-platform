@@ -14,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from api import otel, waiting_uploads
+from api.answer_streams import answer_streams
 from api.audit import set_audit_store
 from api.background import BackgroundLoop
 from api.batch_jobs import batch_job_store
@@ -206,6 +207,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         lost_index_stop.set()
         waiting_uploads.stop()
+        await answer_streams.stop_all()
         # Their threads would go on calling the model while the executors shut down.
         batch_job_store().abort()
         extraction_store().abort()
@@ -288,8 +290,9 @@ def create_app() -> FastAPI:
             "Authorization",
             "X-Request-ID",
             "X-Workspace",
+            "X-Stream-Id",
         ],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "X-Resume-Seconds"],
     )
     # Outside CORS and the guard, so their rejections carry the headers too.
     app.add_middleware(SecurityHeadersMiddleware)

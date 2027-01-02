@@ -333,6 +333,10 @@ class AppSettings(BaseSettings):
     # minutes: without it four summaries held every slot and each question got 429.
     # 0 = no separate cap.
     max_concurrent_summaries: int = Field(default=2, ge=0)
+    # How long a streamed answer goes on after its connection dropped, for the browser to
+    # come back for the rest (api/answer_streams.py); it keeps its place among the
+    # questions answered at once meanwhile. 0 = it stops with the connection.
+    answer_resume_seconds: float = Field(default=30, ge=0, le=600)
     # The language answers are written in. Empty: the model's choice (usually the
     # question's, often English with English instructions); "match": the question's
     # language; or a language name ("German"). One fixed sentence in the system prompt,

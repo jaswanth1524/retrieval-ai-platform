@@ -1,13 +1,12 @@
 /** Questions, search, and checking a text or an answer. */
 import { toJson } from '../utils/text';
+import { streamAnswer } from './answerStream';
 import { ApiClientError, cancelledError, networkError } from './errors';
 import { getWorkspace, noteWorkspaceMissing } from './session';
-import { readSseStream } from './sse';
 import {
   BASE_URL,
   LONG_RUNNING_TIMEOUT_MS,
   authHeaders,
-  deadline,
   extractErrorDetail,
   request,
   retryAfterSeconds,
@@ -121,6 +120,8 @@ export interface QuestionStreamHandlers {
   ) => void;
   onSources?: (sources: CitationResponse[], traceId: string | null) => void;
   onDelta?: (text: string) => void;
+  // The connection dropped and the answer is being picked up again (true), or was (false).
+  onReconnecting?: (reconnecting: boolean) => void;
   // Suggested next questions, after `done` (FOLLOWUPS_ENABLED on the server).
   onFollowups?: (questions: string[]) => void;
   onDone?: (
@@ -240,161 +241,139 @@ export const questionsApi = {
     signal?: AbortSignal,
     options?: QuestionOptions,
   ): Promise<void> => {
-    // Bounds silence, not the whole answer: reset on every chunk (readSseStream).
-    const limit = deadline(STREAM_IDLE_TIMEOUT_MS, signal);
-    const resetIdleTimeout = limit.reset;
     let sawDone = false;
     const workspace = options?.workspace ?? getWorkspace();
+    // One key and workspace for every request about this answer, whatever the reader
+    // switches to meanwhile.
+    const headers = authHeaders(workspace);
+    const task = options?.task;
+    const continueFrom = options?.continueFrom;
+    const path = continueFrom
+      ? '/questions/continue'
+      : task
+        ? '/questions/summary/stream'
+        : '/questions/stream';
 
-    try {
-      let response: Response;
-      try {
-        const task = options?.task;
-        const continueFrom = options?.continueFrom;
-        const path = continueFrom
-          ? '/questions/continue'
-          : task
-            ? '/questions/summary/stream'
-            : '/questions/stream';
-        response = await fetch(`${BASE_URL}${path}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders(workspace) },
-          body: toJson(
-            continueFrom
-              ? { trace_id: continueFrom }
-              : task
-                ? summaryRequestBody(task, llmProvider, overrides, options)
-                : questionRequestBody(question, llmProvider, overrides, filenames, history, options),
-          ),
-          signal: limit.signal,
-        });
-      } catch (err) {
-        if (limit.signal.aborted) {
-          throw cancelledError(signal);
+    await streamAnswer({
+      headers,
+      // Bounds silence, not the whole answer: reset on every chunk.
+      idleMs: STREAM_IDLE_TIMEOUT_MS,
+      signal,
+      isDone: () => sawDone,
+      onReconnecting: handlers.onReconnecting,
+      ask: async (streamHeaders, limit) => {
+        let response: Response;
+        try {
+          response = await fetch(`${BASE_URL}${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers, ...streamHeaders },
+            body: toJson(
+              continueFrom
+                ? { trace_id: continueFrom }
+                : task
+                  ? summaryRequestBody(task, llmProvider, overrides, options)
+                  : questionRequestBody(question, llmProvider, overrides, filenames, history, options),
+            ),
+            signal: limit,
+          });
+        } catch (err) {
+          if (limit.aborted) throw cancelledError(signal);
+          throw networkError((err as Error).message);
         }
-        throw networkError((err as Error).message);
-      }
-
-      if (!response.ok) {
-        const detail = await extractErrorDetail(response);
-        noteWorkspaceMissing(workspace, response.status, detail);
-        throw new ApiClientError(detail, response.status, retryAfterSeconds(response));
-      }
-
-      // Body reading needs the same error translation the fetch above already has.
-      // Once headers arrive, an abort surfaces as a raw DOMException out of
-      // reader.read() — outside the try/catch above — so it used to escape unwrapped
-      // and every caller saw an unrecognised error instead of a cancellation.
-      try {
-        await readSseStream(
-          response,
-          (event) => {
-            if (event.type === 'stage') {
-              const reading =
-                typeof event.prompt_tokens === 'number' || typeof event.eta_ms === 'number'
-                  ? {
-                      ...(typeof event.prompt_tokens === 'number' ? { promptTokens: event.prompt_tokens } : {}),
-                      ...(typeof event.eta_ms === 'number' ? { etaMs: event.eta_ms } : {}),
-                    }
-                  : undefined;
-              const progress =
-                typeof event.step === 'number' && typeof event.steps === 'number'
-                  ? { step: event.step, steps: event.steps }
-                  : undefined;
-              if (reading) handlers.onStage?.(event.stage, progress, reading);
-              else handlers.onStage?.(event.stage, progress);
-            } else if (event.type === 'sources') handlers.onSources?.(event.sources, event.trace_id);
-            else if (event.type === 'delta') handlers.onDelta?.(event.text);
-            else if (event.type === 'done') {
-              try {
-                handlers.onDone?.(
-                event.answer,
-                event.sources,
-                event.timings,
-                event.trace_id,
-                event.cached ?? false,
-                {
-                  answerStatus: event.answer_status,
-                  topRerankScore: event.top_rerank_score,
-                  ...(typeof event.rerank_min_score === 'number'
-                    ? { rerankMinScore: event.rerank_min_score }
-                    : {}),
-                  ...(event.weak_matches === true ? { weakMatches: true } : {}),
-                  ...(event.citation_backfilled === true ? { autoCited: true } : {}),
-                  ...(typeof event.passages_left_out === 'number' && event.passages_left_out > 0
-                    ? { passagesLeftOut: event.passages_left_out }
-                    : {}),
-                  ...(typeof event.unsupported_claims === 'number' && event.unsupported_claims > 0
-                    ? { unsupportedClaims: event.unsupported_claims }
-                    : {}),
-                  ...(typeof event.unsupported_numbers === 'number' && event.unsupported_numbers > 0
-                    ? { unsupportedNumbers: event.unsupported_numbers }
-                    : {}),
-                  ...(typeof event.retrieval_query === 'string' && event.retrieval_query
-                    ? { searchedAs: event.retrieval_query }
-                    : {}),
-                  ...(flaggedFrom(event.verification).length > 0
-                    ? { flaggedSentences: flaggedFrom(event.verification) }
-                    : {}),
-                  ...(Array.isArray(event.verification) && event.verification_more !== true
-                    ? { selfChecked: true }
-                    : {}),
-                  truncated: event.truncated,
-                  ...(event.nothing_added === true ? { nothingAdded: true } : {}),
-                  ...(event.prompt_cut === true ? { promptCut: true } : {}),
-                  ...(event.usage ? { usage: event.usage } : {}),
-                  ...(typeof event.chunks_read === 'number' && typeof event.chunks_total === 'number'
-                    ? {
-                        coverage: {
-                          read: event.chunks_read,
-                          total: event.chunks_total,
-                          ...(event.parts_skipped ? { skipped: event.parts_skipped } : {}),
-                          ...(event.notes_truncated ? { cutOff: event.notes_truncated } : {}),
-                        },
-                      }
-                    : {}),
-                },
-              );
-              } catch (handlerError) {
-                // Logged, not swallowed: past ``done`` a failure is never the stream's
-                // (an error turn would be wrong), but a bug applying it must show.
-                console.error('Could not apply the finished answer.', handlerError);
-              }
-              // The answer is complete: a connection reset after this isn't an error.
-              sawDone = true;
-            } else if (event.type === 'followups') {
-              if (Array.isArray(event.questions)) {
-                handlers.onFollowups?.(event.questions.filter((item) => typeof item === 'string'));
-              }
-            } else if (event.type === 'error') {
-              // With the status a response would have had: a Continue whose trace is
-              // gone (404) stops offering itself, as it does before the stream starts.
-              throw new ApiClientError(
-                event.detail,
-                typeof event.status_code === 'number' ? event.status_code : undefined,
-              );
-            }
-          },
-          resetIdleTimeout,
-        );
-      } catch (err) {
-        // The answer is already complete and delivered: a connection reset while the
-        // server closes the stream must not stack an error turn under it.
-        if (sawDone) return;
-        // A backend `error` event already threw the right thing — don't re-wrap it.
-        if (err instanceof ApiClientError) throw err;
-        if (limit.signal.aborted) {
-          throw cancelledError(signal);
+        if (!response.ok) {
+          const detail = await extractErrorDetail(response);
+          noteWorkspaceMissing(workspace, response.status, detail);
+          throw new ApiClientError(detail, response.status, retryAfterSeconds(response));
         }
-        throw networkError((err as Error).message);
-      }
-      // A connection that closes cleanly without `done` (a proxy timeout, a server
-      // restart) used to resolve as success — an answer with no error and no retry.
-      if (!sawDone) {
-        throw new ApiClientError('The answer stream ended before the server finished.');
-      }
-    } finally {
-      limit.dispose();
-    }
+        return response;
+      },
+      onEvent: (event) => {
+        if (event.type === 'stage') {
+          const reading =
+            typeof event.prompt_tokens === 'number' || typeof event.eta_ms === 'number'
+              ? {
+                  ...(typeof event.prompt_tokens === 'number' ? { promptTokens: event.prompt_tokens } : {}),
+                  ...(typeof event.eta_ms === 'number' ? { etaMs: event.eta_ms } : {}),
+                }
+              : undefined;
+          const progress =
+            typeof event.step === 'number' && typeof event.steps === 'number'
+              ? { step: event.step, steps: event.steps }
+              : undefined;
+          if (reading) handlers.onStage?.(event.stage, progress, reading);
+          else handlers.onStage?.(event.stage, progress);
+        } else if (event.type === 'sources') handlers.onSources?.(event.sources, event.trace_id);
+        else if (event.type === 'delta') handlers.onDelta?.(event.text);
+        else if (event.type === 'done') {
+          try {
+            handlers.onDone?.(
+            event.answer,
+            event.sources,
+            event.timings,
+            event.trace_id,
+            event.cached ?? false,
+            {
+              answerStatus: event.answer_status,
+              topRerankScore: event.top_rerank_score,
+              ...(typeof event.rerank_min_score === 'number'
+                ? { rerankMinScore: event.rerank_min_score }
+                : {}),
+              ...(event.weak_matches === true ? { weakMatches: true } : {}),
+              ...(event.citation_backfilled === true ? { autoCited: true } : {}),
+              ...(typeof event.passages_left_out === 'number' && event.passages_left_out > 0
+                ? { passagesLeftOut: event.passages_left_out }
+                : {}),
+              ...(typeof event.unsupported_claims === 'number' && event.unsupported_claims > 0
+                ? { unsupportedClaims: event.unsupported_claims }
+                : {}),
+              ...(typeof event.unsupported_numbers === 'number' && event.unsupported_numbers > 0
+                ? { unsupportedNumbers: event.unsupported_numbers }
+                : {}),
+              ...(typeof event.retrieval_query === 'string' && event.retrieval_query
+                ? { searchedAs: event.retrieval_query }
+                : {}),
+              ...(flaggedFrom(event.verification).length > 0
+                ? { flaggedSentences: flaggedFrom(event.verification) }
+                : {}),
+              ...(Array.isArray(event.verification) && event.verification_more !== true
+                ? { selfChecked: true }
+                : {}),
+              truncated: event.truncated,
+              ...(event.nothing_added === true ? { nothingAdded: true } : {}),
+              ...(event.prompt_cut === true ? { promptCut: true } : {}),
+              ...(event.usage ? { usage: event.usage } : {}),
+              ...(typeof event.chunks_read === 'number' && typeof event.chunks_total === 'number'
+                ? {
+                    coverage: {
+                      read: event.chunks_read,
+                      total: event.chunks_total,
+                      ...(event.parts_skipped ? { skipped: event.parts_skipped } : {}),
+                      ...(event.notes_truncated ? { cutOff: event.notes_truncated } : {}),
+                    },
+                  }
+                : {}),
+            },
+          );
+          } catch (handlerError) {
+            // Logged, not swallowed: past ``done`` a failure is never the stream's
+            // (an error turn would be wrong), but a bug applying it must show.
+            console.error('Could not apply the finished answer.', handlerError);
+          }
+          // The answer is complete: a connection reset after this isn't an error.
+          sawDone = true;
+        } else if (event.type === 'followups') {
+          if (Array.isArray(event.questions)) {
+            handlers.onFollowups?.(event.questions.filter((item) => typeof item === 'string'));
+          }
+        } else if (event.type === 'error') {
+          // With the status a response would have had: a Continue whose trace is
+          // gone (404) stops offering itself, as it does before the stream starts.
+          throw new ApiClientError(
+            event.detail,
+            typeof event.status_code === 'number' ? event.status_code : undefined,
+          );
+        }
+      },
+    });
   },
 };

@@ -8,16 +8,17 @@ import functools
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from dataclasses import asdict
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from typing import Annotated, Any, NamedTuple, get_args
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from api.admission import QuestionSlots, Release, SlotKind
 from api.answer_cache import CachedAnswer
+from api.answer_streams import AnswerStream, StreamOwner, answer_streams
 from api.batch_jobs import BATCH_YIELD_SECONDS, BatchJob, batch_job_store, run_batch_job
 from api.citations import SourceCitation, citation_from_dict
 from api.dependencies import (
@@ -57,6 +58,7 @@ from api.routes.deps import (
     QuestionSlotsDep,
     RagPipelineDep,
     SettingsDep,
+    TraceGrantDep,
     TraceOwnerDep,
     TraceStoreDep,
     WorkspaceSpannerDep,
@@ -97,6 +99,7 @@ from api.streaming import ClosingStreamingResponse
 from api.summarize import SummaryRequest as PipelineSummaryRequest
 from api.tracing import TraceNotFoundError
 from api.verify import MAX_SELF_CHECK_SENTENCES, Widener, self_check, sentences_of
+from api.workspaces import workspace_of
 
 logger = logging.getLogger(__name__)
 
@@ -534,6 +537,7 @@ def sse_response(
     on_error: Callable[[Exception], None],
     what: str,
     encode: Callable[[dict[str, Any]], str] = sse_event,
+    resume: ResumeRequest | None = None,
 ) -> ClosingStreamingResponse:
     """A question's or summary's events as an SSE response, with keepalives.
 
@@ -542,9 +546,10 @@ def sse_response(
     plain StreamingResponse): a client that leaves mid-answer closes the frames at once,
     which sets ``stop`` and stops the pipeline thread before its next stage, instead of
     whenever the generator was collected. ``encode`` writes an event's frame ("" for none).
+    With ``resume`` the answer outlives its connection for a while (api/answer_streams.py).
     """
 
-    async def frames() -> AsyncIterator[str]:
+    async def frames() -> AsyncGenerator[str]:
         keepalive = with_keepalive_async(
             events,
             SSE_KEEPALIVE_SECONDS,
@@ -577,6 +582,23 @@ def sse_response(
             await keepalive.aclose()
             lease.release_if_not_handed_off()
 
+    if resume is not None:
+        stream = AnswerStream(
+            resume.id,
+            resume.owner,
+            frames(),
+            seconds=resume.seconds,
+            keepalive=SSE_KEEPALIVE_FRAME,
+            keepalive_seconds=SSE_KEEPALIVE_SECONDS,
+            on_stop=stop.set,
+            on_close=lease.release_if_not_handed_off,
+            on_over=answer_streams.forget,
+        )
+        if answer_streams.add(stream):
+            return resumable_response(
+                stream, 0, background=BackgroundTask(stream.stop_if_never_read)
+            )
+
     return ClosingStreamingResponse(
         frames(),
         media_type="text/event-stream",
@@ -589,7 +611,96 @@ def sse_response(
     )
 
 
+@dataclass(frozen=True)
+class ResumeRequest:
+    """A stream asked for with ``X-Stream-Id``: one its reader may come back to."""
+
+    id: str
+    owner: StreamOwner
+    seconds: float
+
+
+STREAM_ID_PATTERN = r"^[A-Za-z0-9-]{16,64}$"
+
+
+def stream_owner(settings: SettingsDep, grant: TraceGrantDep) -> StreamOwner:
+    return StreamOwner(grant.name, workspace_of(settings))
+
+
+StreamOwnerDep = Annotated[StreamOwner, Depends(stream_owner)]
+
+
+def resume_request(
+    settings: SettingsDep,
+    owner: StreamOwnerDep,
+    x_stream_id: Annotated[
+        str | None,
+        Header(
+            alias="X-Stream-Id",
+            pattern=STREAM_ID_PATTERN,
+            description="A random id of the client's. The answer's events are then numbered, "
+            "and after a dropped connection GET /questions/streams/{id} gives the rest. The "
+            "response says in X-Resume-Seconds for how long; without that header it can't "
+            "be picked up. Stop it with DELETE: closing the connection no longer does.",
+        ),
+    ] = None,
+) -> ResumeRequest | None:
+    seconds = float(settings.answer_resume_seconds)
+    if x_stream_id is None or seconds <= 0:
+        return None
+    return ResumeRequest(x_stream_id, owner, seconds)
+
+
+ResumeDep = Annotated[ResumeRequest | None, Depends(resume_request)]
+
+
+def resumable_response(
+    stream: AnswerStream, after: int, background: BackgroundTask | None = None
+) -> ClosingStreamingResponse:
+    reader = object()
+    return ClosingStreamingResponse(
+        stream.read(reader, after),
+        media_type="text/event-stream",
+        headers={**SSE_HEADERS, "X-Resume-Seconds": f"{stream.seconds:g}"},
+        on_disconnect=lambda: stream.leave(reader),
+        background=background,
+    )
+
+
 router = APIRouter()
+
+
+@router.get(
+    "/questions/streams/{stream_id}",
+    dependencies=[Depends(require_api_key)],
+    responses={
+        404: {"description": "No such answer, or it is over: another key's or workspace's too."},
+    },
+)
+async def resume_answer_stream(
+    stream_id: Annotated[str, Path(pattern=STREAM_ID_PATTERN)],
+    owner: StreamOwnerDep,
+    after: Annotated[int, Query(ge=0, description="The last event number received.")] = 0,
+) -> ClosingStreamingResponse:
+    """The rest of a streamed answer whose connection dropped (see ``X-Stream-Id``)."""
+
+    stream = answer_streams.get(stream_id, owner)
+    if stream is None or not stream.holds(after):
+        raise HTTPException(status_code=404, detail="This answer can't be picked up again.")
+    return resumable_response(stream, after)
+
+
+@router.delete(
+    "/questions/streams/{stream_id}",
+    status_code=204,
+    dependencies=[Depends(require_api_key)],
+)
+async def stop_answer_stream(
+    stream_id: Annotated[str, Path(pattern=STREAM_ID_PATTERN)], owner: StreamOwnerDep
+) -> None:
+    """Stop an answer asked for with ``X-Stream-Id``. 204 whether or not it still ran."""
+
+    answer_streams.stop(stream_id, owner)
 
 
 @router.post("/questions", response_model=QuestionResponse, dependencies=[Depends(require_api_key)])
@@ -938,6 +1049,7 @@ def continue_answer_stream(
     settings: SettingsDep,
     traces: TraceStoreDep,
     owner: TraceOwnerDep,
+    resume: ResumeDep,
 ) -> ClosingStreamingResponse:
     """The rest of an answer cut off at the token limit, streamed like
     /questions/stream (sources, deltas, done with the whole answer)."""
@@ -979,6 +1091,7 @@ def continue_answer_stream(
         on_done=on_done,
         on_error=on_error,
         what="continued answer",
+        resume=resume,
     )
 
 
@@ -989,8 +1102,9 @@ def answer_question_stream(
     slots: QuestionSlotsDep,
     settings: SettingsDep,
     spanner: WorkspaceSpannerDep,
+    resume: ResumeDep,
 ) -> ClosingStreamingResponse:
-    return stream_question(request, pipeline, slots, settings, spanner)
+    return stream_question(request, pipeline, slots, settings, spanner, resume=resume)
 
 
 def stream_question(
@@ -1000,6 +1114,7 @@ def stream_question(
     settings: AppSettings,
     spanner: WorkspaceSpannerDep,
     encode: Callable[[dict[str, Any]], str] = sse_event,
+    resume: ResumeRequest | None = None,
 ) -> ClosingStreamingResponse:
     """The question's answer stream, its events written by ``encode`` (the OpenAI format
     of /v1/chat/completions, or this API's own)."""
@@ -1066,6 +1181,7 @@ def stream_question(
         on_error=on_error,
         what="question",
         encode=encode,
+        resume=resume,
     )
 
 
@@ -1137,6 +1253,7 @@ def summarize_documents_stream(
     summarizer: DocumentSummarizerDep,
     slots: QuestionSlotsDep,
     settings: SettingsDep,
+    resume: ResumeDep,
 ) -> ClosingStreamingResponse:
     check_request_provider(request.llm_provider, settings, request.llm_temperature)
     task = summary_request(request)
@@ -1158,6 +1275,7 @@ def summarize_documents_stream(
         on_done=on_done,
         on_error=lambda exc: summaries_total.labels(mode=request.mode, outcome="error").inc(),
         what="summary",
+        resume=resume,
     )
 
 

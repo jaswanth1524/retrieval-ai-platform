@@ -15689,6 +15689,25 @@
        ],
        "title": "X-Workspace"
       }
+     },
+     {
+      "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+      "in": "header",
+      "name": "X-Stream-Id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[A-Za-z0-9-]{16,64}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+       "title": "X-Stream-Id"
+      }
      }
     ],
     "requestBody": {
@@ -15837,6 +15856,25 @@
        ],
        "title": "X-Workspace"
       }
+     },
+     {
+      "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+      "in": "header",
+      "name": "X-Stream-Id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[A-Za-z0-9-]{16,64}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+       "title": "X-Stream-Id"
+      }
      }
     ],
     "requestBody": {
@@ -15870,6 +15908,157 @@
      }
     },
     "summary": "Answer Question Stream"
+   }
+  },
+  "/questions/streams/{stream_id}": {
+   "delete": {
+    "description": "Stop an answer asked for with ``X-Stream-Id``. 204 whether or not it still ran.",
+    "operationId": "stop_answer_stream_questions_streams__stream_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "stream_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9-]{16,64}$",
+       "title": "Stream Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stop Answer Stream"
+   },
+   "get": {
+    "description": "The rest of a streamed answer whose connection dropped (see ``X-Stream-Id``).",
+    "operationId": "resume_answer_stream_questions_streams__stream_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "stream_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9-]{16,64}$",
+       "title": "Stream Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "The last event number received.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "description": "The last event number received.",
+       "minimum": 0,
+       "title": "After",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such answer, or it is over: another key's or workspace's too."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Resume Answer Stream"
    }
   },
   "/questions/summary": {
@@ -15978,6 +16167,25 @@
         }
        ],
        "title": "X-Workspace"
+      }
+     },
+     {
+      "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+      "in": "header",
+      "name": "X-Stream-Id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[A-Za-z0-9-]{16,64}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+       "title": "X-Stream-Id"
       }
      }
     ],

@@ -7,6 +7,8 @@ type DoneHandler = NonNullable<QuestionStreamHandlers['onDone']>;
 
 /** What the stage reads while the model writes an answer. */
 export const GENERATING_LABEL = 'generating answer…';
+/** What it reads while a dropped connection is being picked up again. */
+export const RECONNECTING_LABEL = 'connection lost — reconnecting…';
 
 /** Deltas coalesced into one update per ``schedule`` tick (useChat: a STREAM_FLUSH_MS
  *  timer). Each update re-renders the streaming message (its last markdown block is
@@ -73,25 +75,34 @@ export function answerStreamHandlers(
 ): QuestionStreamHandlers {
   const writing = isTask ? 'writing the summary…' : GENERATING_LABEL;
   let streamedText = false;
+  let current: [label: string, etaMs?: number | null] = [actions.stageLabel('')];
+  const enterStage = (...stage: typeof current) => {
+    current = stage;
+    actions.enterStage(...stage);
+  };
   return {
+    onReconnecting: (reconnecting) => {
+      if (reconnecting) actions.enterStage(RECONNECTING_LABEL);
+      else actions.enterStage(...current);
+    },
     onStage: (serverStage, progress, reading) => {
       const label = actions.stageLabel(serverStage, progress);
       // A stage this client doesn't know, once text is streaming, is still part of the
       // writing: its generic label ("retrieving…") under a half-written answer was wrong.
       const unknown = label === actions.stageLabel('');
-      actions.enterStage(streamedText && unknown ? writing : label, reading?.etaMs ?? null);
+      enterStage(streamedText && unknown ? writing : label, reading?.etaMs ?? null);
     },
     onSources: (sources, traceId) => {
       // Sources land the moment retrieval finishes, which is when generation starts; a
       // newer server follows with "reading" (or "waiting").
-      actions.enterStage(writing);
+      enterStage(writing);
       actions.updateAnswer((turn) => ({ ...turn, sources, traceId }));
     },
     onDelta: (text) => {
       if (!streamedText) {
         // The model is writing: "reading the passages…" is over.
         streamedText = true;
-        actions.enterStage(writing);
+        enterStage(writing);
       }
       buffer.push(text);
     },

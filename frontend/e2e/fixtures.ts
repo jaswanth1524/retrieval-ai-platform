@@ -126,6 +126,12 @@ export class MockApi {
   readonly questionBodies: Record<string, unknown>[] = [];
   /** Body for POST /questions/stream, or a function for held/custom streams. */
   stream: string | ((route: Route) => Promise<void>) = answerStream();
+  /** Bodies of the next GETs of /questions/streams/{id} (an answer picked up again after
+   *  its connection dropped); null: the connection fails. With none left: 404. */
+  resumed: (string | null)[] = [];
+  /** `after` of every such GET, and the ids of answers stopped (DELETE). */
+  readonly resumedAfter: number[] = [];
+  readonly stoppedStreams: string[] = [];
   /** Body for POST /questions/continue (the rest of a cut-off answer). */
   continueStream: string = answerStream();
   /** Every POST /questions/continue body the app sent. */
@@ -486,6 +492,20 @@ export class MockApi {
     if (path === '/questions/continue' && method === 'POST') {
       this.continueBodies.push(JSON.parse(request.postData() ?? '{}') as Record<string, unknown>);
       return route.fulfill({ status: 200, contentType: 'text/event-stream', body: this.continueStream });
+    }
+
+    if (path.startsWith('/questions/streams/')) {
+      if (method === 'DELETE') {
+        this.stoppedStreams.push(path.slice('/questions/streams/'.length));
+        return route.fulfill({ status: 204 });
+      }
+      this.resumedAfter.push(Number(new URL(request.url()).searchParams.get('after')));
+      const body = this.resumed.shift();
+      if (body === null) return route.abort('connectionreset');
+      if (body === undefined) {
+        return this.configured(route, 404, { detail: "This answer can't be picked up again." });
+      }
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body });
     }
 
     if (path === '/questions/stream' && method === 'POST') {

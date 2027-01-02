@@ -292,6 +292,7 @@ Keys, CORS and how much work callers may start.
 - **`FAILED_KEY_ATTEMPTS_PER_MINUTE`** (integer; default `30`; ≥ 0) — Wrong API keys each client may present per minute, whatever RATE_LIMIT_PER_MINUTE says (off by default, which left key guessing unlimited); past it, 429. 0 = off.
 - **`MAX_CONCURRENT_QUESTIONS`** (integer; default `4`; ≥ 0) — Questions answered at once; past it a question gets 429 + Retry-After at once instead of holding a request thread for a minute (api/admission.py). 0 = no cap.
 - **`MAX_CONCURRENT_SUMMARIES`** (integer; default `2`; ≥ 0) — Of those, how many may be summaries (POST /questions/summary\*), which run for minutes: without it four summaries held every slot and each question got 429. 0 = no separate cap.
+- **`ANSWER_RESUME_SECONDS`** (number; default `30`; ≥ 0, ≤ 600) — How long a streamed answer goes on after its connection dropped, for the browser to come back for the rest (api/answer_streams.py); it keeps its place among the questions answered at once meanwhile. 0 = it stops with the connection.
 
 ## Logs, traces and feedback
 

@@ -109,9 +109,9 @@ def route_path(scope: Scope) -> str:
 def is_rate_limited(method: str, path: str) -> bool:
     """Requests RATE_LIMIT_PER_MINUTE counts: changes, plus the export, which reads
     every stored original. Not a chat saved to the history: it follows a question that
-    was counted, and counting both halved what a person may ask."""
+    was counted, and counting both halved what a person may ask. Nor stopping an answer."""
 
-    if path.startswith("/chats/"):
+    if path.startswith(("/chats/", "/questions/streams/")):
         return False
     return method in RATE_LIMITED_METHODS or (
         method == "GET"

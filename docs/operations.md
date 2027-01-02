@@ -67,6 +67,15 @@ terminates TLS (the API key travels in a header). What the proxy has to allow:
 - **Streaming**: answers stream as Server-Sent Events, with a `: ping` every 15 s while
   the server works. The proxy must not buffer the response (the API sends
   `X-Accel-Buffering: no` for nginx) and must allow a read timeout above 15 s.
+- **Dropped connections**: when the browser loses the connection in the middle of an
+  answer (a phone changing networks, a proxy restarting), the answer goes on for
+  `ANSWER_RESUME_SECONDS` (30) and the browser picks it up where it stopped. Meanwhile it
+  keeps its place among `MAX_CONCURRENT_QUESTIONS`; 0 turns this off. Stop, closing the
+  tab and reloading end it at once. A server restart ends it too, and with several API
+  servers behind one proxy the browser has to come back to the same one. Only the key and
+  workspace that asked can pick it up. An API client opts in by sending a random
+  `X-Stream-Id` with the question (see `/docs`); others, the command line and `/v1`
+  included, end their answer by closing the connection, as before.
 - **The real client address**: set `FORWARDED_ALLOW_IPS` in `.env` to the proxy's address
   as the API container sees it (uvicorn reads it). Without it every request appears to
   come from the proxy: all users share one `RATE_LIMIT_PER_MINUTE` bucket and logs show

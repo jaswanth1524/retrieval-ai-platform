@@ -307,6 +307,7 @@ SECTIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "failed_key_attempts_per_minute",
             "max_concurrent_questions",
             "max_concurrent_summaries",
+            "answer_resume_seconds",
         ),
     ),
     (
