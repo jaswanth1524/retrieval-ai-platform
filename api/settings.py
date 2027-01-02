@@ -62,7 +62,11 @@ MEASURED_RERANK_BARS: dict[str, float] = {
 class AppSettings(BaseSettings):
     """Runtime settings shared by backend components."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Errors without the values: one about two settings that don't go together printed every
+    # setting given, API_KEY in clear included, into the startup log.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     # Qdrant's REST address (Compose sets http://qdrant:6333).
     qdrant_url: str = "http://localhost:6333"
