@@ -52,6 +52,9 @@ docrag glossary import words.csv [--replace] [--name WORKSPACE]
 docrag calculate sales.xlsx sum Q1 --where "Region=North" [--by Region] [--sheet 2026]  # over every row
 docrag calculate orders.csv sum Amount --by "Order date" --per month  # or quarter, year
 docrag calculate orders.csv count_distinct Customer   # how many different ones
+docrag calculate orders.csv max Amount --top 3        # the three largest; --nth for the third alone
+docrag calculate orders.csv count --where "Status=Open" --share   # as a percentage of all rows
+docrag calculate orders.csv sum Amount --by Region --difference East West
 docrag rebuild [WORKSPACE]               # index the stored originals again after losing the index
 docrag schedules [list | show ID]        # questions asked again on their own (SCHEDULED_QUESTIONS_ENABLED)
 docrag schedules add "What is the notice period?" --every 24 [--file contract.pdf] [--tag legal]

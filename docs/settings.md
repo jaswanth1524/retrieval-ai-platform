@@ -101,8 +101,9 @@ Hybrid search, fusion, reranking and which passages reach the prompt.
 - **`SPREADSHEET_CALCULATIONS`** (true/false; default false) — A question asking for a total, an average, a highest or a count, answered from a spreadsheet: worked out over every row of the sheet, not the few the answer reads. One short LLM call says what to calculate (never the figure itself), only when the question asks for one and a passage found is from a spreadsheet. Needs the stored originals (RAW_DOCUMENT_DIR).
 - **`SPREADSHEET_CALCULATIONS_MAX_TOKENS`** (integer; default `300`; > 0) — Output budget of that call.
 - **`EXTRACTION_ENABLED`** (true/false; default false) — POST /extractions: named fields (a contract's value, its start date, ...) read out of each of up to 50 documents, every value cited: one LLM call per document, or a few for a long document with many fields. Off.
-- **`REGISTER_STORE_PATH`** (text; default empty) — Registers: an extraction kept as a table of the workspace (POST /registers, full key), in this sqlite file, its rows read again as documents are added or change. That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED to make or update one; not in backups. Empty = off.
+- **`REGISTER_STORE_PATH`** (text; default empty) — Registers: an extraction kept as a table of the workspace (POST /registers, full key), in this sqlite file, its rows read again as documents are added or change. That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED to make or update one. Empty = off.
 - **`REGISTER_DOCUMENTS_PER_PASS`** (integer; default `10`; ≥ 1, ≤ 1000) — New and changed documents read for the registers in one pass (one a minute), over all of them: each is one model call, or a few for a long document.
+- **`REGISTER_ANSWERS`** (true/false; default false) — A question about several documents ("Which contracts end in 2026?") answered from a register's rows as well: one short LLM call fills in the filter, code applies it, and the rows that fit join the answer's sources. The answer says what the register can't: values that couldn't be compared, documents changed or not read yet.
 - **`CHAT_COMPLETIONS_ENABLED`** (true/false; default false) — /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat clients that know that format (its base URL is http://&lt;this server&gt;/v1, its key API_KEY or any other key of this server). Each message is asked as a question over the documents, with the sources listed under the answer. Off.
 - **`QUERY_EXPANSION_COUNT`** (integer; default `3`; ≥ 1, ≤ 8) — Alternative phrasings asked for when QUERY_EXPANSION_ENABLED.
 - **`QUERY_EXPANSION_MAX_TOKENS`** (integer; default `192`; > 0) — Output budget of the query-expansion call.
@@ -210,7 +211,7 @@ The ingest queue, job records and background re-indexing.
 - **`REQUEUE_INTERRUPTED_JOBS`** (true/false; default true) — With JOB_STORE_BACKEND=sqlite: a re-index or URL fetch a restart cut off is started again (once) at startup, as POST /documents/jobs/{id}/retry would.
 - **`AUTO_REINDEX_STALE`** (true/false; default false) — Re-index stale documents in the background (api/auto_reindex.py): after an upgrade that changes chunking, or a chunk-setting change, every document with a stored original (RAW_DOCUMENT_DIR) is brought up to date without anyone clicking "re-index all". At most AUTO_REINDEX_BATCH of its jobs run at once, so uploads still get through; the next are queued as those finish. Off by default.
 - **`AUTO_REINDEX_BATCH`** (integer; default `4`; > 0) — Most of the background re-index's jobs running at once.
-- **`IMPORT_SPOOL_DIR`** (text; default empty) — Where background imports keep their uploaded zip while they run; with it set, an import a restart cut off goes on at startup. Empty: the system temp directory, and a restart forgets them.
+- **`IMPORT_SPOOL_DIR`** (text; default empty) — Where background imports keep their uploaded zip while they run, and uploads wait to be indexed; with it set, what a restart cut off goes on at startup. Empty: the system temp directory (uploads: memory), and a restart forgets them.
 - **`MAX_WAITING_IMPORTS`** (integer; default `8`; ≥ 0) — Background imports (zips, backups, bundles) waiting for the import thread past which another is refused with 429 before its file is copied: each waiting one keeps a spooled copy on disk. 0 = no limit.
 - **`DOCUMENT_LISTING_TTL_SECONDS`** (number; default `300.0`; > 0) — The document listing (GET /documents) is read by scrolling every point, and kept between changes made by this process, which it updates in place. This only bounds how long a change made by \*another\* process (a second API worker, the eval harness's ingest) can go unseen. It was 30 s, which made the panel rescan a large collection twice a minute for writes a single-process deployment never has.
 
@@ -260,6 +261,16 @@ Keeping the index in step with folders on the server.
 - **`S3_WORKSPACE`** (text; default empty) — The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
 - **`S3_INCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
 - **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
+- **`IMAP_HOST`** (text; default empty) — A mailbox folder (IMAP) watched like a folder (api/imap_source.py): each message indexed into IMAP_WORKSPACE, its attachments with INDEX_EMAIL_ATTACHMENTS. Read-only: nothing is marked as read, moved or deleted. Empty: off.
+- **`IMAP_PORT`** (integer; default `993`; ≥ 1, ≤ 65535) — Its port: 993 with IMAP_SECURITY=tls, 143 with starttls.
+- **`IMAP_SECURITY`** ("tls" or "starttls" or "none"; default `tls`) — tls: encrypted from the start (port 993); starttls: after connecting (143); none: not at all, password included, for a trusted network alone.
+- **`IMAP_USER`** (text; default empty) — The account. Never logged or shown, nor is the password.
+- **`IMAP_PASSWORD`** (text; default empty) — Its password: an app password where the provider has them.
+- **`IMAP_FOLDER`** (text; default `INBOX`; at most 500 characters) — The folder to watch: "INBOX", or one a rule in the mailbox fills.
+- **`IMAP_WORKSPACE`** (text; default empty) — Empty: the default workspace. Everyone who may use it can read the mail.
+- **`IMAP_SINCE_DAYS`** (integer; default `90`; ≥ 0, ≤ 36500) — Messages that came in the last so many days (0: all). Older ones keep their documents.
+- **`IMAP_INTERVAL_SECONDS`** (number; default `300.0`; ≥ 10.0, ≤ 86400.0) — How often the folder is listed.
+- **`IMAP_DELETE_MISSING`** (true/false; default false) — Delete the documents of messages gone from the folder (only ones it indexed; never after a listing that failed).
 
 ## Web sources
 
@@ -292,6 +303,7 @@ Keys, CORS and how much work callers may start.
 - **`FAILED_KEY_ATTEMPTS_PER_MINUTE`** (integer; default `30`; ≥ 0) — Wrong API keys each client may present per minute, whatever RATE_LIMIT_PER_MINUTE says (off by default, which left key guessing unlimited); past it, 429. 0 = off.
 - **`MAX_CONCURRENT_QUESTIONS`** (integer; default `4`; ≥ 0) — Questions answered at once; past it a question gets 429 + Retry-After at once instead of holding a request thread for a minute (api/admission.py). 0 = no cap.
 - **`MAX_CONCURRENT_SUMMARIES`** (integer; default `2`; ≥ 0) — Of those, how many may be summaries (POST /questions/summary\*), which run for minutes: without it four summaries held every slot and each question got 429. 0 = no separate cap.
+- **`ANSWER_RESUME_SECONDS`** (number; default `30`; ≥ 0, ≤ 600) — How long a streamed answer goes on after its connection dropped, for the browser to come back for the rest (api/answer_streams.py); it keeps its place among the questions answered at once meanwhile. 0 = it stops with the connection.
 
 ## Logs, traces and feedback
 

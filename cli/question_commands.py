@@ -72,6 +72,7 @@ STAGE_NAMES = {
     "waiting_for_model": "waiting for the model (another question is using it)",
     "joining_identical_question": "the same question is being answered; waiting for it",
     "calculating": "calculating over the spreadsheet",
+    "reading_register": "looking it up in the registers",
     "reading": "reading the passages",
     "verifying_citations": "checking citations",
     "continuing": "continuing the answer",
@@ -709,6 +710,7 @@ def _saved_answer(text: str) -> tuple[str, list[dict[str, Any]]]:
     sources = [
         {key: source[key] for key in ("source_number", "filename", "chunk_id")}
         | _saved_calculation(source)
+        | {key: source[key] for key in ("register_row",) if isinstance(source.get(key), str)}
         for source in data.get("sources") or []
         if isinstance(source, dict)
         and all(key in source for key in ("source_number", "filename", "chunk_id"))

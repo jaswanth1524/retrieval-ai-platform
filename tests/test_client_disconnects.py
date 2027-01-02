@@ -148,7 +148,7 @@ def test_an_in_words_auto_continue_stops_reading_when_the_reader_leaves() -> Non
 
 
 def test_the_stream_ends_even_when_closing_its_source_fails() -> None:
-    from api.sse import with_keepalive
+    from tests.helpers.keepalive import with_keepalive
 
     class Source:
         def __init__(self) -> None:

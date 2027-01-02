@@ -127,6 +127,7 @@ const RUN_FIELDS = [
   'followups',
   'contextSources',
   'passagesLeftOut',
+  'registerNote',
   'irrelevantSources',
   'coverage',
   'reviewedAt',

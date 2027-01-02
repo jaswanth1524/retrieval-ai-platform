@@ -31,7 +31,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -218,30 +218,47 @@ def watch_folders(settings: AppSettings) -> list[WatchFolder]:
 
 
 def watched_workspaces(settings: AppSettings) -> set[str]:
-    """The workspaces watched folders and S3_BUCKET index into ("" for the default)."""
+    """The workspaces watched folders, S3_BUCKET and IMAP_HOST index into ("" for the
+    default)."""
 
-    bucket = {settings.s3_workspace.strip()} if settings.s3_bucket.strip() else set()
+    others = {workspace for _, _, workspace in _remote_sources(settings)}
     try:
-        return {folder.workspace for folder in watch_folders(settings)} | bucket
+        return {folder.workspace for folder in watch_folders(settings)} | others
     except RuntimeError:
-        return bucket
+        return others
 
 
-def check_bucket_workspace(settings: AppSettings) -> None:
-    """``RuntimeError`` (startup stops) when S3_BUCKET indexes into a workspace a
-    watched folder also feeds: a name in both would be indexed from each in turn, and
-    each source's deletions would remove the other's documents."""
+def _remote_sources(settings: AppSettings) -> list[tuple[str, str, str]]:
+    """The bucket and the mailbox that are set: (what sets it, what sets its workspace,
+    that workspace)."""
 
-    if not settings.s3_bucket.strip():
-        return
-    workspace = settings.s3_workspace.strip()
-    for folder in watch_folders(settings):
-        if folder.workspace == workspace:
+    sources = [
+        ("S3_BUCKET", "S3_WORKSPACE", settings.s3_bucket, settings.s3_workspace),
+        ("IMAP_HOST", "IMAP_WORKSPACE", settings.imap_host, settings.imap_workspace),
+    ]
+    return [(name, setting, ws.strip()) for name, setting, on, ws in sources if on.strip()]
+
+
+def check_source_workspaces(settings: AppSettings) -> None:
+    """``RuntimeError`` (startup stops) when the bucket or the mailbox indexes into a
+    workspace another watched source also feeds: a name in both would be indexed from each
+    in turn, and each source's deletions would remove the other's documents."""
+
+    fed = {
+        folder.workspace: (
+            f"the watched folder {folder.path}",
+            "WATCH_WORKSPACE / path=>workspace",
+        )
+        for folder in watch_folders(settings)
+    }
+    for name, setting, workspace in _remote_sources(settings):
+        if workspace in fed:
+            other, its_setting = fed[workspace]
             raise RuntimeError(
-                f"S3_BUCKET and the watched folder {folder.path} both feed the "
-                f"{workspace or 'default'} workspace; give the bucket its own "
-                "(S3_WORKSPACE) or the folder its own (WATCH_WORKSPACE / path=>workspace)."
+                f"{name} and {other} both feed the {workspace or 'default'} workspace; "
+                f"give one of them its own ({setting}, or {its_setting})."
             )
+        fed[workspace] = (name, setting)
 
 
 class UnreadableFileError(DocumentError):
@@ -452,10 +469,13 @@ def read_regular_file(path: Path, max_bytes: int) -> bytes:
 
 
 class WatchSource(Protocol):
-    """Where a watcher's files are: a local folder (``LocalFolder``) or an S3-compatible
-    bucket (``api.s3_source.S3Source``)."""
+    """Where a watcher's files are: a local folder (``LocalFolder``), an S3-compatible
+    bucket (``api.s3_source.S3Source``) or a mailbox (``api.imap_source.ImapSource``)."""
 
+    # What it is called in logs and its status.
     label: str
+    # What its documents are marked as indexed from: only those are its to delete.
+    owner: str
 
     def available(self) -> str | None:
         """Why nothing can be watched now (said in the status), or None."""
@@ -477,6 +497,10 @@ class WatchSource(Protocol):
         why. Called on every pass, with what it listed (``files``)."""
         ...
 
+    def finished(self) -> None:
+        """A pass is over: nothing more is listed or read until the next one."""
+        ...
+
 
 class LocalFolder:
     """WATCH_DIR's folder as a ``WatchSource``."""
@@ -484,6 +508,7 @@ class LocalFolder:
     def __init__(self, root: Path) -> None:
         self._root = root
         self.label = str(root)
+        self.owner = str(root.resolve())
         self._places = FolderPlaces(root)
 
     def available(self) -> str | None:
@@ -506,6 +531,9 @@ class LocalFolder:
     ) -> dict[str, str]:
         found = {name: (state.path.parent, state.device) for name, state in files.items()}
         return self._places.doubts(found, missing, keep_paths=keep_paths)
+
+    def finished(self) -> None:
+        """Nothing is held open between passes."""
 
 
 class FolderWatcher(BackgroundLoop):
@@ -605,6 +633,12 @@ class FolderWatcher(BackgroundLoop):
     def scan_once(self) -> dict[str, list[str]]:
         """One pass; what it did, by kind (for the log and the tests)."""
 
+        try:
+            return self._pass()
+        finally:
+            self._source.finished()
+
+    def _pass(self) -> dict[str, list[str]]:
         done: dict[str, list[str]] = {
             "indexed": [],
             "deleted": [],
@@ -850,16 +884,20 @@ class FolderWatcher(BackgroundLoop):
         with self._status_lock:
             return self._status
 
-    def scan_now(self, *, allow_deletions: bool = False) -> None:
+    def scan_now(
+        self, *, allow_deletions: bool = False, names: Collection[str] | None = None
+    ) -> None:
         """Run the next pass now rather than at the end of the interval (POST /watch/scan),
         trying again the files given up on for something that wasn't their fault. With
         ``allow_deletions`` that one pass deletes the documents held now: those the status
-        shows, so nothing nobody has seen named is deleted."""
+        shows, so nothing nobody has seen named is deleted; of those only ``names``, when
+        given."""
 
         with self._status_lock:
             self._retry_given_up = True
             if allow_deletions:
-                self._allowed = set(self._status.held_deletions)
+                held = set(self._status.held_deletions)
+                self._allowed = held if names is None else held & set(names)
         self.wake()
 
     def _delete_removed(
@@ -916,8 +954,9 @@ class FolderWatcher(BackgroundLoop):
                 if name not in self._kept_present:
                     self._kept_present.add(name)
                     logger.warning(
-                        "Watched folder: %s is no longer watched (filtered out, too large "
-                        "or not a regular file) but is still in %s; its document is kept.",
+                        "Watched folder: %s is no longer watched (filtered out, too large, "
+                        "not a regular file or past IMAP_SINCE_DAYS) but is still in %s; "
+                        "its document is kept.",
                         name,
                         self._root,
                     )

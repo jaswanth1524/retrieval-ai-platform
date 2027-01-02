@@ -27,6 +27,8 @@ interface CitationCardProps {
   change?: SourceChange | null;
   /** The figure was worked out over the passage's whole sheet. */
   calculation?: CitedCalculation | null;
+  /** Its row of a register that fit the question. */
+  registerRow?: string | null;
 }
 
 function CitationCard({
@@ -45,6 +47,7 @@ function CitationCard({
   askDisabled = false,
   change = null,
   calculation,
+  registerRow,
 }: CitationCardProps) {
   const trigger = usePreviewTrigger({ onOpen, onHoverStart, onHoverEnd });
   const card = (
@@ -62,6 +65,7 @@ function CitationCard({
         section || null,
         typeof score === 'number' ? `match ${score.toFixed(2)}` : null,
         calculation ? calculationNote(calculation) : null,
+        registerRow ? 'from a register' : null,
         change ? SOURCE_CHANGE_LABELS[change] : null,
       ]
         .filter(Boolean)
@@ -89,6 +93,11 @@ function CitationCard({
           data-testid="citation-calculation"
         >
           {calculationNote(calculation)}
+        </span>
+      )}
+      {registerRow && (
+        <span className="citation-card__calculation" title={registerRow} data-testid="citation-register">
+          from a register
         </span>
       )}
       {change && (

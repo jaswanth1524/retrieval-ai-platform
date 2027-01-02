@@ -383,6 +383,22 @@ jobs:
             --baseline eval/baselines/makerspace_reranked.json --max-regression 0.041 \
             --output eval-makerspace-results.json
 
+      # Markdown tables, source code, YAML and a log at the default passage size: one of
+      # the 20 questions may slip.
+      - name: Tables and code retrieval eval vs baseline
+        if: matrix.part == 'retrieval'
+        env:
+          LITELLM_MODE: PRODUCTION
+          QDRANT_URL: http://127.0.0.1:6333
+          QDRANT_COLLECTION: eval_shapes
+          MIN_SECTION_WORDS: "0"
+        run: |
+          export FASTEMBED_CACHE_PATH="$HOME/.cache/fastembed"
+          uv run python -m eval.harness ingest eval/corpus_shapes
+          uv run python -m eval.harness retrieval eval/datasets/shapes_eval.jsonl --k 1 --k 3 \
+            --baseline eval/baselines/shapes_reranked.json --max-regression 0.051 \
+            --output eval-shapes-results.json
+
       - name: Upload eval results
         # Also on a regression: the numbers are what a baseline refresh is made from.
         if: always()
@@ -396,6 +412,7 @@ jobs:
             eval-current-year-results.json
             eval-mixed-results.json
             eval-makerspace-results.json
+            eval-shapes-results.json
             answers-*.json
           if-no-files-found: ignore
           retention-days: 14

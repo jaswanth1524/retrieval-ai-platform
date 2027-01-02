@@ -176,7 +176,9 @@ DOCX, HTML, ODT, PPTX and XLSX (`uv run python -m eval.make_mixed_corpus` regene
 it; `--check` says whether the committed copy still reads as a fresh build), against its
 own baseline: what a parser loses shows up next to the Markdown run, and a run over
 several formats breaks its scores down by format (`by_format`, in `report` and `diff`).
-CI runs it too. A corpus can say when its documents were uploaded with a
+CI runs it too. `make eval-shapes` asks 20 questions whose answers are in a row of a long
+Markdown table, in YAML, source code, a log or a code block (`eval/corpus_shapes`, at the
+default passage size), and CI runs that as well. A corpus can say when its documents were uploaded with a
 `.uploaded_at.json` (`{"policy.md": "2021-03-01"}`): `eval/corpus_recency` and
 `recency_eval.jsonl` (superseded policy versions) and `recency_history_eval.jsonl`
 (questions about the older versions) measure `RECENCY_BOOST_WEIGHT`, and
@@ -195,6 +197,9 @@ Spreadsheet calculations have one too: `make eval-calculation EVAL_ARGS="--provi
 47 questions over two lists, a workbook and a page of rules
 (`eval/datasets/calculation_questions.jsonl`): 32 need a figure from every row, 15 must not
 lead to a calculation. Run it with the setting off for the comparison.
+`--dataset eval/datasets/calculation_ranks_questions.jsonl` asks 23 more about the same
+files: 20 for a second or third place, the top few, a share or a difference, and 3 that only
+sound like one.
 
 `harness sweep DATASET --grid rerank_min_score=0.1,0.15,0.2 rerank_fallback_count=0,3` ranks
 each question once and replays passage selection under every combination, printing hit@k

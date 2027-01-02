@@ -16,7 +16,7 @@ from qdrant_client import QdrantClient
 
 from api.dependencies import clear_dependency_caches
 from api.document_ops import held_by_another_source
-from api.sitemap import SitemapError, SitemapPages, listed_urls, read_sitemap, select_pages
+from api.sitemap import SitemapError, SitemapPages, listed_entries, read_sitemap, select_pages
 from api.url_fetch import FetchedDocument, UrlFetchError, fetch_document
 from tests.factories import make_test_settings
 from tests.helpers.answers import answering_client
@@ -34,31 +34,36 @@ def client() -> Iterator[TestClient]:
     clear_dependency_caches()
 
 
+def _listed(xml: bytes, base_url: str) -> tuple[list[str], list[str]]:
+    """The pages and the child sitemaps of a listing, without the dates."""
+
+    entries, children = listed_entries(xml, base_url)
+    return [url for url, _ in entries], children
+
+
 def test_feeds_and_sitemaps_list_their_pages() -> None:
-    pages, children = listed_urls(SITEMAP, "https://example.com/sitemap.xml")
+    pages, children = _listed(SITEMAP, "https://example.com/sitemap.xml")
     assert len(pages) == 4 and children == []
     kept, left_out = select_pages(pages, "https://example.com/s.xml", same_host=True, limit=10)
     assert kept == ["https://example.com/a.txt", "https://example.com/b.txt"] and left_out == 2
 
     rss = b"<rss><channel><item><link>/post-1</link></item></channel></rss>"
-    assert listed_urls(rss, "https://blog.example.com/feed")[0] == [
-        "https://blog.example.com/post-1"
-    ]
+    assert _listed(rss, "https://blog.example.com/feed")[0] == ["https://blog.example.com/post-1"]
     atom = (
         b'<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
         b'<link rel="enclosure" href="/x.mp3"/><link href="https://example.com/p"/>'
         b"</entry></feed>"
     )
-    assert listed_urls(atom, "https://example.com/atom")[0] == ["https://example.com/p"]
+    assert _listed(atom, "https://example.com/atom")[0] == ["https://example.com/p"]
     index = (
         b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         b"<sitemap><loc>https://example.com/pages.xml</loc></sitemap></sitemapindex>"
     )
-    assert listed_urls(index, "https://example.com/")[1] == ["https://example.com/pages.xml"]
+    assert _listed(index, "https://example.com/")[1] == ["https://example.com/pages.xml"]
     with pytest.raises(SitemapError, match="DTD"):
-        listed_urls(b'<!DOCTYPE x [<!ENTITY a "b">]><urlset/>', "https://example.com/")
+        _listed(b'<!DOCTYPE x [<!ENTITY a "b">]><urlset/>', "https://example.com/")
     with pytest.raises(SitemapError):
-        listed_urls(b"<html/>", "https://example.com/")
+        _listed(b"<html/>", "https://example.com/")
 
 
 def test_a_page_that_is_not_a_sitemap_is_a_400(
@@ -74,7 +79,6 @@ def test_a_page_that_is_not_a_sitemap_is_a_400(
 
 
 def test_a_latin1_sitemap_keeps_its_accented_urls() -> None:
-    from api.sitemap import listed_urls
     from api.url_fetch import _with_declared_charset
 
     body = (
@@ -82,7 +86,7 @@ def test_a_latin1_sitemap_keeps_its_accented_urls() -> None:
         "<urlset><url><loc>https://example.com/café</loc></url></urlset>"
     ).encode("latin-1")
     recoded = _with_declared_charset(body, "text/xml; charset=ISO-8859-1")
-    assert listed_urls(recoded, "https://example.com/")[0] == ["https://example.com/café"]
+    assert _listed(recoded, "https://example.com/")[0] == ["https://example.com/café"]
 
 
 def test_a_date_only_lastmod_counts_as_the_end_of_that_day() -> None:
@@ -131,12 +135,12 @@ def test_a_listing_past_the_protocol_limit_is_read_as_a_stream_and_capped(monkey
     xml = (
         b"<urlset>" + b"".join(b"<url><loc>/p%d</loc></url>" % n for n in range(10)) + b"</urlset>"
     )
-    pages, children = sitemap.listed_urls(xml, "https://example.com/")
+    pages, children = _listed(xml, "https://example.com/")
     assert pages == ["https://example.com/p0", "https://example.com/p1", "https://example.com/p2"]
     assert children == []
     # A <url> nested inside another element isn't a top-level entry.
     nested = b"<urlset><x><url><loc>/deep</loc></url></x><url><loc>/top</loc></url></urlset>"
-    assert sitemap.listed_urls(nested, "https://example.com/")[0] == ["https://example.com/top"]
+    assert _listed(nested, "https://example.com/")[0] == ["https://example.com/top"]
 
 
 def test_a_sitemap_dry_run_lists_its_pages_and_fetches_none(monkeypatch: Any) -> None:

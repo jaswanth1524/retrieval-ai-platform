@@ -13,7 +13,8 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-from api import otel
+from api import otel, waiting_uploads
+from api.answer_streams import answer_streams
 from api.audit import set_audit_store
 from api.background import BackgroundLoop
 from api.batch_jobs import batch_job_store
@@ -70,19 +71,20 @@ from api.startup.loops import (
     start_url_refresher,
 )
 from api.startup.recovery import requeue_interrupted_jobs, resume_imports, watch_for_lost_index
+from api.startup.uploads import start_resuming_uploads
 from api.startup.warmup import (
     start_background_warmup,
     start_llm_preload,
     start_process_warmup,
     warm_models,
 )
-from api.startup.watchers import start_folder_watcher, start_s3_watcher
+from api.startup.watchers import start_folder_watcher, start_imap_watcher, start_s3_watcher
 from api.static_files import FrontendFiles
 from api.storage import check_writable_storage, enabled_store_directories
 from api.version import app_version
 from api.watch import (
     FolderWatcher,
-    check_bucket_workspace,
+    check_source_workspaces,
     watch_folders,
 )
 
@@ -142,6 +144,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     registers = None
     backup = None
     try:
+        # Before the watchers and the first request: what comes after them is newer.
+        start_resuming_uploads(settings, lost_index_stop)
+        check_source_workspaces(settings)
         # One at a time: if a later folder fails to start, the earlier ones are still
         # in ``watchers`` and stopped below.
         for folder in watch_folders(settings):
@@ -149,8 +154,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 start_folder_watcher(settings.model_copy(update=folder.settings_update()))
             )
         if settings.s3_bucket.strip():
-            check_bucket_workspace(settings)
             watchers.append(start_s3_watcher(settings))
+        if settings.imap_host.strip():
+            watchers.append(start_imap_watcher(settings))
         watcher = watchers[0] if watchers else None
         # For GET /watch and POST /watch/scan.
         app.state.watcher = watcher
@@ -202,6 +208,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         lost_index_stop.set()
+        waiting_uploads.stop()
+        await answer_streams.stop_all()
         # Their threads would go on calling the model while the executors shut down.
         batch_job_store().abort()
         extraction_store().abort()
@@ -284,8 +292,9 @@ def create_app() -> FastAPI:
             "Authorization",
             "X-Request-ID",
             "X-Workspace",
+            "X-Stream-Id",
         ],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "X-Resume-Seconds"],
     )
     # Outside CORS and the guard, so their rejections carry the headers too.
     app.add_middleware(SecurityHeadersMiddleware)

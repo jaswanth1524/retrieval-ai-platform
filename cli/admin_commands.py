@@ -1230,7 +1230,8 @@ def cmd_import(client: DocragClient, args: argparse.Namespace, out: TextIO) -> i
             f"indexed, {len(rejected)} rejected, {len(deferred)} deferred (indexing queue "
             f"full; import again later), {len(report.get('missing_originals', []))} without "
             f"an original, {report.get('feedback_imported', 0)} feedback rows, "
-            f"{report.get('originals_added', 0)} missing originals put back",
+            f"{report.get('originals_added', 0)} missing originals put back, "
+            f"{report.get('registers_restored', 0)} registers put back",
             file=out,
         )
         for name in rejected:

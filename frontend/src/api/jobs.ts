@@ -31,8 +31,9 @@ const JOB_POLL_MAX_MS = 5_000;
 
 // Consecutive transient failures (network blip, 5xx) tolerated before the upload is
 // reported failed — the job keeps running server-side regardless, so one dropped poll
-// used to show "failed" for a file that then appeared indexed.
-const JOB_POLL_MAX_TRANSIENT_FAILURES = 3;
+// used to show "failed" for a file that then appeared indexed. About two minutes: a
+// restart loads its models first, and then goes on with the upload under the same job.
+const JOB_POLL_MAX_TRANSIENT_FAILURES = 25;
 
 // A drop of many files polled each job on its own: 500 queued jobs were ~100 requests
 // a second. With two or more jobs watched in a workspace, their polls share one read

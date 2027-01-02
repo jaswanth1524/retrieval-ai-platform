@@ -99,6 +99,8 @@ class DoneEvent(TypedDict):
     prompt_cut: NotRequired[bool]
     # Picked passages (chunk_ids) the prompt had no room for (GroundedAnswer).
     passages_left_out: NotRequired[int]
+    # REGISTER_ANSWERS: what a register said on the question (RegisterUse).
+    register_use: NotRequired[dict[str, Any]]
     usage: NotRequired[dict[str, int] | None]
     # Summaries only: passages read, of the passages the documents hold. Fewer than
     # the total when a long document was read at evenly spaced passages.

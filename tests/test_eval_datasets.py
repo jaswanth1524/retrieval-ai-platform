@@ -31,6 +31,8 @@ PAIRS = [
     ("chain_eval.jsonl", "corpus_handbook"),
     ("summary_eval.jsonl", "corpus_handbook"),
     ("multihop_eval.jsonl", "corpus_multihop"),
+    ("compound_eval.jsonl", "corpus_handbook"),
+    ("shapes_eval.jsonl", "corpus_shapes"),
 ]
 
 

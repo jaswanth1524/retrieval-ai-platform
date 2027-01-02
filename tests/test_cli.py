@@ -947,7 +947,10 @@ def test_a_job_the_server_lost_or_a_server_down_for_good_is_unknown() -> None:
     docrag, log = _flaky_jobs([404])
     assert docrag.wait_for_jobs(["j"])["j"]["state"] == "unknown"
     assert len(log) == 1
-    docrag, _ = _flaky_jobs([None, None, None, None])
+    # A restart that loads its models takes a while, and then goes on with the upload.
+    docrag, _ = _flaky_jobs([None] * 90)
+    assert docrag.wait_for_jobs(["j"])["j"]["state"] == "done"
+    docrag, _ = _flaky_jobs([None] * 121)
     status = docrag.wait_for_jobs(["j"])["j"]
     assert status["state"] == "unknown" and "Cannot reach" in status["error"]
 

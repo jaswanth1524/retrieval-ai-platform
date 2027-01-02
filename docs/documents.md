@@ -1,6 +1,6 @@
 # Getting documents in
 
-Folders and buckets kept in step, documents in other languages, and hidden Office content.
+Folders, buckets and mailboxes kept in step, documents in other languages, and hidden Office content.
 
 ## Watched folder
 
@@ -17,8 +17,9 @@ the folder lists no files; those of a subfolder that is on another device now, b
 symbolic link or (for files last seen before a restart) is empty; and 10 or more
 documents, if they are more than half of those seen, gone in one pass. `GET /watch`, the
 corpus panel and `docrag watch` name them, `NOTIFY_URL` gets `watch_deletions_held`, and
-`docrag watch --allow-deletions` (`POST /watch/scan` with `{"allow_deletions": true}`) lets
-the next pass delete the ones listed. A file the server
+"Show and delete…" in the documents panel, which names them and asks once more, or
+`docrag watch --allow-deletions` lets the next pass delete the ones listed
+(`POST /watch/scan` with `{"allow_deletions": true}`, and `names` for only some). A file the server
 refuses (a bad name, a conflict) waits until it changes; one whose read or indexing job
 fails is tried again after `WATCH_INTERVAL_SECONDS` × 2ⁿ, up to `WATCH_MAX_RETRIES` times
 (`WATCH_RETRY_MAX_SECONDS` at most between tries). `GET /watch` reports the last pass
@@ -55,6 +56,49 @@ listed in `GET /watch`'s problems and left alone, without holding up the rest. W
 service refuses the listing, `GET /watch` shows its own error (`AccessDenied`,
 `RequestTimeTooSkewed`: this server's clock is wrong) and what to do about it, as
 `docrag doctor` does when it lists the bucket once.
+
+## A mailbox
+
+The same, for one folder of a mailbox over IMAP: each message becomes a document (`.eml`,
+named after its subject and a short code), indexed into a workspace of its own.
+
+```bash
+IMAP_HOST=imap.example.com
+IMAP_USER=docs@example.com
+IMAP_PASSWORD=...            # an app password where the provider has them
+IMAP_FOLDER=Invoices         # a folder a rule in the mailbox fills; INBOX by default
+IMAP_WORKSPACE=mail          # needs WORKSPACES_ENABLED=true
+INDEX_EMAIL_ATTACHMENTS=true # read the attached files too
+```
+
+- **Nothing in the mailbox changes.** Messages are only read: none is marked as read, moved
+  or deleted.
+- **Who reads it, who writes it.** Everyone who may use the workspace can read the mail:
+  limit it in `API_KEYS_FILE` (`docrag doctor` warns when everyone can). And anyone who can
+  write to the address puts text into the index, which answers may then cite: watch a folder
+  filled by a rule (known senders), not a whole inbox.
+- **What is indexed.** Messages that came in the last `IMAP_SINCE_DAYS` (90; 0 for all), the
+  newest 50,000 at most, looked for every `IMAP_INTERVAL_SECONDS` (300). A document stays when
+  its message gets older than that, and when it is deleted from the mailbox, unless
+  `IMAP_DELETE_MISSING=true`. A document deleted in DocRAG comes back at the next restart
+  while its message is in the folder.
+- **Encrypted**, with the server's certificate checked: `IMAP_SECURITY=tls` (port 993) or
+  `starttls` (143, in `IMAP_PORT`). `none` sends the password in clear: a trusted network
+  alone. For a certificate of your own authority, name its file in `SSL_CERT_FILE`.
+- **When it can't sign in**, `GET /watch`, the corpus panel and `docrag doctor` say why,
+  without the account. It tries again ever later (up to an hour), as repeated refusals lock
+  accounts; a restart tries at once.
+
+Providers, by their own pages (January 2027). None was tried with a real account:
+
+| | Password over IMAP | Server |
+|---|---|---|
+| Gmail | an [app password](https://support.google.com/accounts/answer/185833), which needs 2-Step Verification; a work or school account may not offer them | `imap.gmail.com` |
+| iCloud Mail | an [app-specific password](https://support.apple.com/en-me/102525); the user is usually the name before the @ | `imap.mail.me.com` |
+| Fastmail | an [app password](https://www.fastmail.com/help/articles/1500000278342); not on Basic plans | `imap.fastmail.com` |
+| Yahoo Mail | an [app password](https://help.yahoo.com/kb/SLN4075.html) | `imap.mail.yahoo.com` |
+| Microsoft 365, Outlook.com | none: [Exchange Online](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online) and Outlook.com need OAuth, which DocRAG doesn't do. Forward the mail to another mailbox, or save it into a watched folder | |
+| Your own server (Dovecot, ...) | the account's password | yours |
 
 ## Multilingual documents
 
@@ -103,6 +147,17 @@ can't be read is named in the upload's warnings and the rest is indexed.
 Off (the default), the upload's result says how many were left out. Turning it on lists the
 emails already indexed as out of date; `docrag reindex --stale` reads them again.
 
+## Tables in Markdown, and code
+
+Every row of a Markdown table is indexed with its column names
+(`| Part: Vacuum pump; Supplier: Brightline`), as the rows of web pages and spreadsheets
+are, so a passage from the middle of a long table says what its figures are. A table needs
+the line of dashes under its header. Tables inside a code block are left as they are.
+
+Source code, configuration files, logs, notebook cells and the code blocks in Markdown keep
+their lines and indentation. A passage starts and ends at a line, and a citation quotes the
+line it rests on. Only a line longer than a whole passage is cut.
+
 ## When a file type is read differently after an upgrade
 
 Only documents of that type are marked as out of date in the documents panel; everything
@@ -150,9 +205,11 @@ curl -X POST localhost:8000/documents/sales.xlsx/calculate -H 'Content-Type: app
 
 Or `docrag calculate sales.xlsx sum Q1 --by Region --where "Status=Paid"`.
 
-- `operation`: `sum`, `average`, `median`, `min`, `max`, `count` (which needs no `column`) or
-  `count_distinct`: how many different values the column holds, whatever their capitals,
-  spaces and hyphens; empty cells aren't counted.
+
+- `operation`: `sum`, `average`, `median`, `min`, `max`, `range` (the highest less
+  the lowest), `count` (which needs no `column`) or `count_distinct`: how many different
+  values the column holds, whatever their capitals, spaces and hyphens; empty cells aren't
+  counted.
 - `group_by`: one result for each value of that column, the largest first. With
   `group_by_period` (`month`, `quarter` or `year`; `--per` in the CLI) a column of dates is
   grouped by "2026-03", "2026-Q1" or "2026"; rows without a date are the group "(no date)".
@@ -185,3 +242,19 @@ row of names, for sure where both rows of names are bold; it is then called "Dat
 the cells tell the tables apart, and in ODS, CSV and TSV files, no figure is given: put each
 table on a sheet of its own. Notes, a source or a total after a blank row are no table. Two
 tables that hold words only are not told apart.
+
+Four more fields ask for more than one plain figure:
+
+| Asked | Request | `docrag calculate orders.csv ...` |
+|---|---|---|
+| The third largest order | `max`, `"top": 3, "nth": true` | `max Amount --top 3 --nth` |
+| The five smallest orders | `min`, `"bottom": 5` | `min Amount --bottom 5` |
+| The total (or `average`) of the three largest | `sum`, `"top": 3` | `sum Amount --top 3` |
+| The two customers who bought the most | `sum`, `"group_by": "Customer", "top": 2` | `sum Amount --by Customer --top 2` |
+| How much of all revenue is the North's | `sum`, filter Region=North, `"share_of": []` | `sum Amount --where "Region=North" --share` |
+| How many of the West's orders are open | `count`, filters Region=West and Status=Open, `"share_of"`: the first | `count --where "Status=Open" --of "Region=West"` |
+| How much more East sold than West | `sum`, `"group_by": "Region", "difference": ["East", "West"]` | `sum Amount --by Region --difference East West` |
+| How far the highest and the lowest are apart | `range` | `range Amount` |
+
+Rows and groups that share the last one's value are counted in `tied`, and `text` says the
+result in words. A share is refused when an amount is below zero.

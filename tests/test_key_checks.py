@@ -26,10 +26,12 @@ def test_shared_keys_are_compared_as_digests(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(dependencies.secrets, "compare_digest", watching)
     settings = make_settings(api_key="a-long-full-key", api_read_key="read")
-    assert dependencies.key_access(settings, b"a-long-full-key") == "full"
-    assert dependencies.key_access(settings, b"read") == "read"
-    assert dependencies.key_access(settings, b"x") == "none"
-    assert dependencies.key_access(settings, "naïve".encode()) == "none"
+    grant = dependencies.key_grant(settings, b"a-long-full-key")
+    assert grant is not None and grant.level == "full"
+    grant = dependencies.key_grant(settings, b"read")
+    assert grant is not None and grant.level == "read"
+    assert dependencies.key_grant(settings, b"x") is None
+    assert dependencies.key_grant(settings, "naïve".encode()) is None
     assert lengths and set(lengths) == {(32, 32)}
 
 

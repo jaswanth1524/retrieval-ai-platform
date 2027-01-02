@@ -139,6 +139,8 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 warn_unused_configs = true
+# Documents the evals ask about, not code.
+exclude = ["^eval/corpus_"]
 
 # Third-party document parsers without bundled type stubs. grpc is here for the same
 # reason: it ships none, and it's only touched to classify Qdrant gRPC transport

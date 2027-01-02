@@ -5,8 +5,8 @@ else on this server) with its tags and upload time, and the feedback rows are ad
 back. Vectors are never imported: a backup is meant to survive a model change.
 
 The zip is untrusted input. Nothing is ever extracted to disk; only members named
-exactly ``manifest.json``, ``feedback.jsonl`` and ``originals/<a valid upload name>``
-are read, each through a capped read, so a zip bomb or a ``../`` name gets nowhere.
+exactly ``manifest.json``, ``feedback.jsonl``, ``registers.jsonl`` and ``originals/<a valid
+upload name>`` are read, each through a capped read, so a zip bomb or a ``../`` name gets nowhere.
 """
 
 from __future__ import annotations
@@ -35,6 +35,9 @@ from api.documents import (
 )
 from api.export import MANIFEST_VERSION
 from api.feedback import FEEDBACK_KINDS, Feedback, FeedbackStore
+from api.register_backup import MEMBER as REGISTERS_MEMBER
+from api.register_backup import RegistersPutBack, restore_registers
+from api.registers import RegisterStore
 from api.schemas import (
     FEEDBACK_CITATION_NUMBER_MAX,
     FEEDBACK_CITED_FILENAMES_MAX,
@@ -91,6 +94,7 @@ class ImportOutcome:
     # The workspace's own settings and word list as the manifest has them (unchecked).
     workspace_settings: object = None
     glossary: object = None
+    registers: RegistersPutBack = field(default_factory=RegistersPutBack)
 
 
 # (filename, bytes, uploaded_at, tags, source, watched_from) -> the queued job.
@@ -160,6 +164,7 @@ def restore_backup(
     stop: Callable[[], bool] | None = None,
     max_members: int | None = None,
     only: frozenset[str] | None = None,
+    register_store: RegisterStore | None = None,
 ) -> ImportOutcome:
     """``stored``: one of BACKUP_DIR's own backups (written by this server), which the
     upload caps on entries and manifest size don't apply to. ``max_members``: an
@@ -227,6 +232,19 @@ def restore_backup(
                 # The rows before the damage are stored; the member is reported.
                 logger.warning("Backup feedback.jsonl could not be read to the end: %s", exc)
                 outcome.rejected.append("feedback.jsonl")
+        if not stopped and only is None and REGISTERS_MEMBER in members:
+            try:
+                outcome.registers = (
+                    RegistersPutBack(off=True)
+                    if register_store is None
+                    else restore_registers(
+                        archive, members[REGISTERS_MEMBER], register_store, workspace
+                    )
+                )
+            except _UNREADABLE_MEMBER as exc:
+                # The registers before the damage are stored whole.
+                logger.warning("Backup %s could not be read to the end: %s", REGISTERS_MEMBER, exc)
+                outcome.rejected.append(REGISTERS_MEMBER)
     return outcome
 
 

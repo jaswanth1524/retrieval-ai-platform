@@ -1,6 +1,7 @@
 import { shortcutLabel } from '../utils/platform';
 import { memo } from 'react';
 import type { IndexProblem, ServiceDown } from '../hooks/useServerHealth';
+import LostIndexNotice from './LostIndexNotice';
 import './ServerNotices.css';
 
 interface ServerNoticesProps {
@@ -18,6 +19,9 @@ interface ServerNoticesProps {
   /** Signed in through a proxy, but not a person this server lets in. */
   notListed?: boolean;
   updatedTo: string | null;
+  /** Workspaces whose index looks lost; empty without the full key, which the way back
+   *  needs. */
+  lostIndexes?: readonly string[];
   /** Workspaces are on: the index check covers the default workspace only. */
   workspacesEnabled?: boolean;
   onReload: () => void;
@@ -40,6 +44,7 @@ function ServerNotices({
   missingModel,
   notListed = false,
   updatedTo,
+  lostIndexes = [],
   workspacesEnabled,
   onReload,
 }: ServerNoticesProps) {
@@ -50,6 +55,7 @@ function ServerNotices({
     !updatedTo &&
     !missingModel &&
     !notListed &&
+    lostIndexes.length === 0 &&
     failedModels.length === 0 &&
     loading.length === 0 &&
     servicesDown.length === 0
@@ -130,6 +136,9 @@ function ServerNotices({
             </p>
           )}
         </div>
+      )}
+      {lostIndexes.length > 0 && (
+        <LostIndexNotice reported={lostIndexes} workspacesEnabled={workspacesEnabled} />
       )}
       {updatedTo && (
         <div className="server-notice" role="status" data-testid="server-updated">

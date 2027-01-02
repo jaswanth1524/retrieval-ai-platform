@@ -392,6 +392,11 @@ function ChatMessage({
                 </ul>
               </details>
             )}
+            {!streamStage && turn.registerNote && (
+              <p className="chat-message__register" dir="auto" data-testid="chat-message-register">
+                {turn.registerNote}
+              </p>
+            )}
             {!streamStage && groundingNotes(turn).length > 0 && (
               <div className="chat-message__notes" data-testid="chat-message-notes">
                 <p>{groundingNotes(turn).join(' ')}</p>

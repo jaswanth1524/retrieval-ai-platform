@@ -1362,6 +1362,17 @@
    },
    "CalculationGroupResponse": {
     "properties": {
+     "amount": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Amount"
+     },
      "group": {
       "title": "Group",
       "type": "string"
@@ -1393,6 +1404,19 @@
    "CalculationQuery": {
     "description": "A calculation over every row of a spreadsheet's sheet.",
     "properties": {
+     "bottom": {
+      "anyOf": [
+       {
+        "maximum": 1000.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bottom"
+     },
      "column": {
       "anyOf": [
        {
@@ -1405,6 +1429,31 @@
        }
       ],
       "title": "Column"
+     },
+     "difference": {
+      "anyOf": [
+       {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Difference"
      },
      "filters": {
       "default": [],
@@ -1444,6 +1493,11 @@
       ],
       "title": "Group By Period"
      },
+     "nth": {
+      "default": false,
+      "title": "Nth",
+      "type": "boolean"
+     },
      "operation": {
       "enum": [
        "sum",
@@ -1452,10 +1506,26 @@
        "min",
        "max",
        "count",
-       "count_distinct"
+       "count_distinct",
+       "range"
       ],
       "title": "Operation",
       "type": "string"
+     },
+     "share_of": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/CalculationFilter"
+        },
+        "maxItems": 5,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Share Of"
      },
      "sheet": {
       "anyOf": [
@@ -1469,6 +1539,19 @@
        }
       ],
       "title": "Sheet"
+     },
+     "top": {
+      "anyOf": [
+       {
+        "maximum": 1000.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Top"
      }
     },
     "required": [
@@ -1525,6 +1608,16 @@
      },
      "rows_used": {
       "title": "Rows Used",
+      "type": "integer"
+     },
+     "text": {
+      "default": "",
+      "title": "Text",
+      "type": "string"
+     },
+     "tied": {
+      "default": 0,
+      "title": "Tied",
       "type": "integer"
      },
      "total_rows": {
@@ -2068,6 +2161,18 @@
        }
       ],
       "title": "Page End"
+     },
+     "register_row": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Register Row"
      },
      "rerank_score": {
       "anyOf": [
@@ -3958,6 +4063,11 @@
       "title": "Originals Added",
       "type": "integer"
      },
+     "registers_restored": {
+      "default": 0,
+      "title": "Registers Restored",
+      "type": "integer"
+     },
      "rejected": {
       "items": {
        "type": "string"
@@ -4021,6 +4131,42 @@
      "sha256"
     ],
     "title": "LocalDocument",
+    "type": "object"
+   },
+   "LostIndexResponse": {
+    "description": "A workspace whose index holds no document while its originals are kept.",
+    "properties": {
+     "originals": {
+      "title": "Originals",
+      "type": "integer"
+     },
+     "workspace": {
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "workspace",
+     "originals"
+    ],
+    "title": "LostIndexResponse",
+    "type": "object"
+   },
+   "LostIndexesResponse": {
+    "description": "GET /admin/lost-indexes: what /health/ready's ``lost_indexes`` counts, by name.",
+    "properties": {
+     "lost": {
+      "items": {
+       "$ref": "#/components/schemas/LostIndexResponse"
+      },
+      "title": "Lost",
+      "type": "array"
+     }
+    },
+    "required": [
+     "lost"
+    ],
+    "title": "LostIndexesResponse",
     "type": "object"
    },
    "MigrateExportStartedResponse": {
@@ -5033,6 +5179,16 @@
       "title": "Prompt Cut",
       "type": "boolean"
      },
+     "register_use": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegisterUseResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rerank_min_score": {
       "anyOf": [
        {
@@ -5380,6 +5536,18 @@
       "maxLength": 1024,
       "title": "Filename",
       "type": "string"
+     },
+     "register_row": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Register Row"
      },
      "source_number": {
       "minimum": 1.0,
@@ -5760,6 +5928,84 @@
      "chunk_id"
     ],
     "title": "RegisterSourceResponse",
+    "type": "object"
+   },
+   "RegisterUseResponse": {
+    "description": "What a register said on a question (REGISTER_ANSWERS), written by the server and\nnot by the model; ``text`` says it in words.",
+    "properties": {
+     "changed": {
+      "default": 0,
+      "title": "Changed",
+      "type": "integer"
+     },
+     "documents": {
+      "title": "Documents",
+      "type": "integer"
+     },
+     "filters": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Filters",
+      "type": "array"
+     },
+     "fitting": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Fitting",
+      "type": "array"
+     },
+     "left_out": {
+      "default": 0,
+      "title": "Left Out",
+      "type": "integer"
+     },
+     "matched": {
+      "title": "Matched",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "register_id": {
+      "title": "Register Id",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "uncompared": {
+      "default": 0,
+      "title": "Uncompared",
+      "type": "integer"
+     },
+     "uncompared_documents": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Uncompared Documents",
+      "type": "array"
+     },
+     "unread": {
+      "default": 0,
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "register_id",
+     "name",
+     "filters",
+     "documents",
+     "matched",
+     "text"
+    ],
+    "title": "RegisterUseResponse",
     "type": "object"
    },
    "RegisterValueResponse": {
@@ -7394,6 +7640,16 @@
       "title": "Prompt Cut",
       "type": "boolean"
      },
+     "register_use": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegisterUseResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rerank_min_score": {
       "anyOf": [
        {
@@ -7758,6 +8014,16 @@
       "title": "Point Id",
       "type": "string"
      },
+     "register_row": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TraceRegisterRow"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rerank_score": {
       "anyOf": [
        {
@@ -8050,6 +8316,17 @@
        }
       ],
       "title": "Recency Boost Weight"
+     },
+     "register_answers": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Register Answers"
      },
      "rerank_candidates": {
       "anyOf": [
@@ -8368,6 +8645,16 @@
       "title": "Question",
       "type": "string"
      },
+     "register_use": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegisterUseResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "request_id": {
       "anyOf": [
        {
@@ -8513,6 +8800,41 @@
      "traces"
     ],
     "title": "TraceListResponse",
+    "type": "object"
+   },
+   "TraceRegisterRow": {
+    "description": "A register's row that fit the question, as the prompt said it.",
+    "properties": {
+     "excerpt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Excerpt"
+     },
+     "fits": {
+      "title": "Fits",
+      "type": "string"
+     },
+     "name": {
+      "default": "",
+      "title": "Name",
+      "type": "string"
+     },
+     "values": {
+      "title": "Values",
+      "type": "string"
+     }
+    },
+    "required": [
+     "values",
+     "fits"
+    ],
+    "title": "TraceRegisterRow",
     "type": "object"
    },
    "TraceRerunRequest": {
@@ -9439,6 +9761,20 @@
       "title": "Allow Deletions",
       "type": "boolean"
      },
+     "names": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Names"
+     },
      "workspace": {
       "anyOf": [
        {
@@ -10182,6 +10518,52 @@
      }
     },
     "summary": "Run Doctor"
+   }
+  },
+  "/admin/lost-indexes": {
+   "get": {
+    "operationId": "list_lost_indexes_admin_lost_indexes_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LostIndexesResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Lost Indexes"
    }
   },
   "/admin/migrate/export": {
@@ -15500,6 +15882,25 @@
        ],
        "title": "X-Workspace"
       }
+     },
+     {
+      "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+      "in": "header",
+      "name": "X-Stream-Id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[A-Za-z0-9-]{16,64}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+       "title": "X-Stream-Id"
+      }
      }
     ],
     "requestBody": {
@@ -15648,6 +16049,25 @@
        ],
        "title": "X-Workspace"
       }
+     },
+     {
+      "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+      "in": "header",
+      "name": "X-Stream-Id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[A-Za-z0-9-]{16,64}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+       "title": "X-Stream-Id"
+      }
      }
     ],
     "requestBody": {
@@ -15681,6 +16101,157 @@
      }
     },
     "summary": "Answer Question Stream"
+   }
+  },
+  "/questions/streams/{stream_id}": {
+   "delete": {
+    "description": "Stop an answer asked for with ``X-Stream-Id``. 204 whether or not it still ran.",
+    "operationId": "stop_answer_stream_questions_streams__stream_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "stream_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9-]{16,64}$",
+       "title": "Stream Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Stop Answer Stream"
+   },
+   "get": {
+    "description": "The rest of a streamed answer whose connection dropped (see ``X-Stream-Id``).",
+    "operationId": "resume_answer_stream_questions_streams__stream_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "stream_id",
+      "required": true,
+      "schema": {
+       "pattern": "^[A-Za-z0-9-]{16,64}$",
+       "title": "Stream Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "The last event number received.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "description": "The last event number received.",
+       "minimum": 0,
+       "title": "After",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-API-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "X-Workspace",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "description": "No such answer, or it is over: another key's or workspace's too."
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Resume Answer Stream"
    }
   },
   "/questions/summary": {
@@ -15789,6 +16360,25 @@
         }
        ],
        "title": "X-Workspace"
+      }
+     },
+     {
+      "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+      "in": "header",
+      "name": "X-Stream-Id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "pattern": "^[A-Za-z0-9-]{16,64}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A random id of the client's. The answer's events are then numbered, and after a dropped connection GET /questions/streams/{id} gives the rest. The response says in X-Resume-Seconds for how long; without that header it can't be picked up. Stop it with DELETE: closing the connection no longer does.",
+       "title": "X-Stream-Id"
       }
      }
     ],

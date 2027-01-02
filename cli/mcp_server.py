@@ -189,6 +189,8 @@ def format_answer(result: StreamResult) -> str:
                 if query:
                     # What recheck_answer needs to work the figure out again.
                     lines.append(f"    calculation: {json.dumps(query, ensure_ascii=False)}")
+            if source.get("register_row"):
+                lines.append(f"    register_row: {source['register_row']}")
             # The exact sentences the answer drew on, for quoting verbatim.
             for span in source.get("spans") or []:
                 quote = " ".join(str(span.get("quote", "")).split())
@@ -867,11 +869,19 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
     @server.tool(annotations=_READ_ONLY)
     async def calculate(
         filename: str,
-        operation: Literal["sum", "average", "median", "min", "max", "count", "count_distinct"],
+        operation: Literal[
+            "sum", "average", "median", "min", "max", "count", "count_distinct", "range"
+        ],
         column: str | None = None,
         where: list[str] | None = None,
         by: str | None = None,
         per: Literal["month", "quarter", "year"] | None = None,
+        top: int | None = None,
+        bottom: int | None = None,
+        nth: bool = False,
+        share: bool = False,
+        of: list[str] | None = None,
+        difference: list[str] | None = None,
         sheet: str | None = None,
         workspace: str | None = None,
     ) -> str:
@@ -883,31 +893,40 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
         count_distinct counts the different values in it: "how many customers"). where:
         only rows that pass every test, each like "Region=North", "Status!=Paid",
         "Amount>=100" or "Name~inc" (contains). by: one result per value of this column;
-        with per, a column of dates, one per month, quarter or year. sheet: which one,
+        with per, a column of dates, one per month, quarter or year. top or bottom: only
+        the N largest or smallest rows (max or min lists them, sum and average take them
+        together) or, with by, groups; nth: the last of them alone, so top=3 is the third
+        largest. share: the percentage the rows of where are of all rows (count) or of the
+        column's total (sum); of: tests that hold for the whole too. difference: two values
+        of by to compare; operation range is the highest less the lowest. sheet: which one,
         when several have the columns. A wrong column name is answered with the names the
         sheet has."""
 
-        from cli.document_commands import calculation_filters, calculation_lines
+        from cli.document_commands import calculation_lines, calculation_request
 
-        if column is None and operation != "count":
-            raise ToolError(f"Name the column to take the {operation} of.")
-        if per is not None and by is None:
-            raise ToolError("per needs by, naming a column of dates.")
+        if difference is not None and len(difference) != 2:
+            raise ToolError("difference takes two values of by.")
         try:
-            filters = calculation_filters(where or [])
+            query = calculation_request(
+                operation,
+                column,
+                where=where or [],
+                by=by,
+                per=per,
+                sheet=sheet,
+                top=top,
+                bottom=bottom,
+                nth=nth,
+                share=share,
+                of=of or [],
+                difference=difference,
+            )
         except ValueError as exc:
-            raise ToolError(f"where: {exc}") from None
-        query = {
-            "operation": operation,
-            "column": column,
-            "sheet": sheet,
-            "filters": filters,
-            "group_by": by,
-            "group_by_period": per,
-        }
+            # The command line's words, whose options are this tool's arguments.
+            raise ToolError(str(exc).replace("--", "")) from None
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
-            result = client.calculate(filename, {k: v for k, v in query.items() if v is not None})
+            result = client.calculate(filename, query)
             return "\n".join([UNTRUSTED_NOTE, *calculation_lines(result, per)])
 
         return await call(work, workspace)
@@ -1160,8 +1179,8 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
     ) -> str:
         """Whether an earlier answer still holds against the documents as they are now.
         ``sources``: its cited sources, each with source_number, filename and chunk_id
-        (as ask lists them), and its calculation when ask shows one. Says which cited
-        documents changed or are gone, and which sentences are no longer supported."""
+        (as ask lists them), and its calculation or register_row when ask shows one. Says which
+        cited documents changed or are gone, and which sentences are no longer supported."""
 
         def work(client: DocragClient, _: Callable[[], bool]) -> str:
             from cli.question_commands import format_checks
@@ -1169,6 +1188,7 @@ def _add_read_tools(server: MCPServer, call: ToolCall) -> None:
             cited = [
                 {key: source[key] for key in ("source_number", "filename", "chunk_id")}
                 | ({"calculation": query} if query else {})
+                | {k: source[k] for k in ("register_row",) if isinstance(source.get(k), str)}
                 for source in sources
                 for query in [_calculation_query(source.get("calculation"))]
                 if all(key in source for key in ("source_number", "filename", "chunk_id"))

@@ -12,9 +12,11 @@ from api.parsers.common import (
     DocumentParseError,
     DocumentSection,
     EmptyDocumentError,
+    FenceTracker,
     cap_section,
     infer_section,
     normalize_text,
+    render_row,
 )
 
 # Setext H1 only ("Title\n==="). A "---" underline is intentionally not treated as a
@@ -23,36 +25,6 @@ _SETEXT_H1_UNDERLINE_RE = re.compile(r"^\s{0,3}=+\s*$")
 
 
 _MARKDOWN_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*$")
-
-
-# A fenced code block's opening/closing line: three or more backticks or tildes. Lines
-# inside one are code — a "# comment" in a bash block is not a heading.
-_CODE_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
-
-
-class _FenceTracker:
-    """Tracks whether a line sits inside a fenced code block (CommonMark rules).
-
-    A fence closes on a line of the same character at least as long as the opener; an
-    unclosed fence runs to the end of the document.
-    """
-
-    def __init__(self) -> None:
-        self._open: str | None = None
-
-    def is_code(self, line: str) -> bool:
-        """Feed one line; True when it is a fence line or inside a fenced block."""
-
-        match = _CODE_FENCE_RE.match(line)
-        if self._open is None:
-            if match:
-                self._open = match.group(1)
-                return True
-            return False
-        if match and match.group(1)[0] == self._open[0] and len(match.group(1)) >= len(self._open):
-            if not line.strip().strip(match.group(1)[0]):
-                self._open = None
-        return True
 
 
 # .txt content sniffing: >=2 heading lines is treated as evidence the file is
@@ -269,6 +241,64 @@ _DATA_URI_LINE_RE = re.compile(rf"^[ \t]*\[[^\]\n]+\]:[ \t]*<?{_DATA_URI}>?[ \t]
 _DATA_URI_RE = re.compile(_DATA_URI)
 
 
+# The line under a table's header: "| --- | :---: |".
+_TABLE_RULE_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+_CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
+_BREAK_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+
+
+def _table_cells(line: str) -> list[str]:
+    line = line.strip()
+    line = line.removeprefix("|")
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    cells = (cell.replace("\\|", "|").strip() for cell in _CELL_SPLIT_RE.split(line))
+    return [_BREAK_TAG_RE.sub(" ", cell) for cell in cells]
+
+
+def _with_named_rows(lines: list[str]) -> tuple[list[str], bool]:
+    """``lines`` with every table row naming its columns, as the other formats write
+    them: "| Name: Item 22; City: Oslo". Only a table's first passage held its header, so
+    "| Item 22 | Oslo | 5 |" in the fourth said of what. Also whether there is a table
+    or fenced code at all."""
+
+    written: list[str] = []
+    fences = FenceTracker()
+    found = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        rule = lines[index + 1] if index + 1 < len(lines) else ""
+        index += 1
+        if fences.is_code(line):
+            written.append(line)
+            found = True
+            continue
+        written.append(line)
+        if "|" not in line or "|" not in rule or not _TABLE_RULE_RE.match(rule):
+            continue
+        header = _table_cells(line)
+        rows: list[list[str]] = []
+        end = index + 1
+        while end < len(lines) and "|" in lines[end] and not _MARKDOWN_HEADING_RE.match(lines[end]):
+            rows.append(_table_cells(lines[end]))
+            end += 1
+        if len(header) != len(_table_cells(rule)) or not any(map(any, rows)):
+            continue
+        # Without a single name, "col1: ..." would say less than the row itself.
+        named = any(header)
+        shown = [render_row(header, row) if named else " | ".join(row) for row in rows]
+        filled = {at for row in rows for at, cell in enumerate(row) if cell}
+        if any(name and at not in filled for at, name in enumerate(header)):
+            # A column nobody filled in ("Done") is named by no row.
+            shown.insert(0, " | ".join(header))
+        # Apart from the text on either side, which is no part of a row.
+        written[-1:] = ["", *(f"| {row}" for row in shown if row), ""]
+        found = True
+        index = end
+    return written, found
+
+
 def parse_markdown_document(filename: str, text: str) -> list[DocumentSection]:
     """Split Markdown into sections using heading text as citation metadata.
 
@@ -291,11 +321,13 @@ def parse_markdown_document(filename: str, text: str) -> list[DocumentSection]:
                     section=current_section,
                     text=section_text,
                     boundary="semantic",
+                    fenced=fenced,
                 )
             )
 
     lines = _DATA_URI_RE.sub("", _DATA_URI_LINE_RE.sub("", text)).splitlines()
-    fences = _FenceTracker()
+    lines, fenced = _with_named_rows(lines)
+    fences = FenceTracker()
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -335,7 +367,7 @@ def looks_like_markdown(text: str) -> bool:
     """
 
     lines = text.splitlines()
-    fences = _FenceTracker()
+    fences = FenceTracker()
     heading_count = 0
     for index, line in enumerate(lines):
         if fences.is_code(line):

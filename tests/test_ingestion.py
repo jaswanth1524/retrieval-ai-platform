@@ -562,6 +562,17 @@ def _stored_vectors(client: QdrantClient, settings: AppSettings) -> dict[str, An
     return {record.payload["chunk_id"]: record.vector for record in records if record.payload}
 
 
+def _same_vectors(new: dict[str, Any], old: dict[str, Any]) -> bool:
+    """To the last digit but one: the in-memory Qdrant normalizes a vector written back to
+    it once more, which a server doesn't (the same bits after six rounds)."""
+
+    return new.keys() == old.keys() and all(
+        new[key]["dense"] == pytest.approx(old[key]["dense"], abs=1e-6)
+        and new[key]["sparse"] == old[key]["sparse"]
+        for key in new
+    )
+
+
 def test_a_reingest_embeds_only_the_chunks_that_changed() -> None:
     settings = make_settings()
     client = QdrantClient(":memory:")
@@ -581,7 +592,7 @@ def test_a_reingest_embeds_only_the_chunks_that_changed() -> None:
     )
     assert unchanged.texts == []
     assert progress == [(3, 3)]
-    assert _stored_vectors(client, settings) == before
+    assert _same_vectors(_stored_vectors(client, settings), before)
 
     edited = [
         chunks[0],
@@ -593,7 +604,9 @@ def test_a_reingest_embeds_only_the_chunks_that_changed() -> None:
     assert len(changed.texts) == 1 and "edited" in changed.texts[0]
     after = _stored_vectors(client, settings)
     assert set(after) == {"a", "b2", "c"}
-    assert after["a"] == before["a"] and after["c"] == before["c"]
+    assert _same_vectors(
+        {key: after[key] for key in ("a", "c")}, {key: before[key] for key in ("a", "c")}
+    )
     assert progress[-1] == (3, 3)
 
 

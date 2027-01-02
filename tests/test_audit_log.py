@@ -75,13 +75,13 @@ def test_importing_old_events_never_pushes_this_servers_newer_ones_out(tmp_path:
         return {"created_at": at, "workspace": "default", "event": event, "key": "full"}
 
     for i in range(60):
-        assert log.import_entry(row(2_000_000 + i, "local.event"))
+        assert log.import_entries([row(2_000_000 + i, "local.event")]) == 1
     for i in range(150):
-        log.import_entry(row(1_000 + i, "imported.old"))
-    assert log.import_entry(row(3_000_000, "local.event"))
+        log.import_entries([row(1_000 + i, "imported.old")])
+    assert log.import_entries([row(3_000_000, "local.event")]) == 1
     # Enough further imports that the log trims again.
     for i in range(150, 350):
-        log.import_entry(row(1_000 + i, "imported.old"))
+        log.import_entries([row(1_000 + i, "imported.old")])
     entries = log.recent(None, limit=1_000)
     # Every one of this server's: fewer than the cap, and all newer than any imported.
     assert sum(entry.event == "local.event" for entry in entries) == 61

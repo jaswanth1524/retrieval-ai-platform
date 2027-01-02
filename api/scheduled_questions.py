@@ -679,6 +679,8 @@ def _kept(grounded: GroundedAnswer, pipeline: RagPipeline) -> KeptAnswer:
         passages.setdefault(source.filename, []).append(text)
         if source.calculation is not None:
             passages[source.filename].append(source.calculation.text)
+        if source.register_row is not None:
+            passages[source.filename].append(source.register_row)
     rested_on = {name: "\n".join(dict.fromkeys(texts)) for name, texts in passages.items()}
     prompted = [chunk.prompt_text for chunk in pipeline.prompt_passages()]
     kept = KeptAnswer(

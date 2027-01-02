@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from xml.etree import ElementTree
 
@@ -11,6 +12,7 @@ from api.parsers.common import (
     DocumentSection,
     EmptyDocumentError,
     cap_section,
+    infer_section,
 )
 from api.parsers.text import parse_plain_text_document
 
@@ -321,9 +323,23 @@ def _lines(value: Any, path: str, depth: int) -> list[str]:
 
 
 def parse_code_document(filename: str, text: str) -> list[DocumentSection]:
-    """Source code and config files, split at blank lines like plain text: a block's
-    first line (a function's signature, a config table's name) labels it."""
+    """Source code, config files and logs, split at blank lines like plain text: a
+    block's first line (a function's signature, a config table's name) labels it. Lines
+    and indentation stay (``DocumentSection.verbatim``): in YAML and Python they are the
+    meaning, and a log read as one line says nothing of what came after what."""
 
-    if not text.strip():
+    blocks = [block.strip("\n") for block in re.split(r"\n(?:[^\S\n]*\n)+", text)]
+    sections = [
+        DocumentSection(
+            filename=filename,
+            page=1,
+            section=infer_section(block.strip()),
+            text=block.rstrip(),
+            verbatim=True,
+        )
+        for block in blocks
+        if block.strip()
+    ]
+    if not sections:
         raise EmptyDocumentError(f"'{filename}' is empty.")
-    return parse_plain_text_document(filename, text)
+    return sections

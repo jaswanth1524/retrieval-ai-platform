@@ -4,6 +4,7 @@ import type { DocumentJobStatusResponse, WatchStatusResponse } from '../../api/t
 import { formatRelativeTime } from '../../utils/relativeTime';
 import BackgroundImports from './BackgroundImports';
 import SitemapImports from './SitemapImports';
+import WatchedFolders from './WatchedFolders';
 import { jobStateLabel } from '../../utils/stateLabels';
 
 /** How often the jobs list is read while any job runs, and the watcher's status. */
@@ -36,7 +37,6 @@ function ServerActivity({
 }: ServerActivityProps) {
   const [jobs, setJobs] = useState<DocumentJobStatusResponse[]>([]);
   const [watch, setWatch] = useState<WatchStatusResponse | null>(null);
-  const [scanError, setScanError] = useState<string | null>(null);
   // Job ids a cancel was asked for, and why one couldn't be.
   const [cancelling, setCancelling] = useState<ReadonlySet<string>>(() => new Set());
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -180,67 +180,17 @@ function ServerActivity({
     );
   };
 
-  const scan = () => {
-    setScanError(null);
-    api.watchScan().then(
-      (status) => setWatch(status),
-      (err) => setScanError(apiErrorMessage(err, 'Could not start a pass.')),
-    );
-  };
-
   return (
     <section className="corpus-panel__activity" aria-label="Server activity" data-testid="server-activity">
       <SitemapImports workspace={workspace} canCancel={canScan} />
       <BackgroundImports workspace={workspace} canCancel={canScan} />
       {watch && (
-        <div className="corpus-panel__watch" data-testid="watch-status">
-          <span className="mono">
-            watching {watch.folder} · {watch.files} file{watch.files === 1 ? '' : 's'}
-            {watch.last_scan_at ? ` · ${formatRelativeTime(watch.last_scan_at * 1000)}` : ''}
-          </span>
-          {canScan && (
-            <button
-              type="button"
-              className="corpus-panel__bulk-button"
-              onClick={scan}
-              data-testid="watch-scan"
-            >
-              Scan now
-            </button>
-          )}
-          {watch.retrying.map((retry) => (
-            <p key={retry.filename} className="corpus-panel__watch-note" title={retry.error}>
-              retrying {retry.filename} (attempt {retry.attempts}): {retry.error}
-            </p>
-          ))}
-          {watch.gave_up.length > 0 && (
-            <p className="corpus-panel__watch-note">
-              not indexed until changed: {watch.gave_up.join(', ')}
-            </p>
-          )}
-          {(watch.held_deletions ?? []).length > 0 && (
-            <p className="corpus-panel__watch-note" data-testid="watch-held">
-              kept, though their files are gone ({watch.held_reason}):{' '}
-              {watch.held_deletions!.join(', ')}. If they were deleted on purpose, run{' '}
-              <code>docrag watch --allow-deletions</code>.
-            </p>
-          )}
-          {watch.deferred.length > 0 && (
-            <p className="corpus-panel__watch-note" data-testid="watch-deferred">
-              waiting for room in the indexing queue: {watch.deferred.join(', ')}
-            </p>
-          )}
-          {watch.problems.map((problem) => (
-            <p key={problem} className="corpus-panel__watch-note" data-testid="watch-problem">
-              skipped {problem}
-            </p>
-          ))}
-          {scanError && (
-            <p className="corpus-panel__reject" role="alert">
-              {scanError}
-            </p>
-          )}
-        </div>
+        <WatchedFolders
+          watch={watch}
+          canScan={canScan}
+          onStatus={setWatch}
+          onDeleted={() => finishedRef.current()}
+        />
       )}
       {elsewhere.length > 0 && (
         <ul className="corpus-panel__jobs" data-testid="active-jobs">

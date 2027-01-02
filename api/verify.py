@@ -289,7 +289,9 @@ def self_check(
         passage = _as_chunk(source, (whole or {}).get(source.chunk_id))
         passages[source.source_number] = [passage]
         if source.calculation is not None:
-            passages[source.source_number].append(_calculated(passage, source.calculation))
+            passages[source.source_number].append(_said(passage, source.calculation.text))
+        if source.register_row is not None:
+            passages[source.source_number].append(_said(passage, source.register_row))
     checks: list[SentenceCheck] = []
     prose = _CITATION_RE.sub(" ", answer)
     scored = 0
@@ -411,11 +413,11 @@ def recheck(
 MAX_RECHECK_PASSAGES = 20
 
 
-def _calculated(passage: RerankedChunk, calculation: Calculation) -> RerankedChunk:
-    """What was worked out over ``passage``'s sheet, as a passage of its own to hold a
-    sentence against."""
+def _said(passage: RerankedChunk, text: str) -> RerankedChunk:
+    """What was worked out over ``passage``'s sheet, or its row of a register, as a passage
+    of its own to hold a sentence against."""
 
-    return replace(passage, text=calculation.text, expanded_text=None, calculation=None)
+    return replace(passage, text=text, expanded_text=None, calculation=None, register_row=None)
 
 
 def with_calculation(

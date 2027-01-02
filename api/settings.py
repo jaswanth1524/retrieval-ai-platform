@@ -62,7 +62,11 @@ MEASURED_RERANK_BARS: dict[str, float] = {
 class AppSettings(BaseSettings):
     """Runtime settings shared by backend components."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Errors without the values: one about two settings that don't go together printed every
+    # setting given, API_KEY in clear included, into the startup log.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     # Qdrant's REST address (Compose sets http://qdrant:6333).
     qdrant_url: str = "http://localhost:6333"
@@ -333,6 +337,10 @@ class AppSettings(BaseSettings):
     # minutes: without it four summaries held every slot and each question got 429.
     # 0 = no separate cap.
     max_concurrent_summaries: int = Field(default=2, ge=0)
+    # How long a streamed answer goes on after its connection dropped, for the browser to
+    # come back for the rest (api/answer_streams.py); it keeps its place among the
+    # questions answered at once meanwhile. 0 = it stops with the connection.
+    answer_resume_seconds: float = Field(default=30, ge=0, le=600)
     # The language answers are written in. Empty: the model's choice (usually the
     # question's, often English with English instructions); "match": the question's
     # language; or a language name ("German"). One fixed sentence in the system prompt,
@@ -531,9 +539,9 @@ class AppSettings(BaseSettings):
     backup_copy_command: str = ""
     # How long BACKUP_COPY_COMMAND may run before the copy (and the backup) fails.
     backup_copy_timeout_seconds: PositiveInt = 1800
-    # Where background imports keep their uploaded zip while they run; with it set, an
-    # import a restart cut off goes on at startup. Empty: the system temp directory,
-    # and a restart forgets them.
+    # Where background imports keep their uploaded zip while they run, and uploads wait
+    # to be indexed; with it set, what a restart cut off goes on at startup. Empty: the
+    # system temp directory (uploads: memory), and a restart forgets them.
     import_spool_dir: str = ""
     # Background imports (zips, backups, bundles) waiting for the import thread past
     # which another is refused with 429 before its file is copied: each waiting one keeps
@@ -876,11 +884,16 @@ class AppSettings(BaseSettings):
     # Registers: an extraction kept as a table of the workspace (POST /registers, full
     # key), in this sqlite file, its rows read again as documents are added or change.
     # That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED
-    # to make or update one; not in backups. Empty = off.
+    # to make or update one. Empty = off.
     register_store_path: str = ""
     # New and changed documents read for the registers in one pass (one a minute), over
     # all of them: each is one model call, or a few for a long document.
     register_documents_per_pass: int = Field(default=10, ge=1, le=1000)
+    # A question about several documents ("Which contracts end in 2026?") answered from a
+    # register's rows as well: one short LLM call fills in the filter, code applies it, and
+    # the rows that fit join the answer's sources. The answer says what the register can't:
+    # values that couldn't be compared, documents changed or not read yet.
+    register_answers: bool = False
 
     # /v1/chat/completions and /v1/models: DocRAG as an OpenAI-compatible server, for chat
     # clients that know that format (its base URL is http://<this server>/v1, its key
@@ -1003,6 +1016,30 @@ class AppSettings(BaseSettings):
     s3_include: str = Field(default="", max_length=4000)
     # Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
     s3_exclude: str = Field(default="", max_length=4000)
+    # A mailbox folder (IMAP) watched like a folder (api/imap_source.py): each message indexed
+    # into IMAP_WORKSPACE, its attachments with INDEX_EMAIL_ATTACHMENTS. Read-only: nothing is
+    # marked as read, moved or deleted. Empty: off.
+    imap_host: str = ""
+    # Its port: 993 with IMAP_SECURITY=tls, 143 with starttls.
+    imap_port: int = Field(default=993, ge=1, le=65_535)
+    # tls: encrypted from the start (port 993); starttls: after connecting (143); none: not at
+    # all, password included, for a trusted network alone.
+    imap_security: Literal["tls", "starttls", "none"] = "tls"
+    # The account. Never logged or shown, nor is the password.
+    imap_user: SecretStr = SecretStr("")
+    # Its password: an app password where the provider has them.
+    imap_password: SecretStr = SecretStr("")
+    # The folder to watch: "INBOX", or one a rule in the mailbox fills.
+    imap_folder: str = Field(default="INBOX", max_length=500)
+    # Empty: the default workspace. Everyone who may use it can read the mail.
+    imap_workspace: str = ""
+    # Messages that came in the last so many days (0: all). Older ones keep their documents.
+    imap_since_days: int = Field(default=90, ge=0, le=36_500)
+    # How often the folder is listed.
+    imap_interval_seconds: float = Field(default=300.0, ge=10.0, le=86_400.0)
+    # Delete the documents of messages gone from the folder (only ones it indexed; never
+    # after a listing that failed).
+    imap_delete_missing: bool = False
 
     # POST /documents/from-url (off by default): the server downloads a document from a
     # URL and indexes it like an upload (MAX_UPLOAD_BYTES applies). Only public
@@ -1199,6 +1236,28 @@ class AppSettings(BaseSettings):
                 "S3_ENDPOINT is http: the requests carry the signed key, readable on the "
                 "way. Use https, or set S3_ALLOW_HTTP for a service on a trusted network."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _imap_account_is_whole(self) -> "AppSettings":
+        host = self.imap_host.strip()
+        if not host:
+            return self
+        if not re.fullmatch(r"[A-Za-z0-9.-]+|[0-9A-Fa-f:]+", host):
+            raise ValueError(
+                "IMAP_HOST must be a host name alone (imap.example.com): the port goes in "
+                "IMAP_PORT, and the account in IMAP_USER and IMAP_PASSWORD."
+            )
+        user, password = self.imap_user.get_secret_value(), self.imap_password.get_secret_value()
+        if not user.strip() or not password:
+            raise ValueError("IMAP_HOST needs IMAP_USER and IMAP_PASSWORD.")
+        for name, value in (
+            ("IMAP_USER", user),
+            ("IMAP_PASSWORD", password),
+            ("IMAP_FOLDER", self.imap_folder),
+        ):
+            if any(ord(char) < 32 or ord(char) == 127 for char in value):
+                raise ValueError(f"{name} has a line break or another control character in it.")
         return self
 
     @model_validator(mode="after")

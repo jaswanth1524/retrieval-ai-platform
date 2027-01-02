@@ -45,6 +45,7 @@ export function answeredTurn(
         }
       : {}),
     ...(grounding?.autoCited ? { autoCited: true } : {}),
+    ...(grounding?.registerNote ? { registerNote: grounding.registerNote } : {}),
     ...(grounding?.passagesLeftOut ? { passagesLeftOut: grounding.passagesLeftOut } : {}),
     ...(grounding?.unsupportedClaims ? { unsupportedClaims: grounding.unsupportedClaims } : {}),
     ...(grounding?.unsupportedNumbers ? { unsupportedNumbers: grounding.unsupportedNumbers } : {}),

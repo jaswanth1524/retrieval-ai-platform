@@ -64,6 +64,12 @@ def _check_bucket(settings: AppSettings) -> str | None:
     return check_bucket(settings)
 
 
+def _check_mailbox(settings: AppSettings) -> str | None:
+    from api.imap_source import check_mailbox
+
+    return check_mailbox(settings)
+
+
 def _memory_limit() -> int | None:
     """The cgroup's memory limit (a container), else the machine's memory; None when
     neither can be read."""
@@ -161,6 +167,7 @@ def diagnose(
     index: IndexSize | None = None,
     ocr_installed: Callable[[], bool] | None = None,
     check_bucket: Callable[[AppSettings], str | None] | None = None,
+    check_mailbox: Callable[[AppSettings], str | None] | None = None,
     lost: Mapping[str, int] | None = None,
 ) -> list[Finding]:
     """Every finding for ``settings`` on this machine; ``chunk_counts`` (document ->
@@ -421,6 +428,19 @@ def diagnose(
                 )
             )
 
+    if settings.imap_host.strip():
+        problem = (check_mailbox or _check_mailbox)(settings)
+        if problem is not None:
+            found.append(
+                Finding(
+                    "warning",
+                    "IMAP_HOST",
+                    f"The mailbox can't be read: {problem}. No mail is indexed until it can "
+                    "(GET /watch says the same).",
+                )
+            )
+        found.extend(_mail_readers_findings(settings))
+
     for label, originals in (lost or {}).items():
         named = "" if label == "default" else f" {label}"
         found.append(
@@ -599,6 +619,34 @@ def _exposure_findings(settings: AppSettings, env: Mapping[str, str]) -> list[Fi
             )
         )
     return found
+
+
+def _mail_readers_findings(settings: AppSettings) -> list[Finding]:
+    """A mailbox indexed where everyone who may use the server reads it."""
+
+    from api.keys import key_ring
+
+    workspace = settings.imap_workspace.strip()
+    where = f"the '{workspace}' workspace" if workspace else "the default workspace"
+    if not settings.auth_required and not settings.trusted_header_user.strip():
+        who = "no key is asked for, so anyone who reaches this server can read it"
+    else:
+        ring = key_ring(settings.api_keys_file) if settings.api_keys_file else None
+        people = [g for g in ((ring.users if ring else None) or {}).values() if g is not None]
+        grants = [*(grant for _, grant in ring.entries), *people] if ring else []
+        # Signed in by the proxy with nobody listed: each of them may use every workspace.
+        anyone_signed_in = settings.trusted_header_user.strip() and not people
+        if not anyone_signed_in and any(not grant.can_use(workspace) for grant in grants):
+            return []
+        who = "everyone with a key or a sign-in can read it"
+    return [
+        Finding(
+            "warning",
+            "IMAP_WORKSPACE",
+            f"The mail is indexed into {where}, and {who}. Give it a workspace of its own "
+            "(IMAP_WORKSPACE) and limit who may use it in API_KEYS_FILE.",
+        )
+    ]
 
 
 def _key_use_findings(entries: Sequence[tuple[bytes, KeyGrant]]) -> list[Finding]:

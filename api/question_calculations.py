@@ -25,9 +25,13 @@ from api.calculation import (
     TableFilter,
     TableQuery,
 )
+from api.calculation_asks import as_asked, as_difference, asks_for_more
 from api.llm import ChatGenerator, ChatMessage
+from api.question_ranks import asked_place, asks_for_difference, asks_for_share
 from api.settings import AppSettings
-from api.table_query import SheetColumns, in_period, looks_like_a_date, sums_up
+from api.sheet_words import samples as samples_of
+from api.sheet_words import singular, singulars
+from api.table_query import SheetColumns, in_period, looks_like_a_date
 from api.whole_text import loads_whole
 
 # Words a question asking for a calculation has: worth reading the file and asking the
@@ -74,7 +78,11 @@ def asks_for_calculation(question: str) -> bool:
     if (found := _EXTREME_RE.search(question)) and _ALLOWED_RE.search(question, found.end()):
         return False
     asked = _RATE_RE.sub(" ", question)
-    return bool(_ASKS_RE.search(asked) or _PERIOD_RE.search(asked)) or _asks_which_date(asked)
+    return (
+        bool(_ASKS_RE.search(asked) or _PERIOD_RE.search(asked))
+        or _asks_which_date(asked)
+        or asks_for_more(asked)
+    )
 
 
 SYSTEM_PROMPT = """\
@@ -293,6 +301,118 @@ _PERIOD_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
 )
 
+# The place itself is read from the question (``calculation_asks``).
+_PLACE_RULE = """\
+A question about the second or third highest (lowest, largest ...), or about the top or \
+bottom few, is a calculation too. Fill it in as for the single highest: "max" or "min" of \
+the column for the values of single rows, "sum" or "average" when the question wants them \
+together. When people, places or things are ranked by their totals, operation is "sum" and \
+group_by is their column. Which place is meant needs no field."""
+_PLACE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
+    (
+        "What was the amount of the second largest order from Spain?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "max",
+            "column": "Amount",
+            "filters": [{"column": "Country", "test": "equals", "value": "Spain"}],
+            "group_by": None,
+        },
+    ),
+    (
+        "Which customer bought the third most?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "sum",
+            "column": "Amount",
+            "filters": [],
+            "group_by": "Customer",
+        },
+    ),
+)
+_SHARE_RULE = """\
+A percentage or a share of the rows, or of a total, is a calculation too: "count" for a \
+share of the rows, "sum" of a column for a share of its total. filters describes the part \
+whose share is asked for, with every condition the question states. For the share of each \
+of several, group_by is their column. A percentage that a rule sets is no calculation."""
+_SHARE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
+    (
+        "What percentage of the orders from Spain were for valves?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "count",
+            "column": None,
+            "filters": [
+                {"column": "Country", "test": "equals", "value": "Spain"},
+                {"column": "Item", "test": "equals", "value": "Valve"},
+            ],
+            "group_by": None,
+        },
+    ),
+    (
+        "What share of the total amount came from Acme?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "sum",
+            "column": "Amount",
+            "filters": [{"column": "Customer", "test": "equals", "value": "Acme"}],
+            "group_by": None,
+        },
+    ),
+    ("What percentage is added to an invoice that is paid late?", {"calculate": False}),
+)
+_DIFFERENCE_RULE = """\
+How far two results are apart is a calculation too. Between two values of one column \
+(two countries, two months): group_by is that column and one more field, "difference", is \
+the two values, as the column's examples write them; filters doesn't name them. With a \
+column of dates, "group_by_period" is "month", "quarter" or "year" and the two values are \
+like "2025-03", "2025-Q1" or "2025". Between the highest and the lowest value of a column: \
+operation is "range" and there is no "difference". Two rules, fees or definitions are no \
+calculation."""
+_DIFFERENCE_EXAMPLES: tuple[tuple[str, dict[str, Any]], ...] = (
+    (
+        "How much more did customers in Spain order than those in France?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "sum",
+            "column": "Amount",
+            "filters": [],
+            "group_by": "Country",
+            "difference": ["Spain", "France"],
+        },
+    ),
+    (
+        "What is the difference in the number of orders between March and April 2025?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "count",
+            "column": None,
+            "filters": [],
+            "group_by": "Shipped",
+            "group_by_period": "month",
+            "difference": ["2025-03", "2025-04"],
+        },
+    ),
+    (
+        "What is the difference between the largest and the smallest amount?",
+        {
+            "calculate": True,
+            "sheet": "Orders",
+            "operation": "range",
+            "column": "Amount",
+            "filters": [],
+            "group_by": None,
+        },
+    ),
+    ("What is the difference between a pump and a valve?", {"calculate": False}),
+)
+
 # The latest or the earliest date of a column. "How long does the course last?" is a length
 # of time, and "the last page" no date.
 _WHICH_DATE_RE = re.compile(
@@ -374,6 +494,9 @@ def plan_calculation(
     by_period = _PERIOD_RE.search(question) is not None
     by_date = _asks_which_date(question)
     different = _DIFFERENT_RE.search(question) is not None
+    differing = asks_for_difference(question)
+    placed = asked_place(question) is not None
+    share = asks_for_share(question)
     rules = [SYSTEM_PROMPT]
     if _MEDIAN_RE.search(question):
         rules.append(_MEDIAN_RULE)
@@ -383,6 +506,12 @@ def plan_calculation(
         rules.append(_WHICH_DATE_RULE)
     if different:
         rules.append(_DIFFERENT_RULE)
+    if placed:
+        rules.append(_PLACE_RULE)
+    if share:
+        rules.append(_SHARE_RULE)
+    if differing:
+        rules.append(_DIFFERENCE_RULE)
     messages: list[ChatMessage] = [{"role": "system", "content": "\n".join(rules)}]
     for name, shown, examples in (
         (
@@ -391,7 +520,10 @@ def plan_calculation(
             _EXAMPLES
             + _PERIOD_EXAMPLES * by_period
             + _WHICH_DATE_EXAMPLES * by_date
-            + _DIFFERENT_EXAMPLES * different,
+            + _DIFFERENT_EXAMPLES * different
+            + _PLACE_EXAMPLES * placed
+            + _SHARE_EXAMPLES * share
+            + _DIFFERENCE_EXAMPLES * differing,
         ),
         ("depot-vans.xlsx", _LIST_SHEETS, _LIST_EXAMPLES),
     ):
@@ -414,6 +546,15 @@ def plan_calculation(
     if query is None or (query.operation == "median" and not _MEDIAN_RE.search(question)):
         return None
     sheet = _sheet_of(query, sheets)
+    if differing:
+        return as_difference(query, question, sheet)
+    planned = _planned(query, question, sheet)
+    return None if planned is None else as_asked(planned, question, sheet)
+
+
+def _planned(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery | None:
+    """``query`` with what the question says about its groups, months and years."""
+
     counted = _of_different(query, question, sheet)
     if counted is None:
         return None
@@ -425,7 +566,7 @@ def plan_calculation(
     if query.group_by_period is not None:
         query = replace(query, group_by_period=_asked_period(question) or query.group_by_period)
     period = query.group_by_period or _asked_period(question)
-    samples = _samples(sheet, query.group_by)
+    samples = samples_of(sheet, query.group_by)
     if period is not None and samples and _written_as(period, samples):
         # The column holds the months already: nothing to put together.
         query = _over_every_group(replace(query, group_by_period=None), question)
@@ -438,15 +579,6 @@ def _sheet_of(query: TableQuery, sheets: Sequence[SheetColumns]) -> SheetColumns
         return sheets[0] if len(sheets) == 1 else None
     named = [each for each in sheets if each.sheet.casefold() == query.sheet.casefold()]
     return named[0] if len(named) == 1 else None
-
-
-def _samples(sheet: SheetColumns | None, column: str | None) -> tuple[str, ...]:
-    """What a column of ``sheet`` holds, without the labels of its total rows."""
-
-    if sheet is None or column is None:
-        return ()
-    held = [cells for name, cells in sheet.columns if name.casefold() == column.casefold()]
-    return tuple(cell for cell in held[0] if not sums_up(cell)) if len(held) == 1 else ()
 
 
 # "January", "Feb 2025", "2025-03", "03/2025"; "Q1", "2025-Q1", "Quarter 1"; "2025", "FY24/25".
@@ -482,7 +614,7 @@ def _period_columns(sheet: SheetColumns, period: Period) -> list[tuple[str, Peri
 
     found: list[tuple[str, Period | None]] = []
     for name, _ in sheet.columns:
-        samples = _samples(sheet, name)
+        samples = samples_of(sheet, name)
         if _written_as(period, samples):
             found.append((name, None))
         elif samples and all(looks_like_a_date(cell) for cell in samples):
@@ -540,7 +672,7 @@ def _of_totals(query: TableQuery, question: str, sheet: SheetColumns | None) -> 
         _MOST_RE.search(question) is None
         or _OF_ONE_ROW_RE.search(question) is not None
         or _MEASURE_RE.search(query.column or "") is not None
-        or any("%" in cell or looks_like_a_date(cell) for cell in _samples(sheet, query.column))
+        or any("%" in cell or looks_like_a_date(cell) for cell in samples_of(sheet, query.column))
     ):
         return query
     if query.group_by is not None:
@@ -562,7 +694,7 @@ def _asked_group(query: TableQuery, question: str, sheet: SheetColumns | None) -
             named = [
                 name
                 for name, _ in sheet.columns
-                if _singular(name) == _singular(asked) and name != query.column
+                if singular(name) == singular(asked) and name != query.column
             ]
             if len(named) == 1 and named[0] in sheet.repeated:
                 return replace(query, group_by=named[0])
@@ -589,10 +721,10 @@ def _of_different(
         return None if query.operation == "count_distinct" else query
     first, *after = (found["en"] or found["de"] or found["ro"]).split()
     # "Loyal customers", but not "customers order".
-    asked = [first, *(word for word in after if _singular(word) != word.casefold())]
+    asked = [first, *(word for word in after if singular(word) != word.casefold())]
     names = [name for name, _ in sheet.columns] if sheet is not None else []
     for said in (" ".join([first, *after]), *asked):
-        named = [name for name in names if _singulars(name) & _singulars(said)]
+        named = [name for name in names if singulars(name) & singulars(said)]
         if len(named) == 1:
             query = replace(query, operation="count_distinct", column=named[0])
             break
@@ -600,23 +732,13 @@ def _of_different(
         # "Sales reps" in a column "Rep": the model's own choice, if the two share a word.
         column = query.column if query.operation == "count_distinct" else None
         if column is None or not any(
-            _singulars(part) & _singulars(word)
+            singulars(part) & singulars(word)
             for part in re.findall(r"[^\W_]+", column)
             for word in asked
         ):
             return None
     # "How many customers", for each customer, is one each.
     return replace(query, group_by=None) if query.group_by == query.column else query
-
-
-def _singulars(name: str) -> set[str]:
-    """ "Country" as "countries" may stand for it, beside what ``_singular`` makes of it."""
-
-    return {_singular(name), re.sub(r"ies$", "y", " ".join(name.casefold().split()))}
-
-
-def _singular(name: str) -> str:
-    return re.sub(r"(?<=[^s])s$", "", " ".join(name.casefold().split()))
 
 
 def _by_the_asked_period(
@@ -829,6 +951,12 @@ def query_from_reply(raw: str) -> TableQuery | None:
     column = _name(data.get("column"))
     if column is None and operation != "count":
         return None
+    compared = data.get("difference") or None
+    if compared is not None:
+        named = [_name(each) for each in compared] if isinstance(compared, list) else []
+        if len(named) != 2 or None in named:
+            return None
+        compared = (named[0], named[1])
     return TableQuery(
         operation=operation,
         column=column,
@@ -836,6 +964,7 @@ def query_from_reply(raw: str) -> TableQuery | None:
         filters=tuple(each for each in read if each is not None),
         group_by=_name(data.get("group_by")),
         group_by_period=cast("Period | None", period),
+        difference=cast("tuple[str, str] | None", compared),
     )
 
 

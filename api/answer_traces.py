@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
+from dataclasses import replace
 from typing import Any
 
 from api.answer_run import (
@@ -100,6 +101,7 @@ class TraceRecording:
                 effective_settings.insufficient_context_second_hop
             ),
             spreadsheet_calculations=bool(effective_settings.spreadsheet_calculations),
+            register_answers=bool(effective_settings.register_answers),
             rerank_max_passage_chars=int(effective_settings.rerank_max_passage_chars),
             rerank_passage_window=effective_settings.rerank_passage_window,
         )
@@ -292,36 +294,37 @@ class TraceRecording:
 
         if self._trace_store is None or run.trace_id is None:
             return
-        self._trace_store.add(
-            self._error_trace(
-                trace_id=run.trace_id,
-                narrow=run.narrow,
-                question=run.question,
-                mode=run.mode,
-                effective_settings=run.settings,
-                filenames=run.filenames,
-                tags=run.tags,
-                error=error,
-                answer="".join(run.parts).strip() or None,
-                # Only with an answer begun and not finished: what a Continue of it is
-                # written from. One the model finished, then a later step failed (the
-                # citation retry, the client leaving), has nothing to continue.
-                prompt_messages=(
-                    run.prompt_messages if run.parts and not run.answer_complete else None
-                ),
-                condensed_question=run.condensed_question,
-                condense_note=run.condense_note,
-                history_message_count=len(run.history),
-                phase=run.phase,
-                fitted=run.fitted,
-                # Begun with the run's settings (``begin_usage`` comes first).
-                usage=(
-                    usage_totals()
-                    if run.settings is not None and run.thread == threading.get_ident()
-                    else None
-                ),
-            )
+        trace = self._error_trace(
+            trace_id=run.trace_id,
+            narrow=run.narrow,
+            question=run.question,
+            mode=run.mode,
+            effective_settings=run.settings,
+            filenames=run.filenames,
+            tags=run.tags,
+            error=error,
+            answer="".join(run.parts).strip() or None,
+            # Only with an answer begun and not finished: what a Continue of it is
+            # written from. One the model finished, then a later step failed (the
+            # citation retry, the client leaving), has nothing to continue.
+            prompt_messages=(
+                run.prompt_messages if run.parts and not run.answer_complete else None
+            ),
+            condensed_question=run.condensed_question,
+            condense_note=run.condense_note,
+            history_message_count=len(run.history),
+            phase=run.phase,
+            fitted=run.fitted,
+            # Begun with the run's settings (``begin_usage`` comes first).
+            usage=(
+                usage_totals()
+                if run.settings is not None and run.thread == threading.get_ident()
+                else None
+            ),
         )
+        if (said := run.register_use) is not None:
+            trace = replace(trace, register_use=said.as_dict())
+        self._trace_store.add(trace)
 
     def _store_finished_trace(
         self, run: AnswerRun, settings: AppSettings, phase: RetrievalPhase, **fields: Any
@@ -330,19 +333,20 @@ class TraceRecording:
 
         if self._trace_store is None or run.trace_id is None:
             return
-        self._trace_store.add(
-            self._finished_trace(
-                trace_id=run.trace_id,
-                narrow=run.narrow,
-                question=run.question,
-                mode=run.mode,
-                effective_settings=settings,
-                filenames=run.filenames,
-                tags=run.tags,
-                phase=phase,
-                condensed_question=run.condensed_question,
-                condense_note=run.condense_note,
-                history_message_count=len(run.history),
-                **fields,
-            )
+        trace = self._finished_trace(
+            trace_id=run.trace_id,
+            narrow=run.narrow,
+            question=run.question,
+            mode=run.mode,
+            effective_settings=settings,
+            filenames=run.filenames,
+            tags=run.tags,
+            phase=phase,
+            condensed_question=run.condensed_question,
+            condense_note=run.condense_note,
+            history_message_count=len(run.history),
+            **fields,
         )
+        if (said := run.register_use) is not None:
+            trace = replace(trace, register_use=said.as_dict())
+        self._trace_store.add(trace)

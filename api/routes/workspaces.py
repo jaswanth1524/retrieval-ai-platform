@@ -431,8 +431,9 @@ def delete_workspace(
     if name in watched_workspaces(settings):
         raise HTTPException(
             status_code=409,
-            detail=f"Workspace '{name}' is WATCH_WORKSPACE, where the watched folder "
-            "is indexed; change that setting before deleting it.",
+            detail=f"Workspace '{name}' is where a watched folder, bucket or mailbox is "
+            "indexed; change that setting (WATCH_WORKSPACE, WATCH_DIRS, S3_WORKSPACE or "
+            "IMAP_WORKSPACE) before deleting it.",
         )
     target = settings_for(settings, name)
     if (

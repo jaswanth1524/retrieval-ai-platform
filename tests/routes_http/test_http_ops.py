@@ -592,8 +592,8 @@ def test_export_zips_the_manifest_originals_and_feedback(
     import zipfile
 
     with raw_storage_client(tmp_path, monkeypatch) as client:
-        assert upload_and_wait(client, "guide.txt", b"Intro\nalpha beta")["state"] == "done"
-        assert client.patch("/documents/guide.txt/tags", json={"tags": ["kb"]}).status_code == 200
+        assert upload_and_wait(client, "guide.rst", b"Intro\nalpha beta")["state"] == "done"
+        assert client.patch("/documents/guide.rst/tags", json={"tags": ["kb"]}).status_code == 200
 
         response = client.get("/export")
 
@@ -604,12 +604,12 @@ def test_export_zips_the_manifest_originals_and_feedback(
     manifest = json.loads(archive.read("manifest.json"))
     assert manifest["embedding_model_tag"] == "test-embedding:v1"
     [document] = manifest["documents"]
-    assert document["filename"] == "guide.txt"
+    assert document["filename"] == "guide.rst"
     assert document["tags"] == ["kb"]
-    assert document["original"] == "originals/guide.txt"
+    assert document["original"] == "originals/guide.rst"
     # Which chunking produced each document, next to the current one.
     assert document["chunking_fingerprints"] == [manifest["chunking_fingerprint"]]
-    assert archive.read("originals/guide.txt") == b"Intro\nalpha beta"
+    assert archive.read("originals/guide.rst") == b"Intro\nalpha beta"
     assert "feedback.jsonl" not in archive.namelist()  # feedback is off here
 
 

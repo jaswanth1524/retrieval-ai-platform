@@ -189,13 +189,34 @@ def _calculation_note(chunks: Sequence[RerankedChunk]) -> str:
     )
 
 
+def _register_note(chunks: Sequence[RerankedChunk]) -> str:
+    """The register's rows that fit, said again at the end as a calculation is."""
+
+    rows: dict[str, tuple[str, str]] = {}
+    for number, chunk in enumerate(chunks, start=1):
+        if (row := chunk.register_row) is not None:
+            line = f"- {one_line(chunk.filename)}: {row.values}"
+            rows.setdefault(chunk.filename, (line, f"{one_line(row.name)} [{number}]"))
+    if not rows:
+        return ""
+    listed = _escape_source_headers("\n".join(line for line, _ in rows.values()))
+    names = _escape_source_headers("; ".join(name for _, name in rows.values()))
+    return (
+        "\n\nLooked up for this question in a table of all the documents. The conditions were "
+        "worked out exactly, so don't check them again. What fits, "
+        f"{len(rows)} in all: {names}.\nTheir values:\n{listed}\n"
+        "When the question asks which or how many, answer with all of these and no others, "
+        "citing each as here."
+    )
+
+
 def _named_rows_note(query: str, chunks: Sequence[RerankedChunk]) -> str:
     """The table rows the question names, said again at the end. Asked for one row's
     value among six passages of rows, llama3.1:8b answered that the documents don't say
     for 24 of 24 questions; with this, it answers. Not beside a calculation, which is
-    over more rows."""
+    over more rows, or a register's rows."""
 
-    if any(chunk.calculation is not None for chunk in chunks):
+    if any(chunk.calculation is not None or chunk.register_row is not None for chunk in chunks):
         return ""
     rows = named_rows(query, chunks)
     if not rows:
@@ -282,6 +303,7 @@ def build_grounded_messages(
                 + (f"\n{PARAPHRASE_INSTRUCTION}" if paraphrases else "")
                 + (f"\n{WEAK_MATCH_INSTRUCTION}" if weak_matches else "")
                 + _calculation_note(context_chunks)
+                + _register_note(context_chunks)
                 + _named_rows_note(query, context_chunks)
             ),
         }

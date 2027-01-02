@@ -202,6 +202,8 @@ class ImportResponse(BaseModel):
     # none here.
     settings_restored: bool = False
     glossary_restored: int = 0
+    # Registers put back with their rows; one that is here already is left as it is.
+    registers_restored: int = 0
     # background=true: the restore's id (GET /documents/imports/{id}); the lists above
     # are empty, and the documents are queued as room frees.
     import_id: str | None = None
@@ -227,6 +229,9 @@ class WatchScanRequest(BaseModel):
     # Only the folder that indexes into this workspace ("default" for the default one);
     # needed with ``allow_deletions`` when several folders hold deletions.
     workspace: str | None = None
+    # With ``allow_deletions``: only these of the held documents (null: every one), so
+    # one held since they were listed to someone is not deleted unseen.
+    names: list[str] | None = None
 
 
 class WatchFolderStatusResponse(BaseModel):

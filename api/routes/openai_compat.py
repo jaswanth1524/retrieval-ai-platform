@@ -91,7 +91,11 @@ async def create_chat_completion(
             stream_question, question, pipeline, slots, settings, spanner, chunks
         )
     answered = await answer_question(question, http_request, pipeline, slots, settings, spanner)
-    listed = sources_text([source.model_dump() for source in answered.sources])
+    said = answered.register_use
+    listed = sources_text(
+        [source.model_dump() for source in answered.sources],
+        None if said is None else said.model_dump(),
+    )
     return ChatCompletionResponse(
         id=completion_id(),
         created=int(time.time()),

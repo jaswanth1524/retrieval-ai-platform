@@ -31,6 +31,7 @@ import type {
   QueryLogResponse,
   QueryRecheckResponse,
   ReadinessResponse,
+  LostIndexesResponse,
   RebuildResponse,
   ScoreReportResponse,
   TraceDetailResponse,
@@ -40,6 +41,7 @@ import type {
   TraceRerunResponse,
   TraceWhatIfRequest,
   TraceWhatIfResponse,
+  WatchScanRequest,
   WatchStatusResponse,
 } from './types';
 
@@ -126,9 +128,14 @@ export const adminApi = {
   watchStatus: (signal?: AbortSignal) =>
     request<WatchStatusResponse>('/watch', { signal, workspace: '' }),
 
-  // Runs the watcher's next pass now (full key).
-  watchScan: () =>
-    request<WatchStatusResponse>('/watch/scan', { method: 'POST', workspace: '' }),
+  // Runs the watchers' next pass now (full key); with ``allow_deletions`` that pass
+  // deletes the held documents named.
+  watchScan: (body?: WatchScanRequest) =>
+    request<WatchStatusResponse>('/watch/scan', {
+      method: 'POST',
+      ...(body && { headers: { 'Content-Type': 'application/json' }, body: toJson(body) }),
+      workspace: '',
+    }),
 
   // Trace detail is fetched lazily — only when a debug drawer is actually opened —
   // since the full prompt + candidate list can be tens of KB per question and most
@@ -289,8 +296,22 @@ export const adminApi = {
   },
 
   // Every stored original with no document indexed again, in the background.
-  rebuild: () =>
-    request<RebuildResponse>('/admin/rebuild', { method: 'POST', timeoutMs: LONG_RUNNING_TIMEOUT_MS }),
+  rebuild: (workspace?: string) =>
+    request<RebuildResponse>('/admin/rebuild', {
+      method: 'POST',
+      // Named in the body: a workspace whose collection is gone can't be named by the
+      // header, nor can any request of this tab's while that one is chosen.
+      ...(workspace === undefined ? {} : {
+            headers: { 'Content-Type': 'application/json' },
+            body: toJson({ workspace }),
+            workspace: '',
+          }),
+      timeoutMs: LONG_RUNNING_TIMEOUT_MS,
+    }),
+
+  // Workspaces whose index is empty while their originals are kept (full key).
+  lostIndexes: (signal?: AbortSignal) =>
+    request<LostIndexesResponse>('/admin/lost-indexes', { signal, workspace: '' }),
 
   // One notification through NOTIFY_URL now (404 when notifications are off).
   notifyTest: () =>

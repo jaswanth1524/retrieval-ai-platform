@@ -209,6 +209,23 @@ def test_permission_lasts_one_pass_and_covers_only_what_was_shown(tmp_path: Path
     assert len(folder.status().held_deletions) == 16
 
 
+def test_a_yes_for_some_names_deletes_only_those(tmp_path: Path) -> None:
+    """One held since the names were shown was deleted with them, unseen."""
+
+    for number in range(30):
+        write(tmp_path / f"{number:02}.txt", str(number))
+    folder = _settled(tmp_path, Recorder())
+    for number in range(16):
+        (tmp_path / f"{number:02}.txt").unlink()
+    folder.scan_once()
+    assert len(folder.status().held_deletions) == 16
+    folder.scan_now(allow_deletions=True, names=["00.txt", "01.txt", "29.txt", "nope.txt"])
+    assert folder.scan_once()["deleted"] == ["00.txt", "01.txt"]
+    assert len(folder.status().held_deletions) == 14
+    folder.scan_now(allow_deletions=True, names=[])
+    assert folder.scan_once()["deleted"] == []
+
+
 def test_an_emptied_folder_is_deleted_once_allowed(tmp_path: Path) -> None:
     write(tmp_path / "a.txt", "A")
     recorder = Recorder()
@@ -303,8 +320,9 @@ class _Folder:
         name = f"/srv/{self.workspace or 'inbox'}"
         return WatchStatus(name, 1.0, 1, [], [], [], [], self.held, reason)
 
-    def scan_now(self, *, allow_deletions: bool = False) -> None:
+    def scan_now(self, *, allow_deletions: bool = False, names: list[str] | None = None) -> None:
         self.asked.append(allow_deletions)
+        self.names = names
 
 
 def test_the_route_allows_the_deletions_of_one_folder() -> None:
@@ -324,6 +342,9 @@ def test_the_route_allows_the_deletions_of_one_folder() -> None:
         assert inbox.asked == legal.asked == [False, False]
         assert scan(json={"allow_deletions": True, "workspace": "legal"}) == 202
         assert inbox.asked == [False, False] and legal.asked == [False, False, True]
+        assert legal.names is None
+        named = {"allow_deletions": True, "workspace": "legal", "names": ["b.txt"]}
+        assert scan(json=named) == 202 and legal.names == ["b.txt"]
         assert scan(json={"allow_deletions": True, "workspace": "nope"}) == 404
         inbox.held = []
         assert scan(json={"allow_deletions": True}) == 202

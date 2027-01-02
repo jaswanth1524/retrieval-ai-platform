@@ -66,6 +66,26 @@ CALCULATION_NOTE = (
 
 
 @dataclass(frozen=True)
+class RegisterRowText:
+    """A register's row that fits the question (REGISTER_ANSWERS), on the passage its
+    values were read from."""
+
+    # Its values, then how many rows fit and what: "3 contracts end in 2026" stands in no
+    # passage.
+    values: str
+    fits: str
+    # What the prompt shows of a passage that only the register brought: the words its
+    # values were read from. None for one the search found too, shown as any other.
+    excerpt: str | None = None
+    # What the register calls the document: its first field's value, or the file's name.
+    name: str = ""
+
+    @property
+    def text(self) -> str:
+        return f"{self.values}. {self.fits}"
+
+
+@dataclass(frozen=True)
 class RerankedChunk:
     """A retrieval candidate after cross-encoder reranking.
 
@@ -100,6 +120,13 @@ class RerankedChunk:
     # A figure worked out over its whole sheet for this question
     # (SPREADSHEET_CALCULATIONS): the prompt says it above the passage.
     calculation: Calculation | None = None
+    register_row: RegisterRowText | None = None
+
+    @property
+    def searched(self) -> bool:
+        """Found by the search, and so scored; not brought by a register alone."""
+
+        return self.register_row is None or self.register_row.excerpt is None
 
     @property
     def prompt_text(self) -> str:
@@ -107,9 +134,20 @@ class RerankedChunk:
         an answer's figures are checked against."""
 
         text = self.expanded_text if self.expanded_text is not None else self.text
+        if self.register_row is not None:
+            shown = text if self.register_row.excerpt is None else self.register_row.excerpt
+            text = f"{self.register_row.text}\n{shown}"
         if self.calculation is None:
             return text
         return f"{self.calculation.text} {CALCULATION_NOTE}\n{text}"
+
+
+def within_limit(chunks: Sequence[RerankedChunk], limit: int) -> list[RerankedChunk]:
+    """What of an answer's passages MAX_CONTEXT_CHUNKS admits: a register's rows come
+    first and on top of it, under their own limit."""
+
+    rows = sum(not chunk.searched for chunk in chunks)
+    return list(chunks[: limit + rows])
 
 
 _custom_model_lock = threading.Lock()

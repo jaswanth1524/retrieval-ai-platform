@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, Field
 
-from api.calculation import MAX_FILTERS, FilterTest, Operation, Period
-from api.schemas.limits import CALCULATION_NAME_MAX_CHARS
+from api.calculation import MAX_FILTERS, PLACES_MAX, FilterTest, Operation, Period
+from api.schemas.limits import CALCULATION_NAME_MAX_CHARS, REGISTER_ROW_MAX_CHARS
 
 
 class CitationSpanResponse(BaseModel):
@@ -42,6 +44,25 @@ class CalculationQuery(BaseModel):
     # With `group_by` naming a column of dates: one result for each month ("2026-03"),
     # quarter ("2026-Q1") or year.
     group_by_period: Period | None = None
+    # Only the rows with the `top` largest values (or the `bottom` smallest): "max" (with
+    # `bottom`, "min") lists them, "sum" and "average" take them together. With `group_by`,
+    # the groups with the largest or smallest results. `nth`: the last of them alone, so
+    # `top` 3 is the third largest.
+    top: int | None = Field(default=None, ge=1, le=PLACES_MAX)
+    bottom: int | None = Field(default=None, ge=1, le=PLACES_MAX)
+    nth: bool = False
+    # For "sum" and "count": the percentage that the rows passing `filters` are of those
+    # passing these, which are some of `filters`. [] is all rows.
+    share_of: list[CalculationFilter] | None = Field(default=None, max_length=MAX_FILTERS)
+    # Two values of `group_by` (with `group_by_period`, "2026-03", "2026-Q1" or "2026"): how
+    # far their results are apart.
+    difference: (
+        tuple[
+            Annotated[str, Field(min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)],
+            Annotated[str, Field(min_length=1, max_length=CALCULATION_NAME_MAX_CHARS)],
+        ]
+        | None
+    ) = None
 
 
 class CalculationGroupResponse(BaseModel):
@@ -49,6 +70,8 @@ class CalculationGroupResponse(BaseModel):
     # null: no row of the group has a number in the column.
     value: str | None
     rows_used: int
+    # With `share_of`: the amount `value` is the percentage for.
+    amount: str | None = None
 
 
 class CalculationResponse(BaseModel):
@@ -69,10 +92,14 @@ class CalculationResponse(BaseModel):
     rows: str
     # With `group_by`: one result per value (or per month, quarter or year), the largest first.
     groups: list[CalculationGroupResponse] = []
-    # "min" and "max": the first rows holding the value.
+    # "min" and "max": the first rows holding the value; with `top` or `bottom`, the rows taken.
     held_by: list[str] = []
+    # With `top` or `bottom`: how many more rows (or groups) share the last one's value.
+    tied: int = 0
     # What reading the file left out (hidden rows).
     notes: list[str] = []
+    # The result in words, as an answer's source says it.
+    text: str = ""
 
 
 class CitedCalculation(BaseModel):
@@ -109,6 +136,32 @@ class CitationResponse(BaseModel):
     workspace: str | None = None
     # The figure was worked out over the passage's whole sheet, not read in it.
     calculation: CitedCalculation | None = None
+    # Its row of a register (REGISTER_ANSWERS): the values, and how many rows fit.
+    register_row: str | None = Field(default=None, max_length=REGISTER_ROW_MAX_CHARS)
+
+
+class RegisterUseResponse(BaseModel):
+    """What a register said on a question (REGISTER_ANSWERS), written by the server and
+    not by the model; ``text`` says it in words."""
+
+    register_id: str
+    name: str
+    # The question's conditions, as they were applied.
+    filters: list[str]
+    # Its documents within the question's scope, and how many fit.
+    documents: int
+    matched: int
+    # The first of those, by name.
+    fitting: list[str] = []
+    # Of those, the ones the answer's prompt had no room for.
+    left_out: int = 0
+    # No value, or one that can't be compared; the first of them by name.
+    uncompared: int = 0
+    uncompared_documents: list[str] = []
+    # Changed since they were read, and not read yet.
+    changed: int = 0
+    unread: int = 0
+    text: str
 
 
 class AnswerCheckResponse(BaseModel):

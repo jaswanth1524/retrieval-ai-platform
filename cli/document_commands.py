@@ -1201,27 +1201,69 @@ def calculation_filters(conditions: Sequence[str]) -> list[dict[str, str]]:
     return filters
 
 
+def calculation_request(
+    operation: str,
+    column: str | None,
+    *,
+    where: Sequence[str] = (),
+    by: str | None = None,
+    per: str | None = None,
+    sheet: str | None = None,
+    top: int | None = None,
+    bottom: int | None = None,
+    nth: bool = False,
+    share: bool = False,
+    of: Sequence[str] = (),
+    difference: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """The body of a calculation; ValueError says what doesn't go together."""
+
+    if column is None and operation != "count":
+        raise ValueError(f"name the column to take the {operation} of")
+    if per is not None and by is None:
+        raise ValueError(f"--per {per} needs --by and a column of dates")
+    if nth and top is None and bottom is None:
+        raise ValueError("--nth needs --top or --bottom, which say which place")
+    if difference and by is None:
+        raise ValueError("--difference needs --by, the column the two values are in")
+    whole = calculation_filters(of)
+    request = {
+        "operation": operation,
+        "column": column,
+        "sheet": sheet,
+        "filters": [*whole, *calculation_filters(where)],
+        "group_by": by,
+        "group_by_period": per,
+        "top": top,
+        "bottom": bottom,
+        # Left out when unused: a server from before these fields takes the rest.
+        "nth": nth or None,
+        "share_of": whole if share or whole else None,
+        "difference": list(difference) if difference else None,
+    }
+    return {name: value for name, value in request.items() if value is not None}
+
+
 def cmd_calculate(client: DocragClient, args: argparse.Namespace, out: TextIO) -> int:
     try:
-        filters = calculation_filters(args.where or [])
+        query = calculation_request(
+            args.operation,
+            args.column,
+            where=args.where or [],
+            by=args.by,
+            per=args.per,
+            sheet=args.sheet,
+            top=args.top,
+            bottom=args.bottom,
+            nth=args.nth,
+            share=args.share,
+            of=args.of or [],
+            difference=args.difference,
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.column is None and args.operation != "count":
-        print(f"error: name the column to take the {args.operation} of", file=sys.stderr)
-        return 2
-    if args.per is not None and args.by is None:
-        print(f"error: --per {args.per} needs --by and a column of dates", file=sys.stderr)
-        return 2
-    query = {
-        "operation": args.operation,
-        "column": args.column,
-        "sheet": args.sheet,
-        "filters": filters,
-        "group_by": args.by,
-        "group_by_period": args.per,
-    }
-    result = client.calculate(args.filename, {k: v for k, v in query.items() if v is not None})
+    result = client.calculate(args.filename, query)
     if args.json:
         print(json.dumps(result), file=out)
         return 0
@@ -1234,12 +1276,28 @@ def calculation_lines(result: dict[str, Any], per: str | None = None) -> list[st
     """A calculation's answer as lines: each group, the figure, the rows it came from."""
 
     groups = result.get("groups", [])
-    if per is not None:
+    query = result.get("query") or {}
+    compared = query.get("difference") is not None
+    placed = query.get("top") is not None or query.get("bottom") is not None
+    if per is not None and not placed and not compared:
         # "2026-03", "2026-Q1": in the order of time, not the largest first.
         groups = sorted(groups, key=lambda group: str(group.get("group")).replace("(", "~"))
-    lines = [f"{group.get('group')}: {group.get('value') or 'no numbers'}" for group in groups]
+    lines = [
+        f"{group.get('group')}: {group.get('value') or 'no numbers'}"
+        + (f" ({group['amount']})" if group.get("amount") else "")
+        for group in groups
+    ]
     value = result.get("value") or "no numbers"
-    lines.append(f"All together: {value}" if result.get("groups") else value)
+    if compared:
+        lines.append(f"Difference: {value}")
+    elif placed and groups:
+        # One group says its own figure, and averages don't add up.
+        if len(groups) > 1 and query.get("operation") in ("sum", "count"):
+            lines.append(f"Together: {value}")
+    else:
+        lines.append(f"All together: {value}" if groups else value)
+    if result.get("tied"):
+        lines.append(f"{result['tied']} more with the same value as the last")
     used, skipped = result.get("rows_used", 0), result.get("rows_skipped", 0)
     said = f"from {used} row(s)"
     if result.get("rows"):

@@ -11,6 +11,7 @@ from api.schemas.answers import (
     CitationResponse,
     CitationSpanResponse,
     CitedCalculation,
+    RegisterUseResponse,
 )
 from api.schemas.backups import (
     BackupCheckResponse,
@@ -23,6 +24,8 @@ from api.schemas.backups import (
     ConsistencyRepairResponse,
     ConsistencyResponse,
     DrillDocumentResponse,
+    LostIndexesResponse,
+    LostIndexResponse,
     MigrateExportStartedResponse,
     MigrateImportResponse,
     RebuildRequest,
@@ -294,6 +297,7 @@ __all__ = [
     "ChatSaveRequest",
     "ChatStreamOptions",
     "CitationResponse",
+    "RegisterUseResponse",
     "CitationSpanResponse",
     "CitedCalculation",
     "ConsistencyRepairRequest",
@@ -381,6 +385,8 @@ __all__ = [
     "REQUEST_TEMPERATURE_MIN",
     "REQUEST_TRACE_ID_MAX_CHARS",
     "ReadinessResponse",
+    "LostIndexResponse",
+    "LostIndexesResponse",
     "RebuildRequest",
     "RebuildResponse",
     "RecheckRequest",

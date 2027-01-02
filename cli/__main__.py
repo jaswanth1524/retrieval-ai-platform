@@ -893,12 +893,13 @@ def build_parser() -> argparse.ArgumentParser:
     outline.add_argument("filename")
     calculate = command(
         "calculate",
-        "A figure over every row of a spreadsheet: sum, average, median, min, max, "
-        "count, or count_distinct (how many different values).",
+        "A figure over every row of a spreadsheet: sum, average, median, min, max, count, "
+        "count_distinct (how many different values), or range (highest less lowest).",
     )
     calculate.add_argument("filename")
     calculate.add_argument(
-        "operation", choices=("sum", "average", "median", "min", "max", "count", "count_distinct")
+        "operation",
+        choices=("sum", "average", "median", "min", "max", "count", "count_distinct", "range"),
     )
     calculate.add_argument("column", nargs="?", help="The column (count works without one).")
     calculate.add_argument(
@@ -913,6 +914,39 @@ def build_parser() -> argparse.ArgumentParser:
         "--per",
         choices=("month", "quarter", "year"),
         help="With --by a column of dates: one result per month, quarter or year.",
+    )
+    ends = calculate.add_mutually_exclusive_group()
+    ends.add_argument(
+        "--top",
+        type=int,
+        metavar="N",
+        help="Only the N largest: max lists them, sum and average take them together. With "
+        "--by, the N groups with the largest results.",
+    )
+    ends.add_argument(
+        "--bottom", type=int, metavar="N", help="The same for the N smallest (with min)."
+    )
+    calculate.add_argument(
+        "--nth", action="store_true", help="With --top 3: the third largest alone."
+    )
+    calculate.add_argument(
+        "--share",
+        action="store_true",
+        help="What percentage the rows of --where are of all rows (count) or of the column's "
+        "total (sum). With --by, each group's share.",
+    )
+    calculate.add_argument(
+        "--of",
+        action="append",
+        metavar="TEST",
+        help='A condition on the whole of a share too: --where "Status=Open" --of '
+        '"Region=West" is how much of the West is open. Written like --where.',
+    )
+    calculate.add_argument(
+        "--difference",
+        nargs=2,
+        metavar=("ONE", "OTHER"),
+        help="With --by: how far the results of these two values are apart.",
     )
     calculate.add_argument("--sheet", help="The sheet, when the file has several.")
     cont = command("continue", "The rest of an answer cut off at the output limit.")

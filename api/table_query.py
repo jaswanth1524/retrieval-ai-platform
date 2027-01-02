@@ -21,14 +21,15 @@ import re
 import statistics
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from pathlib import PurePosixPath
 from typing import Any
 
 from api.calculation import (
     MAX_FILTERS,
+    PLACES_MAX,
     Calculation,
     Operation,
     Period,
@@ -71,6 +72,7 @@ _OPERATION_WORDS: dict[str, str] = {
     "max": "highest value",
     "count": "number of rows",
     "count_distinct": "number of different values",
+    "range": "difference between the highest and the lowest value",
 }
 # What takes any cell, not only numbers and dates.
 _COUNTS = frozenset({"count", "count_distinct"})
@@ -90,6 +92,8 @@ class GroupResult:
     # None: no row of the group has a number there.
     value: str | None
     rows_used: int
+    # With a share: what ``value`` is the percentage of.
+    amount: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +122,15 @@ class TableResult:
     unclear: tuple[str, ...] = ()
     # What the reader left out (hidden rows), as an upload's result says it.
     notes: tuple[str, ...] = ()
+    # The one figure before it was written, and what of it the words need: the values a list
+    # is made of, or the two amounts of a share.
+    figure: Decimal | None = None
+    group_figures: Mapping[str, Decimal] = field(default_factory=dict)
+    unit: str = ""
+    parts: tuple[str, ...] = ()
+    # Rows (or groups) outside the ones taken that have the same value as the last of them.
+    tied: int = 0
+    below_zero: bool = False
 
     @property
     def rows_used(self) -> int:
@@ -886,6 +899,43 @@ def _check(query: TableQuery) -> None:
         raise TableQueryError(f"Name the column to take the {query.operation} of.")
     if query.group_by_period is not None and query.group_by is None:
         raise TableQueryError(f"Name the column of dates to group by {query.group_by_period}.")
+    _check_places(query)
+    if query.share_of is not None:
+        if query.operation not in ("sum", "count"):
+            raise TableQueryError("A share can be taken of a sum or a count.")
+        if query.top is not None or query.bottom is not None or query.difference is not None:
+            raise TableQueryError("A share can't be combined with top, bottom or difference.")
+        if any(each not in query.filters for each in query.share_of):
+            raise TableQueryError("share_of takes some of the filters: the whole's own.")
+        if query.group_by is None and len(query.share_of) == len(query.filters):
+            raise TableQueryError("A share needs a filter that the whole doesn't have.")
+    if query.difference is not None:
+        if query.group_by is None:
+            raise TableQueryError("Name the column (group_by) the two values are in.")
+        if query.operation == "range" or query.top is not None or query.bottom is not None:
+            raise TableQueryError("A difference can't be combined with range, top or bottom.")
+
+
+def _check_places(query: TableQuery) -> None:
+    count = query.top if query.top is not None else query.bottom
+    if count is None:
+        if query.nth:
+            raise TableQueryError("nth needs top or bottom, which say which place.")
+        return
+    if query.top is not None and query.bottom is not None:
+        raise TableQueryError("Ask for the top or the bottom, not both.")
+    if not 1 <= count <= PLACES_MAX:
+        raise TableQueryError(f"At most {PLACES_MAX} places.")
+    if query.group_by is not None:
+        allowed = query.operation != "range"
+    else:
+        listed = "max" if query.top is not None else "min"
+        allowed = query.operation in ((listed,) if query.nth else (listed, "sum", "average"))
+    if not allowed:
+        raise TableQueryError(
+            f"The {'top' if query.top is not None else 'bottom'} rows can't be taken with "
+            f"'{query.operation}'."
+        )
 
 
 def calculate_over(
@@ -958,6 +1008,7 @@ def calculate_over(
         amounts = [a for _, row in rows if (a := parse_amount(_cell(row, column))) is not None]
         unit = _unit_of(amounts, names[column])
     groups: tuple[GroupResult, ...] = ()
+    ranked: Ranked = []
     if group is not None:
         read_date: DateReader = _date
         if query.group_by_period is not None:
@@ -970,12 +1021,17 @@ def calculate_over(
             undated = [cell for _, row in rows if read_date(cell := _cell(row, group)) is None]
             _refuse_unread(undated, names[group], "dates")
             unclear += _with_a_digit(undated)
-        groups = _grouped(query, counted, group, unit, names[group], max_groups, read_date)
+        ranked = _ranked(query, counted, group, names[group], max_groups, read_date)
+        groups = tuple(
+            GroupResult(label, _work_out(query.operation, values, unit), len(values))
+            for label, values in ranked
+        )
     left_unread = tuple(dict.fromkeys(cell[:_SAMPLE_CHARS] for cell in unclear))
     if left_unread:
         shown = ", ".join(f"'{cell}'" for cell in left_unread[:_HELD_BY])
         notes.append(f"Left out, as words with a number in them: {shown}.")
-    return TableResult(
+    values = [value for _, _, value in used]
+    whole = TableResult(
         filename=filename,
         sheet=table.name,
         # The names as the sheet has them, whatever case they were asked in.
@@ -988,8 +1044,18 @@ def calculate_over(
             ),
             group_by=None if group is None else names[group],
             group_by_period=query.group_by_period,
+            top=query.top,
+            bottom=query.bottom,
+            nth=query.nth,
+            share_of=None
+            if query.share_of is None
+            else tuple(
+                replace(each, column=names[_position(each.column, names, table)])
+                for each in query.share_of
+            ),
+            difference=query.difference,
         ),
-        value=_work_out(query.operation, [value for _, _, value in used], unit),
+        value=_work_out(query.operation, values, unit),
         rows_matched=len(rows),
         rows_skipped=len(rows) - len(used),
         total_rows=len(left_out),
@@ -1000,6 +1066,172 @@ def calculate_over(
         notes=tuple(notes),
         dates=read_moment is not None,
         unclear=left_unread,
+        figure=_figure(query.operation, values),
+        group_figures={
+            label: figure
+            for label, values in ranked
+            if (figure := _figure(query.operation, values)) is not None
+        },
+        unit=unit,
+        # "range": the two values it lies between.
+        parts=(_written(max(values), unit), _written(min(values), unit))
+        if query.operation == "range" and group is None and values
+        else (),
+        below_zero=any(value < 0 for value in values),
+    )
+    if query.share_of is not None:
+        of = replace(query, filters=query.share_of, group_by=None, share_of=None)
+        of = replace(of, group_by_period=None, sheet=table.name)
+        return _share(whole, calculate_over(of, filename, parsed, max_groups=max_groups))
+    if query.difference is not None:
+        return _difference(whole, ranked)
+    if query.top is None and query.bottom is None:
+        return whole
+    if group is not None:
+        return _first_groups(whole, ranked)
+    return _first_rows(whole, used, names)
+
+
+Ranked = list[tuple[str, list[Decimal]]]
+
+
+def _first_rows(
+    whole: TableResult,
+    used: Sequence[tuple[int, Sequence[str], Decimal]],
+    names: Sequence[str],
+) -> TableResult:
+    """The ``top`` or ``bottom`` rows of ``whole``'s."""
+
+    query, unit = whole.query, whole.unit
+    count = query.top or query.bottom or 0
+    ordered = sorted(used, key=lambda each: each[2], reverse=query.top is not None)
+    taken = ordered[:count]
+    if query.nth:
+        if len(ordered) < count:
+            raise TableQueryError(f"Only {len(ordered)} rows have a value to rank.")
+        taken = taken[-1:]
+    if not taken:
+        return replace(whole, value=None)
+    last = taken[-1][2]
+    years = not unit and all(value in _YEARS for _, _, value in used)
+    written = [str(int(value)) if years else _written(value, unit) for _, _, value in taken]
+    if query.operation in ("min", "max"):
+        value: str | None = "; ".join(written[:_LISTED_ROWS])
+    else:
+        value = _work_out(query.operation, [value for _, _, value in taken], unit)
+    same = sum(1 for _, _, value in ordered if value == last)
+    return replace(
+        whole,
+        value=value,
+        parts=tuple(written[:_LISTED_ROWS]),
+        held_by=tuple(_row_in_words(row, names) for _, row, _ in taken[:_LISTED_ROWS]),
+        tied=same - sum(1 for _, _, value in taken if value == last),
+    )
+
+
+# Rows and groups of "the top 50" that are named.
+_LISTED_ROWS = 50
+
+
+def _first_groups(whole: TableResult, ranked: Ranked) -> TableResult:
+    """The ``top`` or ``bottom`` groups of ``whole``'s, which are largest first."""
+
+    query, unit = whole.query, whole.unit
+    count = query.top or query.bottom or 0
+    # Rows with nothing in the column are no group of their own here.
+    named = [each for each in ranked if each[1] and each[0] not in (NO_DATE, _EMPTY)]
+    ordered = named if query.top is not None else named[::-1]
+    taken = ordered[:count]
+    if query.nth:
+        if len(ordered) < count:
+            raise TableQueryError(f"'{query.group_by}' has only {len(ordered)} groups to rank.")
+        taken = taken[-1:]
+    groups = tuple(
+        GroupResult(label, _work_out(query.operation, values, unit), len(values))
+        for label, values in taken
+    )
+    if query.nth:
+        value = groups[0].value
+    elif query.operation in ("sum", "count"):
+        together = [value for _, values in taken for value in values]
+        value = _work_out(query.operation, together, unit)
+    else:
+        # Averages don't add up: each on its own.
+        value = "; ".join(group.value or "" for group in groups[:_LISTED_ROWS]) or None
+    last = _ranking(query.operation, taken[-1][1]) if taken else None
+    same = sum(1 for _, values in ordered if _ranking(query.operation, values) == last)
+    within = sum(1 for _, values in taken if _ranking(query.operation, values) == last)
+    return replace(whole, value=value, groups=groups, tied=same - within)
+
+
+def _share(part: TableResult, whole: TableResult) -> TableResult:
+    """``part`` as a percentage of ``whole``, and each of its groups too."""
+
+    of = whole.figure
+    if part.below_zero or whole.below_zero:
+        raise TableQueryError("A share can't be taken of amounts below zero.")
+    if of is None or part.figure is None or of <= 0:
+        raise TableQueryError("There is nothing to take a share of.")
+    if part.unit and whole.unit and not _alike(part.unit, whole.unit):
+        raise TableQueryError("The part and the whole have different units.")
+
+    def percentage(value: Decimal) -> str:
+        with localcontext() as context:
+            context.prec = 60
+            exact = value / of * 100
+            # One row in 100,000 isn't 0%.
+            places = 2 if not exact else max(2, 1 - exact.adjusted())
+            return _written(round(exact, min(places, 10)), "%")
+
+    shares = [
+        replace(group, value=percentage(part.group_figures[group.group]), amount=group.value)
+        for group in part.groups
+        # Without a number there is no share.
+        if group.value is not None
+    ]
+    return replace(
+        part,
+        value=percentage(part.figure),
+        groups=tuple(shares),
+        parts=(part.value or "0", whole.value or "0"),
+        notes=tuple(dict.fromkeys((*part.notes, *whole.notes))),
+        unclear=tuple(dict.fromkeys((*part.unclear, *whole.unclear))),
+    )
+
+
+def _difference(whole: TableResult, ranked: Ranked) -> TableResult:
+    """How far the two groups asked about are apart."""
+
+    query = whole.query
+    assert query.difference is not None
+    if whole.dates:
+        raise TableQueryError("A difference between dates isn't worked out.")
+    found: list[tuple[str, list[Decimal]]] = []
+    for asked in query.difference:
+        wanted = _plain(asked).casefold()
+        named = [each for each in ranked if each[0].casefold() == wanted]
+        if not named:
+            there = ", ".join(f"'{label}'" for label, _ in ranked[:_SAMPLES])
+            raise TableQueryError(f"'{query.group_by}' has no '{asked}' here. It has: {there}.")
+        found.append(named[0])
+    figures = [_figure(query.operation, values) for _, values in found]
+    if found[0] == found[1] or None in figures:
+        raise TableQueryError("There are no two figures to compare.")
+    both = [value for _, values in found for value in values]
+    apart = abs((figures[0] or Decimal(0)) - (figures[1] or Decimal(0)))
+    if query.operation in ("average", "median"):
+        apart = _rounded(apart, both)
+    groups = [
+        GroupResult(label, _work_out(query.operation, values, whole.unit), len(values))
+        for label, values in found
+    ]
+    if (figures[1] or Decimal(0)) > (figures[0] or Decimal(0)):
+        groups.reverse()
+    return replace(
+        whole,
+        query=replace(query, difference=(found[0][0], found[1][0])),
+        value=_written(apart, whole.unit),
+        groups=tuple(groups),
     )
 
 
@@ -1065,28 +1297,48 @@ _YEARS = range(1900, 2101)
 
 
 def _work_out(operation: Operation, values: Sequence[Decimal], unit: str) -> str | None:
+    figure = _figure(operation, values)
+    if figure is None:
+        return None
+    if operation in _COUNTS:
+        return f"{int(figure):,}"
+    if operation in ("min", "max") and not unit and all(each in _YEARS for each in values):
+        return str(int(figure))  # The newest model year is 2024, not 2,024 or 2024.0.
+    if operation in ("average", "median"):
+        figure = _rounded(figure, values)
+    return _written(figure, unit)
+
+
+def _figure(operation: Operation, values: Sequence[Decimal]) -> Decimal | None:
+    """The figure itself, unrounded; None when there is no value to take it of."""
+
     if operation == "count":
-        return f"{len(values):,}"
+        return Decimal(len(values))
     if operation == "count_distinct":
-        return f"{len(set(values)):,}"
+        return Decimal(len(set(values)))
     if not values:
         return None
     with localcontext() as context:
         context.prec = 60
+        if operation == "range":
+            return max(values) - min(values)
         if operation in ("min", "max"):
-            value = min(values) if operation == "min" else max(values)
-            if not unit and all(each in _YEARS for each in values):
-                return str(int(value))  # The newest model year is 2024, not 2,024 or 2024.0.
-            return _written(value, unit)
+            return min(values) if operation == "min" else max(values)
         if operation == "sum":
-            return _written(sum(values, Decimal(0)), unit)
-        average = _middle(operation, values)
-        # No more decimals than are worth reading, and never fewer than the sheet has.
-        places = max(2, *(-int(value.as_tuple().exponent) for value in values))
-        if average:
-            # One fault in 1,000 rows is 0.001, not an "exact" 0.
-            places = max(places, 1 - average.adjusted())
-        return _written(round(average, min(places, 10)), unit)
+            return sum(values, Decimal(0))
+        return _middle(operation, values)
+
+
+def _rounded(average: Decimal, values: Sequence[Decimal]) -> Decimal:
+    """No more decimals than are worth reading, and never fewer than the sheet has."""
+
+    places = max(2, *(-int(value.as_tuple().exponent) for value in values))
+    if average:
+        # One fault in 1,000 rows is 0.001, not an "exact" 0.
+        places = max(places, 1 - average.adjusted())
+    with localcontext() as context:
+        context.prec = 60
+        return round(average, min(places, 10))
 
 
 def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
@@ -1098,6 +1350,7 @@ def _middle(operation: Operation, values: Sequence[Decimal]) -> Decimal:
 
 
 NO_DATE = "(no date)"
+_EMPTY = "(empty)"
 _NO_DATES = "no dates written YYYY-MM-DD, 31/12/2026, 31.12.2026 or 3 March 2026"
 
 
@@ -1111,15 +1364,16 @@ def in_period(at: datetime.date, period: Period) -> str:
     return f"{at.year:04d}"
 
 
-def _grouped(
+def _ranked(
     query: TableQuery,
     counted: Counted,
     group: int,
-    unit: str,
     name: str,
     max_groups: int,
     read_date: DateReader,
-) -> tuple[GroupResult, ...]:
+) -> Ranked:
+    """Each group's name and values, the largest first."""
+
     shown: dict[str, str] = {}
     members: dict[str, list[Decimal]] = {}
     for (_, row), value in counted:
@@ -1129,7 +1383,7 @@ def _grouped(
             at = read_date(label)
             label = in_period(at, query.group_by_period) if at is not None else NO_DATE
         key = label.casefold()
-        shown.setdefault(key, label or "(empty)")
+        shown.setdefault(key, label or _EMPTY)
         members.setdefault(key, [])
         if value is not None:
             members[key].append(value)
@@ -1141,10 +1395,7 @@ def _grouped(
     ranked = sorted(
         members.items(), key=lambda each: _ranking(query.operation, each[1]), reverse=True
     )
-    return tuple(
-        GroupResult(shown[key], _work_out(query.operation, values, unit), len(values))
-        for key, values in ranked
-    )
+    return [(shown[key], values) for key, values in ranked]
 
 
 def _ranking(operation: Operation, values: Sequence[Decimal]) -> tuple[bool, Decimal]:
@@ -1156,9 +1407,7 @@ def _ranking(operation: Operation, values: Sequence[Decimal]) -> tuple[bool, Dec
         return True, Decimal(len(set(values)))
     if operation in ("min", "max"):
         return True, min(values) if operation == "min" else max(values)
-    if operation in ("average", "median"):
-        return True, _middle(operation, values)
-    return True, sum(values, Decimal(0))
+    return True, _figure(operation, values) or Decimal(0)
 
 
 _HELD_BY = 3
@@ -1172,14 +1421,17 @@ def _held_by(
 ) -> tuple[str, ...]:
     if query.operation not in ("min", "max") or query.group_by is not None or not used:
         return ()
+    if query.top is not None or query.bottom is not None:
+        return ()  # ``_first_rows`` names them.
     best = (min if query.operation == "min" else max)(value for _, _, value in used)
     rows = [row for _, row, value in used if value == best][:_HELD_BY]
-    return tuple(
-        "; ".join(
-            f"{name}: {cell}" for index, name in enumerate(names) if (cell := _cell(row, index))
-        )[:_ROW_CHARS]
-        for row in rows
-    )
+    return tuple(_row_in_words(row, names) for row in rows)
+
+
+def _row_in_words(row: Sequence[str], names: Sequence[str]) -> str:
+    return "; ".join(
+        f"{name}: {cell}" for index, name in enumerate(names) if (cell := _cell(row, index))
+    )[:_ROW_CHARS]
 
 
 def _table_for(query: TableQuery, tables: Sequence[Table], filename: str) -> Table:
@@ -1548,20 +1800,128 @@ def describe_query(query: TableQuery) -> str:
     """``query`` in words: sum of "Q1" where "Region" is "North", for each "Month"."""
 
     said = _OPERATION_WORDS[query.operation]
+    places = _places(query)
+    if places and query.group_by is None:
+        # "3rd highest value of", "sum of the 3 highest values of".
+        values = f"{places} value{'' if query.nth or places[:2] == '1 ' else 's'}"
+        said = values if query.operation in ("min", "max") else f"{said} of the {values}"
     if query.column is not None:
         joined = {"count": "with a value in", "count_distinct": "in"}.get(query.operation, "of")
         said += f' {joined} "{query.column}"'
-    if query.filters:
-        said += " where " + " and ".join(
-            f'"{each.column}" {_TEST_WORDS[each.test]} "{each.value}"' for each in query.filters
-        )
+    said += _where(query.filters)
+    if query.share_of is not None:
+        said = f"share of the {said}"
     if query.group_by is None:
         return said
     period = f"{query.group_by_period} of " if query.group_by_period else ""
+    if query.difference is not None:
+        one, other = query.difference
+        return (
+            f'difference between "{one}" and "{other}" ({period}"{query.group_by}") in the {said}'
+        )
+    if places:
+        # "The 3 highest results (sum of ...)"
+        results = "" if query.nth or places[:2] == "1 " else " results"
+        said = f"{places}{results} ({said})" if results else f"{places} {said}"
+        return f'{period}"{query.group_by}" with the {said}'
     return f'{said}, for each {period}"{query.group_by}"'
 
 
+def _where(filters: Sequence[TableFilter]) -> str:
+    return " where " * bool(filters) + " and ".join(
+        f'"{each.column}" {_TEST_WORDS[each.test]} "{each.value}"' for each in filters
+    )
+
+
+def _places(query: TableQuery) -> str:
+    """ "3rd highest", "3 lowest", or "" when every row or group is meant."""
+
+    count = query.top if query.top is not None else query.bottom
+    if count is None:
+        return ""
+    end = "highest" if query.top is not None else "lowest"
+    if not query.nth:
+        return f"{count} {end}"
+    return end if count == 1 else f"{_nth(count)} {end}"
+
+
+def _nth(count: int) -> str:
+    ending = "th" if count % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(count % 10)
+    return f"{count}{ending or 'th'}"
+
+
+def _first_ones(result: TableResult) -> list[str]:
+    """The result of ``top`` and ``bottom`` in words."""
+
+    query, what = result.query, describe_query(result.query)
+    ends = "highest first" if query.top is not None else "lowest first"
+    if result.value is None and not result.groups:
+        return [f"The {what} has no numbers."]
+    if query.group_by is None:
+        if query.nth:
+            said = [f"The {what} is {result.value}.", f"It is in the row ({result.held_by[0]})."]
+        elif query.operation in ("min", "max"):
+            said = [f"The {what} are, {ends}: {'; '.join(result.parts)}."]
+            said.append(f"Their rows: {' and '.join(f'({row})' for row in result.held_by)}.")
+        else:
+            said = [f"The {what} is {result.value}.", f"They are: {'; '.join(result.parts)}."]
+        others = "other row" if result.tied == 1 else "other rows"
+    else:
+        listed = "; ".join(f"{group.group}: {group.value}" for group in result.groups)
+        said = [f"The {what} is {listed}." if query.nth else f"The {what}, {ends}: {listed}."]
+        if query.operation in ("sum", "count") and len(result.groups) > 1:
+            said.append(f"Together: {result.value}.")
+        others = "other" if result.tied == 1 else "others"
+    if result.tied:
+        last = "this one" if query.nth else "the last of them"
+        verb = "has" if result.tied == 1 else "have"
+        said.append(f"{result.tied} {others} {verb} the same value as {last}.")
+    return said
+
+
+def _share_in_words(result: TableResult) -> list[str]:
+    query = result.query
+    assert query.share_of is not None
+    plain = replace(query, share_of=None, group_by=None, group_by_period=None)
+    part, whole = result.parts
+    of = f"all rows{_where(query.share_of)}"
+    what = describe_query(plain)
+    if not result.groups:
+        return [f"The {what} is {part}, which is {result.value} of the {whole} of {of}."]
+    shown = result.groups[:_DESCRIBED_GROUPS]
+    listed = "; ".join(f"{each.group}: {each.value} ({each.amount})" for each in shown)
+    left = f"; and {len(result.groups) - len(shown)} more" * (len(result.groups) > len(shown))
+    return [
+        f'The share of each "{query.group_by}" in the {what}, largest first: {listed}{left}.',
+        f"The whole is {whole}, of {of}.",
+    ]
+
+
+def _difference_in_words(result: TableResult) -> list[str]:
+    query, (more, less) = result.query, result.groups
+    plain = describe_query(replace(query, difference=None, group_by=None, group_by_period=None))
+    return [
+        f"The {plain} is {more.value} for {more.group} and {less.value} for {less.group}.",
+        f"The difference is {result.value}.",
+    ]
+
+
 _DESCRIBED_GROUPS = 50
+
+
+def _range_in_words(result: TableResult) -> list[str]:
+    most, least = result.parts
+    plain = replace(result.query, operation="max")
+    highest = describe_query(plain)
+    lowest = describe_query(replace(plain, operation="min"))
+    return [
+        f"The {highest} is {most} and the {lowest} is {least}.",
+        f"The difference is {result.value}.",
+    ]
+
+
+def _is_plain(query: TableQuery) -> bool:
+    return query.share_of is None and query.difference is None and not _places(query)
 
 
 def describe_result(result: TableResult) -> str:
@@ -1573,7 +1933,15 @@ def describe_result(result: TableResult) -> str:
         date = "latest date" if result.query.operation == "max" else "earliest date"
         what = what.replace(_OPERATION_WORDS[result.query.operation], date, 1)
     said = [f"The {what} is {value}." if value else f"The {what} has no numbers."]
-    if result.groups and result.query.group_by_period:
+    if result.query.share_of is not None:
+        said = _share_in_words(result)
+    elif result.query.difference is not None:
+        said = _difference_in_words(result)
+    elif _places(result.query):
+        said = _first_ones(result)
+    elif result.query.operation == "range" and result.parts:
+        said = _range_in_words(result)
+    elif result.groups and result.query.group_by_period:
         said = _described_periods(what, result.groups)
     elif result.groups:
         shown = result.groups[:_DESCRIBED_GROUPS]
@@ -1587,14 +1955,15 @@ def describe_result(result: TableResult) -> str:
             )
         order = "latest" if result.dates else "largest"
         said = [f"The {what}, {order} first: {'; '.join(listed)}."]
-    if result.groups and value and result.query.operation in ("sum", "count"):
+    plain = _is_plain(result.query)
+    if plain and result.groups and value and result.query.operation in ("sum", "count"):
         # No average of all rows beside each product's: as "All together: 54.17",
         # llama3.1:8b, and once gpt-4o-mini, gave it for "the average price per product".
         said.append(f"The grand total is {value}.")
-    if result.groups and result.query.operation == "count_distinct":
+    if plain and result.groups and result.query.operation == "count_distinct":
         # No total: a customer of two regions is counted in both.
         said.append(f"There are {value} different values over all rows.")
-    if result.held_by:
+    if plain and result.held_by:
         rows = " and the row ".join(f"({row})" for row in result.held_by)
         said.append(f"It is in the row {rows}.")
     counted = f"{result.rows_used} row{'' if result.rows_used == 1 else 's'} used"

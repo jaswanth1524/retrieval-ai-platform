@@ -67,6 +67,15 @@ terminates TLS (the API key travels in a header). What the proxy has to allow:
 - **Streaming**: answers stream as Server-Sent Events, with a `: ping` every 15 s while
   the server works. The proxy must not buffer the response (the API sends
   `X-Accel-Buffering: no` for nginx) and must allow a read timeout above 15 s.
+- **Dropped connections**: when the browser loses the connection in the middle of an
+  answer (a phone changing networks, a proxy restarting), the answer goes on for
+  `ANSWER_RESUME_SECONDS` (30) and the browser picks it up where it stopped. Meanwhile it
+  keeps its place among `MAX_CONCURRENT_QUESTIONS`; 0 turns this off. Stop, closing the
+  tab and reloading end it at once. A server restart ends it too, and with several API
+  servers behind one proxy the browser has to come back to the same one. Only the key and
+  workspace that asked can pick it up. An API client opts in by sending a random
+  `X-Stream-Id` with the question (see `/docs`); others, the command line and `/v1`
+  included, end their answer by closing the connection, as before.
 - **The real client address**: set `FORWARDED_ALLOW_IPS` in `.env` to the proxy's address
   as the API container sees it (uvicorn reads it). Without it every request appears to
   come from the proxy: all users share one `RATE_LIMIT_PER_MINUTE` bucket and logs show
@@ -191,7 +200,7 @@ Pick by what you would need back:
 
 | | Covers | Needs |
 |---|---|---|
-| `docrag export backup.zip` | one workspace's documents, tags, word list and settings | originals kept |
+| `docrag export backup.zip` | one workspace's documents, tags, word list, registers and settings | originals kept |
 | Scheduled backups (`BACKUP_DIR`) | the same for every workspace, one zip each | originals kept |
 | `docrag migrate pack server.zip` | every workspace with its index, history and ratings; on request shares, audit log and chats | a full key for every workspace |
 | A copy of both volumes | everything, the `.env` file apart | a short stop |
@@ -206,7 +215,8 @@ backup.zip` ("Restore documents from a backup", `POST /import`) indexes its orig
 documents already indexed, and one deferred because the indexing queue was full is
 finished by importing the same file again. So is one whose original wasn't kept the first
 time (`RAW_DOCUMENT_DIR` was off, the disk was full): its original is put back when it is
-the file that is indexed. The word list and settings are put back where the workspace has none.
+the file that is indexed. The word list and settings are put back where the workspace has none,
+and the registers it doesn't have yet, with their rows (so no model calls).
 
 **Every workspace, every day.** Set `BACKUP_DIR=./data/backups`. Each workspace gets a zip every
 `BACKUP_INTERVAL_HOURS` (24), and the newest `BACKUP_KEEP` stay. They are on the same disk as the
@@ -232,8 +242,8 @@ for v in qdrant_storage docrag_data; do
 done
 ```
 
-Registers (`REGISTER_STORE_PATH`) and scheduled questions are only in the copy of the volumes. A
-register can be made again from a new extraction, at the cost of its model calls.
+Scheduled questions are only in the copy of the volumes. Registers are in all of them, and put
+back where `REGISTER_STORE_PATH` is set; a server from before 0.3.0 leaves them out.
 
 **Rehearsing a restore:** `docrag backup drill NAME` reads, parses and chunks a sample of
 a stored backup's originals (`--sample 0`: all) without indexing anything — proof the
@@ -251,6 +261,16 @@ or without that setting. While Qdrant or the embedding model is away, a backgrou
 waits (it says so in its problems) and then sends again what failed; after an hour it
 stops, and goes on at the next start. It ends once the indexing jobs it queued have.
 `MIN_FREE_BYTES` refuses uploads, imports and backups (507) before they fill the disk.
+
+**Uploads that survive a restart:** with the same setting (Compose and `docrag init` set
+it), an uploaded document is kept on disk until it is indexed. After a restart or a crash
+it goes on under the same job, so the browser and `docrag ingest` keep following it. A
+newer upload of the same name, or a delete, always wins over one that was waiting.
+Cancelling the job removes its copy. A document that was being indexed when the server
+went down unexpectedly is tried once more; if the server goes down again, its job fails and
+`NOTIFY_URL` gets `ingest_failed`. An orderly stop doesn't count as a try. When the
+disk is nearly full the document is still indexed, but not kept for a restart. Renames
+and restored versions aren't kept: start them again.
 
 **When an original can't be kept** (a full disk, `RAW_DOCUMENT_DIR` on): the document is
 indexed, its job carries a warning and `NOTIFY_URL` gets `original_not_kept`. The same
@@ -272,7 +292,8 @@ workspace, or while a rebuild that stopped half way hasn't been run again.
 **A lost index:** at startup, and every 15 minutes after, a workspace whose index holds
 no document while its originals are kept (a wiped Qdrant volume) is logged and reported
 once (`NOTIFY_URL`, event `index_lost`); `AUTO_REBUILD_LOST_INDEX=true` also rebuilds it
-from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too.
+from them. `docrag doctor` and `/health/ready` (`lost_indexes`) say it too, and the browser
+shows it with a "Rebuild from originals" button to a full key (`GET /admin/lost-indexes`).
 
 **Other workspaces** (`WORKSPACES_ENABLED`): a wiped Qdrant also takes them off the list
 of workspaces, while their originals stay under `RAW_DOCUMENT_DIR/workspaces/`. They are
@@ -295,7 +316,7 @@ tried again on later passes. The Docker image has no `curl` or `rclone`: mount a
 
 **Moving to another machine:** `docrag migrate pack server.zip` (or Administration →
 Move this server) writes one file with every workspace's originals, history, tags,
-sources, settings and ratings, plus a Qdrant snapshot of each index; `docrag migrate
+sources, settings, registers and ratings, plus a Qdrant snapshot of each index; `docrag migrate
 unpack server.zip` on the new server puts it back. With the same embedding settings and
 empty workspaces the snapshots are used as they are — nothing is embedded again;
 otherwise documents are indexed from their originals. The upload is spooled to disk
@@ -359,9 +380,11 @@ Then, once it runs:
 **Going back.** Stop the stack, put both copies back, check out the commit you noted (or set the
 earlier `DOCRAG_VERSION`), put your old `.env` back and start it. What was uploaded since the copy
 is lost that way. In a test with 12 documents and two workspaces, 0.2.0 also read everything 0.3.0
-had written, without the copies: documents, uploads, ratings and workspace settings. But Qdrant
-doesn't promise that an older version reads a newer one's files, so don't rely on it. Browser chats
-look empty in 0.2.0 and are back after upgrading again.
+had written, without the copies: documents, uploads, ratings and workspace settings. **Without the
+copies, keep the newer Qdrant** (`QDRANT_IMAGE=qdrant/qdrant:v1.20.3`): 0.2.0 runs on it, while
+Qdrant 1.19.1 doesn't start any more once a workspace was added after the upgrade, or the index was
+made again. 0.2.0 also restores a 0.3.0 backup, without its registers. Browser chats look empty in
+0.2.0 and are back after upgrading again.
 
 ### Later Qdrant versions
 

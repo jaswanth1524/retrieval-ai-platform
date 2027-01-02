@@ -89,7 +89,10 @@ def public_config(settings: AppSettings, *, ollama_available: bool) -> PublicCon
         allowed_request_providers=allowed_request_providers(settings),
         supported_extensions=sorted(SUPPORTED_EXTENSIONS),
         watch_enabled=bool(
-            settings.watch_dir or settings.watch_dirs.strip() or settings.s3_bucket.strip()
+            settings.watch_dir
+            or settings.watch_dirs.strip()
+            or settings.s3_bucket.strip()
+            or settings.imap_host.strip()
         ),
         answer_language=settings.answer_language,
         summary_max_documents=settings.summary_max_documents,

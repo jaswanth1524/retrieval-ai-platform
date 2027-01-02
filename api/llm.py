@@ -19,7 +19,7 @@ from litellm.exceptions import APIConnectionError as LiteLLMAPIConnectionError
 from litellm.exceptions import Timeout as LiteLLMTimeout
 
 from api import otel
-from api.claude_models import temperature_refused, thinks_unasked
+from api.claude_models import prefill_refused, temperature_refused, thinks_unasked
 from api.metrics import llm_cost_usd_total, llm_tokens_total, prompt_cuts_total
 from api.settings import AppSettings
 from api.whole_text import ends_in_half, whole_text
@@ -246,6 +246,7 @@ _last_call = threading.local()
 
 def reset_finish_reason(reason: str | None = None) -> None:
     _last_call.finish_reason = reason
+    _last_call.asked_in_words = False
 
 
 def last_finish_reason() -> str | None:
@@ -285,6 +286,14 @@ def fallback_model_used() -> str | None:
 
     model = getattr(_last_call, "fallback_model", None)
     return model if isinstance(model, str) else None
+
+
+def asked_in_words() -> bool:
+    """Whether the fallback was asked in words to go on with an answer that the provider
+    would have continued from its own words (since ``reset_finish_reason``): the two
+    replies are joined differently."""
+
+    return bool(getattr(_last_call, "asked_in_words", False))
 
 
 def note_fallback(model: str) -> None:
@@ -834,6 +843,43 @@ def fallback_settings(settings: AppSettings) -> AppSettings | None:
     return settings.model_copy(update=update)
 
 
+CONTINUE_INSTRUCTION = (
+    "Your answer above was cut off before it finished. Continue it from exactly where it "
+    "stopped: do not repeat anything already written, and keep citing the sources by "
+    "their [n] numbers."
+)
+# Providers whose chat API continues a trailing assistant message (prefill) — measured
+# on Ollama (qwen2.5); Anthropic documents it for Claude before 4.6 (later ones answer
+# 400, see ``claude_models``). Asked in words instead ("continue where
+# you stopped"), qwen2.5 started its answer over every time. Hosted OpenAI ignores a
+# trailing assistant message, so it is asked in words.
+_PREFILL_PROVIDERS = frozenset({"ollama", "anthropic", "openai_compatible"})
+
+
+def takes_prefill(settings: AppSettings) -> bool:
+    """Whether ``settings``' model goes on from a conversation that ends with its own
+    words."""
+
+    provider = _provider(settings)
+    model = {
+        "anthropic": settings.anthropic_model,
+        "openai_compatible": settings.openai_compatible_model,
+    }.get(provider)
+    return provider in _PREFILL_PROVIDERS and not prefill_refused(model or "")
+
+
+def _for_the_fallback(
+    messages: Sequence[ChatMessage], settings: AppSettings
+) -> Sequence[ChatMessage]:
+    """A Continue's messages were written for the provider that failed: when they end with
+    the answer so far and the fallback can't go on from that, it is asked in words."""
+
+    if not messages or messages[-1]["role"] != "assistant" or takes_prefill(settings):
+        return messages
+    _last_call.asked_in_words = True
+    return [*messages, {"role": "user", "content": CONTINUE_INSTRUCTION}]
+
+
 def _worth_a_fallback(error: GenerationError) -> bool:
     """Whether the provider answered with a 429 or a 5xx. Not a connection failure or a
     timeout (LiteLLM gives those a status too), nor a request it refused."""
@@ -902,7 +948,7 @@ class LiteLLMGenerator:
                 raise
             logger.warning("Asking the fallback model %s instead.", fallback[1])
             with _llm_span(fallback[0]):
-                reply = self._complete(messages, fallback[0])
+                reply = self._complete(_for_the_fallback(messages, fallback[0]), fallback[0])
             note_fallback(fallback[1])
             return reply
 
@@ -927,7 +973,7 @@ class LiteLLMGenerator:
             logger.warning("Asking the fallback model %s instead.", fallback[1])
         note_fallback(fallback[1])
         with _llm_span(fallback[0]):
-            yield from self._stream(messages, fallback[0])
+            yield from self._stream(_for_the_fallback(messages, fallback[0]), fallback[0])
 
     def _complete(self, messages: Sequence[ChatMessage], settings: AppSettings) -> str:
         """Call the LiteLLM provider selected by ``settings`` and return assistant text.
@@ -938,7 +984,7 @@ class LiteLLMGenerator:
         """
 
         model, provider_kwargs = completion_model_and_kwargs(settings)
-        reset_finish_reason()
+        _last_call.finish_reason = None
         # Ollama sends nothing until a non-streamed answer is complete, so its timeout
         # (the longest silence allowed) had to cover reading the prompt *and* writing
         # the whole answer. Streamed and joined, it covers the read, then each gap.
@@ -1046,7 +1092,7 @@ class LiteLLMGenerator:
         """
 
         model, provider_kwargs = completion_model_and_kwargs(settings)
-        reset_finish_reason()
+        _last_call.finish_reason = None
         timeout = request_timeout_seconds(messages, settings)
         slot = GenerationSlot(settings)
         slot.acquire()

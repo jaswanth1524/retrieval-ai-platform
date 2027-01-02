@@ -30,6 +30,8 @@ from api.generation import (
     StageTimings,
     completion_model_and_kwargs,
 )
+from api.question_registers import register_state
+from api.register_use import RegisterUse, register_use
 from api.settings import AppSettings
 
 
@@ -48,6 +50,7 @@ class CachedAnswer:
     unsupported_claims: int = 0
     unsupported_numbers: int = 0
     passages_left_out: int = 0
+    register: RegisterUse | None = None
     # Summaries only: (passages read, passages in the documents).
     coverage: tuple[int, int] | None = None
     followups: tuple[str, ...] = ()
@@ -70,6 +73,7 @@ class CachedAnswer:
             unsupported_claims=grounded.unsupported_claims,
             unsupported_numbers=grounded.unsupported_numbers,
             passages_left_out=grounded.passages_left_out,
+            register=grounded.register,
             followups=tuple(grounded.followups),
         )
 
@@ -90,6 +94,7 @@ class CachedAnswer:
             unsupported_claims=done.get("unsupported_claims", 0),
             unsupported_numbers=done.get("unsupported_numbers", 0),
             passages_left_out=done.get("passages_left_out", 0),
+            register=register_use(done.get("register_use")),
             coverage=(done.get("chunks_read", 0), done.get("chunks_total", 0)) if summary else None,
             followups=tuple(followups),
         )
@@ -111,6 +116,7 @@ class CachedAnswer:
             unsupported_claims=self.unsupported_claims,
             unsupported_numbers=self.unsupported_numbers,
             passages_left_out=self.passages_left_out,
+            register=self.register,
             followups=list(self.followups),
         )
 
@@ -177,6 +183,7 @@ def answer_cache_key(
 
     model, _ = completion_model_and_kwargs(settings)
     terms = glossary.expanded(question, settings)
+    registers = register_state(settings, question)
     return (
         " ".join(question.split()).casefold(),
         tuple(sorted(set(filenames or ()))),
@@ -217,6 +224,7 @@ def answer_cache_key(
         bool(settings.spreadsheet_calculations),
         # The workspace's word list, as far as this question uses it.
         (terms.matched, terms.spelled_out),
+        *(() if registers is None else (registers,)),
         corpus_state(settings, filenames, tags),
     )
 

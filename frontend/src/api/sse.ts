@@ -1,4 +1,11 @@
-import type { AnswerCheckResponse, AnswerStatus, CitationResponse, TimingsResponse, UsageResponse } from './types';
+import type {
+  AnswerCheckResponse,
+  AnswerStatus,
+  CitationResponse,
+  RegisterUseResponse,
+  TimingsResponse,
+  UsageResponse,
+} from './types';
 import { ApiClientError } from './errors';
 
 /** One frame of a streamed answer or summary (``/questions/stream``,
@@ -39,6 +46,8 @@ export type QuestionStreamEvent =
       unsupported_numbers?: number;
       /** Picked passages the prompt had no room for (absent from older servers). */
       passages_left_out?: number;
+      /** What a register said on the question (REGISTER_ANSWERS). */
+      register_use?: RegisterUseResponse;
       retrieval_query?: string;
       /** Each sentence against the passages it cites (absent when off). */
       verification?: AnswerCheckResponse[];
@@ -72,11 +81,14 @@ function streamEvent(parsed: unknown): QuestionStreamEvent | null {
 }
 
 /** Read a ``text/event-stream`` response, calling ``onEvent`` per frame and
- *  ``onChunk`` per network chunk (the caller's idle timer). */
+ *  ``onChunk`` per network chunk (the caller's idle timer). ``onNumber`` is given each
+ *  frame's number once the frame was applied; with it, a last frame cut off by a lost
+ *  connection is left for the next connection to bring whole. */
 export async function readSseStream(
   response: Response,
   onEvent: (event: QuestionStreamEvent) => void,
   onChunk?: () => void,
+  onNumber?: (number: number) => void,
 ): Promise<void> {
   if (!response.body) {
     throw new ApiClientError('Streaming response had no body.');
@@ -89,6 +101,7 @@ export async function readSseStream(
   // the space after the colon used to make frames vanish — and a last frame with no
   // blank line after it (the connection closed) was dropped.
   let dataLines: string[] = [];
+  let number: number | null = null;
   const dispatch = () => {
     if (dataLines.length > 0) {
       let parsed: unknown;
@@ -101,8 +114,10 @@ export async function readSseStream(
       }
       const event = streamEvent(parsed);
       if (event !== null) onEvent(event);
+      if (number !== null) onNumber?.(number);
     }
     dataLines = [];
+    number = null;
   };
   const takeLine = (line: string) => {
     if (line === '') {
@@ -115,6 +130,7 @@ export async function readSseStream(
     let value = colon === -1 ? '' : line.slice(colon + 1);
     if (value.startsWith(' ')) value = value.slice(1);
     if (field === 'data') dataLines.push(value);
+    else if (field === 'id' && /^\d+$/.test(value)) number = Number(value);
   };
   try {
     while (true) {
@@ -129,7 +145,7 @@ export async function readSseStream(
     }
     buffer += decoder.decode();
     for (const line of buffer.split(/\r\n|\r|\n/)) takeLine(line);
-    dispatch();
+    if (onNumber === undefined) dispatch();
   } finally {
     // Leaving early — a backend `error` event, a malformed frame, an abort — used to
     // leave the body locked to this reader until GC. cancel() releases the lock and

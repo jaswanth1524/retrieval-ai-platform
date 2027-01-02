@@ -74,6 +74,9 @@ class TraceCandidate:
     workspace: str | None = None
     # What was worked out over its whole sheet for the prompt, as ``Calculation``'s dict.
     calculation: dict[str, Any] | None = None
+    # Its row of a register (REGISTER_ANSWERS): values, fits, excerpt. With an excerpt, the
+    # register alone brought it: no search found it.
+    register_row: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +126,7 @@ class TraceConfig:
     query_decomposition_max_parts: int | None = None
     insufficient_context_second_hop: bool | None = None
     spreadsheet_calculations: bool | None = None
+    register_answers: bool | None = None
     rerank_max_passage_chars: int | None = None
     rerank_passage_window: str | None = None
 
@@ -197,6 +201,8 @@ class QueryTrace:
     # An answer across workspaces: every one it searched ("" the default). Its passages
     # quote them all, so only a key allowed each one sees it; it can't be rerun.
     spans: list[str] = field(default_factory=list)
+    # What a register said on the question (``RegisterUse.as_dict``): Continue says it too.
+    register_use: dict[str, Any] | None = None
     # LLM_FALLBACK_PROVIDER's model, when it answered one of the trace's LLM calls
     # (``config.llm_model`` is the configured one).
     fallback_model: str | None = None
@@ -526,6 +532,12 @@ def build_trace_candidates(
         if chunk.calculation is not None
     }
 
+    rows = {
+        chunk.point_id: dataclasses.asdict(chunk.register_row)
+        for chunk in selected_chunks
+        if chunk.register_row is not None
+    }
+
     result: list[TraceCandidate] = []
     for candidate in fused_candidates:
         scored = scored_by_id.get(candidate.point_id)
@@ -567,6 +579,27 @@ def build_trace_candidates(
                 dense_rank=(leg_ranks or {}).get(candidate.point_id, (None, None))[0],
                 sparse_rank=(leg_ranks or {}).get(candidate.point_id, (None, None))[1],
                 calculation=worked_out.get(candidate.point_id),
+                register_row=rows.get(candidate.point_id),
             )
         )
+    result.extend(
+        TraceCandidate(
+            point_id=chunk.point_id,
+            filename=chunk.filename,
+            page=chunk.page,
+            section=chunk.section,
+            chunk_id=chunk.chunk_id,
+            retrieval_score=0.0,
+            rerank_score=None,
+            kept=True,
+            drop_reason=None,
+            selected_for_context=True,
+            neighbor_expanded=False,
+            source_number=numbers.get(chunk.point_id),
+            cited=numbers.get(chunk.point_id) in cited_source_numbers,
+            register_row=rows[chunk.point_id],
+        )
+        for chunk in selected_chunks
+        if not chunk.searched
+    )
     return result

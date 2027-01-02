@@ -16,6 +16,7 @@ from typing import IO, Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from api import waiting_uploads
 from api.audit import audit
 from api.corpus import bump_corpus_generation
 from api.dependencies import (
@@ -192,6 +193,7 @@ async def upload_document(
         absent=(
             (lambda: filename not in repository.filename_metadata(settings)) if if_absent else None
         ),
+        keep_in=waiting_uploads.directory_for(settings),
     )
     await run_in_threadpool(
         audit,

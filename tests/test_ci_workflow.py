@@ -34,7 +34,9 @@ def test_each_half_of_the_qdrant_job_has_its_steps() -> None:
                 assert (part, collection) in indexed, step["name"]
 
     assert "test_qdrant_server.py" in steps["retrieval"]
-    assert {"mixed", "makerspace"} <= set(re.findall(r"datasets/(\w+)_eval", steps["retrieval"]))
+    assert {"mixed", "makerspace", "shapes"} <= set(
+        re.findall(r"datasets/(\w+)_eval", steps["retrieval"])
+    )
     assert "datasets/handbook_eval" in steps["answers"]
     replayed = {path.stem for path in (ROOT / "eval/baselines/replies").glob("*.jsonl")}
     for name in replayed:

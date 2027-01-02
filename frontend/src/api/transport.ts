@@ -55,7 +55,7 @@ interface RequestOptions extends Omit<RequestInit, 'headers'> {
 export function deadline(
   timeoutMs: number,
   callerSignal?: AbortSignal | null,
-): { signal: AbortSignal; reset: () => void; dispose: () => void } {
+): { signal: AbortSignal; reset: (ms?: number) => void; dispose: () => void } {
   const controller = new AbortController();
   let timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   const abortFromCaller = () => controller.abort();
@@ -64,9 +64,9 @@ export function deadline(
   if (callerSignal?.aborted) controller.abort();
   return {
     signal: controller.signal,
-    reset: () => {
+    reset: (ms = timeoutMs) => {
       clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      timeoutId = setTimeout(() => controller.abort(), ms);
     },
     dispose: () => {
       clearTimeout(timeoutId);

@@ -9,11 +9,13 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import HTTPException
 from qdrant_client.http.exceptions import UnexpectedResponse
 
+from api import waiting_uploads
 from api.documents import (
     DocumentError,
     DocumentSource,
@@ -41,6 +43,7 @@ from api.parse_isolation import (
     ParseEnvironmentError,
     ParseInterruptedError,
     ParseMemoryError,
+    ParseStoppedError,
 )
 from api.pipeline import IngestService
 from api.qdrant_schema import CollectionSchemaError, VectorStoreUnavailableError
@@ -102,6 +105,11 @@ class JobHandle:
         self.writing = False
         # What the job failed with, for ``IngestRequest.on_end``.
         self.error: BaseException | None = None
+        # The upload's own copy on disk, and whether the next start goes on with it.
+        self.kept: waiting_uploads.KeptUpload | None = None
+        self.resumes = False
+        # Ends a job that waits for its turn without a future yet (a resumed upload).
+        self.abandon: Callable[[], None] | None = None
 
     def check_cancelled(self) -> None:
         with self._lock:
@@ -143,6 +151,9 @@ def cancel_ingest_job(job_id: str) -> CancelOutcome:
     if not handle.request_cancel():
         return "too_late"
     future = handle.future
+    if future is None and handle.abandon is not None:
+        handle.abandon()
+        return "cancelled"
     # cancel() succeeds only for a job still waiting in the executor's queue; its done
     # callback (finish_ingest_future) records the cancellation on the job.
     if future is not None and future.cancel():
@@ -205,6 +216,20 @@ def ingest_error_type(exc: Exception) -> str:
     return "unexpected"
 
 
+# A failure while the server stops that the document may well not be behind.
+_CUT_SHORT = OUTAGE_ERROR_TYPES | {"parse_failed", "parse_timeout", "unexpected"}
+
+
+def _cut_short(handle: JobHandle | None, exc: Exception) -> bool:
+    """Whether a stop is why a kept upload failed: the next start goes on with it."""
+
+    if handle is None or handle.kept is None or not handle.kept.there:
+        return False
+    if isinstance(exc, ParseStoppedError):
+        return True
+    return waiting_uploads.stopping() and ingest_error_type(exc) in _CUT_SHORT
+
+
 @dataclass(frozen=True)
 class IngestRequest:
     """One document to index, as an upload, URL fetch, re-index, restore, import or the
@@ -255,6 +280,9 @@ class IngestRequest:
     # ``IngestCancelledError`` for one that was cancelled or never ran). Who asks deals
     # with an outage too, so those aren't reported one by one.
     on_end: Callable[[BaseException | None], None] | None = None
+    # A plain upload is kept here until its job ends, so a restart doesn't lose it
+    # (IMPORT_SPOOL_DIR; None: not kept). Nothing above that is a callable survives one.
+    keep_in: Path | None = None
 
 
 # Their failures are reported under their own events (watch_gave_up after its retries,
@@ -385,6 +413,8 @@ def run_ingest_job(
     try:
         if handle is not None:
             handle.check_cancelled()
+            if handle.kept is not None:
+                handle.kept.begin()
         job_store.update(job_id, state="parsing")
         outcome = ingest_service.ingest(
             filename,
@@ -409,6 +439,11 @@ def run_ingest_job(
         finish(state="failed", error=job_error_message(exc), error_type="cancelled")
         return
     except Exception as exc:  # noqa: BLE001 - a boundary: any failure here is handled, not raised
+        if handle is not None and _cut_short(handle, exc):
+            logger.info("Indexing %r was cut short by the stop; the next start goes on.", filename)
+            handle.error, handle.resumes = exc, True
+            finish(state="queued", chunks_done=0, chunks_total=0)
+            return
         logger.warning("Ingest job %s for %r failed: %s", job_id, filename, exc, exc_info=True)
         ingest_job_seconds.labels(outcome="failed").observe(time.monotonic() - started)
         if handle is not None:
@@ -510,6 +545,7 @@ class IngestQueue:
         kind: str = "upload",
         watched_from: str | None = None,
         absent: Callable[[], bool] | None = None,
+        keep_in: Path | None = None,
         report_failure: bool = True,
         alone: bool = False,
         then: Callable[[bool], list[str]] | None = None,
@@ -536,6 +572,7 @@ class IngestQueue:
                 kind=kind,
                 watched_from=watched_from,
                 absent=absent,
+                keep_in=keep_in,
                 report_failure=report_failure,
                 alone=alone,
                 # A re-index puts back what is already stored: never the newest version.
@@ -619,13 +656,76 @@ def enqueue_ingest(
         release()
         raise
     handle = JobHandle()
+    if request.keep_in is not None:
+        handle.kept = waiting_uploads.keep(
+            request.keep_in,
+            job_id=job.id,
+            filename=filename,
+            workspace=job.workspace,
+            tags=request.tags,
+            created_at=job.created_at_wall,
+            sequence=sequence,
+            content=request.content,
+        )
+    try:
+        start_ingest_job(
+            job_store, executor, ingest_service, request, job.id, sequence, handle, release
+        )
+    except RuntimeError as exc:
+        # The executor is shut down (the process is stopping). The job already exists,
+        # so fail it rather than leave it "queued" forever for a poller.
+        if handle.kept is not None:
+            handle.kept.remove()
+        job_store.update(job.id, state="failed", error=SHUTTING_DOWN_ERROR)
+        raise HTTPException(
+            status_code=503, detail=SHUTTING_DOWN_ERROR, headers={"Retry-After": "15"}
+        ) from exc
+    except BaseException:
+        if handle.kept is not None:
+            handle.kept.remove()
+        job_store.update(job.id, state="failed", error="Could not start indexing.")
+        raise
+    return DocumentJobAcceptedResponse(job_id=job.id, filename=filename, state="queued")
+
+
+def track_job(job_id: str, handle: JobHandle) -> None:
+    """Let ``cancel_ingest_job`` reach it."""
+
     with _handles_lock:
-        _handles[job.id] = handle
+        _handles[job_id] = handle
+
+
+def untrack_job(job_id: str) -> None:
+    with _handles_lock:
+        _handles.pop(job_id, None)
+
+
+def start_ingest_job(
+    job_store: JobStore,
+    executor: ThreadPoolExecutor,
+    ingest_service: IngestService,
+    request: IngestRequest,
+    job_id: str,
+    sequence: int,
+    handle: JobHandle,
+    release: Callable[[], None],
+) -> Future[None]:
+    """Hand an admitted job to the executor, and settle what was held for it when it
+    ends. When it can't be (the executor is shut down) all of that is given back here,
+    and its copy on disk is the caller's to remove."""
+
+    key = document_key(ingest_service.settings, request.filename)
+    kept = handle.kept
+    if kept is not None:
+        # The older of two uploads is refused once the newer one is applied. Its copy
+        # goes then, or a restart before its turn would index it over the newer one.
+        ingest_sequencer.when_superseded(key, sequence, kept.remove)
 
     def forget() -> None:
-        with _handles_lock:
-            _handles.pop(job.id, None)
+        untrack_job(job_id)
+        ingest_sequencer.not_superseded(key, sequence)
 
+    track_job(job_id, handle)
     try:
         # Ingestion runs on a dedicated executor (not FastAPI's request threadpool) so
         # it survives independently of this request/response cycle — the client can
@@ -635,32 +735,36 @@ def enqueue_ingest(
             contextvars.copy_context().run,
             run_ingest_job,
             job_store,
-            job.id,
+            job_id,
             ingest_service,
             request,
             sequence,
             handle,
             release,
         )
-    except RuntimeError as exc:
-        # The executor is shut down (the process is stopping). The job already exists,
-        # so fail it rather than leave it "queued" forever for a poller.
-        release()
-        forget()
-        job_store.update(job.id, state="failed", error=SHUTTING_DOWN_ERROR)
-        raise HTTPException(
-            status_code=503, detail=SHUTTING_DOWN_ERROR, headers={"Retry-After": "15"}
-        ) from exc
     except BaseException:
         release()
         forget()
-        job_store.update(job.id, state="failed", error="Could not start indexing.")
         raise
     handle.future = future
 
     def finished(done: Future[None]) -> None:
         forget()
-        finish_ingest_future(done, release, job_store, job.id, cancelled=handle.cancel_requested)
+        if kept is not None:
+            if done.cancelled() and kept.there and not handle.cancel_requested:
+                handle.resumes = True  # dropped from the queue by the shutdown
+            if handle.resumes:
+                kept.leave()
+            else:
+                kept.remove()
+        finish_ingest_future(
+            done,
+            release,
+            job_store,
+            job_id,
+            cancelled=handle.cancel_requested,
+            resumes=handle.resumes,
+        )
         if request.on_end is not None:
             if done.cancelled():
                 request.on_end(IngestCancelledError(JOB_CANCELLED_ERROR))
@@ -668,7 +772,7 @@ def enqueue_ingest(
                 request.on_end(done.exception() or handle.error)
 
     future.add_done_callback(finished)
-    return DocumentJobAcceptedResponse(job_id=job.id, filename=filename, state="queued")
+    return future
 
 
 def finish_ingest_future(
@@ -678,6 +782,7 @@ def finish_ingest_future(
     job_id: str,
     *,
     cancelled: bool = False,
+    resumes: bool = False,
 ) -> None:
     """Release the job's backlog slot (if the job didn't), and surface anything that
     escaped the job.
@@ -688,9 +793,12 @@ def finish_ingest_future(
 
     A cancelled future is a job shutdown dropped from the queue before it started; it
     is failed here so a client still polling this process doesn't see "queued" forever.
+    One that ``resumes`` stays queued: that is what the next start makes of it.
     """
 
     release()
+    if resumes:
+        return
     if future.cancelled():
         # Cancelled by DELETE /documents/jobs/{id}, or dropped by shutdown.
         error = JOB_CANCELLED_ERROR if cancelled else INTERRUPTED_JOB_ERROR

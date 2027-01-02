@@ -126,6 +126,12 @@ export class MockApi {
   readonly questionBodies: Record<string, unknown>[] = [];
   /** Body for POST /questions/stream, or a function for held/custom streams. */
   stream: string | ((route: Route) => Promise<void>) = answerStream();
+  /** Bodies of the next GETs of /questions/streams/{id} (an answer picked up again after
+   *  its connection dropped); null: the connection fails. With none left: 404. */
+  resumed: (string | null)[] = [];
+  /** `after` of every such GET, and the ids of answers stopped (DELETE). */
+  readonly resumedAfter: number[] = [];
+  readonly stoppedStreams: string[] = [];
   /** Body for POST /questions/continue (the rest of a cut-off answer). */
   continueStream: string = answerStream();
   /** Every POST /questions/continue body the app sent. */
@@ -160,6 +166,9 @@ export class MockApi {
   ];
   /** POST /admin/rebuild calls, and what GET /admin/audit lists. */
   rebuilds = 0;
+  readonly rebuildBodies: unknown[] = [];
+  /** GET /admin/lost-indexes (the notice needs readiness.lost_indexes too). */
+  lostIndexes: object[] = [];
   auditEntries: object[] = [];
   /** Bodies of every POST /search, for a spec to inspect. */
   readonly searches: object[] = [];
@@ -194,6 +203,9 @@ export class MockApi {
   readonly cancelledOutsideJobs: string[] = [];
   /** GET /watch (needs config.watch_enabled); null answers 404. */
   watchStatus: object | null = null;
+  /** Bodies of every POST /watch/scan; what a pass with them leaves is watchStatusAfter. */
+  readonly watchScans: unknown[] = [];
+  watchStatusAfter: object | null = null;
   /** GET /query-log rows (needs config.query_log_enabled). */
   unanswered: object[] = [];
   /** GET /documents/{f}/versions, by filename (needs config.document_versions_enabled). */
@@ -294,6 +306,13 @@ export class MockApi {
     const path = new URL(request.url()).pathname;
     const method = request.method();
 
+    // As the server does: a JSON body that doesn't say so is no JSON to it. A call that
+    // forgot the header passed here and was refused for real.
+    const type = request.headers()['content-type'] ?? '';
+    if (request.postData() && !/application\/json|multipart\/form-data/.test(type)) {
+      return this.json(route, 422, { detail: 'The body has no content type the API reads.' });
+    }
+
     if (path === '/health') return this.json(route, 200, { status: 'ok', version: this.version });
     if (path === '/health/ready') {
       return this.json(route, 200, {
@@ -354,7 +373,9 @@ export class MockApi {
       this.backupRuns += 1;
       return this.json(route, 202, { workspace: 'default' });
     }
+    if (path === '/admin/lost-indexes') return this.json(route, 200, { lost: this.lostIndexes });
     if (path === '/admin/rebuild' && method === 'POST') {
+      this.rebuildBodies.push(request.postDataJSON());
       this.rebuilds += 1;
       return this.json(route, 202, { import_id: 'rebuild-1', originals: 2 });
     }
@@ -473,6 +494,20 @@ export class MockApi {
       return route.fulfill({ status: 200, contentType: 'text/event-stream', body: this.continueStream });
     }
 
+    if (path.startsWith('/questions/streams/')) {
+      if (method === 'DELETE') {
+        this.stoppedStreams.push(path.slice('/questions/streams/'.length));
+        return route.fulfill({ status: 204 });
+      }
+      this.resumedAfter.push(Number(new URL(request.url()).searchParams.get('after')));
+      const body = this.resumed.shift();
+      if (body === null) return route.abort('connectionreset');
+      if (body === undefined) {
+        return this.configured(route, 404, { detail: "This answer can't be picked up again." });
+      }
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+    }
+
     if (path === '/questions/stream' && method === 'POST') {
       this.questionBodies.push(JSON.parse(request.postData() ?? '{}') as Record<string, unknown>);
       if (typeof this.stream === 'function') return this.stream(route);
@@ -563,7 +598,11 @@ export class MockApi {
     }
     if (path === '/watch' || path === '/watch/scan') {
       if (this.watchStatus === null) return this.configured(route, 404, { detail: 'No folder is watched.' });
-      return this.json(route, path === '/watch' ? 200 : 202, this.watchStatus);
+      if (path === '/watch') return this.json(route, 200, this.watchStatus);
+      const before = this.watchStatus;
+      this.watchScans.push(request.postDataJSON());
+      this.watchStatus = this.watchStatusAfter ?? before;
+      return this.json(route, 202, before);
     }
     const retryRoute = /^\/documents\/jobs\/([^/]+)\/retry$/.exec(path);
     if (retryRoute && method === 'POST') {

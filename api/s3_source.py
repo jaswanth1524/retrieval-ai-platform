@@ -178,6 +178,7 @@ class S3Source:
         # rewrites a key ("a//b.pdf" to "a/b.pdf"; "/" to "\\" on Windows).
         self._keys: dict[str, str] = {}
         self.label = f"s3://{self._bucket}/{self._prefix}"
+        self.owner = self.label
 
     def available(self) -> str | None:
         """None; a bucket is never "not a directory" (a failed listing says why)."""
@@ -330,6 +331,9 @@ class S3Source:
         """None: a complete listing says what the bucket holds."""
 
         return {}
+
+    def finished(self) -> None:
+        """Nothing is held open between passes."""
 
     def read(self, state: FileState, max_bytes: int) -> bytes:
         """One object's bytes, refused past ``max_bytes`` (read no further than that)."""

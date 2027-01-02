@@ -13,6 +13,7 @@ from typing import Any
 
 from api.citation_markers import normalize_citation_markers, strip_citation_markers
 from api.citation_retry import strip_echoed_source_headers
+from api.prompting import one_line
 from api.schemas import (
     MAX_QUESTION_CHARS,
     REQUEST_HISTORY_MAX_MESSAGES,
@@ -27,8 +28,12 @@ MODEL_ID = "docrag"
 # Most chat clients show the message's text alone, so the citations are written there
 # too. Both headings are taken out again when the answer comes back as history.
 _SOURCES_HEADING = "\n\n---\nSources:\n"
+_REGISTER_HEADING = "\n\n---\n"
 _CORRECTED_HEADING = "\n\n---\nCorrected answer:\n\n"
-_SOURCES_LIST_RE = re.compile(r"\n\n---\nSources:\n(?:- \[\d+\] [^\n]*(?:\n|\Z))+\s*\Z")
+_SOURCES_LIST_RE = re.compile(
+    r"(?:\n\n---\nSources:\n(?:- \[\d+\] [^\n]*(?:\n|\Z))+(?:\n---\nRegister “[^\n]*)?"
+    r"|\n\n---\nRegister “[^\n]*)\s*\Z"
+)
 
 
 class ChatRequestError(ValueError):
@@ -96,11 +101,15 @@ def _code(text: str) -> str:
     return "`" + " ".join(text.replace("`", "'").split()) + "`"
 
 
-def sources_text(sources: Sequence[Mapping[str, Any]]) -> str:
-    """The cited passages as a list under the answer; "" without any."""
+def sources_text(
+    sources: Sequence[Mapping[str, Any]], register: Mapping[str, Any] | None = None
+) -> str:
+    """The cited passages as a list under the answer, and what a register said on the
+    question; "" without either."""
 
+    said = f"{_REGISTER_HEADING}{one_line(register['text'])}" if register else ""
     if not sources:
-        return ""
+        return said
     lines = []
     for source in sources:
         page, last = source["page"], source.get("page_end")
@@ -109,7 +118,7 @@ def sources_text(sources: Sequence[Mapping[str, Any]]) -> str:
         if source.get("section"):
             line += f", {_code(source['section'])}"
         lines.append(line)
-    return _SOURCES_HEADING + "\n".join(lines)
+    return _SOURCES_HEADING + "\n".join(lines) + said
 
 
 def completion_id() -> str:
@@ -186,7 +195,9 @@ class ChatChunks:
 
     def _done(self, event: Mapping[str, Any]) -> str:
         self._finished = True
-        frames = self._text(self._rest(event["answer"]) + sources_text(event["sources"]))
+        frames = self._text(
+            self._rest(event["answer"]) + sources_text(event["sources"], event.get("register_use"))
+        )
         frames += self._chunk(
             {},
             finish_reason(event.get("truncated", False)),

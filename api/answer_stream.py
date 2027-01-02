@@ -4,6 +4,7 @@ top layer of ``RagPipeline``, over ``api/pipeline_core.py``.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import os
 import threading
@@ -35,6 +36,7 @@ from api.answer_run import (
     timings_dict,
     trace_status,
     usage_dict,
+    with_rows,
 )
 from api.audit import actor_name
 from api.calculation import Calculation
@@ -48,6 +50,7 @@ from api.continuation import (
     base_prompt,
     continuation_messages,
     continue_text,
+    continued_from_own_words,
     put_marker_back,
     split_marker_at_cut,
 )
@@ -86,6 +89,7 @@ from api.prompting import (
 from api.repository import VectorRepository
 from api.request_id import current_request_id
 from api.reranking import (
+    RegisterRowText,
     RerankedChunk,
 )
 from api.run_coordination import QuestionAbandoned, cached_run, follow_only, wait_for_model
@@ -246,6 +250,11 @@ class StreamingAnswers(PipelineCore):
                         if candidate.calculation
                         else None
                     ),
+                    register_row=(
+                        RegisterRowText(**candidate.register_row)
+                        if candidate.register_row
+                        else None
+                    ),
                 )
             )
         return ContinuePlan(trace, _with_neighbour_text(chunks, trace, self._repository, settings))
@@ -317,7 +326,7 @@ class StreamingAnswers(PipelineCore):
             answer, added = continue_text(
                 before,
                 normalize_citation_markers("".join(parts)),
-                prefilled=messages[-1]["role"] == "assistant",
+                prefilled=continued_from_own_words(messages),
                 check_restart=True,
             )
             answer = put_marker_back(before, answer, marker)
@@ -415,7 +424,7 @@ class StreamingAnswers(PipelineCore):
                     error=None,
                 )
             )
-        yield {
+        done: DoneEvent = {
             "type": "done",
             "answer": outcome.answer,
             "sources": [_citation_dict(source) for source in cited],
@@ -436,6 +445,9 @@ class StreamingAnswers(PipelineCore):
             "prompt_cut": was_prompt_cut(),
             "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
+        if trace.register_use is not None:
+            done["register_use"] = trace.register_use
+        yield done
 
     def _store_continue_error(
         self,
@@ -463,7 +475,7 @@ class StreamingAnswers(PipelineCore):
         answer, _ = continue_text(
             before,
             normalize_citation_markers("".join(parts)),
-            prefilled=messages[-1]["role"] == "assistant",
+            prefilled=continued_from_own_words(messages),
             check_restart=True,
         )
         answer = put_marker_back(before, answer, marker)
@@ -644,6 +656,8 @@ class StreamingAnswers(PipelineCore):
             parts=decomposition,
         )
         yield from self._with_calculation(run, effective_settings, phase, should_stop)
+        yield from self._with_register(run, effective_settings, should_stop)
+        phase = with_rows(phase, run.register, effective_settings)
         prompt_question, fitted = self._fit_prompt(run, effective_settings, phase)
         return effective_settings, phase, condense_ms, prompt_question, fitted
 
@@ -686,6 +700,8 @@ class StreamingAnswers(PipelineCore):
         }
         # As on an answered question (and the sync route): what the follow-up was
         # searched as, so "nothing found" can be checked against the rewrite.
+        if (said := run.register_use) is not None:
+            done["register_use"] = said.as_dict()
         if run.condensed_question:
             done["retrieval_query"] = run.condensed_question
         yield done
@@ -772,13 +788,15 @@ class StreamingAnswers(PipelineCore):
                 return
             so_far = "".join(run.parts)
             follow = continuation_messages(messages, so_far, settings)
-            prefilled = follow[-1]["role"] == "assistant"
             yield {"type": "stage", "stage": "continuing"}
             reset_finish_reason()
-            if prefilled:
+            stream = iter(generator.stream(follow, settings))
+            # Which of the two it is shows once the reply has begun (a fallback may answer).
+            begun = list(itertools.islice(stream, 1))
+            if continued_from_own_words(follow):
                 first = True
                 added = False
-                for delta in generator.stream(follow, settings):
+                for delta in itertools.chain(begun, stream):
                     if first and so_far[-1:].isspace():
                         # The prefill was sent without its trailing space; the model
                         # writes its own (join_continuation's rule).
@@ -796,9 +814,8 @@ class StreamingAnswers(PipelineCore):
                 continue
             so_far = normalize_citation_markers(so_far)
             reply: list[str] = []
-            stream = generator.stream(follow, settings)
             try:
-                for delta in stream:
+                for delta in itertools.chain(begun, stream):
                     reply.append(delta)
                     if should_stop is not None and should_stop():
                         # Read whole before anything is sent, so a reader who left
@@ -926,6 +943,8 @@ class StreamingAnswers(PipelineCore):
             "passages_left_out": _picked_left_out(run.narrow, selected),
             "usage": usage_dict(usage, answer_cost_usd(settings, usage)),
         }
+        if (said := run.register_use) is not None:
+            done["register_use"] = said.as_dict()
         if run.condensed_question:
             done["retrieval_query"] = run.condensed_question
         yield done

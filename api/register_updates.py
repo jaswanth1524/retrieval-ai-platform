@@ -23,7 +23,7 @@ from api.backoff import doubled_wait
 from api.batch_jobs import BATCH_YIELD_SECONDS
 from api.embeddings import EmbeddingError
 from api.errors import is_vector_store_unavailable, public_error_message
-from api.extraction import ExtractionField, ExtractionRow
+from api.extraction_types import ExtractionField, ExtractionRow
 from api.generation import GenerationConfigError, GenerationError
 from api.qdrant_schema import CollectionSchemaError, VectorStoreUnavailableError
 from api.registers import Register, RegisterRow, RegisterStore, rows_now, to_read

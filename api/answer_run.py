@@ -9,7 +9,7 @@ import dataclasses
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from api.answer_cache import (
@@ -37,6 +37,7 @@ from api.prompting import (
     FittedPrompt,
 )
 from api.query_log import LoggedQuery
+from api.register_use import RegisterAnswer, RegisterUse, register_field
 from api.repository import PassageFilter
 from api.reranking import (
     RerankedChunk,
@@ -175,6 +176,37 @@ class RetrievalPhase:
     leg_ranks: dict[str, list[int | None]] = field(default_factory=dict)
 
 
+def joined(chunks: Sequence[RerankedChunk], rows: Sequence[RerankedChunk]) -> list[RerankedChunk]:
+    """``rows`` ahead of the passages the search found; one it found too is there once,
+    with the row's line on it."""
+
+    searched = {(chunk.filename, chunk.chunk_id): chunk for chunk in chunks}
+    first = [
+        replace(there, register_row=row.register_row and replace(row.register_row, excerpt=None))
+        if (there := searched.get((row.filename, row.chunk_id))) is not None
+        else row
+        for row in rows
+    ]
+    taken = {(chunk.filename, chunk.chunk_id) for chunk in first}
+    return [*first, *(c for c in chunks if (c.filename, c.chunk_id) not in taken)]
+
+
+def with_rows(
+    phase: RetrievalPhase, found: RegisterAnswer | None, settings: AppSettings
+) -> RetrievalPhase:
+    """``phase`` with the rows ahead of what the search found, which keeps its own limit.
+    Passages kept only as the closest of a search that matched nothing are left out."""
+
+    if found is None or not found.chunks:
+        return phase
+    searched = phase.context_chunks[: int(settings.max_context_chunks)]
+    return replace(
+        phase,
+        context_chunks=joined([] if phase.below_min_score else searched, found.chunks),
+        below_min_score=False,
+    )
+
+
 def _cited_chunks(
     cited: Sequence[SourceCitation], selected: Sequence[RerankedChunk]
 ) -> list[RerankedChunk]:
@@ -265,6 +297,7 @@ def replay_cached(hit: CachedAnswer, started: float, **done_fields: Any) -> Iter
         "unsupported_claims": hit.unsupported_claims,
         "unsupported_numbers": hit.unsupported_numbers,
         "passages_left_out": hit.passages_left_out,
+        **register_field(hit.register),
         **done_fields,
     }
     yield cast(DoneEvent, done)
@@ -409,6 +442,8 @@ class AnswerRun:
     # A figure worked out for the question (SPREADSHEET_CALCULATIONS), and the passage
     # of the sheet it is said beside: workspace, filename, page.
     calculation: tuple[tuple[str | None, str, int], Calculation] | None = None
+    # What a register says on it (REGISTER_ANSWERS): its rows, and what it can't say.
+    register: RegisterAnswer | None = None
     # The answer streamed so far (kept on the trace of a stream that broke off).
     parts: list[str] = field(default_factory=list)
     # The answer's prompt once generation starts: kept on the trace of a stream that
@@ -433,6 +468,14 @@ class AnswerRun:
     @property
     def narrow(self) -> PassageFilter | None:
         return self.overrides.narrow
+
+    @property
+    def register_use(self) -> RegisterUse | None:
+        """What the register said, with what of its rows reached the prompt."""
+
+        if self.register is None:
+            return None
+        return self.register.in_prompt(self.fitted.context_chunks if self.fitted else ())
 
 
 @dataclass(frozen=True)

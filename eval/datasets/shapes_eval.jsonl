@@ -1,0 +1,20 @@
+{"question": "On which shelf is the cable gland?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1238"], "answer_contains": ["E12"]}
+{"question": "Who supplies the vacuum pump?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1343"], "answer_contains": ["Brightline"]}
+{"question": "How many static brushes are in stock?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1308"], "answer_contains": ["30"]}
+{"question": "What is the lead time for a new torque arm?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1203"], "answer_contains": ["4 days"]}
+{"question": "At what stock level do we reorder the brake pads?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1252"], "answer_contains": ["11"]}
+{"question": "What is the code of the mirror mount?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1371"], "answer_contains": ["SP-1371"]}
+{"question": "Which shelf holds the foot pedal?", "relevant_filenames": ["spare-parts.md"], "relevant_passages": ["SP-1315"], "answer_contains": ["A22"]}
+{"question": "At what pressure does the press in the south hall raise an alarm?", "relevant_filenames": ["press-settings.yaml"], "relevant_passages": ["alarm_bar: 165"], "answer_contains": ["165"]}
+{"question": "Which solvent is used to clean the press in the north hall?", "relevant_filenames": ["press-settings.yaml"], "relevant_passages": ["solvent: W-20"], "answer_contains": ["W-20"]}
+{"question": "When are the quiet hours for notifications?", "relevant_filenames": ["press-settings.yaml"], "relevant_passages": ["quiet_hours"], "answer_contains": ["22"]}
+{"question": "How much is added for a job that must be ready within a day?", "relevant_filenames": ["job_pricing.py"], "relevant_passages": ["return 0.50"], "answer_contains": ["50", "0.5"]}
+{"question": "What discount does a run of 20,000 sheets get?", "relevant_filenames": ["job_pricing.py"], "relevant_passages": ["return 0.15"], "answer_contains": ["15", "0.15"]}
+{"question": "How many extra sheets are printed for a job in several colours?", "relevant_filenames": ["job_pricing.py"], "relevant_passages": ["base = 150"], "answer_contains": ["150"]}
+{"question": "Why did the second offset press stop on 14 April?", "relevant_filenames": ["pressroom.log"], "relevant_passages": ["paper jam at the delivery gripper"], "answer_contains": ["jam"]}
+{"question": "How many sheets of job 4473 were spoiled?", "relevant_filenames": ["pressroom.log"], "relevant_passages": ["412 sheets spoiled"], "answer_contains": ["412"]}
+{"question": "Who restarted the press after the paper jam?", "relevant_filenames": ["pressroom.log"], "relevant_passages": ["Lindqvist"], "answer_contains": ["Lindqvist"]}
+{"question": "How do I print two copies of a job ticket?", "relevant_filenames": ["terminal-guide.md"], "relevant_passages": ["--copies 2"], "answer_contains": ["--copies"]}
+{"question": "Which command restarts the order terminal?", "relevant_filenames": ["terminal-guide.md"], "relevant_passages": ["systemctl restart order-terminal"], "answer_contains": ["systemctl"]}
+{"question": "Which key cancels the job on the screen?", "relevant_filenames": ["terminal-guide.md"], "relevant_passages": ["F8"], "answer_contains": ["F8"]}
+{"question": "How long does the monthly report wait before it tries again?", "relevant_filenames": ["terminal-guide.md"], "relevant_passages": ["--wait 15m"], "answer_contains": ["15"]}

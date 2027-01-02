@@ -40,7 +40,9 @@ Off until you turn them on (Settings → Administration → Features lists each 
 
 - Spreadsheet calculations over every row (`SPREADSHEET_CALCULATIONS`).
 - Fields read out of many documents into a table (`EXTRACTION_ENABLED`), and registers that
-  keep such a table up to date, with filters (`REGISTER_STORE_PATH`).
+  keep such a table up to date, with filters (`REGISTER_STORE_PATH`). Questions such as "Which
+  contracts end in 2027?" can use them (`REGISTER_ANSWERS`).
+- A mailbox folder watched like a folder of files (`IMAP_HOST`), without changing anything in it.
 - Questions asked again on a schedule, with a notice when the answer changes
   (`SCHEDULED_QUESTIONS_ENABLED`).
 - Chat history on the server (`CHAT_HISTORY_ENABLED`) and shared answers (`SHARES_ENABLED`).
@@ -53,7 +55,9 @@ There without a setting:
 
 - Rename a document. Give a question the documents don't answer its answer, kept as a note.
 - A word list for each workspace, so "PTO" finds "annual leave".
-- Every answer's sentences are checked against its sources.
+- Every answer's sentences are checked against its sources, figures with their units.
+- Uploads waiting to be indexed survive a restart, and answers a dropped connection.
+- Held deletions and a lost index are shown in the browser, with what to do.
 - New file types: `.msg`, `.docm`, `.xlsm`, `.pptm`, `.ppsx`, `.xhtml`, `.ndjson`, `.jsx`, `.tsx`.
 
 ### Changed
@@ -72,8 +76,9 @@ There without a setting:
 
 - Documents are no longer lost to a full disk, a dropped network share, a Qdrant outage
   during an import, or a re-index from an outdated original.
-- Wrong figures no longer pass the check ("5 million" for "5 billion"), and right ones
-  written another way no longer fail it.
+- Wrong figures no longer pass the check ("5 million" for "5 billion", "30 days" for "30
+  hours"), and right ones written another way no longer fail it.
+- Long Markdown tables name their columns in every row; code and YAML keep their lines.
 - Table rows, list items, headings, merged cells, automatic numbers, currencies and dates in
   Office files, web pages and emails are read as they look. Hidden and struck-out text is
   left out.
@@ -82,7 +87,8 @@ There without a setting:
 
 - A web page open in the same browser can no longer drive a server that has no key, or read
   from Qdrant.
-- Guessing keys is slowed, and keys are compared whole.
+- Guessing keys is slowed, and keys are compared whole. A settings error at startup no longer
+  prints them into the log.
 - Uploads that unpack to far more than their size are refused. Parsing has a memory limit.
 
 ## 0.2.0 — 2026-11-17

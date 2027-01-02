@@ -76,6 +76,7 @@ const CONTENT_SECURITY_POLICY =
 // only in the suite with such an error belongs here.
 const OWN_WINDOW_TESTS = [
   'tests/App.test.tsx',
+  'tests/api/answerStream.test.ts',
   'tests/api/client.test.ts',
   'tests/components/ChatMessage.test.tsx',
   'tests/components/RootErrorBoundary.test.tsx',

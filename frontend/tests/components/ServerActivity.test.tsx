@@ -212,7 +212,7 @@ describe('jobs from elsewhere', () => {
     );
     expect(await screen.findByTestId('watch-problem')).toHaveTextContent('link.pdf');
     expect(screen.getByTestId('watch-deferred')).toHaveTextContent('big.pdf');
-    expect(screen.getByTestId('watch-held')).toHaveTextContent('(share is empty): kept.pdf');
+    expect(screen.getByTestId('watch-held')).toHaveTextContent('1 document kept, though the file is gone (share is empty)');
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel indexing watched.md' }));
     expect(cancel).toHaveBeenCalledWith('j1', undefined, '');
     expect(await screen.findByTestId('active-job-cancel-error')).toHaveTextContent('has to finish');

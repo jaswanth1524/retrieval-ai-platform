@@ -6,9 +6,8 @@ import asyncio
 import contextvars
 import json
 import logging
-import queue
 import threading
-from collections.abc import AsyncGenerator, Callable, Generator, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 
 from api.admission import Release
 
@@ -76,43 +75,6 @@ def _start_producer[T](
         raise
 
 
-def with_keepalive[T](
-    source: Iterator[T],
-    interval: float,
-    *,
-    stop: threading.Event | None = None,
-    on_start: Callable[[], None] | None = None,
-    on_finish: Callable[[], None] | None = None,
-) -> Generator[T | None]:
-    """Yield ``source``'s items, and ``None`` whenever ``interval`` passes without one.
-
-    ``source`` runs on its own thread so a blocking step inside it (retrieval, the
-    first token) can't stop the heartbeat. When the consumer stops early (the client
-    disconnected), ``stop`` is set and the producer stops at its next item and closes
-    ``source``, so an abandoned answer doesn't keep generating. ``on_start`` runs just
-    before the thread starts and ``on_finish`` once it has closed ``source`` — the
-    point where its work has really ended, which can be well after the consumer left.
-    """
-
-    items: queue.Queue[object] = queue.Queue()
-    stop = stop if stop is not None else threading.Event()
-    _start_producer(source, stop, items.put, on_start, on_finish)
-    try:
-        while True:
-            try:
-                item = items.get(timeout=interval)
-            except queue.Empty:
-                yield None
-                continue
-            if item is _END_OF_STREAM:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item  # type: ignore[misc]
-    finally:
-        stop.set()
-
-
 async def with_keepalive_async[T](
     source: Iterator[T],
     interval: float,
@@ -121,11 +83,19 @@ async def with_keepalive_async[T](
     on_start: Callable[[], None] | None = None,
     on_finish: Callable[[], None] | None = None,
 ) -> AsyncGenerator[T | None]:
-    """``with_keepalive`` for an async response: the same producer thread and the same
-    ``stop``/``on_start``/``on_finish`` contract, but its items reach the event loop
-    directly. Read through Starlette's threadpool, every frame (about 400 for an
-    answer) cost a thread hop (~23 ms of CPU per answer), and a quiet stream held one
-    of the threadpool's 40 tokens — shared with every sync route — for its whole wait.
+    """Yield ``source``'s items, and ``None`` whenever ``interval`` passes without one.
+
+    ``source`` runs on its own thread so a blocking step inside it (retrieval, the
+    first token) can't stop the heartbeat. When the consumer stops early (the client
+    disconnected), ``stop`` is set and the producer stops at its next item and closes
+    ``source``, so an abandoned answer doesn't keep generating. ``on_start`` runs just
+    before the thread starts and ``on_finish`` once it has closed ``source`` — the
+    point where its work has really ended, which can be well after the consumer left.
+
+    The items reach the event loop directly. Read through Starlette's threadpool, every
+    frame (about 400 for an answer) cost a thread hop (~23 ms of CPU per answer), and a
+    quiet stream held one of the threadpool's 40 tokens — shared with every sync route —
+    for its whole wait.
     """
 
     loop = asyncio.get_running_loop()

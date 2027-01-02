@@ -45,8 +45,9 @@ eval-report.html
 # Verification scratch space
 .verify-scratch/
 
-# Logs
+# Logs, but not a document of an eval corpus
 *.log
+!/eval/corpus*/*.log
 
 # What make eval-record / eval-replay and the eval runs write in the repo root.
 answers-*.json

@@ -391,8 +391,10 @@ def test_only_files_that_can_hold_a_pdf_are_reindexed_for_it() -> None:
 
     off = make_test_settings(index_email_attachments=True)
     on = make_test_settings(index_email_attachments=True, pdf_table_rows=True)
-    prints = {name: chunking_fingerprint(on, name) for name in ("a.pdf", "a.eml", "a.md", "b.md")}
-    assert prints["a.md"] == prints["b.md"] == chunking_fingerprint(on, "")
-    assert prints["a.pdf"] != prints["a.md"]
+    prints = {
+        name: chunking_fingerprint(on, name) for name in ("a.pdf", "a.eml", "a.rst", "b.json")
+    }
+    assert prints["a.rst"] == prints["b.json"] == chunking_fingerprint(on, "")
+    assert prints["a.pdf"] != prints["a.rst"]
     for name, found in prints.items():
         assert found != chunking_fingerprint(off, name)

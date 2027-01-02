@@ -394,6 +394,11 @@ PARSER_REVISIONS |= dict.fromkeys(
     2,
 )  # fmt: skip
 PARSER_REVISIONS |= {".xlsx": 3, ".xlsm": 3}
+# Pass 55. Every row of a Markdown table names its columns; source code, configuration, logs
+# and fenced code keep their lines and indentation. A .txt is read as Markdown when it has
+# headings, so those too (and with them the ones in an old Russian, Greek or Asian
+# encoding, which were read as Western text before).
+PARSER_REVISIONS |= dict.fromkeys((".md", ".markdown", ".ipynb", ".txt", *CODE_EXTENSIONS), 1)
 
 
 # The smallest share of CHUNK_SIZE_TOKENS a window keeps for text, whatever the
@@ -432,6 +437,8 @@ def chunking_fingerprint(settings: AppSettings, filename: str = "") -> str:
     optional["parser_revision"] = PARSER_REVISIONS.get(suffix, 0)
     if suffix in MAIL_EXTENSIONS:
         optional["index_email_attachments"] = bool(settings.index_email_attachments)
+        # An attached Markdown or code file is read as one on its own is.
+        optional["attached_text"] = bool(settings.index_email_attachments)
     if suffix == ".pdf" or optional.get("index_email_attachments"):
         # Titles and two-row headers in tables read as rows: only files that can hold a PDF.
         optional["pdf_table_headers"] = bool(settings.pdf_table_rows)
@@ -790,8 +797,9 @@ def chunk_sections(
 
         units = _sentence_units(group, budget, token_counter)
         for window in _window_units(units, budget, window_overlap):
-            chunk_text = join_units(window).strip()
-            if not chunk_text:
+            # Not the first line's indentation, which only source code has.
+            chunk_text = join_units(window).strip("\n")
+            if not chunk_text.strip():
                 continue
             page, page_end = window_pages(window)
             section = cap_section(window_label(window))

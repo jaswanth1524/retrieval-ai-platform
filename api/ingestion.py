@@ -194,6 +194,8 @@ class IngestSequencer:
         self._applied: dict[str, tuple[int, bool]] = {}
         # Groups of keys (a workspace being deleted) that admit nothing, by name.
         self._closed: dict[str, Callable[[str], bool]] = {}
+        # What to call once an ingest still in flight has been superseded.
+        self._told: dict[str, dict[int, Callable[[], None]]] = {}
 
     def admit(self, filename: str, *, delete: bool = False) -> int:
         """A sequence number for a new ingest or delete of ``filename``; raises
@@ -257,6 +259,29 @@ class IngestSequencer:
         with self._lock:
             if sequence > self._applied.get(filename, (0, False))[0]:
                 self._applied[filename] = (sequence, deleted)
+            told = self._told.get(filename, {})
+            older = [told.pop(each) for each in sorted(told) if each < sequence]
+            if not told:
+                self._told.pop(filename, None)
+        for superseded in older:
+            superseded()
+
+    def when_superseded(self, filename: str, sequence: int, call: Callable[[], None]) -> None:
+        """Call ``call`` once something newer than the in-flight ``sequence`` is applied
+        (now, if it was already). ``not_superseded`` takes it back."""
+
+        with self._lock:
+            if self._applied.get(filename, (0, False))[0] <= sequence:
+                self._told.setdefault(filename, {})[sequence] = call
+                return
+        call()
+
+    def not_superseded(self, filename: str, sequence: int) -> None:
+        with self._lock:
+            told = self._told.get(filename, {})
+            told.pop(sequence, None)
+            if not told:
+                self._told.pop(filename, None)
 
     def ingest_in_flight(self, filename: str) -> bool:
         """Whether an upload or re-index of ``filename``, not only a delete, is admitted

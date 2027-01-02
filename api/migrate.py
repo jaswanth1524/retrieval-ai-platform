@@ -40,6 +40,7 @@ from api.glossary import GlossaryEntry
 from api.ingestion import filename_write_lock
 from api.qdrant_schema import collection_metadata, forget_collection
 from api.raw_documents import RawDocumentStore
+from api.registers import RegisterStore
 from api.repository import VectorRepository, forget_metadata
 from api.restore import _MANIFEST_MAX_BYTES, BackupImportError, restore_backup
 from api.schemas import DocumentJobAcceptedResponse
@@ -354,6 +355,8 @@ def store_originals(
     lock_key: Callable[[str], str] | None = None,
     indexed_sha256: Callable[[str], str | None] | None = None,
     rejected: list[str] | None = None,
+    registers: RegisterStore | None = None,
+    notes: list[str] | None = None,
 ) -> int:
     """Put a backup's originals and versions straight into ``raw_store`` (when
     originals are kept here) and its ratings into ``feedback_store``, indexing nothing:
@@ -364,7 +367,8 @@ def store_originals(
     overwritten half way by the bundle's. ``indexed_sha256`` (a document's indexed
     content hash) keeps one that arrived *before* the bundle's turn: when the stored
     original is what is indexed and the bundle's is not, the stored one is newer.
-    ``rejected`` collects the originals refused here (too large, damaged)."""
+    ``rejected`` collects the originals refused here (too large, damaged), ``notes`` what
+    became of the registers, which go into ``registers``."""
 
     stored = 0
 
@@ -396,6 +400,7 @@ def store_originals(
             has_room=lambda size: True,
             enqueue=keep,
             feedback_store=feedback_store,
+            register_store=registers,
             workspace=workspace,
             keep_version=raw_store.add_version if raw_store is not None else None,
             # Inside an uploaded bundle: the upload caps apply (MAX_MIGRATE_MEMBERS).
@@ -404,6 +409,8 @@ def store_originals(
         )
     if rejected is not None:
         rejected.extend(outcome.rejected)
+    if notes is not None:
+        notes.extend(outcome.registers.notes())
     if raw_store is not None:
         # Their details (tags, sources) are in the recovered index: written beside the
         # originals at the next listing.

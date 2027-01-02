@@ -125,7 +125,30 @@ export interface WatchRetry {
   error: string;
 }
 
-/** GET /watch: the watched folder as of the watcher's last pass. */
+/** One watched folder (or bucket) as of its last pass. */
+export interface WatchFolderStatusResponse {
+  folder: string;
+  /** "default" for the default one. */
+  workspace: string;
+  last_scan_at: number | null;
+  files: number;
+  problems: string[];
+  deferred: string[];
+  retrying: WatchRetry[];
+  gave_up: string[];
+  held_deletions?: string[];
+  held_reason?: string | null;
+}
+
+/** POST /watch/scan: what the pass it starts may do. */
+export interface WatchScanRequest {
+  allow_deletions?: boolean;
+  workspace?: string | null;
+  /** Only these of the held documents: the ones that were shown. */
+  names?: string[] | null;
+}
+
+/** GET /watch: the first watched folder as of the watcher's last pass, and every one. */
 export interface WatchStatusResponse {
   folder: string;
   last_scan_at: number | null;
@@ -137,6 +160,8 @@ export interface WatchStatusResponse {
   /** Kept although their files are gone, which may not have been deleted. */
   held_deletions?: string[];
   held_reason?: string | null;
+  /** Absent from older servers. */
+  folders?: WatchFolderStatusResponse[];
 }
 
 /** What the caller's API key unlocks (GET /access). */
@@ -163,6 +188,7 @@ export interface ImportResponse {
   originals_added?: number;
   settings_restored?: boolean;
   glossary_restored?: number;
+  registers_restored?: number;
   /** Restored in the background (background=true): follow it in the import list. */
   import_id?: string | null;
   /** A dry run (dry_run=true): nothing changed; ``would_restore`` lists what would be. */
@@ -512,6 +538,26 @@ export interface CitationResponse {
   workspace?: string | null;
   /** The figure was worked out over the passage's whole sheet, not read in it. */
   calculation?: CitedCalculation | null;
+  /** Its row of a register (REGISTER_ANSWERS): the values, and how many rows fit. */
+  register_row?: string | null;
+}
+
+/** What a register said on a question, written by the server and not by the model. */
+export interface RegisterUseResponse {
+  register_id: string;
+  name: string;
+  filters: string[];
+  documents: number;
+  matched: number;
+  /** The first of those, by name. */
+  fitting?: string[];
+  left_out?: number;
+  uncompared?: number;
+  uncompared_documents?: string[];
+  changed?: number;
+  unread?: number;
+  /** All of it in words. */
+  text: string;
 }
 
 export interface CalculationFilter {
@@ -521,12 +567,20 @@ export interface CalculationFilter {
 }
 
 export interface CalculationQuery {
-  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count' | 'count_distinct';
+  operation: 'sum' | 'average' | 'median' | 'min' | 'max' | 'count' | 'count_distinct' | 'range';
   column?: string | null;
   sheet?: string | null;
   filters?: CalculationFilter[];
   group_by?: string | null;
   group_by_period?: 'month' | 'quarter' | 'year' | null;
+  /** Only the rows (or groups) with the largest or smallest values; `nth`: the last of them. */
+  top?: number | null;
+  bottom?: number | null;
+  nth?: boolean;
+  /** A percentage of the rows that pass these conditions; [] is all rows. */
+  share_of?: CalculationFilter[] | null;
+  /** Two values of `group_by` whose results are compared. */
+  difference?: [string, string] | null;
 }
 
 export interface CitedCalculation {
@@ -704,6 +758,7 @@ export interface TraceConfigResponse {
   query_decomposition_max_parts?: number | null;
   insufficient_context_second_hop?: boolean | null;
   spreadsheet_calculations?: boolean | null;
+  register_answers?: boolean | null;
   rerank_max_passage_chars?: number | null;
   rerank_passage_window?: string | null;
 }
@@ -823,6 +878,7 @@ export interface TraceDetailResponse {
    *  sources (CITATION_RETRY_MODE). Absent from older servers. */
   citation_backfilled?: boolean;
   /** The LLM_FALLBACK_PROVIDER model, when it answered one of the LLM calls. */
+  register_use?: RegisterUseResponse | null;
   fallback_model?: string | null;
   /** An answer across workspaces: each one it searched ("" the default). */
   spans?: string[];
@@ -1104,6 +1160,17 @@ export interface AuditResponse {
   entries: AuditEntryResponse[];
 }
 
+/** A workspace whose index holds no document while its originals are kept. */
+export interface LostIndexResponse {
+  workspace: string;
+  originals: number;
+}
+
+/** GET /admin/lost-indexes. */
+export interface LostIndexesResponse {
+  lost: LostIndexResponse[];
+}
+
 /** POST /admin/rebuild: stored originals with no document, indexed again. */
 export interface RebuildResponse {
   import_id?: string | null;
@@ -1269,6 +1336,8 @@ export interface RecheckRequest {
     chunk_id: string;
     /** The source's calculation, done again. */
     calculation?: CalculationQuery;
+    /** Its row of a register, as the answer had it. */
+    register_row?: string;
   }[];
 }
 

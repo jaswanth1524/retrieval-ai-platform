@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from api.schemas.answers import CitedCalculation
+from api.schemas.answers import CitedCalculation, RegisterUseResponse
 from api.schemas.limits import REQUEST_RERANK_TOP_K_MAX
 from api.tracing import TRACE_DROP_REASONS
 
@@ -94,8 +94,18 @@ class TraceConfigResponse(BaseModel):
     query_decomposition_max_parts: int | None = None
     insufficient_context_second_hop: bool | None = None
     spreadsheet_calculations: bool | None = None
+    register_answers: bool | None = None
     rerank_max_passage_chars: int | None = None
     rerank_passage_window: str | None = None
+
+
+class TraceRegisterRow(BaseModel):
+    """A register's row that fit the question, as the prompt said it."""
+
+    values: str
+    fits: str
+    excerpt: str | None = None
+    name: str = ""
 
 
 class TraceCandidateResponse(BaseModel):
@@ -127,6 +137,8 @@ class TraceCandidateResponse(BaseModel):
     workspace: str | None = None
     # What was worked out over its whole sheet for the prompt.
     calculation: CitedCalculation | None = None
+    # Its row of a register; with an excerpt, the register alone brought it.
+    register_row: TraceRegisterRow | None = None
 
 
 class TraceSummaryResponse(BaseModel):
@@ -372,6 +384,8 @@ class TraceDetailResponse(BaseModel):
     cited_source_numbers: list[int]
     timings: TimingsResponse | None
     error: str | None
+    # What a register said on the question (REGISTER_ANSWERS).
+    register_use: RegisterUseResponse | None = None
     # None when no history was sent, condense was disabled, or the condense call
     # failed/returned empty and the pipeline fell back to the raw question.
     condensed_question: str | None = None
