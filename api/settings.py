@@ -880,7 +880,7 @@ class AppSettings(BaseSettings):
     # Registers: an extraction kept as a table of the workspace (POST /registers, full
     # key), in this sqlite file, its rows read again as documents are added or change.
     # That costs model calls on its own, a document's at a time. Needs EXTRACTION_ENABLED
-    # to make or update one; not in backups. Empty = off.
+    # to make or update one. Empty = off.
     register_store_path: str = ""
     # New and changed documents read for the registers in one pass (one a minute), over
     # all of them: each is one model call, or a few for a long document.

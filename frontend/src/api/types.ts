@@ -188,6 +188,7 @@ export interface ImportResponse {
   originals_added?: number;
   settings_restored?: boolean;
   glossary_restored?: number;
+  registers_restored?: number;
   /** Restored in the background (background=true): follow it in the import list. */
   import_id?: string | null;
   /** A dry run (dry_run=true): nothing changed; ``would_restore`` lists what would be. */

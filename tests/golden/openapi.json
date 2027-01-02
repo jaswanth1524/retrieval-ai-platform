@@ -4051,6 +4051,11 @@
       "title": "Originals Added",
       "type": "integer"
      },
+     "registers_restored": {
+      "default": 0,
+      "title": "Registers Restored",
+      "type": "integer"
+     },
      "rejected": {
       "items": {
        "type": "string"

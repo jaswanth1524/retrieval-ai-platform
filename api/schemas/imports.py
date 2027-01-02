@@ -202,6 +202,8 @@ class ImportResponse(BaseModel):
     # none here.
     settings_restored: bool = False
     glossary_restored: int = 0
+    # Registers put back with their rows; one that is here already is left as it is.
+    registers_restored: int = 0
     # background=true: the restore's id (GET /documents/imports/{id}); the lists above
     # are empty, and the documents are queued as room frees.
     import_id: str | None = None

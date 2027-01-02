@@ -200,7 +200,7 @@ Pick by what you would need back:
 
 | | Covers | Needs |
 |---|---|---|
-| `docrag export backup.zip` | one workspace's documents, tags, word list and settings | originals kept |
+| `docrag export backup.zip` | one workspace's documents, tags, word list, registers and settings | originals kept |
 | Scheduled backups (`BACKUP_DIR`) | the same for every workspace, one zip each | originals kept |
 | `docrag migrate pack server.zip` | every workspace with its index, history and ratings; on request shares, audit log and chats | a full key for every workspace |
 | A copy of both volumes | everything, the `.env` file apart | a short stop |
@@ -215,7 +215,8 @@ backup.zip` ("Restore documents from a backup", `POST /import`) indexes its orig
 documents already indexed, and one deferred because the indexing queue was full is
 finished by importing the same file again. So is one whose original wasn't kept the first
 time (`RAW_DOCUMENT_DIR` was off, the disk was full): its original is put back when it is
-the file that is indexed. The word list and settings are put back where the workspace has none.
+the file that is indexed. The word list and settings are put back where the workspace has none,
+and the registers it doesn't have yet, with their rows (so no model calls).
 
 **Every workspace, every day.** Set `BACKUP_DIR=./data/backups`. Each workspace gets a zip every
 `BACKUP_INTERVAL_HOURS` (24), and the newest `BACKUP_KEEP` stay. They are on the same disk as the
@@ -241,8 +242,8 @@ for v in qdrant_storage docrag_data; do
 done
 ```
 
-Registers (`REGISTER_STORE_PATH`) and scheduled questions are only in the copy of the volumes. A
-register can be made again from a new extraction, at the cost of its model calls.
+Scheduled questions are only in the copy of the volumes. Registers are in all of them, and put
+back where `REGISTER_STORE_PATH` is set; a server from before 0.3.0 leaves them out.
 
 **Rehearsing a restore:** `docrag backup drill NAME` reads, parses and chunks a sample of
 a stored backup's originals (`--sample 0`: all) without indexing anything — proof the
@@ -315,7 +316,7 @@ tried again on later passes. The Docker image has no `curl` or `rclone`: mount a
 
 **Moving to another machine:** `docrag migrate pack server.zip` (or Administration →
 Move this server) writes one file with every workspace's originals, history, tags,
-sources, settings and ratings, plus a Qdrant snapshot of each index; `docrag migrate
+sources, settings, registers and ratings, plus a Qdrant snapshot of each index; `docrag migrate
 unpack server.zip` on the new server puts it back. With the same embedding settings and
 empty workspaces the snapshots are used as they are — nothing is embedded again;
 otherwise documents are indexed from their originals. The upload is spooled to disk

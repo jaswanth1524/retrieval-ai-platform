@@ -7,6 +7,7 @@
   rebuild needs — re-indexing from them after an embedding model change, or moving to a
   new instance, without asking anyone to upload again.
 - ``feedback.jsonl``: every answer rating, when feedback is on.
+- ``registers.jsonl``: the workspace's registers with their rows, when it has any.
 
 Qdrant's own data is backed up with a Qdrant snapshot (docs/operations.md
 "Backup"); this complements it rather than duplicating vectors a new model would replace anyway.
@@ -15,6 +16,7 @@ Qdrant's own data is backed up with a Qdrant snapshot (docs/operations.md
 from __future__ import annotations
 
 import contextvars
+import itertools
 import json
 import os
 import queue
@@ -30,6 +32,9 @@ from api.documents import CHUNKER_VERSION, chunking_fingerprint
 from api.feedback import Feedback, FeedbackCursor, FeedbackStore
 from api.glossary import glossary_store
 from api.raw_documents import RawDocumentStore
+from api.register_backup import MEMBER as REGISTERS_MEMBER
+from api.register_backup import register_lines
+from api.registers import register_store
 from api.repository import DocumentMetadata, VectorRepository
 from api.settings import AppSettings
 from api.version import app_version
@@ -131,6 +136,8 @@ def build_export(
     if words := glossary_store(settings).get(workspace):
         extras["glossary"] = [[each.term, each.meaning] for each in words]
 
+    registers = register_store(settings.register_store_path)
+
     def write_archive(writer: _QueueWriter) -> None:
         with zipfile.ZipFile(writer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             _write_archive(
@@ -143,6 +150,12 @@ def build_export(
                 include_versions=include_versions,
                 extras=extras,
             )
+            if registers is not None:
+                lines = register_lines(registers, workspace)
+                if (first := next(lines, None)) is not None:
+                    with archive.open(REGISTERS_MEMBER, "w", force_zip64=True) as member:
+                        for line in itertools.chain([first], lines):
+                            member.write(line.encode())
         writer.flush()
 
     stream = _stream(write_archive)

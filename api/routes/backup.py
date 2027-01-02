@@ -29,6 +29,7 @@ from api.dependencies import (
     check_workspace_access,
     get_app_settings,
     get_audit_log,
+    get_register_store,
     get_token_counter,
     get_workspace_settings_store,
     raw_store_for,
@@ -537,6 +538,7 @@ def _restore(
                 has_room=has_room,
                 enqueue=enqueue,
                 feedback_store=None if dry_run else feedback_store,
+                register_store=None if dry_run else get_register_store(settings),
                 workspace=workspace_of(settings),
                 keep_version=raw_store.add_version
                 if raw_store is not None and not dry_run
@@ -581,6 +583,11 @@ def _restore(
     if status is not None and not (source or "").startswith("bundle:"):
         for note in extras.notes:  # a bundle says so itself
             status.note(note)
+    if status is not None:
+        bundled = (source or "").partition("bundle:")[2]
+        where = f"{bundled}: " if bundled else ""
+        for note in outcome.registers.notes():
+            status.note(f"{where}{note}")
     audit(
         "backup.import",
         workspace=workspace_of(settings),
@@ -605,6 +612,7 @@ def _restore(
         originals_added=outcome.originals_added,
         settings_restored=extras.settings,
         glossary_restored=extras.glossary,
+        registers_restored=outcome.registers.restored,
     )
 
 

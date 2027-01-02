@@ -114,6 +114,8 @@ export function useBackupActions({
       (result.originals_added ?? 0) > 0 &&
         `${result.originals_added} missing original${result.originals_added === 1 ? '' : 's'} put back`,
       (result.glossary_restored ?? 0) > 0 && 'word list put back',
+      (result.registers_restored ?? 0) > 0 &&
+        `${result.registers_restored} register${result.registers_restored === 1 ? '' : 's'} put back`,
       result.settings_restored && 'workspace settings put back',
     ].filter(Boolean);
     pushToast({

@@ -4,17 +4,19 @@ per document, each value with its status and the passage it was read from.
 A row belongs to what its document held when it was read (``extraction.content_key``).
 One whose document has changed since still shows its values, marked as out of date, and a
 document not read yet has a row of its own: a register never leaves a document out without
-saying so. Answers don't use registers. One sqlite file; not part of backups or migrations.
+saying so. Answers don't use registers. One sqlite file; a backup carries a workspace's own
+(api/register_backup.py).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -250,6 +252,17 @@ def _register(row: Sequence[Any]) -> Register:
     )
 
 
+def _same(one: Register, other: Register) -> bool:
+    """The same table under another id: brought here from a server it was moved to."""
+
+    return (one.name, one.fields, one.filenames, one.tags) == (
+        other.name,
+        other.fields,
+        other.filenames,
+        other.tags,
+    )
+
+
 def _stored(row: Sequence[Any]) -> StoredRow:
     values = dict(zip(_ROW_COLUMNS.split(", "), row, strict=True))
     return StoredRow(
@@ -329,32 +342,76 @@ class RegisterStore:
             ).fetchone()
             if count >= MAX_REGISTERS_PER_WORKSPACE:
                 raise RegisterLimitError
-            conn.execute(
-                f"INSERT INTO registers ({_REGISTER_COLUMNS}) "  # noqa: S608
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    register.id,
-                    workspace,
-                    register.name,
-                    _json([dataclasses.asdict(each) for each in register.fields]),
-                    None if register.filenames is None else _json(register.filenames),
-                    _json(register.tags),
-                    register.created_at,
-                    created_by,
-                ),
-            )
+            self._insert(conn, register)
             for row in rows:
                 if row.values:
                     self._put(conn, register.id, row, row.content, StoredRow(row.filename))
         return register
 
+    def put_back(self, register: Register, rows: Iterable[StoredRow]) -> bool:
+        """``register`` with its rows out of a backup; False when its workspace has it
+        already, which stays as it is. All of it or nothing: a restore cut off half way
+        is done again, and would take half a register for the whole."""
+
+        # Put back into another workspace of this server, where its id is taken: the same
+        # other id each time, by which a second restore knows it.
+        other = hashlib.sha256(f"{register.workspace}\n{register.id}".encode()).hexdigest()[:16]
+        with self._lock, self._connect() as conn:
+            here = self._of_workspace(conn, register.workspace)
+            if any(each.id in (register.id, other) or _same(each, register) for each in here):
+                return False
+            if len(here) >= MAX_REGISTERS_PER_WORKSPACE:
+                raise RegisterLimitError
+            if conn.execute("SELECT 1 FROM registers WHERE id = ?", (register.id,)).fetchone():
+                register = dataclasses.replace(register, id=other)
+            self._insert(conn, register)
+            conn.executemany(
+                "INSERT OR REPLACE INTO register_rows (register_id, filename, content, "
+                "values_json, truncated, prompt_cut, incomplete, read_at, tried) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    (
+                        register.id,
+                        row.filename,
+                        row.content,
+                        _json(row.values),
+                        row.truncated,
+                        row.prompt_cut,
+                        row.incomplete,
+                        row.read_at,
+                        row.content,
+                    )
+                    for row in rows
+                ),
+            )
+        return True
+
+    def _insert(self, conn: sqlite3.Connection, register: Register) -> None:
+        conn.execute(
+            f"INSERT INTO registers ({_REGISTER_COLUMNS}) "  # noqa: S608
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                register.id,
+                register.workspace,
+                register.name,
+                _json([dataclasses.asdict(each) for each in register.fields]),
+                None if register.filenames is None else _json(register.filenames),
+                _json(register.tags),
+                register.created_at,
+                register.created_by,
+            ),
+        )
+
     def of_workspace(self, workspace: str) -> list[Register]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                f"SELECT {_REGISTER_COLUMNS} FROM registers WHERE workspace = ? "  # noqa: S608
-                "ORDER BY created_at DESC, id",
-                (workspace,),
-            ).fetchall()
+            return self._of_workspace(conn, workspace)
+
+    def _of_workspace(self, conn: sqlite3.Connection, workspace: str) -> list[Register]:
+        rows = conn.execute(
+            f"SELECT {_REGISTER_COLUMNS} FROM registers WHERE workspace = ? "  # noqa: S608
+            "ORDER BY created_at DESC, id",
+            (workspace,),
+        ).fetchall()
         return [_register(row) for row in rows]
 
     def get(self, register_id: str, workspace: str) -> Register | None:
@@ -554,3 +611,24 @@ class RegisterStore:
                 now + doubled_wait(RETRY_SECONDS, failures - 1, 86400.0) if failures else 0.0,
             ),
         )
+
+
+_stores: dict[str, RegisterStore] = {}
+_stores_lock = Lock()
+
+
+def register_store(path: str) -> RegisterStore | None:
+    """The process's one store at ``path`` (REGISTER_STORE_PATH), None without one."""
+
+    if not path:
+        return None
+    with _stores_lock:
+        store = _stores.get(path)
+        if store is None:
+            store = _stores[path] = RegisterStore(path)
+        return store
+
+
+def forget_register_stores() -> None:
+    with _stores_lock:
+        _stores.clear()

@@ -31,6 +31,7 @@ from api.dependencies import (
     get_audit_log,
     get_chat_history_store,
     get_embedding_provider,
+    get_register_store,
     get_share_store,
     get_workspace_settings_store,
     raw_store_for,
@@ -809,6 +810,7 @@ def _unpack_workspace(
             # empty was served until its TTL when storing them failed (or meanwhile).
             bump_corpus_generation(collection=collection)
             refused: list[str] = []
+            notes: list[str] = []
             stored = store_originals(
                 backup,
                 target.raw_store,
@@ -821,7 +823,11 @@ def _unpack_workspace(
                     target.settings, filename
                 ),
                 rejected=refused,
+                registers=get_register_store(base),
+                notes=notes,
             )
+            for note in notes:
+                status.note(f"{label}: {note}")
             bump_corpus_generation(collection=collection)
             documents = len(server.repository.filename_metadata(target.settings))
             status.skipped += documents
