@@ -1,7 +1,7 @@
 # What changed in 0.3.0, pass by pass
 
 The short version is in [CHANGELOG.md](../../CHANGELOG.md). This is the full record of passes
-19 to 54, oldest first; a later entry wins where two disagree (a default changed twice, say).
+19 to 55, oldest first; a later entry wins where two disagree (a default changed twice, say).
 "Re-index" means what it does there.
 
 Pass 19: maintenance, plus two small fixes found checking it with gpt-5-mini and
@@ -2436,3 +2436,46 @@ and slides, HTML, EPUB, email and Excel files; only those are listed as out of d
   compound, and questions about this year.
 - Releases: nothing is published until every image is scanned and the notes fit. Every merge to
   `main` gets a CI run of its own.
+
+Pass 55: wrong units are caught, uploads and answers survive an interruption, and a mailbox can be
+watched. **Re-index: recommended** for Markdown, notebooks, source code, YAML, configuration, log and
+text files (and mail where attachments are indexed); only those are listed as out of date.
+
+### Added (pass 55)
+- *Watch a mailbox* (`IMAP_HOST`, off): each message of one folder becomes a document. Nothing in the
+  mailbox is marked as read, moved or deleted. Microsoft 365 and Outlook.com need OAuth, which isn't
+  included; [the guide](../documents.md#a-mailbox) lists providers that take an app password.
+- *Ask a register* (`REGISTER_ANSWERS`, off): "Which contracts end in 2027?" is answered from the
+  register's rows as well, with the passages they were read from. A line under the answer names the
+  documents that fit and counts those that couldn't be compared, have changed, or aren't read yet.
+- *Confirm in the browser*: every watched folder is shown, held deletions are allowed there by name,
+  and an index that was lost is said, with a button to rebuild it from the originals.
+- Calculations: the nth largest or smallest, what the first few add up to, shares of a total, and
+  differences between two groups or the highest and the lowest; in `docrag calculate` and MCP too.
+- Backups and server moves carry registers with their rows. Nothing is read, or paid for, again.
+
+### Changed (pass 55)
+- Uploads waiting to be indexed survive a restart (`IMPORT_SPOOL_DIR`, which Compose and
+  `docrag init` set). One that was being indexed at two crashes is given up, with a message.
+- An answer survives a dropped connection: the browser picks it up where it stopped, within
+  `ANSWER_RESUME_SECONDS` (30; 0 turns it off). The command line and `/v1` are as before.
+- Each row of a Markdown table names its columns. Code, YAML and logs keep their lines and
+  indentation.
+- With calculations on, a rank, top few, share or difference that can't be told for sure gets the
+  normal answer, no longer the plain total or the largest.
+
+### Fixed (pass 55)
+- "$2.5M" passed the check where the document says "$2.5B", and so did "30 days" for "30 hours",
+  "$500" for "€500", "Q1" for "Q3" and "9:30 pm" for "9:30 am". "90 minutes" for "1.5 hours" and
+  "24 months" for "2 years" were flagged though right.
+- Continue with a Claude fallback (`LLM_FALLBACK_PROVIDER`) sent what newer Claude models refuse.
+
+### Security (pass 55)
+- A settings error at startup printed every setting beside it, `API_KEY` in clear included, into the
+  log. If yours once failed to start that way, change the key and clear the log.
+
+### Development (pass 55)
+- FastAPI 0.170.9, LiteLLM 1.116.0, qdrant-client 1.21.0, NumPy 2.6.0, pydantic-settings 2.17.0,
+  charset-normalizer 3.5.3, mcp 2.4.1, ragas 0.4.4, Vite 8.4.6, oxlint 1.100. Functions that only
+  their own tests used are gone.
+- A new gated search set: answers in Markdown tables, code, YAML and logs.

@@ -4,7 +4,7 @@ DocRAG is a self-hostable, open-source document Q&A system. This file is the ope
 
 ## Current State
 
-DocRAG is feature-complete for its core and has been through 54 review passes; version
+DocRAG is feature-complete for its core and has been through 55 review passes; version
 0.3.0. **What each pass built, measured and decided lives in
 `docs/history/PASSES.md`** — read the entries for a module before changing it (many
 explain why code that looks redundant is there), and add your own pass's notes at its end.
@@ -21,7 +21,8 @@ What exists, by area (details in the history):
   (`api/named_rows.py`, repeated after the passages), weak-match fallback, neighbour expansion,
   prompt fitting, grounded generation with citations and spans (`api/citations.py`, re-exporting
   `citation_markers`, `citation_checks`, `citation_refusals` and `citation_retry`), streaming
-  SSE with stage frames, continue, follow-ups, answer cache (`api/answer_cache.py`), prompt
+  SSE with stage frames, resumed after a dropped connection (`api/answer_streams.py`),
+  continue, follow-ups, answer cache (`api/answer_cache.py`), prompt
   cache (`api/prompt_cache.py`), in-flight dedupe, conversation condense, per-request overrides
   and passage narrowing.
 - **Spreadsheet calculations** (`SPREADSHEET_CALCULATIONS`): `api/table_query.py` works a
@@ -33,14 +34,17 @@ What exists, by area (details in the history):
 - **Summaries** (`api/summarize.py`, `/questions/summary*`): summarize, compare, brief.
   Structured extraction (`api/extraction.py`, `/extractions`, `EXTRACTION_ENABLED`):
   fields read out of each document as a cited table, run on `batch_jobs`. Registers
-  (`api/registers.py`, `/registers`, `REGISTER_STORE_PATH`) keep such a table up to date.
+  (`api/registers.py`, `/registers`, `REGISTER_STORE_PATH`) keep such a table up to date;
+  a question about several documents can use its rows (`api/question_registers.py`, `register_use.py`,
+  `REGISTER_ANSWERS`), and backups carry it (`api/register_backup.py`).
 - **Documents**: upload, URL, sitemap, archive, folder watch, background imports;
   parsers under `api/parsers/` behind `documents.PARSERS`; parsing in a forkserver child
   (`api/parse_isolation.py`); chunking (`api/chunking.py`, `CHUNKER_VERSION`); vector reuse;
   dedupe; tags; originals and versions (`api/raw_documents.py`, with
   `/versions/{v}/text` for comparing); rename (`/documents/{name}/rename`); re-index (manual and `AUTO_REINDEX_STALE`); URL
   refresh; watched folders and an S3-compatible bucket (`api/watch.py`'s `FolderWatcher`
-  over a `WatchSource`: `LocalFolder` or `api/s3_source.py`'s SigV4 client).
+  over a `WatchSource`: `LocalFolder`, `api/s3_source.py`'s SigV4 client or a mailbox,
+  `api/imap_source.py`); uploads waiting over a restart (`api/waiting_uploads.py`).
 - **Workspaces** (`api/workspaces.py`, `X-Workspace`): a collection, originals folder and
   settings per workspace, folded into the request's settings by
   `dependencies.get_request_settings`.

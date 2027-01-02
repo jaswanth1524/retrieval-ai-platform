@@ -380,9 +380,11 @@ Then, once it runs:
 **Going back.** Stop the stack, put both copies back, check out the commit you noted (or set the
 earlier `DOCRAG_VERSION`), put your old `.env` back and start it. What was uploaded since the copy
 is lost that way. In a test with 12 documents and two workspaces, 0.2.0 also read everything 0.3.0
-had written, without the copies: documents, uploads, ratings and workspace settings. But Qdrant
-doesn't promise that an older version reads a newer one's files, so don't rely on it. Browser chats
-look empty in 0.2.0 and are back after upgrading again.
+had written, without the copies: documents, uploads, ratings and workspace settings. **Without the
+copies, keep the newer Qdrant** (`QDRANT_IMAGE=qdrant/qdrant:v1.20.3`): 0.2.0 runs on it, while
+Qdrant 1.19.1 doesn't start any more once a workspace was added after the upgrade, or the index was
+made again. 0.2.0 also restores a 0.3.0 backup, without its registers. Browser chats look empty in
+0.2.0 and are back after upgrading again.
 
 ### Later Qdrant versions
 
