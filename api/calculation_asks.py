@@ -47,6 +47,39 @@ def as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> Ta
 # --- "Or", and two values of one column -------------------------------------------------
 
 
+def for_each_named(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery:
+    """A result for each of a column's values when the question names several: "the North and
+    South regions" came as rows that are North and are South, or as North's alone."""
+
+    if query.operation not in ("sum", "count", "average") or query.top or query.bottom:
+        return query
+    for each in query.filters:
+        column = each.column
+        alike = [other for other in query.filters if other.column == column]
+        others = {other.value.casefold() for other in query.filters if other.column != column}
+        if (
+            query.group_by not in (None, column)
+            or query.share_of is not None
+            or sheet is None
+            or column not in sheet.repeated
+            or holds_dates(sheet, column)
+            or holds_numbers(sheet, column)
+            or any(other.test not in ("equals", "contains") for other in alike)
+        ):
+            continue
+        # Whole words for a value the model left out: "Southwest" begins like "Southeast".
+        held = {value.casefold() for value in samples(sheet, column)}
+        named = {value for value in held if (words := _words(value)) and words <= _words(question)}
+        named |= {v for other in alike if _said_in(question, v := other.value.casefold())}
+        named -= others
+        # "Desk" and "Desk lamp" are one thing said, not two.
+        named = {v for v in named if not any(v != other and v in other for other in named)}
+        if len(named) > 1:
+            kept = tuple(other for other in query.filters if other.column != column)
+            return replace(query, filters=kept, group_by=column)
+    return query
+
+
 def joined_as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> bool:
     """Whether the conditions, applied together, can be what the question asks. For "the
     revenue from the North and South regions" both models asked for rows that are North and

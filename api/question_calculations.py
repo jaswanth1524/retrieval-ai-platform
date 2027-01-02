@@ -25,7 +25,13 @@ from api.calculation import (
     TableFilter,
     TableQuery,
 )
-from api.calculation_asks import as_asked, as_difference, asks_for_more, joined_as_asked
+from api.calculation_asks import (
+    as_asked,
+    as_difference,
+    asks_for_more,
+    for_each_named,
+    joined_as_asked,
+)
 from api.llm import ChatGenerator, ChatMessage
 from api.question_ranks import asked_place, asks_for_difference, asks_for_share
 from api.settings import AppSettings
@@ -550,6 +556,8 @@ def plan_calculation(
         return as_difference(query, question, sheet)
     planned = _planned(query, question, sheet)
     asked = None if planned is None else as_asked(planned, question, sheet)
+    if asked is not None:
+        asked = for_each_named(asked, question, sheet)
     return asked if asked is not None and joined_as_asked(asked, question, sheet) else None
 
 
