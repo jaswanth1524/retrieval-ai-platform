@@ -5,6 +5,11 @@
   padding: 10px 16px 0;
 }
 
+/* A notice that found nothing to say (an index this key may not rebuild). */
+.server-notices:empty {
+  display: none;
+}
+
 .server-notice {
   display: flex;
   flex-wrap: wrap;
@@ -33,6 +38,26 @@
   margin: 0;
   color: var(--dim);
   overflow-wrap: anywhere;
+}
+
+/* A wiped Qdrant takes every workspace at once: the list scrolls, the chat stays. */
+.server-notice__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-height: 120px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.server-notice__rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
 }
 
 .server-notice__action {

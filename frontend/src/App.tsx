@@ -1656,6 +1656,7 @@ function App() {
           missingModel: readiness?.llm_model_missing ?? null,
           notListed,
           updatedTo,
+          lostIndexes: apiStatus === 'ok' && !readOnly ? readiness?.lost_indexes : undefined,
           workspacesEnabled,
           onReload: reloadPage,
         }}
