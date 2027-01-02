@@ -120,6 +120,7 @@ Qdrant server-side hybrid query is used where available (with `QDRANT_PREFER_GRP
 - `api/pipeline.py`: `RagPipeline`, which orchestrates retrieve → rerank → generate behind single calls; its layers are `api/answer_traces.py`, `api/pipeline_core.py` and `api/answer_stream.py` (ingestion is `api/ingest_service.py`).
 - `api/scheduled_questions.py`, `api/answer_compare.py`, `api/answer_recheck.py`: questions asked again on a schedule; whether an answer is another one or the same in other words; an earlier answer held against its documents now.
 - `api/registers.py`, `api/register_values.py`, `api/register_updates.py`: extractions kept as tables; whether a value fits a filter (yes, no or can't tell); the loop that reads changed documents again.
+- `api/question_conditions.py`: what a question's own words ask of a filter or a calculation ("or", "not", a quarter, a vague time), so that a request the model filled in without them is not used.
 - `api/question_registers.py`, `api/register_use.py`: a question answered from a register's rows (`REGISTER_ANSWERS`): which questions are put to one, the filter the model fills in and the checks it must pass, the rows that fit as sources; what the answer then says about them (fitting, not comparable, changed, unread, left out).
 - `api/tracing.py`: in-memory per-query debug trace store.
 - `api/jobs.py`: background job tracking for document ingestion — in-memory by default, or sqlite-backed (surviving a restart) when `JOB_STORE_BACKEND=sqlite`.
