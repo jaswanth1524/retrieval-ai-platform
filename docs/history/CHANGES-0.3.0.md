@@ -2490,5 +2490,6 @@ calculations, both off by default. **Re-index: none.**
 - Calculations had the same fault: "orders in January or March" was January's alone, "open or from
   the North" the open ones of the North, each called exact. Such a question gets the normal answer.
 - "The revenue from the North and South regions" was the sum of no rows, or of the first region.
-  Each value named now gets its result, and the answer adds them up.
+  Each value named now gets its figure in the source, for the model to add up; in a column of more
+  than 50 values the normal answer is given.
 - "Only 1 rows have a value to rank" says "1 row has".
