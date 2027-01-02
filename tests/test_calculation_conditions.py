@@ -11,7 +11,7 @@ import pytest
 
 from api.calculation import TableQuery
 from api.question_calculations import plan_calculation
-from api.table_query import describe_tables
+from api.table_query import TableQueryError, calculate_over, describe_tables, read_tables
 from tests.factories import make_test_settings
 
 SHEET = b"""Order,Order date,Region,Product,Units,Revenue,Status
@@ -146,6 +146,50 @@ def test_a_value_that_only_begins_like_the_one_named_is_not_named() -> None:
     planned = _plan("How many orders came from the Southeast region?", conditions, sheet=sheet)
     assert planned is not None
     assert planned.group_by is None and len(planned.filters) == 1
+
+
+def _many(count: int) -> bytes:
+    names = [f"{wood} {thing}" for wood in WOODS for thing in THINGS][:count]
+    rows = [f"{at},{name},{at}" for at, name in enumerate(names * 2, start=1)]
+    return "\n".join(["Order,Product,Units", *rows]).encode()
+
+
+WOODS = "Ash Birch Cedar Douglas Elm Fir Gum Hazel Ivory Juniper".split()
+THINGS = "Lamp Desk Shelf Chair Stool Bench Table Rack".split()
+
+
+@pytest.mark.parametrize("given", [1, 2])
+@pytest.mark.parametrize(("products", "group"), [(20, "Product"), (80, None)])
+def test_a_second_value_is_seen_and_listed_or_there_is_no_result(
+    given: int, products: int, group: str | None
+) -> None:
+    """A result lists 50 groups, and the model is shown 12 values of a column."""
+
+    named = ["Birch Rack", "Cedar Lamp"]
+    conditions = [("Product", "equals", value) for value in named[:given]]
+    asked = "How many orders were for Birch Rack and Cedar Lamp?"
+    planned = _plan(asked, conditions, sheet=_many(products))
+    assert (planned and planned.group_by) == group
+
+
+@pytest.mark.parametrize(("rows", "said"), [(1, "Only 1 row has"), (2, "Only 2 rows have")])
+def test_too_few_rows_to_rank_are_counted_in_plain_words(rows: int, said: str) -> None:
+    sheet = "\n".join(["Order,Units", *(f"{at},{at * 3}" for at in range(1, rows + 1))]).encode()
+    parsed = read_tables("orders.csv", sheet, make_test_settings())
+    third = TableQuery(operation="max", column="Units", top=3, nth=True)
+    with pytest.raises(TableQueryError, match=said):
+        calculate_over(third, "orders.csv", parsed)
+
+
+def test_a_grade_is_not_the_article() -> None:
+    sheet = b"Order,Grade,Units\n1,A,4\n2,B,5\n3,A,1\n4,B,2\n"
+    one = _plan("How many orders of grade B did a customer place?", GRADE_B, sheet=sheet)
+    both = _plan("How many orders were of grade A and B?", GRADE_B, sheet=sheet)
+    assert one is not None and one.group_by is None
+    assert both is not None and both.group_by == "Grade"
+
+
+GRADE_B: list[Condition] = [("Grade", "equals", "B")]
 
 
 def test_an_or_between_groups_is_a_result_for_each() -> None:

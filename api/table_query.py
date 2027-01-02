@@ -146,6 +146,9 @@ class SheetColumns:
     rows: int
     # The columns that hold some value more than once: rows of one customer, one month.
     repeated: frozenset[str] = frozenset()
+    # Every value of each column of words, by the column's name. For the server's own checks:
+    # a prompt has the few of ``columns``.
+    values: Mapping[str, frozenset[str]] = field(default_factory=dict, hash=False)
 
 
 # --- Reading ---------------------------------------------------------------------------
@@ -209,6 +212,7 @@ def describe_over(filename: str, parsed: ParsedTables) -> tuple[SheetColumns, ..
     for table in tables:
         columns = []
         repeated = set()
+        every: dict[str, frozenset[str]] = {}
         for index, name in enumerate(_column_names(table)):
             values = Counter(
                 value[:_SAMPLE_CHARS] for _, row in table.rows if (value := _cell(row, index))
@@ -220,8 +224,10 @@ def describe_over(filename: str, parsed: ParsedTables) -> tuple[SheetColumns, ..
             columns.append((name, tuple(samples)))
             if values.most_common(1)[0][1] > 1:
                 repeated.add(name)
+            if not numeric:
+                every[name] = frozenset(_cell(row, index) for _, row in table.rows) - {""}
         described.append(
-            SheetColumns(table.name, tuple(columns), len(table.rows), frozenset(repeated))
+            SheetColumns(table.name, tuple(columns), len(table.rows), frozenset(repeated), every)
         )
     return tuple(described)
 
@@ -1889,7 +1895,7 @@ def _share_in_words(result: TableResult) -> list[str]:
     what = describe_query(plain)
     if not result.groups:
         return [f"The {what} is {part}, which is {result.value} of the {whole} of {of}."]
-    shown = result.groups[:_DESCRIBED_GROUPS]
+    shown = result.groups[:DESCRIBED_GROUPS]
     listed = "; ".join(f"{each.group}: {each.value} ({each.amount})" for each in shown)
     left = f"; and {len(result.groups) - len(shown)} more" * (len(result.groups) > len(shown))
     return [
@@ -1907,7 +1913,7 @@ def _difference_in_words(result: TableResult) -> list[str]:
     ]
 
 
-_DESCRIBED_GROUPS = 50
+DESCRIBED_GROUPS = 50
 
 
 def _range_in_words(result: TableResult) -> list[str]:
@@ -1945,7 +1951,7 @@ def describe_result(result: TableResult) -> str:
     elif result.groups and result.query.group_by_period:
         said = _described_periods(what, result.groups)
     elif result.groups:
-        shown = result.groups[:_DESCRIBED_GROUPS]
+        shown = result.groups[:DESCRIBED_GROUPS]
         listed = [f"{group.group}: {group.value or 'no numbers'}" for group in shown]
         if len(result.groups) > len(shown):
             # "Which one has the lowest": the end of a long list is still said.
@@ -1995,7 +2001,7 @@ def _described_periods(what: str, groups: Sequence[GroupResult]) -> list[str]:
         return f"{group.group}: {group.value or 'no numbers'}"
 
     ordered = sorted(groups, key=lambda group: (group.group == NO_DATE, group.group))
-    listed = [shown(group) for group in ordered[-_DESCRIBED_GROUPS:]]
+    listed = [shown(group) for group in ordered[-DESCRIBED_GROUPS:]]
     if len(ordered) > len(listed):
         listed.insert(0, f"{len(ordered) - len(listed)} earlier ones left out")
     said = [f"The {what}, in order: {'; '.join(listed)}."]

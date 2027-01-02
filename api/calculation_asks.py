@@ -23,8 +23,8 @@ from api.question_ranks import (
     asks_for_share,
     of_the_extremes,
 )
-from api.sheet_words import holds_dates, holds_numbers, samples, singular
-from api.table_query import SheetColumns, _value, parse_amount
+from api.sheet_words import every_value, holds_dates, holds_numbers, samples, singular
+from api.table_query import DESCRIBED_GROUPS, SheetColumns, _value, parse_amount
 
 
 def as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery | None:
@@ -47,9 +47,12 @@ def as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> Ta
 # --- "Or", and two values of one column -------------------------------------------------
 
 
-def for_each_named(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery:
+def for_each_named(
+    query: TableQuery, question: str, sheet: SheetColumns | None
+) -> TableQuery | None:
     """A result for each of a column's values when the question names several: "the North and
-    South regions" came as rows that are North and are South, or as North's alone."""
+    South regions" came as rows that are North and are South, or as North's alone. None when
+    the column has more values than a result lists: one of those named could be missing."""
 
     if query.operation not in ("sum", "count", "average") or query.top or query.bottom:
         return query
@@ -61,23 +64,33 @@ def for_each_named(query: TableQuery, question: str, sheet: SheetColumns | None)
             query.group_by not in (None, column)
             or query.share_of is not None
             or sheet is None
-            or column not in sheet.repeated
             or holds_dates(sheet, column)
             or holds_numbers(sheet, column)
             or any(other.test not in ("equals", "contains") for other in alike)
         ):
             continue
-        # Whole words for a value the model left out: "Southwest" begins like "Southeast".
-        held = {value.casefold() for value in samples(sheet, column)}
-        named = {value for value in held if (words := _words(value)) and words <= _words(question)}
+        held = every_value(sheet, column)
+        named = {value.casefold() for value in held if _named_whole(question, value)}
         named |= {v for other in alike if _said_in(question, v := other.value.casefold())}
         named -= others
         # "Desk" and "Desk lamp" are one thing said, not two.
         named = {v for v in named if not any(v != other and v in other for other in named)}
         if len(named) > 1:
+            if len(held) > DESCRIBED_GROUPS:
+                return None
             kept = tuple(other for other in query.filters if other.column != column)
             return replace(query, filters=kept, group_by=column)
     return query
+
+
+def _named_whole(question: str, value: str) -> bool:
+    """Whether the question has every word of ``value``, whole: "Southwest" begins like
+    "Southeast". A single letter as it is written: grade "A" isn't "a"."""
+
+    if len(value) == 1:
+        return re.search(rf"(?<!\w){re.escape(value)}(?!\w)", question) is not None
+    words = _words(value)
+    return bool(words) and words <= _words(question)
 
 
 def joined_as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> bool:

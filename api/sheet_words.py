@@ -16,6 +16,15 @@ def samples(sheet: SheetColumns | None, column: str | None) -> tuple[str, ...]:
     return tuple(cell for cell in held[0] if not sums_up(cell)) if len(held) == 1 else ()
 
 
+def every_value(sheet: SheetColumns, column: str) -> frozenset[str]:
+    """Every value of a column of words, or the few known where the sheet wasn't read for it."""
+
+    held = [cells for name, cells in sheet.values.items() if name.casefold() == column.casefold()]
+    if len(held) != 1:
+        return frozenset(samples(sheet, column))
+    return frozenset(cell for cell in held[0] if not sums_up(cell))
+
+
 def holds_dates(sheet: SheetColumns | None, column: str | None) -> bool:
     held = samples(sheet, column)
     return bool(held) and all(looks_like_a_date(cell) for cell in held)
