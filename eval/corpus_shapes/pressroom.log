@@ -1,0 +1,22 @@
+2026-04-14 06:02:14 INFO  offset_one  job 4471 started, 6000 sheets
+2026-04-14 06:36:12 INFO  offset_two  job 4472 started, 2500 sheets
+2026-04-14 07:01:13 WARN  offset_two  ink level of magenta at 12 percent
+2026-04-14 07:35:39 INFO  offset_one  job 4471 finished
+2026-04-14 08:18:53 ERROR offset_two  paper jam at the delivery gripper, stopped
+2026-04-14 08:22:30 INFO  offset_two  restarted by R. Lindqvist
+2026-04-14 09:07:22 INFO  offset_two  job 4472 finished
+2026-04-14 09:52:05 INFO  cutter      job 4471 trimmed to A5
+2026-04-14 10:38:07 WARN  offset_one  pressure 171 bar, working value is 145
+2026-04-14 11:06:50 INFO  offset_one  job 4473 started, 18000 sheets
+2026-04-14 11:22:30 ERROR cutter      light curtain interrupted, blade stopped
+2026-04-14 11:37:27 INFO  cutter      light curtain clear, ready again
+2026-04-14 12:21:21 ERROR offset_one  register pin lost, sheets crooked from number 7310
+2026-04-14 12:30:51 INFO  offset_one  job 4473 paused for a new register pin
+2026-04-14 12:59:29 INFO  offset_one  job 4473 resumed
+2026-04-14 13:28:47 WARN  offset_two  cleaning overdue by 1800 sheets
+2026-04-14 13:37:46 INFO  offset_two  cleaning done with W-35
+2026-04-14 13:51:10 INFO  offset_one  job 4473 finished, 412 sheets spoiled
+2026-04-14 14:03:01 INFO  offset_two  job 4474 started, 900 sheets
+2026-04-14 14:16:37 INFO  offset_two  job 4474 finished
+2026-04-14 14:49:51 ERROR offset_two  power supply fault, switched to the spare
+2026-04-14 15:34:09 INFO  cutter      blade changed after 12000 cuts
