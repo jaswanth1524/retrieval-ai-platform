@@ -18,10 +18,10 @@ import uvicorn
 from qdrant_client import QdrantClient
 
 from api import answer_streams as module
+from api.admission import QuestionSlots
 from api.answer_streams import AnswerStream, AnswerStreams, StreamOwner
-from api.dependencies import clear_dependency_caches, get_generator
+from api.dependencies import clear_dependency_caches, get_generator, get_question_slots
 from api.generation import ChatMessage
-from api.metrics import question_slots_in_use
 from api.settings import AppSettings
 from tests.helpers.keys import ALICE, BOB, keys_file
 from tests.routes_http.support import hermetic_app, make_settings
@@ -90,6 +90,11 @@ def served(headers: dict[str, str] | None = None, **overrides: Any) -> Iterator[
     generator = GatedGenerator()
     app = hermetic_app(settings, QdrantClient(":memory:"))
     app.dependency_overrides[get_generator] = lambda: generator
+    # This server's own: the gauge also counts what other tests in the process left taken.
+    slots = QuestionSlots(settings.max_concurrent_questions)
+    app.dependency_overrides[get_question_slots] = lambda: slots
+    places = slots._semaphore
+    assert places is not None
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -106,7 +111,7 @@ def served(headers: dict[str, str] | None = None, **overrides: Any) -> Iterator[
                 httpx.get(f"{url}/documents/jobs/{job}", headers=headers).json()["state"] == "done"
             )
         )
-        yield Served(url, generator, lambda: int(question_slots_in_use._value.get()))
+        yield Served(url, generator, lambda: settings.max_concurrent_questions - places._value)
     finally:
         generator.finish()
         server.should_exit = True
