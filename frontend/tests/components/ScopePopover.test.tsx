@@ -28,6 +28,9 @@ function Scope({ files, start = [] }: { files: string[]; start?: string[] }) {
 
 const shown = () => screen.getAllByTestId('scope-item').map((item) => item.textContent);
 const box = (name: string) => screen.getByRole('checkbox', { name });
+// The focused box's own row. Finding a box by its name works out the name of every one of
+// several hundred, which took a busy CI machine longer than the test may run.
+const focused = () => document.activeElement?.closest('[data-testid="scope-item"]')?.textContent;
 
 describe('ScopePopover with many documents', () => {
   it('draws 200 at a time, going on from the first new one', async () => {
@@ -37,12 +40,12 @@ describe('ScopePopover with many documents', () => {
     expect(more).toHaveTextContent('Show 200 more (250 not shown)');
     await userEvent.click(more);
     expect(shown()).toHaveLength(400);
-    await waitFor(() => expect(box('file-0200.pdf')).toHaveFocus());
+    await waitFor(() => expect(focused()).toBe('file-0200.pdf'));
     expect(more).toHaveTextContent('Show 50 more');
     await userEvent.click(more);
     expect(shown()).toEqual(names(450));
     expect(screen.queryByTestId('scope-more')).toBeNull();
-    await waitFor(() => expect(box('file-0400.pdf')).toHaveFocus());
+    await waitFor(() => expect(focused()).toBe('file-0400.pdf'));
   });
 
   it('lists the selected ones first, and moves nothing under the pointer', async () => {
