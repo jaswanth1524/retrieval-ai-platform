@@ -555,20 +555,14 @@ def _line_keys(line: str, outermost: bool) -> set[str]:
     return keys
 
 
-def strip_running_lines(page_texts: Sequence[str]) -> list[str]:
-    """``page_texts`` with running headers and footers removed from each page's edges.
-
-    Only the edge lines are touched: a sentence that happens to repeat inside the text
-    stays. A document shorter than _RUNNING_MIN_PAGES pages is returned unchanged.
-    """
-
-    return strip_running_lines_keeping_first(page_texts)[0]
-
-
 def strip_running_lines_keeping_first(
     page_texts: Sequence[str],
 ) -> tuple[list[str], set[str]]:
-    """``strip_running_lines``, plus the lines it kept once (see below), casefolded.
+    """``page_texts`` with running headers and footers removed from each page's edges,
+    and the lines it kept once (see below), casefolded.
+
+    Only the edge lines are touched: a sentence that happens to repeat inside the text
+    stays. A document shorter than _RUNNING_MIN_PAGES pages is returned unchanged.
 
     A page's outermost line that repeats is page furniture and goes from every page. A
     repeat one line in (a table's header row under the running header, a heading that

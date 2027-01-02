@@ -9,7 +9,7 @@ from pypdf import PdfReader
 
 from api.documents import parse_document_bytes
 from api.parsers import pdf as pdf_parser
-from api.parsers.pdf import strip_running_lines
+from api.parsers.pdf import strip_running_lines_keeping_first
 from tests.samples import pdf_bytes
 
 TABLE = "| City | Meal |\n| --- | --- |\n| Paris | 60 |\n| Berlin | 55 |"
@@ -120,7 +120,7 @@ def test_a_pdf_still_loses_its_page_numbers(footer: str) -> None:
     assert PdfReader(io.BytesIO(content)).pages[1].extract_text() == pages[1]
     assert [s.text for s in parse_document_bytes("handbook.pdf", content)] == bodies
     headers = [f"{footer.format(n=n)}\n{body}" for n, body in enumerate(bodies, start=1)]
-    assert strip_running_lines(headers) == bodies
+    assert strip_running_lines_keeping_first(headers)[0] == bodies
 
 
 def _ruled_table_pdf(rows: list[list[str]], *, before: str = "", after: str = "") -> bytes:

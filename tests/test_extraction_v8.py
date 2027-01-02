@@ -13,7 +13,7 @@ import pytest
 from api.documents import parse_document_bytes
 from api.parsers import pdf as pdf_parser
 from api.parsers.common import DocumentParseError, DocumentSection, clean_text
-from api.parsers.pdf import rejoin_hyphenated, strip_running_lines
+from api.parsers.pdf import rejoin_hyphenated, strip_running_lines_keeping_first
 from tests.samples import pdf_bytes
 
 
@@ -84,12 +84,12 @@ def test_a_book_running_head_with_its_page_number_is_removed() -> None:
         + f"\nBody text of page {n}.\nMore of page {n}."
         for n in range(1, 7)
     ]
-    assert strip_running_lines(pages) == [
+    assert strip_running_lines_keeping_first(pages)[0] == [
         f"Body text of page {n}.\nMore of page {n}." for n in range(1, 7)
     ]
     # A one-word heading numbered with the page is content ("Step 3" on page 3).
     steps = [f"Step {n}\nDo thing {n} first.\nThen check part {n}." for n in range(1, 6)]
-    assert strip_running_lines(steps) == steps
+    assert strip_running_lines_keeping_first(steps)[0] == steps
 
 
 def test_a_scanned_page_with_only_a_stamp_is_ocred(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,13 +232,13 @@ def test_a_running_head_that_changes_by_subsection_loses_only_its_page_number() 
         + f"\nBody text of page {n}.\nMore of page {n}."
         for n in range(1, 7)
     ]
-    cleaned = strip_running_lines(pages)
+    cleaned = strip_running_lines_keeping_first(pages)[0]
     assert cleaned[0] == "Body text of page 1.\nMore of page 1."
     assert cleaned[1] == "1.2 About Your App\nBody text of page 2.\nMore of page 2."
     assert cleaned[3].startswith("1.2.2 Online versus Offline\n")
     # Without a proven offset, a trailing number is left alone.
     alone = [f"Plan {n} Overview {n}\nText {n}.\nEnd of {n} here." for n in range(1, 5)]
-    assert strip_running_lines(alone) == alone
+    assert strip_running_lines_keeping_first(alone)[0] == alone
 
 
 def test_a_budget_strips_every_neighbour_before_dropping_a_passage() -> None:

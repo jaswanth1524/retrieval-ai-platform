@@ -10,7 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from functools import lru_cache, update_wrapper
-from typing import Annotated, Literal, cast
+from typing import Annotated, cast
 
 import httpx
 from fastapi import Depends, Header, HTTPException, status
@@ -226,8 +226,6 @@ def _same_key(supplied: bytes, configured: str) -> bool:
     )
 
 
-KeyAccess = Literal["full", "read", "none"]
-
 # API_KEY and API_READ_KEY as grants: every workspace, named as audit lines named them.
 FULL_KEY_GRANT = KeyGrant("full", "full")
 READ_KEY_GRANT = KeyGrant("read", "read")
@@ -334,13 +332,6 @@ def require_metrics_access(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY_KEY_ERROR)
     if not grant.everywhere:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ALL_WORKSPACES_ERROR)
-
-
-def key_access(settings: AppSettings, supplied: bytes | None) -> KeyAccess:
-    """What ``supplied`` unlocks: "full", "read" or "none" (see ``key_grant``)."""
-
-    grant = key_grant(settings, supplied)
-    return "none" if grant is None else grant.level
 
 
 def supplied_key_bytes(x_api_key: str | None) -> bytes | None:

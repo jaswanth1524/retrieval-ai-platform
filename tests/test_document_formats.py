@@ -831,49 +831,51 @@ def test_html_meta_charset_is_honoured_and_a_bom_outranks_it() -> None:
 
 
 def test_running_headers_footers_and_page_numbers_are_dropped_from_pdf_pages() -> None:
-    from api.parsers.pdf import strip_running_lines
+    from api.parsers.pdf import strip_running_lines_keeping_first
 
     pages = [
         f"ACME Handbook 2024\nChapter {n}\nThe text of page {n} goes here.\nPage {n} of 5"
         for n in range(1, 6)
     ]
-    assert strip_running_lines(pages) == [
+    assert strip_running_lines_keeping_first(pages)[0] == [
         f"Chapter {n}\nThe text of page {n} goes here." for n in range(1, 6)
     ]
     # Two pages are not enough to call anything "running".
-    assert strip_running_lines(pages[:2]) == pages[:2]
+    assert strip_running_lines_keeping_first(pages[:2])[0] == pages[:2]
     # A line that repeats inside the text, not at an edge, stays.
     inner = [f"Top {n}\nNext {n}\nSee section 2.\nmore {n}\nend {n}" for n in range(4)]
-    assert all("See section 2." in page for page in strip_running_lines(inner))
+    assert all("See section 2." in page for page in strip_running_lines_keeping_first(inner)[0])
     # Under 60% of the pages: not a running line.
     mixed = ["Draft\nA.", "Draft\nB.", "C.", "D.", "E."]
-    assert strip_running_lines(mixed) == mixed
+    assert strip_running_lines_keeping_first(mixed)[0] == mixed
 
 
 def test_pdf_edge_lines_that_differ_only_by_a_number_are_content() -> None:
     # Matched with the digits ignored, a numbered heading and a closing sentence were
     # taken for page numbers and dropped from every page. (CHUNKER_VERSION 7.)
-    from api.parsers.pdf import strip_running_lines
+    from api.parsers.pdf import strip_running_lines_keeping_first
 
     pages = [
         f"Article {n}\nThe rule of article {n} applies.\nNotice period is {n} days.\n- {n} -"
         for n in range(1, 6)
     ]
-    assert strip_running_lines(pages) == [
+    assert strip_running_lines_keeping_first(pages)[0] == [
         f"Article {n}\nThe rule of article {n} applies.\nNotice period is {n} days."
         for n in range(1, 6)
     ]
     footers = [f"Total {n * 60}\nBody {n}.\nACME Handbook | {n}" for n in range(1, 5)]
-    assert strip_running_lines(footers) == [f"Total {n * 60}\nBody {n}." for n in range(1, 5)]
+    assert strip_running_lines_keeping_first(footers)[0] == [
+        f"Total {n * 60}\nBody {n}." for n in range(1, 5)
+    ]
 
 
 def test_a_repeat_one_line_in_from_the_edge_keeps_its_first_copy() -> None:
     # A table's header row under the running header was dropped from every page,
     # first one included; the rows lost what their columns are.
-    from api.parsers.pdf import strip_running_lines
+    from api.parsers.pdf import strip_running_lines_keeping_first
 
     pages = [f"ACME Handbook\nName Plan Cost\nrow{n} Basic {n}\n- {n} -" for n in range(1, 5)]
-    assert strip_running_lines(pages) == [
+    assert strip_running_lines_keeping_first(pages)[0] == [
         "Name Plan Cost\nrow1 Basic 1",
         *(f"row{n} Basic {n}" for n in range(2, 5)),
     ]

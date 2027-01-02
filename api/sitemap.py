@@ -138,14 +138,6 @@ def _split(url: str) -> SplitResult | None:
         return None
 
 
-def listed_urls(xml: bytes, base_url: str) -> tuple[list[str], list[str]]:
-    """The page URLs a sitemap, RSS or Atom feed lists, and (for a sitemap index) its
-    child sitemaps, in document order."""
-
-    entries, children = listed_entries(xml, base_url)
-    return [url for url, _ in entries], children
-
-
 _DATE_ONLY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -174,8 +166,9 @@ def _parse_lastmod(text: str | None) -> float | None:
 
 
 def listed_entries(xml: bytes, base_url: str) -> tuple[list[tuple[str, float | None]], list[str]]:
-    """``listed_urls`` with each page's last change as the listing gives it (sitemap
-    ``<lastmod>``, RSS ``<pubDate>``, Atom ``<updated>``; None without one).
+    """The page URLs a sitemap, RSS or Atom feed lists, each with its last change as the
+    listing gives it (sitemap ``<lastmod>``, RSS ``<pubDate>``, Atom ``<updated>``; None
+    without one), and (for a sitemap index) its child sitemaps, in document order.
 
     Read as a stream, each entry let go once it is read: a whole tree of a 50 MB
     sitemap of short entries peaked near 1 GB."""

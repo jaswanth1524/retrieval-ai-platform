@@ -138,12 +138,6 @@ class AuditLog(CappedRowLog):
         for entry in reversed(self.recent(None, limit=self._max_rows)):
             yield json.dumps(asdict(entry), default=str, ensure_ascii=False)
 
-    def import_entry(self, row: dict[str, Any]) -> bool:
-        """An event from another server's bundle, unless it is here already; False
-        for one skipped (here, or not an event)."""
-
-        return self.import_entries([row]) == 1
-
     def import_entries(self, rows: Iterable[dict[str, Any]]) -> int:
         """Events from another server's bundle, each unless it is here already; how
         many were added. A transaction per ``_IMPORT_BATCH`` rows, check and insert

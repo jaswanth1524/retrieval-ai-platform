@@ -436,7 +436,7 @@ def test_question_stream_disables_proxy_buffering(api_context: ApiTestContext) -
 
 
 def test_keepalive_pings_while_the_source_is_quiet_and_passes_errors_through() -> None:
-    from api.sse import with_keepalive
+    from tests.helpers.keepalive import with_keepalive
 
     release = threading.Event()
 
@@ -458,7 +458,7 @@ def test_keepalive_pings_while_the_source_is_quiet_and_passes_errors_through() -
 
 
 def test_keepalive_closes_the_source_when_the_client_goes_away() -> None:
-    from api.sse import with_keepalive
+    from tests.helpers.keepalive import with_keepalive
 
     closed = threading.Event()
     produced = threading.Event()
@@ -485,7 +485,8 @@ def test_a_disconnect_keeps_the_question_slot_until_the_pipeline_really_stops() 
     went on retrieving and reranking; a client reconnecting in a loop could run any
     number of them past MAX_CONCURRENT_QUESTIONS."""
 
-    from api.sse import StreamLease, with_keepalive
+    from api.sse import StreamLease
+    from tests.helpers.keepalive import with_keepalive
 
     slots = QuestionSlots(1)
     release = slots.try_acquire()
@@ -532,7 +533,7 @@ def test_a_lease_never_handed_off_is_released_by_the_response() -> None:
 def test_keepalive_runs_the_source_in_the_callers_context() -> None:
     import contextvars
 
-    from api.sse import with_keepalive
+    from tests.helpers.keepalive import with_keepalive
 
     marker: contextvars.ContextVar[str] = contextvars.ContextVar("marker", default="unset")
     marker.set("request-123")

@@ -59,9 +59,8 @@ if TYPE_CHECKING:
     from api.pipeline import RagPipeline
     from api.repository import VectorRepository
 
-# Fields one extraction may ask for, and documents it may read.
+# Fields one extraction may ask for.
 EXTRACTION_MAX_FIELDS = 20
-EXTRACTION_MAX_DOCUMENTS = 50
 # Best matches each field is sure to have in its prompt when a document is longer than
 # one: the passage that states a value isn't always the one ranked first for its name.
 SURE_PASSAGES = 2
