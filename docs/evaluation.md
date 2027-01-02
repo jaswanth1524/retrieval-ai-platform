@@ -176,7 +176,9 @@ DOCX, HTML, ODT, PPTX and XLSX (`uv run python -m eval.make_mixed_corpus` regene
 it; `--check` says whether the committed copy still reads as a fresh build), against its
 own baseline: what a parser loses shows up next to the Markdown run, and a run over
 several formats breaks its scores down by format (`by_format`, in `report` and `diff`).
-CI runs it too. A corpus can say when its documents were uploaded with a
+CI runs it too. `make eval-shapes` asks 20 questions whose answers are in a row of a long
+Markdown table, in YAML, source code, a log or a code block (`eval/corpus_shapes`, at the
+default passage size), and CI runs that as well. A corpus can say when its documents were uploaded with a
 `.uploaded_at.json` (`{"policy.md": "2021-03-01"}`): `eval/corpus_recency` and
 `recency_eval.jsonl` (superseded policy versions) and `recency_history_eval.jsonl`
 (questions about the older versions) measure `RECENCY_BOOST_WEIGHT`, and

@@ -1,0 +1,32 @@
+# Settings of the two presses, read at start-up.
+presses:
+  offset_one:
+    location: north hall
+    max_sheets_per_hour: 11000
+    pressure:
+      working_bar: 145
+      alarm_bar: 180
+    cleaning:
+      every_sheets: 40000
+      solvent: W-20
+
+  offset_two:
+    location: south hall
+    max_sheets_per_hour: 9000
+    pressure:
+      working_bar: 130
+      alarm_bar: 165
+    cleaning:
+      every_sheets: 25000
+      solvent: W-35
+
+cutter:
+  blade_changes_after: 12000
+  light_curtain: true
+  two_hand_start: true
+
+notifications:
+  email: pressroom@example.org
+  quiet_hours:
+    from: "22:00"
+    to: "06:00"

@@ -2,7 +2,7 @@
 # `make check` runs the backend and frontend gates as CI does (coverage floor and
 # dependency audits included); e2e and Docker stay separate.
 
-.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-paraphrase eval-compound eval-current_year eval-mixed eval-makerspace eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-extraction eval-calculation eval-record eval-replay eval-ragas eval-diff eval-report bench
+.PHONY: help setup lint lint-ci fmt test cli-smoke validate-evals audit verify-image check backend frontend e2e golden openapi settings-docs eval-ingest eval-retrieval eval-paraphrase eval-compound eval-current_year eval-mixed eval-makerspace eval-shapes eval-retrieval-prod eval-multihop-prod eval-multilingual-prod eval-answer eval-extraction eval-calculation eval-record eval-replay eval-ragas eval-diff eval-report bench
 
 check: backend frontend
 
@@ -182,6 +182,16 @@ eval-makerspace:
 		eval/datasets/makerspace_eval.jsonl --baseline eval/baselines/makerspace_reranked.json \
 		--max-regression 0.041 --output $(EVAL_RESULTS)/$@.json)
 
+# Tables in Markdown, source code, YAML and a log (eval/corpus_shapes), 20 questions at the
+# default passage size: what a row, a line and its indentation are worth to a search.
+eval-shapes:
+	$(SHAPES_ENV) uv run python -m eval.harness ingest eval/corpus_shapes
+	$(call eval_set,$@,$(SHAPES_ENV) uv run python -m eval.harness retrieval \
+		eval/datasets/shapes_eval.jsonl --k 1 --k 3 --baseline eval/baselines/shapes_reranked.json \
+		--max-regression 0.051 --output $(EVAL_RESULTS)/$@.json)
+SHAPES_ENV = LITELLM_MODE=PRODUCTION $(EVAL_THREADS) QDRANT_URL=$(EVAL_QDRANT_URL) \
+	QDRANT_COLLECTION=eval_shapes MIN_SECTION_WORDS=0
+
 # Production chunking (448 tokens, the defaults) with the handbook, the makerspace and
 # the pinned distractors (eval/distractors.py) in one collection: ~675 passages, where
 # the 48-token sets above are saturated. hard_eval.jsonl (colloquial wording, archived
@@ -273,7 +283,7 @@ $(ANSWER_SETS:%=eval-replay-%): eval-replay-%: eval-ingest
 # replayed ones.
 .PHONY: eval-gates
 eval-gates:
-	$(EVAL_SETS) eval-retrieval eval-paraphrase eval-compound eval-current_year eval-mixed eval-makerspace $(ANSWER_SETS:%=eval-replay-%)
+	$(EVAL_SETS) eval-retrieval eval-paraphrase eval-compound eval-current_year eval-mixed eval-makerspace eval-shapes $(ANSWER_SETS:%=eval-replay-%)
 
 # Scores eval-answer's output with a local judge by default (needs the eval extra).
 eval-ragas:
