@@ -13,11 +13,12 @@ import logging
 import math
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from threading import Lock
 from typing import Literal, Protocol
 
-from api.parsers.common import DocumentSection
+from api.parsers.common import DocumentSection, FenceTracker
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +264,8 @@ class _Unit:
     # A line of its own in the chunk text (DocumentSection.line_units, and what follows a
     # table row under DocumentSection.whole_rows).
     own_line: bool = False
+    # A blank line stood before it (source code).
+    after_blank: bool = False
 
 
 def join_units(window: list[_Unit]) -> str:
@@ -274,7 +277,7 @@ def join_units(window: list[_Unit]) -> str:
     for index, unit in enumerate(window):
         if index > 0:
             own_line = unit.row is not None or unit.own_line or unit.text.startswith("|")
-            parts.append("\n" if own_line else " ")
+            parts.append("\n\n" if unit.after_blank else "\n" if own_line else " ")
         parts.append(unit.text)
     return "".join(parts)
 
@@ -303,6 +306,96 @@ def _whole_row_sentences(text: str, budget: int, token_counter: TokenCounter) ->
     return sentences
 
 
+@dataclass(frozen=True)
+class _Piece:
+    """What becomes one unit, before its whitespace is collapsed and its size checked."""
+
+    text: str
+    row: int | None = None
+    # Kept as it is, its indentation too (a line of source code).
+    verbatim: bool = False
+    own_line: bool = False
+    after_blank: bool = False
+
+
+def _code_pieces(lines: Sequence[str]) -> list[_Piece]:
+    pieces: list[_Piece] = []
+    blank = False
+    for line in lines:
+        if line.strip():
+            pieces.append(_Piece(line.rstrip(), verbatim=True, own_line=True, after_blank=blank))
+        blank = not line.strip()
+    return pieces
+
+
+def _fenced_pieces(text: str, budget: int, token_counter: TokenCounter) -> list[_Piece]:
+    """A ``fenced`` section's pieces: the lines of its code, its table rows whole, and its
+    prose split at sentences."""
+
+    pieces: list[_Piece] = []
+    fences = FenceTracker()
+    kinds: list[tuple[str, list[str]]] = []
+    for line in text.split("\n"):
+        kind = "code" if fences.is_code(line) else "row" if line.startswith(_ROW_START) else "prose"
+        if kinds and kinds[-1][0] == kind:
+            kinds[-1][1].append(line)
+        else:
+            kinds.append((kind, [line]))
+    for kind, lines in kinds:
+        if kind == "code":
+            pieces.extend(_code_pieces(lines))
+            continue
+        # What follows code or a table starts a line of its own.
+        first = bool(pieces)
+        blocks = lines if kind == "row" else ["\n".join(lines)]
+        for block in blocks:
+            whole = kind == "row" and token_counter.count(block) <= budget
+            for sentence in [block] if whole else _SENTENCE_SPLIT_RE.split(block):
+                if sentence.strip():
+                    pieces.append(_Piece(sentence, own_line=first))
+                    first = False
+    return pieces
+
+
+def _pieces(section: DocumentSection, budget: int, token_counter: TokenCounter) -> list[_Piece]:
+    if section.line_rows is not None:
+        # A table: one unit per row, never split at a full stop inside a cell, and
+        # never joined to the next row (rows are separated by single newlines,
+        # which the sentence splitter doesn't break on — a 50-row block used to be
+        # one "sentence" packed word by word, so chunks started mid-row).
+        sentences = section.text.split("\n")
+        if len(section.line_rows) != len(sentences):
+            # Every chunk of the section then loses its row label.
+            logger.warning(
+                "Section %r has %d lines but %d row numbers; labelling it without rows.",
+                section.section,
+                len(sentences),
+                len(section.line_rows),
+            )
+            return [_Piece(sentence) for sentence in sentences]
+        return [
+            _Piece(sentence, row=row)
+            for sentence, row in zip(sentences, section.line_rows, strict=True)
+        ]
+    if section.verbatim:
+        # A blank line set the section apart from the one before.
+        pieces = _code_pieces(section.text.split("\n"))
+        return [replace(each, after_blank=True) for each in pieces[:1]] + pieces[1:]
+    if section.line_units:
+        return [_Piece(sentence) for sentence in section.text.split("\n")]
+    if section.fenced:
+        return _fenced_pieces(section.text, budget, token_counter)
+    if not section.whole_rows:
+        return [_Piece(sentence) for sentence in _SENTENCE_SPLIT_RE.split(section.text)]
+    pieces = []
+    after_row = False
+    for sentence in _whole_row_sentences(section.text, budget, token_counter):
+        if sentence.strip():
+            pieces.append(_Piece(sentence, own_line=after_row))
+            after_row = " ".join(sentence.split()).startswith(_ROW_START)
+    return pieces
+
+
 def _sentence_units(
     group: list[DocumentSection], budget: int, token_counter: TokenCounter
 ) -> list[_Unit]:
@@ -310,54 +403,32 @@ def _sentence_units(
 
     units: list[_Unit] = []
     for section in group:
-        rows: list[int | None]
-        if section.line_rows is not None:
-            # A table: one unit per row, never split at a full stop inside a cell, and
-            # never joined to the next row (rows are separated by single newlines,
-            # which the sentence splitter doesn't break on — a 50-row block used to be
-            # one "sentence" packed word by word, so chunks started mid-row).
-            sentences = section.text.split("\n")
-            rows = list(section.line_rows)
-            if len(rows) != len(sentences):
-                # Every chunk of the section then loses its row label.
-                logger.warning(
-                    "Section %r has %d lines but %d row numbers; labelling it without rows.",
-                    section.section,
-                    len(sentences),
-                    len(rows),
-                )
-                rows = [None] * len(sentences)
-        elif section.line_units:
-            sentences = section.text.split("\n")
-            rows = [None] * len(sentences)
-        else:
-            sentences = (
-                _whole_row_sentences(section.text, budget, token_counter)
-                if section.whole_rows
-                else _SENTENCE_SPLIT_RE.split(section.text)
-            )
-            rows = [None] * len(sentences)
-        after_row = False
-        for raw_sentence, row in zip(sentences, rows, strict=True):
+        for piece in _pieces(section, budget, token_counter):
             # Collapse intra-sentence whitespace (newlines, runs of spaces) to single
             # spaces so chunk text is clean and stable regardless of source formatting.
-            sentence = " ".join(raw_sentence.split())
+            sentence = " ".join(piece.text.split())
             if not sentence:
                 continue
-            for piece, tokens in _split_oversized(sentence, budget, token_counter):
+            indent = piece.text[: len(piece.text) - len(piece.text.lstrip())] * piece.verbatim
+            parts = _split_oversized(sentence, budget, token_counter)
+            if piece.verbatim and len(parts) == 1:
+                # Spaces inside a line too: a log's columns.
+                parts = [(piece.text.lstrip(), parts[0][1])]
+            first = True
+            for text, tokens in parts:
                 units.append(
                     _Unit(
-                        text=piece,
+                        text=indent + text if first else text,
                         tokens=tokens,
                         page=section.page,
                         section=section.section,
-                        row=row,
+                        row=piece.row,
                         row_label_prefix=section.row_label_prefix,
-                        own_line=section.line_units or after_row,
+                        own_line=section.line_units or (piece.own_line and first),
+                        after_blank=piece.after_blank and first,
                     )
                 )
-                after_row = False
-            after_row = section.whole_rows and sentence.startswith(_ROW_START)
+                first = False
     return units
 
 

@@ -73,7 +73,9 @@ def _strip_overlap(previous: str, following: str, overlap_tokens: int) -> str:
         if start > 0 and not previous[start - 1].isspace():
             continue
         if previous.endswith(following[:end]):
-            return following[end:].lstrip()
+            rest = following[end:]
+            # A line of source code keeps its indentation.
+            return rest.lstrip("\n") if rest.startswith("\n") else rest.lstrip()
     return following
 
 

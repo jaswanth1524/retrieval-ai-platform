@@ -88,11 +88,47 @@ class DocumentSection:
     # Lines starting with "| " are table rows (``table_text``) among paragraphs: each is one
     # unit, whatever sentences are in its cells, and a list's number stays with its item.
     whole_rows: bool = False
+    # Source code, configuration and logs: each line is one unit and keeps its indentation,
+    # and the blank lines between sections stay.
+    verbatim: bool = False
+    # Markdown holding fenced code or tables: a fence's lines are kept as with ``verbatim``
+    # and a "| " row is one unit. The prose around them is split as it is without this.
+    fenced: bool = False
     # The file's own date (``documents.document_date``), the same on every section.
     doc_date: float | None = None
     # Which attachment of an email it is from ("" for the document's own text): no
     # passage crosses from one to another.
     part: str = ""
+
+
+# A fenced code block's opening/closing line: three or more backticks or tildes. Lines
+# inside one are code — a "# comment" in a bash block is not a heading.
+_CODE_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+
+
+class FenceTracker:
+    """Tracks whether a line sits inside a fenced code block (CommonMark rules).
+
+    A fence closes on a line of the same character at least as long as the opener; an
+    unclosed fence runs to the end of the document.
+    """
+
+    def __init__(self) -> None:
+        self._open: str | None = None
+
+    def is_code(self, line: str) -> bool:
+        """Feed one line; True when it is a fence line or inside a fenced block."""
+
+        match = _CODE_FENCE_RE.match(line)
+        if self._open is None:
+            if match:
+                self._open = match.group(1)
+                return True
+            return False
+        if match and match.group(1)[0] == self._open[0] and len(match.group(1)) >= len(self._open):
+            if not line.strip().strip(match.group(1)[0]):
+                self._open = None
+        return True
 
 
 # Ligature characters, written out ("ﬁnance" never matched a search for "finance"), and

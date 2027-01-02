@@ -103,6 +103,17 @@ can't be read is named in the upload's warnings and the rest is indexed.
 Off (the default), the upload's result says how many were left out. Turning it on lists the
 emails already indexed as out of date; `docrag reindex --stale` reads them again.
 
+## Tables in Markdown, and code
+
+Every row of a Markdown table is indexed with its column names
+(`| Part: Vacuum pump; Supplier: Brightline`), as the rows of web pages and spreadsheets
+are, so a passage from the middle of a long table says what its figures are. A table needs
+the line of dashes under its header. Tables inside a code block are left as they are.
+
+Source code, configuration files, logs, notebook cells and the code blocks in Markdown keep
+their lines and indentation. A passage starts and ends at a line, and a citation quotes the
+line it rests on. Only a line longer than a whole passage is cut.
+
 ## When a file type is read differently after an upgrade
 
 Only documents of that type are marked as out of date in the documents panel; everything

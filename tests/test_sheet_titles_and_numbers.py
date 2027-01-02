@@ -133,7 +133,7 @@ def test_formulas_saved_without_a_value_are_warned_about() -> None:
 def test_only_the_changed_types_have_another_fingerprint() -> None:
     settings = make_test_settings()
     plain = chunking_fingerprint(settings)
-    for name in ("a.pdf", "a.md", "a.txt", "a.json", "a.ipynb", "a.srt", "a"):
+    for name in ("a.pdf", "a.json", "a.rst", "a.srt", "a"):
         assert chunking_fingerprint(settings, name) == plain
     # Types of one revision share a fingerprint (which types: tests/test_parser_revisions.py).
     marks = {
@@ -165,7 +165,7 @@ def test_an_index_from_before_lists_only_the_changed_types_as_stale() -> None:
     )
     is_stale = staleness(settings, object())
     names = ["a.pdf", "b.docx", "c.md", "d.XLSX"]
-    assert [name for name in names if is_stale(name, before)] == ["b.docx", "d.XLSX"]
+    assert [name for name in names if is_stale(name, before)] == ["b.docx", "c.md", "d.XLSX"]
 
 
 def _sheet(value: object, number_format: str) -> str:

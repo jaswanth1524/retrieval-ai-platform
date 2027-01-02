@@ -61,7 +61,8 @@ def test_markdown_table_rows_are_never_split() -> None:
     body = [chunk for chunk in chunks if "item" in chunk.text]
     assert len(body) > 1
     for chunk in body:
-        assert chunk.text.rstrip().endswith("end. |")
+        assert "; Notes: detail" in chunk.text  # and every one says what it holds
+        assert chunk.text.rstrip().endswith("end.")
 
 
 def test_a_chunk_across_a_page_break_records_its_last_page() -> None:
