@@ -1108,7 +1108,8 @@ def _first_rows(
     taken = ordered[:count]
     if query.nth:
         if len(ordered) < count:
-            raise TableQueryError(f"Only {len(ordered)} rows have a value to rank.")
+            have = "1 row has" if len(ordered) == 1 else f"{len(ordered)} rows have"
+            raise TableQueryError(f"Only {have} a value to rank.")
         taken = taken[-1:]
     if not taken:
         return replace(whole, value=None)
