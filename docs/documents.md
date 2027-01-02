@@ -1,6 +1,6 @@
 # Getting documents in
 
-Folders and buckets kept in step, documents in other languages, and hidden Office content.
+Folders, buckets and mailboxes kept in step, documents in other languages, and hidden Office content.
 
 ## Watched folder
 
@@ -56,6 +56,49 @@ listed in `GET /watch`'s problems and left alone, without holding up the rest. W
 service refuses the listing, `GET /watch` shows its own error (`AccessDenied`,
 `RequestTimeTooSkewed`: this server's clock is wrong) and what to do about it, as
 `docrag doctor` does when it lists the bucket once.
+
+## A mailbox
+
+The same, for one folder of a mailbox over IMAP: each message becomes a document (`.eml`,
+named after its subject and a short code), indexed into a workspace of its own.
+
+```bash
+IMAP_HOST=imap.example.com
+IMAP_USER=docs@example.com
+IMAP_PASSWORD=...            # an app password where the provider has them
+IMAP_FOLDER=Invoices         # a folder a rule in the mailbox fills; INBOX by default
+IMAP_WORKSPACE=mail          # needs WORKSPACES_ENABLED=true
+INDEX_EMAIL_ATTACHMENTS=true # read the attached files too
+```
+
+- **Nothing in the mailbox changes.** Messages are only read: none is marked as read, moved
+  or deleted.
+- **Who reads it, who writes it.** Everyone who may use the workspace can read the mail:
+  limit it in `API_KEYS_FILE` (`docrag doctor` warns when everyone can). And anyone who can
+  write to the address puts text into the index, which answers may then cite: watch a folder
+  filled by a rule (known senders), not a whole inbox.
+- **What is indexed.** Messages that came in the last `IMAP_SINCE_DAYS` (90; 0 for all), the
+  newest 50,000 at most, looked for every `IMAP_INTERVAL_SECONDS` (300). A document stays when
+  its message gets older than that, and when it is deleted from the mailbox, unless
+  `IMAP_DELETE_MISSING=true`. A document deleted in DocRAG comes back at the next restart
+  while its message is in the folder.
+- **Encrypted**, with the server's certificate checked: `IMAP_SECURITY=tls` (port 993) or
+  `starttls` (143, in `IMAP_PORT`). `none` sends the password in clear: a trusted network
+  alone. For a certificate of your own authority, name its file in `SSL_CERT_FILE`.
+- **When it can't sign in**, `GET /watch`, the corpus panel and `docrag doctor` say why,
+  without the account. It tries again ever later (up to an hour), as repeated refusals lock
+  accounts; a restart tries at once.
+
+Providers, by their own pages (January 2027). None was tried with a real account:
+
+| | Password over IMAP | Server |
+|---|---|---|
+| Gmail | an [app password](https://support.google.com/accounts/answer/185833), which needs 2-Step Verification; a work or school account may not offer them | `imap.gmail.com` |
+| iCloud Mail | an [app-specific password](https://support.apple.com/en-me/102525); the user is usually the name before the @ | `imap.mail.me.com` |
+| Fastmail | an [app password](https://www.fastmail.com/help/articles/1500000278342); not on Basic plans | `imap.fastmail.com` |
+| Yahoo Mail | an [app password](https://help.yahoo.com/kb/SLN4075.html) | `imap.mail.yahoo.com` |
+| Microsoft 365, Outlook.com | none: [Exchange Online](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online) and Outlook.com need OAuth, which DocRAG doesn't do. Forward the mail to another mailbox, or save it into a watched folder | |
+| Your own server (Dovecot, ...) | the account's password | yours |
 
 ## Multilingual documents
 

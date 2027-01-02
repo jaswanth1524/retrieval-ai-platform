@@ -250,13 +250,13 @@ def test_a_reply_that_isnt_an_s3_listing_is_an_incomplete_scan(body: bytes) -> N
 
 
 def test_the_buckets_workspace_is_watched_and_shared_with_no_folder(tmp_path: Path) -> None:
-    from api.watch import check_bucket_workspace
+    from api.watch import check_source_workspaces
 
     settings = _bucket_settings(s3_workspace="docs")
     assert watched_workspaces(settings) == {"docs"}
-    check_bucket_workspace(settings.model_copy(update={"watch_dir": str(tmp_path)}))
+    check_source_workspaces(settings.model_copy(update={"watch_dir": str(tmp_path)}))
     with pytest.raises(RuntimeError, match="both feed"):
-        check_bucket_workspace(
+        check_source_workspaces(
             settings.model_copy(update={"watch_dir": str(tmp_path), "watch_workspace": "docs"})
         )
 

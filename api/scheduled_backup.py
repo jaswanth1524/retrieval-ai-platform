@@ -138,6 +138,8 @@ _SERVER_SECRETS = frozenset(
         "ANTHROPIC_API_KEY",
         "METRICS_KEY",
         "NOTIFY_URL",
+        # The password is kept back by its name; the account is private too.
+        "IMAP_USER",
     }
 )
 

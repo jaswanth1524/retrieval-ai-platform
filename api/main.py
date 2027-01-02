@@ -78,13 +78,13 @@ from api.startup.warmup import (
     start_process_warmup,
     warm_models,
 )
-from api.startup.watchers import start_folder_watcher, start_s3_watcher
+from api.startup.watchers import start_folder_watcher, start_imap_watcher, start_s3_watcher
 from api.static_files import FrontendFiles
 from api.storage import check_writable_storage, enabled_store_directories
 from api.version import app_version
 from api.watch import (
     FolderWatcher,
-    check_bucket_workspace,
+    check_source_workspaces,
     watch_folders,
 )
 
@@ -146,6 +146,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         # Before the watchers and the first request: what comes after them is newer.
         start_resuming_uploads(settings, lost_index_stop)
+        check_source_workspaces(settings)
         # One at a time: if a later folder fails to start, the earlier ones are still
         # in ``watchers`` and stopped below.
         for folder in watch_folders(settings):
@@ -153,8 +154,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 start_folder_watcher(settings.model_copy(update=folder.settings_update()))
             )
         if settings.s3_bucket.strip():
-            check_bucket_workspace(settings)
             watchers.append(start_s3_watcher(settings))
+        if settings.imap_host.strip():
+            watchers.append(start_imap_watcher(settings))
         watcher = watchers[0] if watchers else None
         # For GET /watch and POST /watch/scan.
         app.state.watcher = watcher

@@ -1011,6 +1011,30 @@ class AppSettings(BaseSettings):
     s3_include: str = Field(default="", max_length=4000)
     # Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
     s3_exclude: str = Field(default="", max_length=4000)
+    # A mailbox folder (IMAP) watched like a folder (api/imap_source.py): each message indexed
+    # into IMAP_WORKSPACE, its attachments with INDEX_EMAIL_ATTACHMENTS. Read-only: nothing is
+    # marked as read, moved or deleted. Empty: off.
+    imap_host: str = ""
+    # Its port: 993 with IMAP_SECURITY=tls, 143 with starttls.
+    imap_port: int = Field(default=993, ge=1, le=65_535)
+    # tls: encrypted from the start (port 993); starttls: after connecting (143); none: not at
+    # all, password included, for a trusted network alone.
+    imap_security: Literal["tls", "starttls", "none"] = "tls"
+    # The account. Never logged or shown, nor is the password.
+    imap_user: SecretStr = SecretStr("")
+    # Its password: an app password where the provider has them.
+    imap_password: SecretStr = SecretStr("")
+    # The folder to watch: "INBOX", or one a rule in the mailbox fills.
+    imap_folder: str = Field(default="INBOX", max_length=500)
+    # Empty: the default workspace. Everyone who may use it can read the mail.
+    imap_workspace: str = ""
+    # Messages that came in the last so many days (0: all). Older ones keep their documents.
+    imap_since_days: int = Field(default=90, ge=0, le=36_500)
+    # How often the folder is listed.
+    imap_interval_seconds: float = Field(default=300.0, ge=10.0, le=86_400.0)
+    # Delete the documents of messages gone from the folder (only ones it indexed; never
+    # after a listing that failed).
+    imap_delete_missing: bool = False
 
     # POST /documents/from-url (off by default): the server downloads a document from a
     # URL and indexes it like an upload (MAX_UPLOAD_BYTES applies). Only public
@@ -1207,6 +1231,28 @@ class AppSettings(BaseSettings):
                 "S3_ENDPOINT is http: the requests carry the signed key, readable on the "
                 "way. Use https, or set S3_ALLOW_HTTP for a service on a trusted network."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _imap_account_is_whole(self) -> "AppSettings":
+        host = self.imap_host.strip()
+        if not host:
+            return self
+        if not re.fullmatch(r"[A-Za-z0-9.-]+|[0-9A-Fa-f:]+", host):
+            raise ValueError(
+                "IMAP_HOST must be a host name alone (imap.example.com): the port goes in "
+                "IMAP_PORT, and the account in IMAP_USER and IMAP_PASSWORD."
+            )
+        user, password = self.imap_user.get_secret_value(), self.imap_password.get_secret_value()
+        if not user.strip() or not password:
+            raise ValueError("IMAP_HOST needs IMAP_USER and IMAP_PASSWORD.")
+        for name, value in (
+            ("IMAP_USER", user),
+            ("IMAP_PASSWORD", password),
+            ("IMAP_FOLDER", self.imap_folder),
+        ):
+            if any(ord(char) < 32 or ord(char) == 127 for char in value):
+                raise ValueError(f"{name} has a line break or another control character in it.")
         return self
 
     @model_validator(mode="after")

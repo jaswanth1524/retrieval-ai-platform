@@ -59,6 +59,17 @@ _NEEDS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "s3_exclude",
         ),
     ),
+    (
+        ("imap_host",),
+        (
+            "imap_user",
+            "imap_password",
+            "imap_folder",
+            "imap_workspace",
+            "imap_since_days",
+            "imap_delete_missing",
+        ),
+    ),
     (("warmup_models",), ("warmup_in_background",)),
     (("otel_enabled",), ("otel_service_name", "otel_sample_ratio")),
     (("llm_fallback_provider",), ("llm_fallback_model",)),

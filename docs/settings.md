@@ -260,6 +260,16 @@ Keeping the index in step with folders on the server.
 - **`S3_WORKSPACE`** (text; default empty) — The workspace it indexes into (needs WORKSPACES_ENABLED); empty: the default.
 - **`S3_INCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys (below S3_PREFIX) to include or leave out, as WATCH_INCLUDE.
 - **`S3_EXCLUDE`** (text; default empty; at most 4000 characters) — Glob patterns of keys to leave out (see above); a folder's name leaves out all of it.
+- **`IMAP_HOST`** (text; default empty) — A mailbox folder (IMAP) watched like a folder (api/imap_source.py): each message indexed into IMAP_WORKSPACE, its attachments with INDEX_EMAIL_ATTACHMENTS. Read-only: nothing is marked as read, moved or deleted. Empty: off.
+- **`IMAP_PORT`** (integer; default `993`; ≥ 1, ≤ 65535) — Its port: 993 with IMAP_SECURITY=tls, 143 with starttls.
+- **`IMAP_SECURITY`** ("tls" or "starttls" or "none"; default `tls`) — tls: encrypted from the start (port 993); starttls: after connecting (143); none: not at all, password included, for a trusted network alone.
+- **`IMAP_USER`** (text; default empty) — The account. Never logged or shown, nor is the password.
+- **`IMAP_PASSWORD`** (text; default empty) — Its password: an app password where the provider has them.
+- **`IMAP_FOLDER`** (text; default `INBOX`; at most 500 characters) — The folder to watch: "INBOX", or one a rule in the mailbox fills.
+- **`IMAP_WORKSPACE`** (text; default empty) — Empty: the default workspace. Everyone who may use it can read the mail.
+- **`IMAP_SINCE_DAYS`** (integer; default `90`; ≥ 0, ≤ 36500) — Messages that came in the last so many days (0: all). Older ones keep their documents.
+- **`IMAP_INTERVAL_SECONDS`** (number; default `300.0`; ≥ 10.0, ≤ 86400.0) — How often the folder is listed.
+- **`IMAP_DELETE_MISSING`** (true/false; default false) — Delete the documents of messages gone from the folder (only ones it indexed; never after a listing that failed).
 
 ## Web sources
 

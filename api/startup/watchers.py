@@ -1,4 +1,4 @@
-"""The watched folders and the bucket."""
+"""The watched folders, the bucket and the mailbox."""
 
 from __future__ import annotations
 
@@ -49,22 +49,23 @@ from api.workspaces import (
 logger = logging.getLogger(__name__)
 
 
-def watch_target(settings: AppSettings) -> AppSettings:
+def watch_target(settings: AppSettings, setting: str = "WATCH_WORKSPACE") -> AppSettings:
     """The settings of the workspace WATCH_DIR indexes into (WATCH_WORKSPACE; the app's
     own for the default). A bad name, or a workspace with workspaces off, stops startup
-    with the setting named — rather than a watcher quietly indexing somewhere else."""
+    with the ``setting`` it came from named — rather than a watcher quietly indexing
+    somewhere else."""
 
     name = settings.watch_workspace.strip()
     if not name:
         return settings
     if not settings.workspaces_enabled:
-        raise RuntimeError("WATCH_WORKSPACE needs WORKSPACES_ENABLED=true.")
+        raise RuntimeError(f"{setting} needs WORKSPACES_ENABLED=true.")
     try:
         # Reserved names too: "default" here would make a workspace called "default",
         # not use the default one (leave the setting empty for that).
         validate_name(name, new=True)
     except WorkspaceError as exc:
-        raise RuntimeError(f"WATCH_WORKSPACE: {exc}") from exc
+        raise RuntimeError(f"{setting}: {exc}") from exc
     return settings_for(settings, name)
 
 
@@ -85,27 +86,53 @@ def start_s3_watcher(settings: AppSettings) -> FolderWatcher:
         }
     )
     source = S3Source(bucket)
-    return start_folder_watcher(bucket, source=source)
+    return start_folder_watcher(bucket, source=source, workspace_setting="S3_WORKSPACE")
 
 
-def start_folder_watcher(settings: AppSettings, source: WatchSource | None = None) -> FolderWatcher:
+def start_imap_watcher(settings: AppSettings) -> FolderWatcher:
+    """Start indexing IMAP_FOLDER into IMAP_WORKSPACE (api/imap_source.py): a watcher whose
+    source is the mailbox, with IMAP_*'s settings in place of WATCH_*'s."""
+
+    from api.imap_source import ImapSource
+
+    mailbox = settings.model_copy(
+        update={
+            "watch_workspace": settings.imap_workspace,
+            # A folder's patterns (*.pdf) would leave out every message.
+            "watch_include": "",
+            "watch_exclude": "",
+            "watch_interval_seconds": settings.imap_interval_seconds,
+            "watch_delete_missing": settings.imap_delete_missing,
+            "watch_keep_paths": False,
+        }
+    )
+    return start_folder_watcher(
+        mailbox, source=ImapSource(mailbox), workspace_setting="IMAP_WORKSPACE"
+    )
+
+
+def start_folder_watcher(
+    settings: AppSettings,
+    source: WatchSource | None = None,
+    workspace_setting: str = "WATCH_WORKSPACE",
+) -> FolderWatcher:
     """Start indexing WATCH_DIR into WATCH_WORKSPACE (api/watch.py), or ``source`` (a
-    bucket) into it."""
+    bucket or a mailbox) into it."""
 
-    target = watch_target(settings)
+    target = watch_target(settings, workspace_setting)
     repository = VectorRepository(get_qdrant_client())
     if target is not settings:
         # Named in the configuration, so made here if it doesn't exist yet (a request
         # never creates a workspace by naming it).
         name = workspace_of(target)
         if not workspace_exists(get_qdrant_client(), settings.qdrant_collection, name):
-            logger.info("Creating workspace %r for WATCH_DIR.", name)
+            logger.info("Creating workspace %r for %s.", name, workspace_setting)
         repository.ensure_writable(target, create_workspace=True)
     # The same store requests use for that workspace (one per process, not a second).
     raw_store = raw_store_for(target)
     settings = target
     # What its documents are marked as indexed from: only those are its to delete.
-    folder = source.label if source is not None else str(Path(settings.watch_dir).resolve())
+    folder = source.owner if source is not None else str(Path(settings.watch_dir).resolve())
 
     @functools.cache
     def service() -> IngestService:
