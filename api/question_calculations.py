@@ -26,6 +26,12 @@ from api.calculation import (
     TableQuery,
 )
 from api.llm import ChatGenerator, ChatMessage
+from api.question_ranks import (
+    asked_place,
+    asks_for_difference,
+    asks_for_several_places,
+    asks_for_share,
+)
 from api.settings import AppSettings
 from api.table_query import SheetColumns, in_period, looks_like_a_date, sums_up
 from api.whole_text import loads_whole
@@ -414,6 +420,8 @@ def plan_calculation(
     if query is None or (query.operation == "median" and not _MEDIAN_RE.search(question)):
         return None
     sheet = _sheet_of(query, sheets)
+    if _asks_for_more(query, question, sheet):
+        return None
     counted = _of_different(query, question, sheet)
     if counted is None:
         return None
@@ -431,6 +439,32 @@ def plan_calculation(
         query = _over_every_group(replace(query, group_by_period=None), question)
         return _of_the_named_year(query, question, samples)
     return _within_the_year(_over_every_group(query, question), question)
+
+
+def _holds_shares(query: TableQuery, sheet: SheetColumns | None) -> bool:
+    """Whether the column holds percentages itself: "the average percentage of fat"."""
+
+    return _SHARE_COLUMN_RE.search(query.column or "") is not None or any(
+        "%" in cell for cell in _samples(sheet, query.column)
+    )
+
+
+_SHARE_COLUMN_RE = re.compile(
+    r"%|\b(?:per\s?cent\w*|pct|shares?|proportion|ratio|anteil\w*|prozent\w*)\b", re.IGNORECASE
+)
+
+
+def _asks_for_more(query: TableQuery, question: str, sheet: SheetColumns | None) -> bool:
+    """Whether the question wants something the calculation doesn't say: "the third largest
+    sale" got the largest from llama3.1:8b, and "the total of the top three" the total of
+    every row. With one result per region, the list shows which came second."""
+
+    if asks_for_difference(question):
+        return True
+    if asks_for_share(question) and not _holds_shares(query, sheet):
+        return True
+    place = asked_place(question)
+    return asks_for_several_places(question) or (place is not None and query.group_by is None)
 
 
 def _sheet_of(query: TableQuery, sheets: Sequence[SheetColumns]) -> SheetColumns | None:
