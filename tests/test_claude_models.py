@@ -6,10 +6,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from litellm.exceptions import ServiceUnavailableError
 
+from api.answer_stream import StreamingAnswers
 from api.claude_models import claude_version, prefill_refused, temperature_refused, thinks_unasked
-from api.continuation import CONTINUE_INSTRUCTION, continuation_messages
-from api.llm import ChatMessage, LiteLLMGenerator
+from api.continuation import (
+    AutoContinuing,
+    continuation_messages,
+    continued_from_own_words,
+)
+from api.llm import CONTINUE_INSTRUCTION, ChatMessage, LiteLLMGenerator, reset_finish_reason
 from api.settings import AppSettings
 from tests.factories import make_test_settings
 
@@ -112,3 +118,102 @@ def test_only_an_older_claude_is_continued_from_its_own_words() -> None:
         llm_provider="openai_compatible", openai_compatible_model="anthropic/claude-opus-5"
     )
     assert continuation_messages(BASE, "Alpha", gateway)[-1]["role"] == "user"
+
+
+class _OllamaDown:
+    """Ollama answers 503; the fallback goes on in words, and its requests are kept."""
+
+    def __init__(self, reply: str = "days of leave [1].") -> None:
+        self.reply = reply
+        self.asked: list[Any] = []
+
+    def __call__(self, **kwargs: Any) -> Any:
+        if kwargs["model"].startswith("ollama"):
+            raise ServiceUnavailableError("busy", "ollama", kwargs["model"])
+        self.asked.append(kwargs["messages"])
+        said = SimpleNamespace(content=self.reply)
+        choice = SimpleNamespace(message=said, delta=said, finish_reason="stop")
+        reply = SimpleNamespace(choices=[choice], usage=None)
+        return iter([reply]) if kwargs.get("stream") else reply
+
+
+def _with_fallback(provider: str, model: str) -> AppSettings:
+    return make_test_settings(
+        llm_provider="ollama",
+        llm_fallback_provider=provider,
+        llm_fallback_model=model,
+        anthropic_api_key="test",
+        openai_api_key="test",
+        auto_continue_max=1,
+    )
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize(
+    ("provider", "model", "in_words"),
+    [
+        ("anthropic", "claude-opus-5-5", True),
+        ("openai", "gpt-4o-mini", True),
+        ("anthropic", "claude-sonnet-4-5", False),
+    ],
+)
+def test_a_fallback_is_asked_to_go_on_as_it_can(
+    streamed: bool, provider: str, model: str, in_words: bool
+) -> None:
+    """Its messages were written for Ollama: newer Claude models answered 400 to them."""
+
+    settings = _with_fallback(provider, model)
+    client = _OllamaDown()
+    generator = LiteLLMGenerator(settings, completion_client=client)
+    follow = continuation_messages(BASE, "Staff get 30", settings)
+    assert follow[-1]["role"] == "assistant"
+    reset_finish_reason()
+    if streamed:
+        "".join(generator.stream(follow, settings))
+    else:
+        generator.complete(follow, settings)
+    (asked,) = client.asked
+    assert asked[: len(follow)] == follow
+    assert [m["content"] for m in asked[len(follow) :]] == [CONTINUE_INSTRUCTION] * in_words
+    assert continued_from_own_words(follow) is not in_words
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_what_a_fallback_adds_in_words_is_joined_as_words(streamed: bool) -> None:
+    """Joined as Ollama's own continuation, it read "30days", or the answer twice."""
+
+    settings = _with_fallback("anthropic", "claude-opus-5-5")
+    so_far = "Staff members get a yearly leave of 30"
+    client = _OllamaDown(f"{so_far} days [1].")
+    fallback = LiteLLMGenerator(settings, completion_client=client)
+
+    class CutOffFirst:
+        calls = 0
+
+        def complete(self, messages: Any, settings: AppSettings) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                reset_finish_reason("length")
+                return so_far
+            return fallback.complete(messages, settings)
+
+        def stream(self, messages: Any, settings: AppSettings) -> Any:
+            return fallback.stream(messages, settings)
+
+    if not streamed:
+        answer = AutoContinuing(CutOffFirst(), 1).complete(BASE, settings)
+    else:
+        run = SimpleNamespace(parts=[so_far])
+        reset_finish_reason("length")
+        events = StreamingAnswers._auto_continue(
+            SimpleNamespace(),  # type: ignore[arg-type]
+            run,  # type: ignore[arg-type]
+            settings,
+            CutOffFirst(),
+            BASE,
+            None,
+        )
+        sent = "".join(event["text"] for event in events if event["type"] == "delta")
+        answer = "".join(run.parts)
+        assert so_far + sent == answer
+    assert answer == f"{so_far} days [1]."

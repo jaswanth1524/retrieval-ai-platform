@@ -36,7 +36,6 @@ from api.context_expansion import _clip_tail as _clip_tail
 from api.context_expansion import _map_concurrently as _map_concurrently
 from api.context_expansion import _strip_overlap as _strip_overlap
 from api.context_expansion import expand_with_neighbors as expand_with_neighbors
-from api.continuation import CONTINUE_INSTRUCTION as CONTINUE_INSTRUCTION
 from api.continuation import ContinuePlan as ContinuePlan
 from api.continuation import ContinueRefused as ContinueRefused
 from api.continuation import base_prompt as base_prompt
@@ -49,6 +48,7 @@ from api.conversation_history import condense_memo as condense_memo
 from api.generation import GroundedAnswer as GroundedAnswer
 from api.ingest_service import DocumentIngestOutcome as DocumentIngestOutcome
 from api.ingest_service import IngestService as IngestService
+from api.llm import CONTINUE_INSTRUCTION as CONTINUE_INSTRUCTION
 from api.passage_selection import RECENCY_HORIZON_SECONDS as RECENCY_HORIZON_SECONDS
 from api.passage_selection import asks_about_the_past as asks_about_the_past
 from api.passage_selection import recency_ordered as recency_ordered

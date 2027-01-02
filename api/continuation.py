@@ -9,23 +9,23 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from api.citations import normalize_citation_markers
-from api.claude_models import prefill_refused
 from api.generation import (
     ChatMessage,
 )
-from api.llm import ChatGenerator, reset_finish_reason, stopped_at_token_limit
+from api.llm import (
+    CONTINUE_INSTRUCTION,
+    ChatGenerator,
+    asked_in_words,
+    reset_finish_reason,
+    stopped_at_token_limit,
+    takes_prefill,
+)
 from api.reranking import (
     RerankedChunk,
 )
 from api.settings import AppSettings
 from api.tracing import (
     QueryTrace,
-)
-
-CONTINUE_INSTRUCTION = (
-    "Your answer above was cut off before it finished. Continue it from exactly where it "
-    "stopped: do not repeat anything already written, and keep citing the sources by "
-    "their [n] numbers."
 )
 
 
@@ -43,14 +43,6 @@ class ContinuePlan:
     chunks: list[RerankedChunk]
 
 
-# Providers whose chat API continues a trailing assistant message (prefill) — measured
-# on Ollama (qwen2.5); Anthropic documents it for Claude before 4.6 (later ones answer
-# 400, see ``claude_models``). Asked in words instead ("continue where
-# you stopped"), qwen2.5 started its answer over every time. Hosted OpenAI ignores a
-# trailing assistant message, so it is asked in words.
-_PREFILL_PROVIDERS = frozenset({"ollama", "anthropic", "openai_compatible"})
-
-
 def continuation_messages(
     base: Sequence[ChatMessage], answer_so_far: str, settings: AppSettings
 ) -> list[ChatMessage]:
@@ -58,12 +50,7 @@ def continuation_messages(
     assistant message to continue, or, where the provider can't, followed by a request
     to go on."""
 
-    provider = settings.llm_provider.lower().strip()
-    model = {
-        "anthropic": settings.anthropic_model,
-        "openai_compatible": settings.openai_compatible_model,
-    }.get(provider)
-    if provider in _PREFILL_PROVIDERS and not prefill_refused(model or ""):
+    if takes_prefill(settings):
         # Anthropic refuses a prefill ending in whitespace; the join puts it back.
         return [*base, {"role": "assistant", "content": answer_so_far.rstrip()}]
     return [
@@ -71,6 +58,13 @@ def continuation_messages(
         {"role": "assistant", "content": answer_so_far},
         {"role": "user", "content": CONTINUE_INSTRUCTION},
     ]
+
+
+def continued_from_own_words(messages: Sequence[ChatMessage]) -> bool:
+    """Whether the reply to ``messages`` goes on from the answer's own words, once it has
+    begun: a fallback may have been asked in words instead."""
+
+    return messages[-1]["role"] == "assistant" and not asked_in_words()
 
 
 def base_prompt(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
@@ -289,9 +283,9 @@ class AutoContinuing:
             if not text or not stopped_at_token_limit():
                 break
             follow = continuation_messages(messages, text, settings)
-            prefilled = follow[-1]["role"] == "assistant"
             reset_finish_reason()
             more = self._inner.complete(follow, settings)
+            prefilled = continued_from_own_words(follow)
             if not prefilled:
                 # Marker for marker: a restart writing "【1】" for "[1]" is a restart.
                 text = normalize_citation_markers(text)

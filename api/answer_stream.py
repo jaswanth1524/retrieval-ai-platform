@@ -4,6 +4,7 @@ top layer of ``RagPipeline``, over ``api/pipeline_core.py``.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import os
 import threading
@@ -48,6 +49,7 @@ from api.continuation import (
     base_prompt,
     continuation_messages,
     continue_text,
+    continued_from_own_words,
     put_marker_back,
     split_marker_at_cut,
 )
@@ -317,7 +319,7 @@ class StreamingAnswers(PipelineCore):
             answer, added = continue_text(
                 before,
                 normalize_citation_markers("".join(parts)),
-                prefilled=messages[-1]["role"] == "assistant",
+                prefilled=continued_from_own_words(messages),
                 check_restart=True,
             )
             answer = put_marker_back(before, answer, marker)
@@ -463,7 +465,7 @@ class StreamingAnswers(PipelineCore):
         answer, _ = continue_text(
             before,
             normalize_citation_markers("".join(parts)),
-            prefilled=messages[-1]["role"] == "assistant",
+            prefilled=continued_from_own_words(messages),
             check_restart=True,
         )
         answer = put_marker_back(before, answer, marker)
@@ -772,13 +774,15 @@ class StreamingAnswers(PipelineCore):
                 return
             so_far = "".join(run.parts)
             follow = continuation_messages(messages, so_far, settings)
-            prefilled = follow[-1]["role"] == "assistant"
             yield {"type": "stage", "stage": "continuing"}
             reset_finish_reason()
-            if prefilled:
+            stream = iter(generator.stream(follow, settings))
+            # Which of the two it is shows once the reply has begun (a fallback may answer).
+            begun = list(itertools.islice(stream, 1))
+            if continued_from_own_words(follow):
                 first = True
                 added = False
-                for delta in generator.stream(follow, settings):
+                for delta in itertools.chain(begun, stream):
                     if first and so_far[-1:].isspace():
                         # The prefill was sent without its trailing space; the model
                         # writes its own (join_continuation's rule).
@@ -796,9 +800,8 @@ class StreamingAnswers(PipelineCore):
                 continue
             so_far = normalize_citation_markers(so_far)
             reply: list[str] = []
-            stream = generator.stream(follow, settings)
             try:
-                for delta in stream:
+                for delta in itertools.chain(begun, stream):
                     reply.append(delta)
                     if should_stop is not None and should_stop():
                         # Read whole before anything is sent, so a reader who left
