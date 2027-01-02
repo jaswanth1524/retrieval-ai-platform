@@ -14,6 +14,7 @@ from dataclasses import replace
 
 from api.calculation import Operation, TableFilter, TableQuery
 from api.figure_dates import MONTH_NAME, month_number
+from api.question_conditions import alternatives_asked, is_vague, lists_dates
 from api.question_ranks import (
     Place,
     asked_place,
@@ -22,8 +23,8 @@ from api.question_ranks import (
     asks_for_share,
     of_the_extremes,
 )
-from api.sheet_words import holds_dates, holds_numbers, samples, singular
-from api.table_query import SheetColumns
+from api.sheet_words import every_value, holds_dates, holds_numbers, samples, singular
+from api.table_query import DESCRIBED_GROUPS, SheetColumns, _value, parse_amount
 
 
 def as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> TableQuery | None:
@@ -41,6 +42,104 @@ def as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> Ta
     if place is not None:
         return _as_place(query, place, question, sheet)
     return query
+
+
+# --- "Or", and two values of one column -------------------------------------------------
+
+
+def for_each_named(
+    query: TableQuery, question: str, sheet: SheetColumns | None
+) -> TableQuery | None:
+    """A result for each of a column's values when the question names several: "the North and
+    South regions" came as rows that are North and are South, or as North's alone. None when
+    the column has more values than a result lists: one of those named could be missing."""
+
+    if query.operation not in ("sum", "count", "average") or query.top or query.bottom:
+        return query
+    for each in query.filters:
+        column = each.column
+        alike = [other for other in query.filters if other.column == column]
+        others = {other.value.casefold() for other in query.filters if other.column != column}
+        if (
+            query.group_by not in (None, column)
+            or query.share_of is not None
+            or sheet is None
+            or holds_dates(sheet, column)
+            or holds_numbers(sheet, column)
+            or any(other.test not in ("equals", "contains") for other in alike)
+        ):
+            continue
+        held = every_value(sheet, column)
+        named = {value.casefold() for value in held if _named_whole(question, value)}
+        named |= {v for other in alike if _said_in(question, v := other.value.casefold())}
+        named -= others
+        # "Desk" and "Desk lamp" are one thing said, not two.
+        named = {v for v in named if not any(v != other and v in other for other in named)}
+        if len(named) > 1:
+            if len(held) > DESCRIBED_GROUPS:
+                return None
+            kept = tuple(other for other in query.filters if other.column != column)
+            return replace(query, filters=kept, group_by=column)
+    return query
+
+
+def _named_whole(question: str, value: str) -> bool:
+    """Whether the question has every word of ``value``, whole: "Southwest" begins like
+    "Southeast". A single letter as it is written: grade "A" isn't "a"."""
+
+    if len(value) == 1:
+        return re.search(rf"(?<!\w){re.escape(value)}(?!\w)", question) is not None
+    words = _words(value)
+    return bool(words) and words <= _words(question)
+
+
+def joined_as_asked(query: TableQuery, question: str, sheet: SheetColumns | None) -> bool:
+    """Whether the conditions, applied together, can be what the question asks. For "the
+    revenue from the North and South regions" both models asked for rows that are North and
+    are South: no rows, "calculated from every row"."""
+
+    conditions = query.filters
+    for at, one in enumerate(conditions):
+        for other in conditions[at + 1 :]:
+            if one.column == other.column and _never_both(one, other, sheet):
+                return False
+    if is_vague(question):
+        # "The second half of January": each model has another first day for it.
+        return False
+    if query.group_by is not None:
+        return True  # "did North or South sell more?": a result for each
+    if lists_dates(question) and any(holds_dates(sheet, each.column) for each in conditions):
+        return False
+    denied = [each for each in conditions if each.test == "not_equals"]
+    # "Neither paid nor open" is both at once, rightly.
+    return not alternatives_asked(question) or len(denied) > alternatives_asked(question)
+
+
+def _never_both(one: TableFilter, other: TableFilter, sheet: SheetColumns | None) -> bool:
+    """Whether no row can pass two conditions on one column."""
+
+    tests = {one.test, other.test}
+    if tests <= {"equals", "contains"}:
+        first, second = one.value.casefold(), other.value.casefold()
+        if first in second or second in first:
+            return False
+        held = [cell.casefold() for cell in samples(sheet, one.column)]
+        return tests != {"contains"} or not any(first in c and second in c for c in held)
+    low = [each for each in (one, other) if each.test.startswith("greater")]
+    high = [each for each in (one, other) if each.test.startswith("less")]
+    if len(low) != 1 or len(high) != 1:
+        return False
+    if holds_dates(sheet, one.column):
+        days = [_ISO_DAY_RE.fullmatch(each.value.strip()) for each in (low[0], high[0])]
+        return all(days) and low[0].value.strip() > high[0].value.strip()
+    least, most = (parse_amount(each.value) for each in (low[0], high[0]))
+    if least is None or most is None:
+        return False
+    lowest, highest = _value(least, False), _value(most, False)
+    return lowest is not None and highest is not None and lowest > highest
+
+
+_ISO_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 # --- The second highest, the top three -------------------------------------------------

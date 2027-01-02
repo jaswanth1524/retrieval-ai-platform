@@ -1,7 +1,7 @@
 # What changed in 0.3.0, pass by pass
 
 The short version is in [CHANGELOG.md](../../CHANGELOG.md). This is the full record of passes
-19 to 55, oldest first; a later entry wins where two disagree (a default changed twice, say).
+19 to 56, oldest first; a later entry wins where two disagree (a default changed twice, say).
 "Re-index" means what it does there.
 
 Pass 19: maintenance, plus two small fixes found checking it with gpt-5-mini and
@@ -2479,3 +2479,17 @@ text files (and mail where attachments are indexed); only those are listed as ou
   charset-normalizer 3.5.3, mcp 2.4.1, ragas 0.4.4, Vite 8.4.6, oxlint 1.100. Functions that only
   their own tests used are gone.
 - A new gated search set: answers in Markdown tables, code, YAML and logs.
+
+Pass 56: pass 55 checked against its plan; the faults found in asking registers and in
+calculations, both off by default. **Re-index: none.**
+
+### Fixed (pass 56)
+- A register question with "or", "not", "except" or a quarter could get a wrong list as if certain:
+  "Which contracts end in Q2 2027?" listed all of 2027. Quarters and half-years are now the days
+  they cover; where the filter can't say the question's "or" or "not", the normal answer is given.
+- Calculations had the same fault: "orders in January or March" was January's alone, "open or from
+  the North" the open ones of the North, each called exact. Such a question gets the normal answer.
+- "The revenue from the North and South regions" was the sum of no rows, or of the first region.
+  Each value named now gets its figure in the source, for the model to add up; in a column of more
+  than 50 values the normal answer is given.
+- "Only 1 rows have a value to rank" says "1 row has".

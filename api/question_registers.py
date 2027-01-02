@@ -9,7 +9,8 @@ how many couldn't be compared, have changed or aren't read yet.
 
 Anything unclear means the normal answer: a question asking for a total or the highest, a
 condition no field holds, a figure in the question that no filter has, a field that isn't
-there. Half a filter would answer another question.
+there. Half a filter would answer another question. So would one without the question's
+"or" and "not" (``question_conditions``), which both models leave out.
 """
 
 from __future__ import annotations
@@ -20,12 +21,23 @@ import logging
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from os.path import commonprefix
 from typing import Any, cast
 
 from api.calculation_asks import asks_for_more
 from api.figure_dates import MONTH_NAME, month_number
 from api.llm import ChatGenerator, ChatMessage
 from api.passage_reads import stored_chunk
+from api.question_conditions import (
+    alternatives_asked,
+    denials,
+    denies_a_figure,
+    is_vague,
+    lists_dates,
+    names_part_of_year,
+    part_of_year,
+    says_no,
+)
 from api.question_ranks import asked_place, asks_for_difference, asks_for_share
 from api.register_use import RegisterAnswer, RegisterUse
 from api.register_values import (
@@ -470,6 +482,25 @@ _NOW_RE = re.compile(
 )
 
 
+def _within_its_part(
+    each: RegisterFilter,
+    bounded: bool,
+    part: tuple[datetime.date, datetime.date],
+) -> tuple[RegisterFilter, ...] | None:
+    """ "In Q2 2027": from its first day to its last, whatever part of that the model gave.
+    "Before Q2 2027" keeps the model's day when it is the quarter's own edge."""
+
+    first, last = part
+    if not bounded:
+        return (
+            RegisterFilter(each.field, ">=", first.isoformat()),
+            RegisterFilter(each.field, "<=", last.isoformat()),
+        )
+    one = datetime.timedelta(days=1)
+    edges = {day.isoformat() for day in (first - one, first, last, last + one)}
+    return (each,) if each.value in edges and each.operator != "=" else None
+
+
 def _dates_as_asked(
     question: str, filters: Sequence[RegisterFilter | TextFilter], today: datetime.date
 ) -> list[RegisterFilter | TextFilter] | None:
@@ -478,9 +509,16 @@ def _dates_as_asked(
     and a contract ending in 2028 was counted."""
 
     found: list[RegisterFilter | TextFilter] = []
+    part = part_of_year(question)
     for each in filters:
         if isinstance(each, TextFilter) or not date_readings(each.value):
             found.append(each)
+            continue
+        if part is not None:
+            within = _within_its_part(each, _BOUND_RE.search(question) is not None, part)
+            if within is None:
+                return None
+            found += [new for new in within if new not in found]
             continue
         if each.operator == "=":
             # "In February 2027" given as its last day.
@@ -518,6 +556,88 @@ def _dates_as_asked(
             # "Failed their last inspection" came with "next inspection < today" as well.
             return None
     return found
+
+
+def _leaves_out_the_denied(each: TextFilter, rows: Sequence[RegisterRow], question: str) -> bool:
+    """Whether ``each`` is what "not ..." leaves of its field: "no" of yes and no, or every
+    value the field has but the one the question names ("not under Irish law")."""
+
+    if all(says_no(value) for value in each.values):
+        return True
+    known = {folded(text): text for row in rows if (text := _found(row, each.field))}
+    left = [text for text in known.values() if not _says_one(text, each.values)]
+    if len(left) != 1:
+        return False
+
+    def named(value: str) -> int:
+        """How much of a value's words the question has: "Irish" is the "Ir" of Ireland."""
+
+        said = folded(question).split()
+        return max(
+            (len(commonprefix((a, b))) for a in _WORD_RE.findall(folded(value)) for b in said),
+            default=0,
+        )
+
+    return named(left[0]) >= 2 and all(named(left[0]) > named(value) for value in each.values)
+
+
+def _joined_as_asked(
+    question: str, filters: Sequence[RegisterFilter | TextFilter], rows: Sequence[RegisterRow]
+) -> bool:
+    """Whether the filters, applied together, can be what the question's "or", "not" and
+    parts of a year ask. Asked which contracts "end in 2026 or 2028", both models gave all
+    from 2026 to 2028, and for "don't end in 2027" the ones that do."""
+
+    texts = [each for each in filters if isinstance(each, TextFilter)]
+    ordered = [each for each in filters if isinstance(each, RegisterFilter)]
+    # "Law: Germany or France" is one filter: it holds its own "or".
+    if alternatives_asked(question) > sum(len(each.values) - 1 for each in texts):
+        return False
+    if len({each.field for each in texts}) < len(texts):
+        return False  # "German and French law" as both at once
+    for each in ordered:
+        alike = [other for other in ordered if other.field == each.field]
+        if len(alike) > 2 or (len(alike) == 2 and not _is_a_range(*alike)):
+            return False
+    dated = any(date_readings(each.value) for each in ordered)
+    told = sum(_leaves_out_the_denied(each, rows, question) for each in texts)
+    if dated and not re.search(r"\b(?:19|20)\d\d\b", question) and _NOW_RE.search(question):
+        # "Which have not expired yet?": from today on.
+        told += sum(
+            each.operator[0] == ("<" if _NOT_NOW_RE.search(question) else ">") for each in ordered
+        )
+    if denials(question) > told or denies_a_figure(question):
+        return False
+    if not dated:
+        return True
+    plain = _WINDOW_RE.sub(" ", question)
+    return not (
+        is_vague(plain)
+        or lists_dates(plain)
+        or (names_part_of_year(plain) and part_of_year(question) is None)
+    )
+
+
+# "No longer valid", "not active": over, where "not expired" is still running.
+_NOT_NOW_RE = re.compile(
+    r"\b(?:active|current|valid|running|g[üu]ltig\w*|aktuell\w*|actuel\w*|vigente\w*|attiv\w*"
+    r"|ativ\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_a_range(one: RegisterFilter, other: RegisterFilter) -> bool:
+    """Whether two filters on a field leave something between them: not "< 10,000" and
+    "> 60,000", nor "= 2026" and "= 2028"."""
+
+    if {one.operator[0], other.operator[0]} != {"<", ">"}:
+        return False
+    low, high = (one, other) if one.operator[0] == ">" else (other, one)
+    for readings in (date_readings, lambda text: amount_readings(text, Notation())):
+        lows, highs = readings(low.value), readings(high.value)
+        if lows and highs:
+            return lows[0].low <= highs[0].high
+    return False
 
 
 def _filter(
@@ -573,6 +693,8 @@ def plan_from_reply(
     filters = [_filter(each, register, rows) for each in wanted]
     sure = [each for each in filters if each is not None]
     if len(sure) < len(filters) or not _grounded(question, sure):
+        return None
+    if not _joined_as_asked(question, sure, rows):
         return None
     dated = _dates_as_asked(question, sure, today)
     if dated is None:
